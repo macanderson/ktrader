@@ -17,7 +17,7 @@
  * `statement-performance.ts`.
  */
 import { newYorkDay, newYorkDayStart } from "../time"
-import type { Micros, Price } from "../units"
+import type { Micros } from "../units"
 import { tradeStats } from "./bot-trades"
 import type { TradeStats } from "./bot-trades"
 import { largestFall, periodDays } from "./period"
@@ -35,7 +35,12 @@ import type {
 import { performanceOf } from "./statement-performance"
 import type { Performance, TradeFacts } from "./statement-performance"
 import { openAt, tradesOf } from "./statement-trades"
-import type { Ended, OpenPosition, StatementTrade } from "./statement-trades"
+import type {
+  Ended,
+  OpenPosition,
+  PositionMark,
+  StatementTrade,
+} from "./statement-trades"
 
 export type { OpenPosition, StatementTrade } from "./statement-trades"
 
@@ -51,8 +56,8 @@ export interface StatementOptions {
   bots?: readonly string[] | null
   /** The coin and the kind of contract of a market, in words, for the groups. */
   factsOf?: (ticker: string) => TradeFacts
-  /** YES prices at the end of the period, for what was still open then. */
-  marks?: Readonly<Record<string, Price>>
+  /** The offers at the end of the period, for what was still open then. */
+  marks?: Readonly<Record<string, PositionMark>>
   /** Now. What is open is valued at the end of the period or now, whichever is first. */
   now?: number
 }
@@ -201,7 +206,7 @@ function cashOf(
 }
 
 /** The last moment of a New York day. */
-const endOfDay = (day: string): number =>
+export const endOfDay = (day: string): number =>
   newYorkDayStart(Date.parse(`${day}T17:00:00Z`) + 86_400_000) - 1
 
 /** The statement of the period. `to` is a day that has begun: nothing is known of a later one. */

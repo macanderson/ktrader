@@ -14,6 +14,7 @@ import type {
   LedgerFill,
   LedgerSettlement,
   LedgerTransfer,
+  MarketEnd,
   PlacedBy,
   TransferKind,
   TransferSource,
@@ -33,6 +34,7 @@ import {
   oneOf,
   orMissing,
   orNull,
+  recordOf,
   shape,
 } from "./check"
 import { jsonDocument, updateDocument } from "./documents"
@@ -53,6 +55,8 @@ export interface KeptMoney {
   /** What was entered by hand or imported, because the exchange lists it nowhere. */
   entered: LedgerTransfer[]
   looks: CashLook[]
+  /** How the markets ended that no settlement names, by ticker. A result never changes. */
+  ends: Record<string, MarketEnd>
   /** When the exchange was read last. 0 before the first time. */
   readTs: number
 }
@@ -62,7 +66,8 @@ export interface KeptHistory extends KeptMoney {
 }
 
 const NO_MONEY: KeptMoney = {
-  ...{ settlements: [], transfers: [], entered: [], looks: [], readTs: 0 },
+  ...{ settlements: [], transfers: [], entered: [], looks: [] },
+  ...{ ends: {}, readTs: 0 },
 }
 
 const isPlacedBy = oneOf<PlacedBy>({ bot: true, manual: true })
@@ -97,6 +102,7 @@ const isMoney = shape<KeptMoney>({
   transfers: listOf(isTransfer),
   entered: listOf(isTransfer),
   looks: listOf(shape<CashLook>({ ts: isMoment, cash: isInteger })),
+  ends: recordOf(shape<MarketEnd>({ result: orNull(isEnding), ts: isMoment })),
   readTs: isMoment,
 })
 const isFills = listOf(
@@ -188,10 +194,32 @@ export interface FreshHistory {
   settlements: readonly LedgerSettlement[]
   transfers: readonly LedgerTransfer[]
   look: CashLook | null
+  ends: Readonly<Record<string, MarketEnd>>
   readTs: number
 }
 
-/** Adds a reading to what is kept, and answers all of it. */
+const moneyWith = (
+  { settlements, transfers, entered, looks, ends, readTs }: KeptMoney,
+  fresh: FreshHistory
+): KeptMoney => ({
+  settlements: settlementsOf(settlements, fresh.settlements),
+  transfers: byId(transfers, fresh.transfers),
+  entered,
+  looks: thinned([...looks, ...(fresh.look ? [fresh.look] : [])]),
+  ends: { ...ends, ...fresh.ends },
+  readTs: Math.max(readTs, fresh.readTs),
+})
+
+/** What is kept and a reading together, as `keepHistory` saves it. */
+export const joined = (
+  kept: KeptHistory,
+  fresh: FreshHistory
+): KeptHistory => ({
+  ...moneyWith(kept, fresh),
+  fills: byId(kept.fills, fresh.fills),
+})
+
+/** Adds a reading to what is kept. */
 export async function keepHistory(
   store: DocumentStore,
   viewer: Viewer,
@@ -214,14 +242,7 @@ export async function keepHistory(
     )
   await updateDocument(store, moneyOf(viewer), (saved, isDamaged) => {
     if (isDamaged) return damaged()
-    const { settlements, transfers, entered, looks } = saved ?? NO_MONEY
-    return {
-      settlements: settlementsOf(settlements, fresh.settlements),
-      transfers: byId(transfers, fresh.transfers),
-      entered,
-      looks: thinned([...looks, ...(fresh.look ? [fresh.look] : [])]),
-      readTs: Math.max(saved?.readTs ?? 0, fresh.readTs),
-    }
+    return moneyWith(saved ?? NO_MONEY, fresh)
   })
 }
 

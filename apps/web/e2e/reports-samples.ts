@@ -4,7 +4,9 @@
  * (`app/reports/tools.ts`).
  *
  * - `reports-account`: six weeks of a bot's trades with some by hand, two deposits, a
- *   withdrawal and a credit. The same numbers for the same day, so a picture of it holds still.
+ *   withdrawal, a credit, interest that was entered by hand and a deposit that the bank took
+ *   back. The same numbers for the same day, so a picture of it holds still.
+ *   On paper the same bot's trades, as those of the main paper bot, from $1,000 of play money.
  * - `reports-empty`: an account that nothing ever happened in.
  */
 import { newYorkDayStart } from "@ktrader/core"
@@ -108,7 +110,16 @@ function account(now: number): AccountLedger {
       const price = buysYes ? sidePrice : 10_000 - sidePrice
       const qty = pick(4, 28) * CONTRACT
       const ts = closeTs - pick(3, 12) * MINUTE
+      // Made-up names: no rule of ktrader's is called like this.
+      const placed =
+        by === "bot"
+          ? {
+              bot: "real",
+              strategy: isHourly ? "Sample levels" : "Sample odds",
+            }
+          : { bot: null, strategy: null }
       fill({
+        ...placed,
         ...{ ticker, ts, by, qty, price, book: buysYes ? "bid" : "ask" },
         fee: feeOf(price, qty),
       })
@@ -124,6 +135,7 @@ function account(now: number): AccountLedger {
           Math.max(300, price + (buysYes ? move : -move))
         )
         fill({
+          ...placed,
           ...{ ticker, by, qty, price: soldAt, ts: ts + pick(1, 2) * MINUTE },
           ...{ book: buysYes ? "ask" : "bid", fee: feeOf(soldAt, qty) },
         })
@@ -157,6 +169,24 @@ function account(now: number): AccountLedger {
         "ach",
         "waiting"
       ),
+      transfer(
+        "dep-4",
+        "deposit",
+        today - 9 * DAY + 10 * HOUR,
+        40,
+        "ach",
+        "returned"
+      ),
+      {
+        ...transfer(
+          "int-1",
+          "interest",
+          today - 2 * DAY + 9 * HOUR,
+          1,
+          "Interest of the month"
+        ),
+        source: "entered",
+      },
     ],
     cash: 0,
   }
@@ -167,6 +197,41 @@ function account(now: number): AccountLedger {
 const EMPTY: AccountLedger = {
   ...{ fills: [], settlements: [], ends: {}, transfers: [], cash: 0 },
 }
+
+/** The bot's trades of `account` alone, in an account of play money. */
+function paper(now: number): AccountLedger {
+  const real = account(now)
+  const fills = real.fills
+    .filter(({ by }) => by === "bot")
+    .map((fill) => ({ ...fill, bot: "paper" }))
+  const held = new Set(fills.map(({ ticker }) => ticker))
+  const ledger: AccountLedger = {
+    fills,
+    settlements: [],
+    ends: {
+      ...real.ends,
+      ...Object.fromEntries(
+        real.settlements
+          .filter(({ ticker }) => held.has(ticker))
+          .map(({ ticker, result, ts }) => [ticker, { result, ts }])
+      ),
+    },
+    transfers: [
+      transfer(
+        "play",
+        "start",
+        newYorkDayStart(now) - DAYS * DAY,
+        1_000,
+        "Play money"
+      ),
+    ],
+    cash: 0,
+  }
+  return { ...ledger, cash: -(cashLinesOf(ledger).unexplained ?? 0) }
+}
+
+export const samplePaperLedger = (name: string, now: number): AccountLedger =>
+  name === "reports-empty" ? EMPTY : paper(now)
 
 export const sampleLedger = (name: string, now: number): AccountLedger =>
   name === "reports-empty" ? EMPTY : account(now)

@@ -25,7 +25,7 @@ import { readRecord } from "./record-read"
 import { recordReaders } from "./records"
 import { readShepherd } from "./shepherd"
 import { sessionChanges, sessionReaders } from "./sessions"
-import { statementReaders } from "./statement"
+import { statementChanges, statementReaders } from "./statement"
 import { strategyReaders } from "./strategies"
 import { strategyHistoryReaders } from "./strategy-history"
 import { strategyRecordChanges } from "./strategy-records"
@@ -71,6 +71,7 @@ export const CHANGES: Changes = {
   ...sessionChanges,
   ...issueChanges,
   ...artifactChanges,
+  ...statementChanges,
   ...botListChanges,
   ...gapScanChanges,
 }

@@ -46,6 +46,12 @@ export interface OpenPosition {
   value: Micros | null
 }
 
+/** The best YES bid and ask of a market at a moment. Null where nobody was there. */
+export interface PositionMark {
+  bid: Price | null
+  ask: Price | null
+}
+
 interface Tally extends TradeTally {
   by: StatementTrade["by"]
   bot: string | null
@@ -143,13 +149,13 @@ export const tradesOf = (
 /**
  * What these fills held when `atTs` came.
  *
- * @param markOf The YES price of a market at that moment. Null when nobody knows it.
+ * @param markOf The offers in a market at that moment. Null when nobody knows them.
  */
 export function openAt(
   fills: readonly LedgerFill[],
   endOf: (ticker: string) => Ended | null,
   atTs: number,
-  markOf: (ticker: string) => Price | null
+  markOf: (ticker: string) => PositionMark | null
 ): OpenPosition[] {
   const then = fills.filter(({ ts }) => ts <= atTs)
   return talliesOf(then, () => null).flatMap((tally): OpenPosition[] => {
@@ -161,14 +167,16 @@ export function openAt(
     const { paid, qty: bought } = tradeOf(tally)
     const mark = markOf(ticker)
     const side = held > 0 ? "yes" : "no"
+    // Who holds YES sells at the bid, and who holds NO at what the ask leaves of a dollar.
+    const offer = (side === "yes" ? mark?.bid : mark?.ask) ?? null
     return [
       {
         ...{ ticker, bot, by, side, qty, entryTs },
         cost: bought === 0 ? 0 : Math.round((paid * qty) / bought),
         value:
-          mark === null
+          offer === null
             ? null
-            : qty * (side === "yes" ? mark : PRICE_ONE - mark),
+            : qty * (side === "yes" ? offer : PRICE_ONE - offer),
       },
     ]
   })

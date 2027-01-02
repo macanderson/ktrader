@@ -32,6 +32,7 @@ const payment = (
 })
 const fresh = (more: Partial<FreshHistory> = {}): FreshHistory => ({
   ...{ fills: [], settlements: [], transfers: [], look: null, readTs: NOW },
+  ends: {},
   ...more,
 })
 
@@ -40,6 +41,7 @@ describe("the history that is kept for statements", () => {
     const store = memoryStore()
     expect(await readKeptHistory(store, ONE)).toEqual({
       ...{ fills: [], settlements: [], transfers: [], entered: [], looks: [] },
+      ends: {},
       readTs: 0,
     })
     await keepHistory(
@@ -50,6 +52,7 @@ describe("the history that is kept for statements", () => {
         settlements: [{ ticker: "TEST-A", ts: NOW, result: "yes", paid: 7 }],
         transfers: [payment("d")],
         look: { ts: NOW, cash: 12 },
+        ends: { "TEST-B": { result: "no", ts: NOW } },
       })
     )
     // The exchange lists nothing of it any more, and says how the payment went.
@@ -62,7 +65,10 @@ describe("the history that is kept for statements", () => {
     expect(kept.fills.map(({ id }) => id).sort()).toEqual(["a", "b"])
     expect(kept.settlements).toHaveLength(1)
     expect(kept.transfers).toEqual([payment("d", { state: "done" })])
-    expect(kept).toMatchObject({ looks: [{ cash: 12 }], readTs: NOW + 1 })
+    expect(kept).toMatchObject({
+      ...{ looks: [{ cash: 12 }], readTs: NOW + 1 },
+      ends: { "TEST-B": { result: "no" } },
+    })
     const { documents } = await store.list("statements/one/")
     expect(documents.map(({ name }) => name)).toEqual([
       "statements/one/fills/2026-12.json",

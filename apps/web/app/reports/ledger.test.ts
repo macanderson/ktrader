@@ -144,7 +144,7 @@ describe("the ledger of the account, read for a statement", () => {
       transfers.map(({ id, kind, state, method }) => [id, kind, state, method])
     ).toEqual([
       ["d1", "deposit", "done", "ach"],
-      ["d2", "deposit", "failed", "ach"],
+      ["d2", "deposit", "returned", "ach"],
       ["w1", "withdrawal", "waiting", "ach"],
       ["c1", "credit", "done", "Welcome bonus"],
     ])

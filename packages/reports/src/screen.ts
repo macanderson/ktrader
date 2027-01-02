@@ -142,7 +142,7 @@ export const screenHtml = (
   frameHtml({
     title: report.title,
     css: `:root{color-scheme:${ink};--page:${PAGES[ink]};${inkStyle(ink)}}${CHART_CSS}${CSS}`,
-    body: `<article><header><div class="brand">${mark(ink)}ktrader<span>${ARTIFACT_KIND_WORDS[report.kind]}</span></div><h1>${escaped(report.title)}</h1>${softHtml(aboutWords(report))}</header>${report.blocks.map((block) => blockHtml(block, ink)).join("")}</article>`,
+    body: `<article><header><div class="brand">${mark(ink)}ktrader<span>${ARTIFACT_KIND_WORDS[report.kind]}</span></div><h1>${escaped(report.title)}</h1>${softHtml(aboutWords(report))}${report.mark === undefined ? "" : `<p class="title">${escaped(report.mark)}</p>`}</header>${report.blocks.map((block) => blockHtml(block, ink)).join("")}</article>`,
     script: report.blocks.some(({ type }) => type === "chart")
       ? CHART_SCRIPT
       : "",

@@ -8,12 +8,34 @@ import type {
   TradeLine,
   TransferLine,
 } from "@ktrader/core/records/statement-cash"
-import { contracts, fullDate } from "@ktrader/ui/lib/format"
+import { contracts, fullDate, timeOfDay } from "@ktrader/ui/lib/format"
 
 import { sideOn, tickerName } from "@/lib/records"
 
+import type { ReadyStatement } from "./api"
+
 /** Noon of a day like "2026-12-30", which is the same day in New York. */
 export const noonOf = (day: string): number => Date.parse(`${day}T17:00:00Z`)
+
+/** "Dec 30, 2026 4:41 PM". */
+export const momentOf = (ts: number): string =>
+  `${fullDate(ts)} ${timeOfDay(ts)}`
+
+/** The name of every statement. */
+export const STATEMENT_NAME = "ktrader account statement"
+
+/** On every page of a statement of play money, and above it on the screen. */
+export const PAPER_MARK = "Paper account, simulated trades"
+
+/** Whose statement it is: the whole account, or some bots. No account number is ever in it. */
+export function accountWords({
+  money,
+  chosen,
+}: Pick<ReadyStatement, "money" | "chosen">): string {
+  const names = chosen.map(({ name }) => name).join(", ")
+  if (money === "paper") return `Paper account of ${names}`
+  return names === "" ? "Account at Kalshi" : `${names}, at Kalshi`
+}
 
 /** "Dec 1, 2026 to Dec 31, 2026", and one day by itself. */
 export const periodWords = ({ from, to }: PulsePeriod): string =>
@@ -65,12 +87,50 @@ const STATE_WORDS: Record<TransferLine["state"], string> = {
   done: "",
   waiting: " (waiting)",
   failed: " (did not go through)",
+  returned: " (returned by the bank)",
 }
+
+/** Where a line comes from. */
+export const sourceWords = (
+  { source }: Pick<TransferLine, "source">,
+  isPaper: boolean
+): string =>
+  source === "entered"
+    ? "Entered by hand"
+    : source === "worked_out"
+      ? "Worked out"
+      : isPaper
+        ? "ktrader"
+        : "Kalshi"
+
+/** What became of a payment, in a word. */
+export const stateWords = ({ state }: Pick<TransferLine, "state">): string =>
+  ({
+    done: "Completed",
+    waiting: "Pending",
+    failed: "Failed",
+    returned: "Returned",
+  })[state]
+
+/** The same as `lineWords`, without the state: for a list that has it beside. */
+export const transferWords = ({
+  kind,
+  method,
+}: Pick<TransferLine, "kind" | "method">): [what: string, how: string] => [
+  KIND_WORDS[kind],
+  kind === "unexplained"
+    ? "In no list of the account"
+    : (METHODS[method] ?? method),
+]
 
 const KIND_WORDS: Record<TransferLine["kind"], string> = {
   deposit: "Deposit",
   withdrawal: "Withdrawal",
   credit: "Credit",
+  interest: "Interest",
+  move: "Moved between parts of the account",
+  start: "Play money",
+  unexplained: "Unexplained difference",
 }
 
 /** What a line of the cash is, and what about: ["Deposit", "Bank transfer (ACH)"]. */
@@ -83,9 +143,9 @@ export function lineWords(line: CashLine): [what: string, detail: string] {
         line.cash === 0 ? "Market ended, nothing paid" : "Market paid",
         tickerName(line.ticker),
       ]
-    case "deposit":
-    case "withdrawal":
-    case "credit":
+    case "unexplained":
+      return [KIND_WORDS.unexplained, "In no list of the account"]
+    default:
       return [
         `${KIND_WORDS[line.kind]}${STATE_WORDS[line.state]}`,
         METHODS[line.method] ?? line.method,

@@ -280,7 +280,7 @@ describe("what was open when the period ended", () => {
   it("is listed with its cost and its value then, and is gone a day later", () => {
     const made = statementOf(ledger, {
       ...{ ...ALL, from: "2026-12-01", to: "2026-12-01" },
-      marks: { "M-9": 3_000 },
+      marks: { "M-9": { bid: 2_800, ask: 3_000 } },
     })
     expect(made.open).toEqual([
       {

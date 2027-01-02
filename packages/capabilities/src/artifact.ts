@@ -283,6 +283,8 @@ export interface Artifact {
   account: string | null
   /** What the owner asked the agent for. Null leaves it to the length of the report. */
   cover: boolean | null
+  /** What every page says, for a report that could be taken for something else: "Paper account, simulated trades". Left out: nothing. */
+  mark?: string
   /** When this version was made, in epoch ms. */
   madeTs: number
   blocks: ArtifactBlock[]

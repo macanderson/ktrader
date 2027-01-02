@@ -2,7 +2,7 @@ import { refuse, route } from "../../../../../server/http"
 import { storageOf } from "../../../../../server/storage"
 import { askedStatement } from "../../../../reports/api"
 import { readStatement } from "../../../../reports/load"
-import { statementPdf } from "../../../../reports/pdf"
+import { fileName, statementPdf } from "../../../../reports/pdf"
 import { statementTools } from "../../../../reports/tools"
 
 export const maxDuration = 60
@@ -21,12 +21,11 @@ export const GET = route(
     const answer = await readStatement(tools, ask)
     if (answer.state !== "ready")
       return refuse(503, { reason: answer.state, error: answer.problem })
-    const { from, to } = answer.statement.period
-    const bytes = await statementPdf(answer.statement, tools.now())
+    const bytes = await statementPdf(answer, tools.now())
     return new Response(Buffer.from(bytes), {
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename="ktrader-statement-${from}-to-${to}.pdf"`,
+        "Content-Disposition": `attachment; filename="${fileName(answer)}.pdf"`,
         "Cache-Control": "no-store",
       },
     })
