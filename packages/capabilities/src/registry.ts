@@ -846,6 +846,101 @@ export const CAPABILITIES = {
     effect: "setting",
     input: z.strictObject({ ...why, isOn: z.boolean() }),
   }),
+  strategy_sharing_read: capability({
+    title: "Read which strategies are shared with users",
+    description:
+      "Every version of a strategy and every saved rule with who may use it: nobody, all users or some by name, and whose bot trades it right now. Nothing is shared by itself, and a newer version of a shared one is not shared. Also the users there are, with their ids. strategies_list has the scores and results.",
+    needs: "system",
+    effect: "read",
+    input: z.strictObject({
+      onlyShared: z
+        .boolean()
+        .default(false)
+        .describe("Leaves out what nobody may use."),
+    }),
+  }),
+  strategy_share: capability({
+    title: "Say who may use a strategy",
+    description:
+      "Says who may use a strategy from now on: all users, those in users, or nobody. It replaces what was said before, so name everybody who keeps it. Only on the word of the super user. No bot of the super user changes. Somebody who loses a strategy while their bot trades it: the bot opens nothing new and handles what it holds by the strategy's own rule. Such a change is refused and names them until their ids are in seen: tell the super user who it is first.",
+    needs: "system",
+    effect: "permission",
+    input: z.strictObject({
+      ...why,
+      strategy: z
+        .string()
+        .min(1)
+        .max(200)
+        .describe('Its id in strategy_sharing_read: "learned-odds@2".'),
+      isForAll: z
+        .boolean()
+        .describe("True for every user, also those who come later."),
+      users: z
+        .array(z.string().min(1).max(128))
+        .max(100)
+        .default([])
+        .describe(
+          "The ids of the users who have it by name. Empty, with isForAll false, ends sharing."
+        ),
+      name: z
+        .string()
+        .trim()
+        .min(1)
+        .max(60)
+        .optional()
+        .describe(
+          "What users call it, in plain words. Needed the first time. Left out, it stays."
+        ),
+      explanation: z
+        .string()
+        .trim()
+        .min(1)
+        .max(400)
+        .optional()
+        .describe(
+          "One to three plain sentences for somebody who knows nothing of trading. Never the exact rule and never a promise of profit. Needed the first time."
+        ),
+      seen: z
+        .array(z.string().min(1).max(128))
+        .max(100)
+        .default([])
+        .describe(
+          "The ids of those who trade it and lose it with this, once the super user was told."
+        ),
+    }),
+  }),
+  shared_strategies_list: capability({
+    title: "List the strategies that are shared with you",
+    description:
+      "The strategies that the person may trade, each with its id, its name and what it does, and how their own bot stands: what it trades, the most it may lose, what it made with play money and whether anything is open. It has no test results and no rule: the page Strategies for you shows the results. Any strategy can lose money, also one that did well in tests. Never promise a profit.",
+    needs: "shared_strategies",
+    effect: "read",
+    input: nothing,
+  }),
+  shared_strategy_start: capability({
+    title: "Start a strategy that is shared with you",
+    description:
+      "Starts the person's own bot on one strategy of shared_strategies_list, with $100 of play money. It stops by itself after losing mostToLose. Only when the person asked for it. Real money is not possible here.",
+    needs: "shared_strategies",
+    effect: "power",
+    input: z.strictObject({
+      id: z.string().min(1).max(64).describe("Its id in the list."),
+      mostToLose: z
+        .int()
+        .min(5)
+        .max(100)
+        .default(20)
+        .describe("The most that it may lose in all, in whole dollars."),
+    }),
+  }),
+  shared_strategy_stop: capability({
+    title: "Stop your bot",
+    description:
+      "Stops the person's own bot at once. It buys nothing more, and what it still holds ends with its contract. Do it without asking back when the person wants it to stop.",
+    needs: "shared_strategies",
+    effect: "power",
+    input: nothing,
+  }),
   experiments_list: capability({
     title: "List experiments",
     description:

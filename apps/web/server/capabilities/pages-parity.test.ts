@@ -23,6 +23,7 @@ const SETTINGS: Record<string, [CapabilityName, string] | string> = {
   watchFalseAlarms: ["settings_save", "falseAlarms"],
   watchTellsDoubt: ["settings_save", "mailWhenInDoubt"],
   "agent-keys": ["agent_settings_save", "order"],
+  sharing: ["strategy_share", "strategy"],
   sound: DEVICE,
   notifications: DEVICE,
   backgroundAlerts: DEVICE,

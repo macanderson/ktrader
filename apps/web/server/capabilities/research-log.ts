@@ -217,6 +217,18 @@ export const RESEARCH_LOG: {
     lines: "all",
     outcome: "shown",
   },
+  // What users read of a strategy, and who they are. No result is in it.
+  strategy_share: {
+    about: "nothing",
+    fields: {
+      ...{ strategy: "shown", isForAll: "shown", users: "shown" },
+      ...{ name: "shown", explanation: "shown", seen: "shown" },
+      ...{ reason: "shown", expected: "shown" },
+      ...{ expectedPercentADay: "shown", experiment: "shown" },
+    },
+    lines: "all",
+    outcome: "shown",
+  },
   strategy_restore: {
     about: "nothing",
     fields: {
