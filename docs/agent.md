@@ -56,7 +56,10 @@ sleeps or a network that is gone ends nothing. Only Stop, the limits of a messag
   the answer over. It tells the model what was said and called before. After five runs or ten minutes the answer fails instead.
 - **No change twice.** A change is made only after "started" was saved for it. Whoever takes the answer over and finds one
   that never ended writes down that its outcome is unknown, shows that on the page, and refuses every change until the agent
-  has read how things stand in ktrader (`mustLook`, `NO_LOOK` in `run.ts`). One that was done is not made again either.
+  has read how things stand in ktrader (`mustLook`, `NO_LOOK` in `run.ts`). A read that had begun before does not count. A change
+  that was done is not made again either.
+- **Words of others** that a tool brought, such as a page of the web, are not told to whoever goes on with an answer: what was
+  done so far goes into the owner's message, where only the owner and ktrader speak (`FROM_OUTSIDE` in `run.ts`).
 - **The same message twice** has the same id, which the page makes up once, and is one message. While an answer runs, the
   conversation takes no other message.
 - **Stop** is written into the answer, so it works from any page and any server. A change that began comes to its end first.

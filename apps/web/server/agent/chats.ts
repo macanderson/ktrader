@@ -74,7 +74,7 @@ export interface Answer {
   aliveTs: number
   /** Somebody pressed Stop. */
   stop: boolean
-  /** A change has an unknown outcome, and the agent has not looked at anything since. */
+  /** A change has an unknown outcome, and the agent has not begun to look at anything since. */
   mustLook: boolean
   /** Only ever added to: a reader names how many it has. */
   events: TurnSent[]

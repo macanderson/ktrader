@@ -8,7 +8,7 @@
  * NO CHANGE TWICE. The agent's tools change bots that trade with real money. A change is made only
  * after "started" was saved for it. Whoever takes the answer over finds that, and writes down that
  * its outcome is unknown. It is never made again by itself: the model is told, and every change is
- * refused until it has read something (`Answer.mustLook`).
+ * refused until it has read something (`Answer.mustLook`) in a call that began after the change.
  */
 import { setTimeout as sleep } from "node:timers/promises"
 
@@ -222,6 +222,19 @@ async function historyBefore(
   return historyOf(thread)
 }
 
+/**
+ * These bring words that others wrote. What a run did goes into the owner's message when the next
+ * one goes on, and nobody else may speak there. All are reads, so they can be called again.
+ */
+const FROM_OUTSIDE: ReadonlySet<string> = new Set<CapabilityName>([
+  "news_read",
+  "arxiv_search",
+  "web_search",
+  "web_read",
+  "coding_list",
+  "coding_read",
+])
+
 /** Tells the model what the run before did. Null for the first run. */
 function soFarOf({ runs, calls, events }: Answer): string | null {
   if (runs <= 1) return null
@@ -240,7 +253,11 @@ function soFarOf({ runs, calls, events }: Answer): string | null {
       `- ${name} ${JSON.stringify(input)}: ${
         state === "unknown"
           ? "OUTCOME UNKNOWN. It may or may not have happened."
-          : `${state}. ${result ?? ""}`
+          : `${state}. ${
+              FROM_OUTSIDE.has(name)
+                ? "Call it again if you still need what it said."
+                : (result ?? "")
+            }`
       }`
   )
   return [
@@ -391,6 +408,9 @@ export async function runAnswer(key: AnswerKey, runner: Runner): Promise<void> {
       ),
     })
 
+  /** The reads that began after the last change with an unknown outcome. Only these are a look at it. */
+  const looks = new Set<string>()
+
   const book: CallBook = {
     async begin({ id: request, name, input, isChange }) {
       const id = idOf(request)
@@ -424,7 +444,10 @@ export async function runAnswer(key: AnswerKey, runner: Runner): Promise<void> {
           },
         ],
       })
-      if (!isChange) return null
+      if (!isChange) {
+        if (!NO_LOOK.has(name)) looks.add(id)
+        return null
+      }
       try {
         await save()
         // After a pause this long somebody else may have taken the answer over.
@@ -442,9 +465,10 @@ export async function runAnswer(key: AnswerKey, runner: Runner): Promise<void> {
         state: ok ? "done" : isUnknown ? "unknown" : "failed",
         result: text.slice(0, KEPT_LETTERS),
       })
-      if (isUnknown) change({ mustLook: true })
-      else if (ok && call && !call.isChange && !NO_LOOK.has(call.name))
-        change({ mustLook: false })
+      if (isUnknown) {
+        looks.clear()
+        change({ mustLook: true })
+      } else if (ok && looks.has(id)) change({ mustLook: false })
       if (call?.isChange)
         await save().catch((error: unknown) =>
           logError("saving what came of a change", error)
