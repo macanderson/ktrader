@@ -4,6 +4,7 @@
  */
 import { DEFAULT_LIMITS, type SignalLine } from "@ktrader/core"
 
+import { addBenchMoves } from "../bench-moves"
 import { addConnection } from "../connections"
 import { createAccount, giveConsent } from "../accounts"
 import { type AccessGrant, saveGrant, saveSubscription } from "../access"
@@ -51,6 +52,7 @@ import { type Operator, withAccount, withOperator } from "../tenancy"
 import { saveUserProfile } from "../tenant-users"
 import type { AccountViewer, Viewer } from "../viewer"
 import {
+  benchMove,
   experimentWish,
   fill,
   newsItem,
@@ -254,6 +256,7 @@ export async function fillAccount(db: Db, n: number): Promise<AccountViewer> {
         versionId: "sample-strategy@1",
         role: "tests",
       })
+      await addBenchMoves(tx, viewer, [benchMove({ name: `Move ${n}` })])
       await saveBotHistory(tx, viewer, {
         run: run(),
         botId: "bot",

@@ -14,7 +14,7 @@ import { beginNightlyTrust, readLearned, readTrust } from "../trust"
 import { runHistory } from "./history"
 import { BULK_PACE } from "./kalshi"
 import { KALSHI_LEASE, takeLease } from "./lease"
-import { learn } from "./learn"
+import { learn, sentenceOf } from "./learn"
 import { withSavedBars } from "./saved-bars"
 import { blobLike } from "./testing/market"
 
@@ -50,6 +50,15 @@ async function leaveSolanaBehind(store: DocumentStore): Promise<void> {
   const cutOff = { ts, isBehind: true }
   await store.write(name, JSON.stringify({ ...turns, KXSOL15M: cutOff }))
 }
+
+it("says what went wrong, and nothing of the rows that a query was about", () => {
+  const said = "Failed query: insert into made_up values ($1)"
+  expect(sentenceOf(new Error(`${said}\nparams: a-made-up-row`))).toBe(said)
+  expect(sentenceOf(new Error("Kalshi did not answer."))).toBe(
+    "Kalshi did not answer."
+  )
+  expect(sentenceOf("thrown")).toBe("Something went wrong.")
+})
 
 describe("learn", () => {
   // The whole 45 days back, for every strategy and series: about a minute while CI is busy.

@@ -967,7 +967,7 @@ export const CAPABILITIES = {
   bench_read: capability({
     title: "Read the bench of strategies",
     description:
-      "Every leg, a strategy version on one series, with its state, why, and what the next one needs, the furthest first. live: a bot with real money that is on has it. resting: the same, and its results took its stake below a tenth. ready: the judge of the candidates said yes. candidate: on the list of the judge. paper: a paper bot has it. retired: given up. idle: on no bot. also tells what else is true. null is not known, and never zero. unread names what could not be read: counts that rest on it are null, and a leg that it could move says so. isOn null: the bot could not be asked. note: when one that is on was last heard, or that no run trades the leg. expected is what its test made, arrived what bots made, paper and real money apart: never add them up. totals counts every leg, whatever you ask for, aboveZero those that stay above zero at the low end of their margin, byLuck roughly how many luck alone puts there, for independent trades. States are worked out as you ask and have no date. strategy_read takes ref.",
+      "Every leg, a strategy version on one series, with its state, why, and what the next one needs, the furthest first. live: a real-money bot that is on has it. resting: the same, with its stake below a tenth by its results. ready: the judge of the candidates said yes. candidate: on the list of the judge. paper: a paper bot has it. retired: given up. idle: on no bot. null is not known, never zero. unread names what could not be read. isOn null: the bot could not be asked. expected: what its test made. arrived: what bots made, never add up paper and real. totals counts every leg, aboveZero those above zero at the low end of their margin, byLuck roughly how many luck alone puts there. since: when an hourly log first had the leg in this state, or null and whyNoSince. isFirstSeen: the log has nothing from before. moves: the last ten in or out of the state and on the series asked for, with the condition and numbers of then. from null: first seen there, no move. strategy_read takes ref.",
     needs: "system",
     effect: "read",
     // No filter by family, which issue 419 of ktrader-data asks for: nothing stores the family of a version yet.
@@ -2407,6 +2407,7 @@ export const CAPABILITIES = {
         "scores",
         "track",
         "bot-records",
+        "bench-moves",
         "watch",
         "candidates",
         "factory",

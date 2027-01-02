@@ -1,4 +1,6 @@
 /** The page of the bench with what the server told it. That it is what `bench_read` says: `server/capabilities/bench.test.ts`. */
+import { benchLegState } from "@ktrader/core/bench/leg-state"
+import { isValidElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -7,15 +9,20 @@ import {
   botWords,
   luckWords,
   marginWords,
+  moveEvidenceWords,
+  moveWords,
   needWords,
+  sinceWords,
 } from "@/lib/lab/bench/words"
 import type {
   BenchBotTold,
   BenchLegTold,
   StrategyBench,
 } from "@/server/capabilities/bench"
+import type { BenchMoveTold } from "@/server/capabilities/bench-moves"
 
-import { LabBench } from "./bench"
+import { LabBench, LabBenchSkeleton } from "./bench"
+import { BenchMoves } from "./moves"
 import { StrategyBenchView } from "./view"
 
 const { pageReading } = vi.hoisted(() => ({
@@ -92,6 +99,148 @@ describe("the page", () => {
     const text = shown({ ...bench, found: 0, legs: [], experiments: null })
     expect(text).toContain("|No strategy is on the bench yet|")
     expect(text).toContain("|How many are planned or running is not known.|")
+  })
+})
+
+/** The keys of the items of the lists in what a component gives back. */
+function keysOf(node: ReactNode): (string | null)[] {
+  if (Array.isArray(node)) return node.flatMap(keysOf)
+  if (!isValidElement<{ children?: ReactNode }>(node)) return []
+  return [
+    ...(node.type === "li" ? [node.key] : []),
+    ...keysOf(node.props.children),
+  ]
+}
+
+describe("the log of moves", () => {
+  const bench = practiceBench()
+  const movesOf = (more: Partial<StrategyBench>): string => {
+    const text = shown({ ...bench, ...more })
+    return text.slice(
+      text.indexOf("|Last moves|"),
+      text.indexOf("|Experiments|") + 1
+    )
+  }
+  const move: BenchMoveTold = {
+    ...{ at: "2027-01-02T08:35:00.000Z", ref: null, version: null },
+    ...{ name: "Sample", series: "SAMPLE-A", contracts: "Sample coin A" },
+    ...{ from: "candidate", to: "ready", condition: "judge_said_yes" },
+    ...{ why: "The judge said yes.", numbers: { wealth: 50, needs: 40 } },
+    ...{ candidate: 1, experiment: null, bots: [], by: "bench-moves" },
+  }
+
+  it("says under the list what moved last, when and why", () => {
+    expect(movesOf({ moves: [move] })).toContain(
+      "|Sample, Sample coin A|Jan 2, 3:35 AM|Candidate, then ready|The judge said yes.|Evidence for the judge: 50 of 40|"
+    )
+    const text = shown(bench)
+    // A look that could not tell writes nothing, so the change may be older than an hour.
+    expect(text).toContain("came in the hour before, or earlier when")
+    expect(text.indexOf("|Last moves|")).toBeGreaterThan(
+      text.indexOf("|Strategies|")
+    )
+    expect(bench.moves?.length).toBeGreaterThan(2)
+  })
+
+  it("never says that a strategy moved on the day that it was first seen", () => {
+    const text = movesOf({ moves: [{ ...move, from: null, numbers: {} }] })
+    expect(text).toContain("|Seen first: ready|The judge said yes.|")
+    expect(text).not.toContain("Evidence")
+  })
+
+  it("leads to the strategy and to its experiment", () => {
+    const html = renderToStaticMarkup(
+      <StrategyBenchView
+        bench={{
+          ...bench,
+          moves: [
+            { ...move, ref: "version:learned-odds@2", experiment: "a-try" },
+          ],
+        }}
+      />
+    )
+    expect(html).toContain('href="/lab/experiments/a-try"')
+    expect(html).toMatch(/href="[^"]*learned-odds[^"]*"[^>]*>Sample, Sample/)
+  })
+
+  it("has words for an empty log, for one that is not told, and for what is left out", () => {
+    expect(movesOf({ moves: [] })).toContain("|Nothing in the log yet|")
+    const movesNote = "The log of moves could not be read."
+    expect(movesOf({ moves: null, movesNote })).toContain(`|${movesNote}|`)
+    expect(movesOf({ moves: [move], movesNote: "Some are left out." })).toMatch(
+      /\|Some are left out\.\|Sample, /
+    )
+    expect(renderToStaticMarkup(<LabBenchSkeleton />)).toContain("the bench")
+  })
+
+  it("says in each row since when it stands there, and when that is not known", () => {
+    const at = "2027-01-02T08:35:00.000Z"
+    const row = (more: Partial<BenchLegTold>): string =>
+      rowsOf(
+        shown({
+          ...bench,
+          legs: [{ ...bench.legs[0], ...more } as BenchLegTold],
+        })
+      )
+    expect(row({ since: { at, isFirstSeen: false } })).toContain(
+      "|Live|Since Jan 2, 3:35 AM|"
+    )
+    expect(row({ since: { at, isFirstSeen: true } })).toContain(
+      "|Live|Seen here first Jan 2, 3:35 AM|"
+    )
+    expect(row({ since: null, whyNoSince: "No row." })).toContain(
+      "|Live|Not known since when|"
+    )
+    // One on no kind of contract stands nowhere.
+    expect(sinceWords({ since: null, whyNoSince: null })).toBeNull()
+  })
+
+  it("names both states, whatever they are", () => {
+    expect(moveWords({ from: "idle", to: "paper" })).toBe(
+      "On no bot, then on paper"
+    )
+  })
+
+  it("says the numbers of a trial once", () => {
+    const numbers = { wealth: 2.5, needs: 40 }
+    const candidate = { place: 1, standing: "running", why: null } as const
+    const why = benchLegState(
+      { bots: [], candidate: { ...candidate, ...numbers }, givenUp: null },
+      []
+    ).because.text
+    expect(why).toContain("2.5 of the 40")
+    const text = movesOf({
+      moves: [{ ...move, from: "paper", to: "candidate", why, numbers }],
+    })
+    expect(text).toContain("2.5 of the 40")
+    expect(text).not.toContain("Evidence for the judge")
+    // The yes of the judge has no number in its sentence.
+    expect(moveEvidenceWords({ to: "ready", numbers })).toBe(
+      "Evidence for the judge: 2.5 of 40"
+    )
+    expect(
+      moveEvidenceWords({ to: "ready", numbers: { wealth: 2 } })
+    ).toBeNull()
+  })
+
+  it("lists the newest first, as the log gives them", () => {
+    const older = { ...move, name: "Older", at: "2027-01-01T08:35:00.000Z" }
+    const text = movesOf({ moves: [move, older] })
+    expect(text.indexOf("|Sample, ")).toBeGreaterThan(0)
+    expect(text.indexOf("|Older, ")).toBeGreaterThan(text.indexOf("|Sample, "))
+    const times = (bench.moves ?? []).map(({ at }) => at)
+    expect(times).toEqual(times.toSorted().reverse())
+  })
+
+  it("tells two rules of one name apart that moved together", () => {
+    const own = { ...move, name: "A rule of your own" }
+    const keys = keysOf(
+      <ol>
+        {BenchMoves({ moves: [own, own], movesNote: null, isPractice: false })}
+      </ol>
+    )
+    expect(keys).toHaveLength(2)
+    expect(new Set(keys).size).toBe(2)
   })
 })
 
