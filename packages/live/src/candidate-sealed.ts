@@ -38,6 +38,30 @@ export const TELLS_OF_SEALED = `This rule took a round after markets began to co
 export const BARS_TELL_OF_SEALED =
   "What a rule needs for its place falls with every idea that was found, so it could tell how a rule on sealed markets stands. Since markets began to count for such a rule, these are left out: how many were found, what a place needs, and the test of every rule that took a round since and had no place before. So earnedPlaces names only the places from before."
 
+/** One trial is about all of its series at once, so one that is sealed is enough. */
+export const isSealedEntry = (
+  { series }: Pick<CandidateEntry, "series">,
+  caller: Caller
+): boolean => series.some((one) => sealedAfter(one, caller) < Infinity)
+
+/**
+ * The first moment at which a market of a sealed candidate can open and count. Every round that
+ * closed by then came before any of theirs. Infinite while none is on the list, and for whoever
+ * may know how they stand.
+ */
+const sealedOpensAt = (
+  caller: Caller,
+  entries: readonly CandidateEntry[],
+  { judged }: Pick<CandidateTestsRecord, "judged">
+): number =>
+  Math.min(
+    ...entries.flatMap((entry, at) =>
+      isSealedEntry(entry, caller)
+        ? [judged[at]?.from ?? entryCountsFrom(entry)]
+        : []
+    )
+  )
+
 export interface CandidateTestsShown extends Omit<
   CandidateTestsStanding,
   "tests"
@@ -48,6 +72,8 @@ export interface CandidateTestsShown extends Omit<
   whyNoTest: (string | null)[]
   /** `BARS_TELL_OF_SEALED` while numbers are left out for it. */
   sealed: string | null
+  /** `sealedOpensAt`. For what else follows from a place (`bench-moves-sealed.ts`), and for no answer. */
+  sealedOpens: number
 }
 
 /**
@@ -61,23 +87,22 @@ export function candidatesShownTo(
   entries: readonly CandidateEntry[],
   record: CandidateTestsRecord | null
 ): CandidateTestsShown {
-  // One trial is about all of its series at once, so one that is sealed is enough.
-  const isSealed = ({ series }: CandidateEntry): boolean =>
-    series.some((one) => sealedAfter(one, caller) < Infinity)
   const sealedOnly = entries.map((entry) =>
-    isSealed(entry) ? SEALED_WORDS : null
+    isSealedEntry(entry, caller) ? SEALED_WORDS : null
   )
+  const kept = record ?? startCandidateTests()
+  const sealedOpens = sealedOpensAt(caller, entries, kept)
   const { tests } = standing
   if (tests === null)
-    return { ...standing, tests, whyNoTest: sealedOnly, sealed: null }
+    return {
+      ...standing,
+      tests,
+      whyNoTest: sealedOnly,
+      sealed: null,
+      sealedOpens,
+    }
 
-  const { judged, through } = record ?? startCandidateTests()
-  /** The first moment at which a market of a sealed candidate can open and count. Every round that closed by then came before any of theirs. Infinite while none is on the list. */
-  const sealedOpens = Math.min(
-    ...entries.flatMap((entry, at) =>
-      isSealed(entry) ? [judged[at]?.from ?? entryCountsFrom(entry)] : []
-    )
-  )
+  const { judged, through } = kept
   const whyNoTest = sealedOnly.map((why, at) => {
     const one = judged[at]
     // A candidate is asked for its place at the close of its own rounds alone (`judgeMoment`).
@@ -98,5 +123,6 @@ export function candidatesShownTo(
     ),
     whyNoTest,
     sealed: isBarKept ? BARS_TELL_OF_SEALED : null,
+    sealedOpens,
   }
 }

@@ -44,6 +44,21 @@ docker logs web
 # 143 is how Next.js ends after SIGTERM. 137 would mean that it had to be killed.
 test "$(docker inspect --format '{{.State.ExitCode}}' web)" = 143
 
+echo "== Holds nothing that only installs or develops"
+# npm, pnpm and drizzle-kit, which packages/db develops with. When it is back: a package names it as an
+# optional peer, and pnpm fills that from the workspace. `pnpm --filter web... why drizzle-kit --prod`
+# says which one.
+# shellcheck disable=SC2016
+docker run --rm --network none ktrader-web node -e '
+  const { readdirSync } = require("node:fs")
+  const left = [
+    ...readdirSync("/usr/local/lib/node_modules"),
+    ...readdirSync("/app/node_modules/.pnpm").filter((name) => name.startsWith("drizzle-kit@")),
+  ]
+  console.log({ left })
+  process.exit(left.length === 0 ? 0 : 1)
+'
+
 echo "== The gap scanner in it asks for its key"
 # 78 tells systemd not to start it again and again.
 docker run --rm --entrypoint cat ktrader-web deploy/aws/gap-scan.version | grep -E '^[0-9a-f]{16}$'

@@ -7,7 +7,12 @@
  * Kalshi nothing while a minute lasts. It is kept in this process alone, for each tenant.
  */
 import { newYorkDay, newYorkDayStart } from "@ktrader/core"
-import { type BotList, MAIN_PAPER_BOT, OLD_BOTS } from "@ktrader/core/bots/list"
+import {
+  type BotList,
+  countsForSide,
+  MAIN_PAPER_BOT,
+  OLD_BOTS,
+} from "@ktrader/core/bots/list"
 import { botOfRun } from "@ktrader/core/bots/run-id"
 import { orderStats } from "@ktrader/core/records/bot-trades"
 import { endOfDay, statementOf } from "@ktrader/core/records/statement"
@@ -202,15 +207,24 @@ const UNREACHABLE: Record<StatementMoney, string> = {
     "The record of the bots on paper could not be read. Try again in a minute.",
 }
 
-/** What the trades of a period made beside what their tests had promised. Only the two bots from before the list have a record of each day. */
+/** What the trades of a period made beside what their tests had promised. `bots` as in `readBeside`. */
 async function readTests(
   { viewer, store, openDb, caller }: StatementTools,
   money: StatementMoney,
+  bots: readonly string[] | null,
   { from, to }: { from: string; to: string }
 ): Promise<AgainstTests | null> {
   const owner = ownerOfBot(viewer, { id: money, side: money })
-  const { tracks } = await readTracks({ viewer: owner, store, openDb, caller })
-  const curve = curveOf((tracks ?? []).filter(({ side }) => side === money))
+  const { tracks } = await readTracks(
+    { viewer: owner, store, openDb, caller },
+    bots
+  )
+  const curve = curveOf(
+    (tracks ?? []).filter(
+      ({ bot: id, side }) =>
+        side === money && (bots !== null || countsForSide({ id, side }))
+    )
+  )
   const before = curve.findLast(({ day }) => day < from)
   const days = curve
     .filter(({ day }) => day >= from && day <= to)
@@ -219,10 +233,12 @@ async function readTests(
       made: made - (before?.made ?? 0),
       promised: promised - (before?.promised ?? 0),
     }))
-  return days.length === 0 ? null : { bot: money, days }
+  return days.length === 0
+    ? null
+    : { bot: bots?.length === 1 ? (bots[0] ?? money) : money, days }
 }
 
-/** What stands beside the trades and comes from ktrader's own record. It is left out when it cannot be read. */
+/** What stands beside the trades and comes from ktrader's own record. It is left out when it cannot be read. `bots` are those that were asked for, null for all with real money. */
 async function readBeside(
   tools: StatementTools,
   money: StatementMoney,
@@ -250,12 +266,10 @@ async function readBeside(
       logError("reading the orders of a statement", error)
       return null
     }),
-    bots === null || bots.includes(money)
-      ? readTests(tools, money, period).catch((error: unknown) => {
-          logError("reading the tests beside a statement", error)
-          return null
-        })
-      : null,
+    readTests(tools, money, bots, period).catch((error: unknown) => {
+      logError("reading the tests beside a statement", error)
+      return null
+    }),
   ])
   return { orders, tests }
 }

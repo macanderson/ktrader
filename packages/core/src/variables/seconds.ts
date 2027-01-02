@@ -8,24 +8,17 @@
  *
  * The parts, in this order:
  * - `SecondRow`, `Arrivals`, `Seconds`, `SecondsOptions`: what comes out and what it needs. `Subject`: one market or index.
+ * - `variablesOf`: the columns that are worked out.
  * - `createSeconds`: first how far back is remembered, then
- *   - `pastFor`, `tallyFor`: the asset's past days, and what today adds to them
+ *   - `pastFor`: the asset's past days. What today adds to them is counted in `day-tallies.ts`
  *   - `subjectOf`: makes a market or an index when it is first heard of
- *   - `counterOf`, `countWaiting`: which seconds count for "usual"
  *   - `freshOf`, `finish`, `advance`: the row of a second, and every second that has ended
  *   - `arrived`, `markets`, `take`: one event in
  */
 import { FactsHistory, MinuteHistory } from "./contract-history"
+import { DayTallies, SubjectCounter } from "./day-tallies"
 import { BookHistory, IndexHistory, TradeHistory } from "./history"
-import {
-  addValues,
-  countSize,
-  countValue,
-  dayOf,
-  hourOf,
-  newTally,
-  pastOf,
-} from "./past"
+import { countValue, dayOf, hourOf, pastOf } from "./past"
 import type { DayTally, Past } from "./past"
 import { columnOf } from "./registry"
 import type { Registry, Variable } from "./registry"
@@ -62,12 +55,18 @@ export interface Seconds {
   hear(event: MarketEvent): SecondRow[]
   /** The same without an event: nothing more will arrive with a time of arrival before `now`. */
   advance(now: number): SecondRow[]
+  /**
+   * Asks `tallies` again, which is otherwise asked once a day: for tallies that were not there in time. The seconds that
+   * ended before `now` are finished without them and returned. From `now` on the numbers are those of a reader that had
+   * them all along. Left out, `asset` is every one.
+   */
+  renewPast(now: number, asset?: string): SecondRow[]
   /** The numbers of one market or index as they stand now. Null when it is not known. */
   latest(of: string): SecondRow | null
   arrivals(): Record<Stream, Arrivals>
   /**
    * What the days so far were like, by asset and day. A day is finished, and may be saved, with
-   * the first second after it.
+   * the first second after it. Throws when nobody counts them (`SecondsOptions.makesTallies`).
    */
   tallies(asset?: string): DayTally[]
 }
@@ -75,7 +74,7 @@ export interface Seconds {
 export interface SecondsOptions {
   registry: Registry
   /**
-   * The saved tallies of an asset, asked for once a day (`pastAgeSeconds`). The job answers with
+   * The saved tallies of an asset, asked for once a day (`pastAgeSeconds`) and by `Seconds.renewPast`. The job answers with
    * its own (`Seconds.tallies`), too. The bot never may: it has seen a part of the day.
    */
   tallies: (asset: string) => readonly DayTally[]
@@ -84,6 +83,17 @@ export interface SecondsOptions {
    * ticker does not say. Such a market is kept until `end`, and has a row an hour after its close, too.
    */
   closeOf: (ticker: string) => number | null
+  /**
+   * The columns to work out (`columnOf`), for who reads no others, such as a bot with one model. `Registry.id` and the saved
+   * tallies stay those of the whole registry, and each column has the same number as with all of them. Rows hold these
+   * alone, in the order of the registry, and come when one of these changed. No tallies are made.
+   */
+  only?: readonly string[]
+  /**
+   * False when nobody reads `Seconds.tallies`, as in a bot: then nothing is counted for them. Left out, they are made
+   * unless `only` is there, because a day without the other columns must never be saved under this id.
+   */
+  makesTallies?: boolean
 }
 
 interface Subject {
@@ -104,8 +114,8 @@ interface Subject {
   heardTs: number
   /** The same with what does not count for "usual", such as a block trade. Long after it no number can change. */
   freshTs: number
-  /** A market's seconds since its last change or trade. They count with the next one (`COUNTING`). Null before the first. */
-  waiting: DayTally | null
+  /** What its seconds add to the day. Null when nobody reads that. */
+  counter: SubjectCounter | null
   /** The hour and the past of the last second that was worked out. With another one the numbers change. */
   hour: number
   past: Past | null
@@ -115,12 +125,34 @@ interface Subject {
 /** The series of a ticker: "KXBTC15M-26DEC281015-15" is of KXBTC15M. */
 const seriesOf = (ticker: string): string => ticker.split("-", 1)[0] ?? ticker
 
+/** The variables of these columns, in the order of the registry. */
+function variablesOf(
+  { id, variables }: Registry,
+  only?: readonly string[]
+): readonly Variable[] {
+  if (only === undefined) return variables
+  const known = new Set(variables.map(columnOf))
+  const unknown = only.filter((column) => !known.has(column))
+  if (unknown.length > 0)
+    throw new Error(
+      `The registry has no column ${unknown.join(", ")}. Name columns that it has, or make it with other settings: ${id}.`
+    )
+  return variables.filter((one) => only.includes(columnOf(one)))
+}
+
 export function createSeconds({
   registry,
   tallies: saved,
   closeOf,
+  only,
+  makesTallies = only === undefined,
 }: SecondsOptions): Seconds {
-  const { settings, variables } = registry
+  if (makesTallies && only !== undefined)
+    throw new Error(
+      "Tallies with a part of the columns cannot be saved for the whole registry. Leave out `only` or `makesTallies`."
+    )
+  const { settings } = registry
+  const variables = variablesOf(registry, only)
   const {
     ageSeconds,
     spansSeconds,
@@ -157,7 +189,7 @@ export function createSeconds({
 
   const subjects = new Map<string, Subject>()
   const pasts = new Map<string, { day: number; past: Past }>()
-  const tallies = new Map<string, Map<number, DayTally>>()
+  const days = makesTallies ? new DayTallies(registry.id, pastDays) : null
   const arrivals: Record<Stream, Arrivals> = {
     book: { all: 0, late: 0 },
     trades: { all: 0, late: 0 },
@@ -165,9 +197,13 @@ export function createSeconds({
     facts: { all: 0, late: 0 },
     minutes: { all: 0, late: 0 },
   }
-  /** Without a variable that reads them they are not taken in, so a registry from before them counts what it counted. */
+  /**
+   * Without a variable that reads them they are not taken in, so a registry from before them counts what it counted. Asked
+   * of the whole registry and not of `only`: a market is known from its first event on, and a column of its trades has a
+   * number from then on, whatever the event was.
+   */
   const reads = (stream: Stream): boolean =>
-    variables.some(({ inputs }) => inputs[stream] !== undefined)
+    registry.variables.some(({ inputs }) => inputs[stream] !== undefined)
   const readsFacts = reads("facts")
   const readsMinutes = reads("minutes")
   let allSince = Infinity
@@ -189,19 +225,6 @@ export function createSeconds({
     return past
   }
 
-  function tallyFor(asset: string, day: number): DayTally {
-    let days = tallies.get(asset)
-    if (!days) tallies.set(asset, (days = new Map<number, DayTally>()))
-    let tally = days.get(day)
-    if (!tally) {
-      days.set(day, (tally = newTally(asset, day, registry.id)))
-      // Those that nobody looks at any more. One day more, because the past is late.
-      for (const old of days.keys())
-        if (old < day - pastDays - 1) days.delete(old)
-    }
-    return tally
-  }
-
   /** Null for a market that had closed when the event arrived. */
   function subjectOf(
     of: string,
@@ -214,11 +237,12 @@ export function createSeconds({
     const closeTs = (kind === "market" ? closeOf(of) : null) ?? Infinity
     if (seenTs > closeTs) return null
     const none = columns[kind].map(() => null)
+    const asset = kind === "market" ? seriesOf(of) : of
     const added: Subject = {
       of,
       closeTs,
       kind,
-      asset: kind === "market" ? seriesOf(of) : of,
+      asset,
       book: new BookHistory(reachMs),
       trades: new TradeHistory(of, reachMs),
       index: new IndexHistory(indexReachMs),
@@ -227,31 +251,13 @@ export function createSeconds({
       since: allSince,
       heardTs: -Infinity,
       freshTs: -Infinity,
-      waiting: null,
+      counter: days && new SubjectCounter(days, asset, kind),
       hour: -1,
       past: null,
       row: { kind, of, ts: 0, raw: none, value: none },
     }
     subjects.set(of, added)
     return added
-  }
-
-  /** Where the seconds of this day are counted for now. Null: they do not count. */
-  function counterOf(subject: Subject, day: number): DayTally | null {
-    const { asset, kind, waiting } = subject
-    if (kind === "index") return tallyFor(asset, day)
-    // What waited at midnight is dropped: the day before is finished and may be saved already.
-    if (waiting && waiting.day !== day)
-      subject.waiting = newTally(asset, day, registry.id)
-    return subject.waiting
-  }
-
-  /** The market had a change or a trade: what waited for it counts. */
-  function countWaiting(subject: Subject, seenTs: number): void {
-    const { asset, waiting } = subject
-    const day = dayOf(seenTs - 1)
-    if (waiting?.day === day) addValues(tallyFor(asset, day), waiting)
-    subject.waiting = newTally(asset, day, registry.id)
   }
 
   /**
@@ -299,7 +305,8 @@ export function createSeconds({
         return other?.kind === "index" ? other.index : null
       },
     })
-    const counter = t - subject.heardTs > reach ? null : counterOf(subject, day)
+    const counter =
+      t - subject.heardTs > reach ? null : (subject.counter?.at(day) ?? null)
     const row: SecondRow = {
       kind,
       of: subject.of,
@@ -383,11 +390,7 @@ export function createSeconds({
         const change = subject?.trades.add(print, seenTs)
         if (!subject || !change) return []
         arrived("trades", print.ts, seenTs)
-        const { now, before } = change
-        // By arrival: a trade that comes after midnight must not change a day that is saved.
-        const tally = tallyFor(subject.asset, dayOf(seenTs - 1))
-        if (before) countSize(tally, before.effective, -1)
-        countSize(tally, now.effective, 1)
+        subject.counter?.order(change, seenTs)
         return [subject]
       }
       case "index": {
@@ -416,9 +419,16 @@ export function createSeconds({
         return []
       }
       case "gap": {
+        if (event.stream === "facts" && !readsFacts) return []
         const about = markets(event.tickers, seenTs)
         if (event.stream === "book")
           return about.filter(({ book }) => book.lose())
+        if (event.stream === "facts") {
+          // Like the facts themselves, no sign that somebody trades the market now.
+          for (const subject of about)
+            if (subject.facts?.lose()) subject.freshTs = seenTs
+          return []
+        }
         if (event.tickers === null) allSince = Infinity
         const changed = about.filter(({ since }) => since !== Infinity)
         for (const subject of changed) subject.since = Infinity
@@ -445,11 +455,18 @@ export function createSeconds({
       const { type, seenTs } = event
       for (const subject of take(event)) {
         subject.heardTs = seenTs
-        if (type === "change" || type === "print") countWaiting(subject, seenTs)
+        if (type === "change" || type === "print")
+          subject.counter?.moved(seenTs)
       }
       return rows
     },
     advance,
+    renewPast(now, asset) {
+      const rows = advance(now)
+      if (asset === undefined) pasts.clear()
+      else pasts.delete(asset)
+      return rows
+    },
     latest: (of) => subjects.get(of)?.row ?? null,
     arrivals: () => ({
       book: { ...arrivals.book },
@@ -458,10 +475,12 @@ export function createSeconds({
       facts: { ...arrivals.facts },
       minutes: { ...arrivals.minutes },
     }),
-    tallies: (asset) =>
-      (asset === undefined
-        ? [...tallies.values()]
-        : [tallies.get(asset) ?? new Map<number, DayTally>()]
-      ).flatMap((days) => [...days.values()]),
+    tallies(asset) {
+      if (!days)
+        throw new Error(
+          "These seconds make no tallies: `only` or `makesTallies: false` was given to createSeconds."
+        )
+      return days.list(asset)
+    },
   }
 }

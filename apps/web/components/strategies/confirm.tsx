@@ -100,7 +100,7 @@ export function PickedStrategies({
 /** What a bot trades now, after a change was refused because its page did not know of that plan. */
 export function TradesNow({
   plan,
-  bot = "bot",
+  bot = "the bot",
 }: {
   plan: BotPlan | null
   /** Its name for the middle of a sentence, where nothing around this says which bot it is. */
@@ -113,7 +113,7 @@ export function TradesNow({
       className="grid gap-1.5 rounded-xl border bg-card p-4 text-ui"
     >
       <h3 id={id} className="font-medium">
-        What the {bot} trades now
+        What {bot} trades now
       </h3>
       {plan === null ? (
         <p>Nothing is assigned to it.</p>

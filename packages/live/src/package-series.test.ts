@@ -45,7 +45,7 @@ describe("a series whose odds only a package can give", () => {
   })
 
   it("has tickers that are read, and a market that names its underlying", () => {
-    const ticker = "KXUSDJPY15M-27JAN051015-15"
+    const ticker = "KXUSDJPY15M-27JAN051015-30"
     expect(currentWindow(TUESDAY, PACKAGE_SERIES[1])?.ticker).toBe(ticker)
     expect(parseMarket(ticker)?.strike).toEqual({ kind: "updown" })
     const spec = specFrom(

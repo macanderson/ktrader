@@ -29,8 +29,10 @@ FROM base
 # Only what the app and the deploy step for the database need to run, without the tools for
 # building and testing. The download cache is removed in the same step, so it does not stay
 # in the image.
+# Then pnpm and npm go too: nothing runs them any more, and each brings a hundred packages.
 RUN pnpm install --frozen-lockfile --prod --filter "web..." --filter "gap-scan..." \
-  && rm -rf "$(pnpm store path)" /root/.cache
+  && rm -rf "$(pnpm store path)" /root/.cache \
+  && npm uninstall --global pnpm npm && rm -rf /root/.npm
 COPY --from=build /app/apps/web/.next apps/web/.next
 # The gap scanner runs from this image too. `ktrader-web setup` starts it again when this changes.
 RUN find apps/gap-scan/src packages/core/src/gap-scan packages/db/src/gap-scan.ts -type f \

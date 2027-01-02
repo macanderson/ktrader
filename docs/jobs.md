@@ -19,6 +19,7 @@ with its report.
 | `/api/cron/scores`            | at 27 and 57 past      | 800 s | Tests every strategy, and our setups, on the saved days   |
 | `/api/cron/track`             | at 31 past every hour  | 120 s | Writes down how each strategy does against its test       |
 | `/api/cron/bot-records`       | at 33 past every hour  | 300 s | Copies what the bots write down for the lake              |
+| `/api/cron/bench-moves`       | at 35 past every hour  | 300 s | Writes down which strategies moved on the bench           |
 | `/api/cron/odds-skill`        | at 36 past every hour  | 300 s | Scores the odds of the day that ended against Kalshi's    |
 | `/api/cron/statements`        | at 41 past every hour  | 300 s | Keeps each tenant's account at Kalshi for its statements  |
 | `/api/cron/watch`             | at 4 and 34 past       | 800 s | Gives the signs of the watch the bots' rounds and days    |
@@ -56,31 +57,34 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
     left: string | null
     /** Why the job did not do its main task. Not there when it did. */
     failed?: string
+    /** What a good run could not read, in words. Not there when it did not look or never says. */
+    unread?: string[]
   }
   ```
 
 - **Failing.** A job that could not do what it is there for answers `500`, with its
   whole report and the reason in `failed`:
 
-  | Job               | Has failed when                                                                                  |
-  | ----------------- | ------------------------------------------------------------------------------------------------ |
-  | minute            | no odds were written down, or the journal could not be copied into the database, or that is full |
-  | news              | no source of headlines could be read, or nothing could be saved                                  |
-  | history, archive  | something went wrong before a single day was added                                               |
-  | nights            | something went wrong before a single night was learned                                           |
-  | repair            | the database or the store did not answer                                                         |
-  | shepherd          | the last wake ended without a report, until one ends with it                                     |
-  | books             | the books with real money, those on paper or the cash could not be compared                      |
-  | track             | the database or the store did not answer                                                         |
-  | odds-skill        | the database or the store did not answer                                                         |
-  | bot-records       | the database or the store did not answer, or the list of the bots is damaged                     |
-  | statements        | an account at Kalshi with a key could not be read and kept, also when others were                |
-  | scores            | something went wrong before a single strategy or setup was tested                                |
-  | watch             | a sign could not be fed, also when others were                                                   |
-  | candidates        | the candidates or the saved days could not be read, or a day has waited too long for a part      |
-  | factory           | its ledger is missing or is not the one that was copied                                          |
-  | search            | its state or the saved days could not be read, or a round could not be registered                |
-  | underlying-values | something went wrong and not one chart with prices came                                          |
+  | Job               | Has failed when                                                                                            |
+  | ----------------- | ---------------------------------------------------------------------------------------------------------- |
+  | minute            | no odds were written down, or the journal could not be copied into the database, or that is full           |
+  | news              | no source of headlines could be read, or nothing could be saved                                            |
+  | history, archive  | something went wrong before a single day was added                                                         |
+  | nights            | something went wrong before a single night was learned                                                     |
+  | repair            | the database or the store did not answer                                                                   |
+  | shepherd          | the last wake ended without a report, until one ends with it                                               |
+  | books             | the books with real money, those on paper or the cash could not be compared                                |
+  | track             | the database or the store did not answer                                                                   |
+  | odds-skill        | the database or the store did not answer                                                                   |
+  | bot-records       | the database or the store did not answer, or the list of the bots is damaged                               |
+  | bench-moves       | the database did not answer, or took no row. A silent store of documents only leaves rows for the next run |
+  | statements        | an account at Kalshi with a key could not be read and kept, also when others were                          |
+  | scores            | something went wrong before a single strategy or setup was tested                                          |
+  | watch             | a sign could not be fed, also when others were                                                             |
+  | candidates        | the candidates or the saved days could not be read, or a day has waited too long for a part                |
+  | factory           | its ledger is missing or is not the one that was copied                                                    |
+  | search            | its state or the saved days could not be read, or a round could not be registered                          |
+  | underlying-values | something went wrong and not one chart with prices came                                                    |
 
   Something smaller that went wrong is in `problems` or `problem`, and the answer
   stays `200`. For watch and candidates every `problem` counts as failed. `200` is also the answer of a job that has nothing to work with because
@@ -97,7 +101,7 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
   and the whole report. A failed run is logged as an error. Whoever calls
   without the secret leaves no line.
 - **The last good run.** Every run writes `jobs/runs/<job>.json`: when it ended, when
-  one last ended well, and why the last one failed. See "Are the jobs well?" below.
+  one last ended well, why the last one failed, since when something could not be read, and when each job was first known. See "Are the jobs well?" below.
 
 - **Nothing has to be connected.** Without the Blob store the minute and news jobs
   keep what they write in memory, where it lasts as long as the process. The
@@ -145,12 +149,13 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
   job. A run that Vercel kills is in neither. Not counted are the
   live prices of a page and of the minute job's desk, the exchange's state and schedule that the
   news job reads, and the check of the key (`kalshi_check`).
-- **Postgres.** Seven jobs touch it by their schedule. The minute job does it through `flushJournal`,
+- **Postgres.** Eight jobs touch it by their schedule. The minute job does it through `flushJournal`,
   which does something once per quarter of an hour. The repair job runs a minute
   after that, once an hour, the books job two minutes later, and the watch job four minutes after
   the copy, twice an hour. The watch asks it only when a round of a bot
   has closed since. The track job reads the bots' runs and trades at minute 31 of every hour, a
-  minute after the copy of the half hour. The bot-records job asks which runs were deleted two minutes later. The scores job reads which runs were deleted
+  minute after the copy of the half hour. The bot-records job asks which runs were deleted two minutes later, and the bench-moves job
+  reads the bench and its log two minutes after that. The scores job reads which runs were deleted
   (`book-offers.ts`), at minutes 27 and 57, but only when a test is due. Those are the minutes right
   before a copy. The shepherd can read it too, through the capabilities.
 - **Waiting for a result.** Three hours, everywhere: `RESULT_WAIT_MS` in
@@ -546,8 +551,11 @@ trade.
   from an older `SCORING` gives way to the new one. One of an earlier day stays as it was
   written, and `readTrack` leaves it out for good.
 - **Every fill** is read each time, added up by the database for each run, strategy and market.
-- It is about the two bots from before the list of bots. Another paper bot can trade the same
-  strategy on the same market at the same time, and one line would count both trades as one.
+- **Every bot has lines of its own**, also one that was put away: two paper bots can trade the same
+  strategy on the same market at the same time, and one line would count both trades as one. `bot`
+  in a line is its id on the list of bots. The two from before the list have none, and their id
+  is `side`, so their lines stay as they always were. `readTrack` gives an agent every bot with real
+  money and the main paper bot, and another paper bot only by its id: one can be in a blind test.
 
 Afterwards it writes down what each strategy that is shared with users made (`refreshSharedResults`, [shared-strategies.md](shared-strategies.md)).
 When something does not answer, the results from before stay, and the run is a good one all the same.
@@ -967,8 +975,8 @@ may be shown to anyone else.
 
 ## The bot-records job
 
-`runBotRecords` in `jobs/bot-records.ts` copies each line of the bots' signal logs, what became of each turn,
-the notes for studies and the predictions of the bots on paper into hourly files, which the lake loads as its table `bot_log` (`apps/lake/sql/bot_log.sql`). So a question can join an order with the order book of its moment.
+`runBotRecords` in `jobs/bot-records.ts` copies each line of the bots' signal logs, what became of each turn and
+the notes for studies into hourly files, which the lake loads as its table `bot_log` (`apps/lake/sql/bot_log.sql`). So a question can join an order with the order book of its moment.
 
 - **A copy.** The bots' own documents stay what counts, and no bot reads the copy. Remove `lake/bots.json` and the
   next run makes every file again, the same. A `lake/bots.json` without `logs`, from before 2 January 2027, counts as removed:
@@ -983,6 +991,27 @@ the notes for studies and the predictions of the bots on paper into hourly files
 - **Deleted runs.** They are left out, and taken out of files that hold them already ("Run data" in `AGENTS.md`). The
   lake then loads those files again. So without the database nothing is copied.
 - **Sealed days.** Each record names its market, and the lake keeps it shut as it does any other row of that market.
+
+## The bench-moves job
+
+`runBenchMoves` in `apps/web/server/bench-moves-job.ts` looks at the bench of the owner (`/lab/bench`) as the owner sees it, and
+adds a row to `bench_moves` for each leg that stands elsewhere than its newest row says. What a move is, and why a leg that goes back
+and forth has a row each time, stands in `packages/core/src/bench/moves.ts`.
+
+- **It changes nothing else.** No bot, stake, setting, order or document. Its test compares every other table and every document.
+- **What is not known moves nothing.** A source that does not answer is in `unread`, and a leg that it could move waits for the next
+  run. After a day of that the job is late. The alarm names the source, such as the bots with real money, and never which rule in it
+  could not be read. The stake of a bot with real money that has not said yet that its run trades the leg is not known either. So a time in the log is when the job saw the change, up to an hour after it, or longer after an outage.
+- **A bot that never tells a stake.** Its leg is live in the log, such as that of a bot whose markets begin at different shares. Only
+  a leg that the log has as resting stays so until a stake is told or the leg goes elsewhere.
+- **The first row of a leg** has no state before it: the log saw it there first and does not know since when it stood there.
+- **No move by hand.** There is no capability `bench_move`: a state is worked out from what is stored, so it moves when the bot, the
+  candidate or the version behind it does.
+- **Nobody hears from a run whether something moved.** It could tell an agent how a candidate on sealed markets stands. So the
+  report names no number of rows. Each run writes in one transaction, with moves and without (`logBenchMoves`), behind one lock: first a row that is made up and
+  taken back, which alone decides whether the log takes rows, then those of the moves. An outage ends it once, however many there are, and one that leaves the transaction open holds up the next run by the lock alone. A row that
+  the database refuses for what is in it is named nowhere, holds up no other and is tried again by the next run. Nobody is told of one that is
+  refused each time: its leg says "Not known since when" on the page.
 
 ## The statements job
 
@@ -1121,8 +1150,13 @@ interface JobsHealth {
 
 - A job is late when no run of it has ended well for 10 minutes (minute), 15 minutes
   (news), 30 minutes (record), an hour (history, factory), two and a half hours (pack) or three
-  hours (archive, books, bot-records, candidates, nights, repair, scores, search, shepherd, track, odds-skill, underlying-values, watch). Kalshi's weekly maintenance takes two hours. No odds can be
+  hours (archive, bench-moves, books, bot-records, candidates, nights, odds-skill, repair, scores, search, shepherd, track, underlying-values, watch). Kalshi's weekly maintenance takes two hours. No odds can be
   written down in it, so the minute job is late then.
+- A job that is new has as long for its first good run, from the moment that it is known: when the first run
+  of any job ends in the new version (`knownSince`), a minute after the deploy at the latest. One that never
+  runs is late after that. Where no run of any job ever ended, all of them are late.
+- It is late as well when its runs count as good and something that it reads has not come for more than a day
+  (`unread` of its report, `UNREAD_LATE_MS`), such as a damaged document. So far the bench-moves job says what it could not read.
 - It is also late when its runs end well and its work falls behind all the same:
   learning by more than six hours, the journal's copy by more than one, finished days
   of the datasets or the archive by more than twelve, a coin's night by more than three, and
@@ -1239,7 +1273,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `bot/<userId>/books-check.json`             | books                    | `BooksCheck`: the days on paper, both sides of each difference. Under `real/` those with real money. The newest 400. Cash: per bot               |
 | `underlyings/<id>/<yyyy-mm-dd>.json.gz`     | underlying-values        | `UnderlyingDay`, gzip: `{ source, closed, events, without, seconds, minutes }`. A saved value never changes                                      |
 | `jobs/underlying-values.json`               | underlying-values        | `UnderlyingsKept`: `{ pausedUntil, kept }`, how far it has come with each underlying                                                             |
-| `jobs/runs/<job>.json`                      | every job                | `JobRun`: `{ lastTs, goodTs, failed, kalshi }`                                                                                                   |
+| `jobs/runs/<job>.json`                      | every job                | `JobRun`: `{ lastTs, goodTs, failed, kalshi, unread, known }`                                                                                    |
 | `jobs/leases/kalshi.json`                   | bulk readers             | `{ holder, until, wantedUntil, line }`: who reads Kalshi's past right now, and who waits                                                         |
 | `jobs/earlier-datasets.json`                | history                  | `FilledDay` by dataset: `{ coin, to, failures }`, the earlier day that is next                                                                   |
 | `jobs/leases/<job>.json`                    | minute, history, archive | `{ holder, until }` under `learning`, `history` and `archive`: which run of the job is at work                                                   |
@@ -1377,7 +1411,7 @@ Notes for whoever wires a page:
     and names the days under `sealedDaysLeftOut`; `backtest_look` is refused and the rule keeps
     its look; results, K scores and journal entries that rest on them are withheld.
     So is the trial of a candidate on those markets, with what the other trials would tell of it
-    (`candidate-sealed.ts`).
+    (`candidate-sealed.ts`). The same goes for the log of moves of the bench (`bench-moves-sealed.ts`).
     What the bots saw offered in the order books of those markets is sealed too, and that holds for
     every test, also a person's and a nightly one: `book-offers.ts` leaves it out, so that the page and
     a program get the same result. Until the seal is lifted, a test on Bitcoin's 15 minutes cuts no order

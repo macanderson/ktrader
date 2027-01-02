@@ -13,6 +13,7 @@ import { experimentsPath } from "@/lib/lab/experiments/address"
 import type { StrategyBench } from "@/server/capabilities/bench"
 
 import { BenchList } from "./list"
+import { BenchMoves } from "./moves"
 
 const whole = (count: number): string => count.toLocaleString("en-US")
 
@@ -24,6 +25,7 @@ export function StrategyBenchView({
   isPractice?: boolean
 }) {
   const { problems, unread, totals, experiments, legs, found } = bench
+  const { moves, movesNote } = bench
   return (
     <div className="grid gap-10">
       <Problems problems={problems} />
@@ -89,7 +91,7 @@ export function StrategyBenchView({
       </Panel>
       <Panel
         title="Strategies"
-        explain="The furthest first. What a test makes one expect, what arrived on paper and what arrived with real money stand apart."
+        explain="The furthest first. What a test makes one expect, what arrived on paper and what arrived with real money stand apart. Since when one stands where it does comes from a log that is written once an hour. Seen here first means that the log does not go back further."
         fact={
           found > legs.length
             ? `The first ${whole(legs.length)} of ${whole(found)}`
@@ -112,6 +114,7 @@ export function StrategyBenchView({
           />
         )}
       </Panel>
+      <BenchMoves {...{ moves, movesNote, isPractice }} />
       <Panel
         title="Experiments"
         explain="An experiment has no version and no kind of contract yet, so it is not in the list above."

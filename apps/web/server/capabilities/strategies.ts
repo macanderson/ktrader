@@ -10,6 +10,7 @@
  */
 import type { BacktestStats } from "@ktrader/core"
 import type { KScores } from "@ktrader/core/account"
+import { isOldBot } from "@ktrader/core/bots/list"
 import {
   bodyHash,
   findVersion,
@@ -23,6 +24,7 @@ import {
 } from "@ktrader/core/strategy/recent"
 import type { Trend, TrendWeek } from "@ktrader/core/strategy/trend"
 
+import { botIdOf } from "@ktrader/db"
 import { upDownOf } from "@ktrader/kalshi/coins"
 import { sealedNote } from "@ktrader/live/jobs/seal"
 
@@ -34,7 +36,7 @@ import {
 } from "../../app/strategies/load"
 import { ruleOf } from "../../app/strategies/names"
 import type { NoProposal } from "../../app/strategies/no-proposal"
-import type { Proposal } from "../../app/strategies/proposals"
+import { botOfProposal, type Proposal } from "../../app/strategies/proposals"
 import { type NamedTrack, readTracks } from "../../app/strategies/tracks"
 import { nightLacks } from "../../components/strategy-results/words"
 import {
@@ -121,8 +123,20 @@ function onEverySeries(row: StrategyRow): OnSeries[] {
   return [...tested, ...others]
 }
 
-const isOnDuty = ({ assigned, trading }: StrategyRow): boolean =>
-  assigned.length > 0 || trading.length > 0
+/** Every bot with the strategy, by its id: the two from before the list first, whose next start can differ from their run under way. */
+const botsOn = ({ assigned, trading, duty }: StrategyRow) => {
+  const others = duty.filter(({ bot }) => !isOldBot(bot))
+  const running = others.filter(({ isRunning }) => isRunning)
+  return {
+    assignedTo: [...new Set([...assigned, ...others.map(({ bot }) => bot)])],
+    tradedNowBy: [...new Set([...trading, ...running.map(({ bot }) => bot)])],
+  }
+}
+
+const isOnDuty = (row: StrategyRow): boolean => {
+  const { assignedTo, tradedNowBy } = botsOn(row)
+  return assignedTo.length > 0 || tradedNowBy.length > 0
+}
 
 function plainOnSeries({ series, row, scores, each, unscored }: OnSeries) {
   const coin = row.coins.find((one) => one.series === series)
@@ -141,8 +155,7 @@ function plainOnSeries({ series, row, scores, each, unscored }: OnSeries) {
 /** What a strategy made, series by series, for a list: `strategy_read` has every number under the same ref. */
 export const shortResults = (row: StrategyRow) => ({
   ref: row.ref,
-  assignedTo: row.assigned,
-  tradedNowBy: row.trading,
+  ...botsOn(row),
   onSeries: onEverySeries(row).map((one) => {
     const { ref: _, ...made } = plainOnSeries(one)
     return { series: one.series, contracts: one.contracts, ...made }
@@ -189,8 +202,7 @@ const plainName = (row: StrategyRow) => ({
   ref: row.ref,
   name: nameOf(row),
   note: row.note ?? undefined,
-  assignedTo: row.assigned,
-  tradedNowBy: row.trading,
+  ...botsOn(row),
   stakesNow: row.stakes.length > 0 ? row.stakes : undefined,
 })
 
@@ -198,12 +210,12 @@ const plainName = (row: StrategyRow) => ({
 const MOST_OTHERS = 20
 
 /** The capability and the input that carry out a proposal. Nothing carries it out by itself. */
-const callOf = ({ side, command }: Proposal) =>
+const callOf = ({ command, ...whose }: Proposal) =>
   command.kind === "assign"
     ? {
         capability: "bot_assign_strategy",
         input: {
-          bot: side,
+          bot: botOfProposal(whose).id,
           strategy: command.strategy,
           onPlan: command.onPlan,
         },
@@ -211,7 +223,7 @@ const callOf = ({ side, command }: Proposal) =>
     : {
         capability: "bot_assign_strategies",
         input: {
-          bot: side,
+          bot: botOfProposal(whose).id,
           onPlan: command.onPlan,
           strategies: command.legs.map(({ id, strategy, markets }) => ({
             id,
@@ -223,7 +235,7 @@ const callOf = ({ side, command }: Proposal) =>
 
 /** A proposal of the page, with the call that carries it out. */
 const plainProposal = (proposal: Proposal) => ({
-  bot: proposal.side,
+  bot: botOfProposal(proposal).id,
   inPlaceOf: proposal.from,
   trade: proposal.to,
   coins: proposal.coins.map(({ name, from: now, to: then }) => ({
@@ -236,7 +248,7 @@ const plainProposal = (proposal: Proposal) => ({
 
 /** The words of the page. Without a strategy it is about the whole bot. */
 const plainNoProposal = (one: NoProposal) => ({
-  bot: one.side,
+  bot: botOfProposal(one).id,
   strategy: one.strategy ?? undefined,
   contracts: one.contracts.length > 0 ? one.contracts : undefined,
   reason: one.reason,
@@ -257,8 +269,7 @@ const plainTraded = ({ each, tradesADay, recent }: Traded) => ({
 
 const plainResults = (row: StrategyRow) => ({
   isDeleted: row.isDeleted,
-  assignedTo: row.assigned,
-  tradedNowBy: row.trading,
+  ...botsOn(row),
   coins: row.coins.map(({ series, name, followed, traded }) => ({
     series,
     coin: name,
@@ -331,7 +342,8 @@ const plainTrend = ({
 /* What each made beside its test */
 
 const plainTrack = (track: NamedTrack) => ({
-  bot: track.side,
+  bot: track.bot,
+  money: track.side,
   strategy: track.title,
   series: track.series,
   assetClass: track.facts.class.name,
@@ -407,8 +419,13 @@ export const strategyReaders: Pick<
     })
   },
 
-  async strategies_record({ money }, { tools }) {
-    const { tracks, problem } = await readTracks(await tools.bot("paper"))
+  async strategies_record({ money, of }, { tools }) {
+    const named = of === undefined ? null : await tools.listedBot(of)
+    if (named?.ok === false) return named
+    const { tracks, problem } = await readTracks(
+      await tools.bot("paper"),
+      named && [botIdOf(named.value.viewer)]
+    )
     return yes({
       ...sealedNote(),
       strategies: (tracks ?? [])

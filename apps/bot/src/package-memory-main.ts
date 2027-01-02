@@ -9,7 +9,7 @@
  */
 import { loadContracts, packageNames } from "@ktrader/contracts/load"
 import { systemClock } from "@ktrader/live/clock"
-import { quickRest } from "@ktrader/live/jobs/kalshi"
+import { steadyBulkRest } from "@ktrader/live/jobs/kalshi"
 import { memorySource } from "@ktrader/live/memory-source"
 
 import { openLastingDocuments } from "./lasting-documents"
@@ -33,7 +33,8 @@ const keeper = keepMemories({
     await tellBot(MAKING_WIRE, { contractTypeId, isDone: false })
     return () => void tellBot(MAKING_WIRE, { contractTypeId, isDone: true })
   },
-  source: memorySource({ store, clock, rest: quickRest() }),
+  // A first memory reads weeks of charts. `quickRest` is too slow for them (`MAKE_MS`).
+  source: memorySource({ store, clock, rest: steadyBulkRest() }),
   log: jsonLog(
     () => clock.now(),
     () => null

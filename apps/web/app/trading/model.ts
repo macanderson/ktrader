@@ -1,14 +1,20 @@
 /**
- * What the two bots trade, contract type by contract type: which strategies are on duty
+ * What the bots trade, contract type by contract type: which strategies are on duty
  * there, what they made, and whether that is what their tests promised. The dashboard,
  * the markets, the page of a contract type and the Bot page each show a part of this one
  * answer, so two pages never disagree about a number.
+ *
+ * The numbers of a side are those of `countsForSide`: every bot with real money together, and
+ * on paper the main bot alone. Each other paper bot has lines and trades of its own (`lines`,
+ * `StrategyHere.others`, `tradesOn`) and is never added to another.
  *
  * Pure: `load.ts` beside it reads the storage.
  */
 import type { BacktestStats } from "@ktrader/core"
 import type { KScores } from "@ktrader/core/account"
 import { botsPositions } from "@ktrader/core/bot"
+import { countsForSide } from "@ktrader/core/bots/list"
+import { groupBy } from "@ktrader/core/group-by"
 import { mergeTallies, tradeOf } from "@ktrader/core/records/bot-trades"
 import { type Returns, returnsOf } from "@ktrader/core/records/returns"
 import {
@@ -18,7 +24,6 @@ import {
   compareWithTest,
   boughtDays,
 } from "@ktrader/core/strategy/compare"
-import type { LegTally } from "@ktrader/core/strategy/run-legs"
 import { newYorkDay } from "@ktrader/core/time"
 import type { Micros } from "@ktrader/core/units"
 import {
@@ -34,7 +39,7 @@ import type { FeedState } from "@ktrader/ui/lib/contract"
 import { type TestOf, testOf } from "../../components/strategy-results/words"
 import type { AccountTotal, BotReading } from "../bot/api"
 import type { BotSide } from "../bot/side"
-import type { Everything, StrategyRow } from "../strategies/load"
+import type { EachBot, Everything, StrategyRow } from "../strategies/load"
 import type { StrategyRef } from "../strategies/names"
 import { scoreBook, type ScoreBook } from "../strategies/picked"
 import { byClass } from "./contracts"
@@ -53,6 +58,9 @@ export type Duty = "running" | "assigned" | "past"
 export interface TradedLine {
   key: string
   side: BotSide
+  /** Its id on the list, and what people call it. */
+  bot: string
+  name: string
   facts: SeriesFacts
   /** `bodyHash` of its rule. */
   hash: string
@@ -67,10 +75,16 @@ export interface TradedLine {
   comparison: Comparison
 }
 
-/** What one bot does on one contract type, all its strategies together. */
+/** What the bots of a side that count do on one contract type, all their strategies together. */
 export interface ContractSide {
   /** Null where it never traded and is not told to. */
   duty: Duty | null
+  /** The bot that is nearest to trading there, by its id. An older backend leaves it out, and so `dot` and `isTrading`. */
+  bot?: string
+  /** Of that bot. */
+  dot?: FeedState
+  /** Whether one of the bots on duty there trades right now. */
+  isTrading?: boolean
   returns: Returns
   /** Markets there that it holds something of right now. */
   open: number
@@ -92,13 +106,15 @@ export interface TestedLine {
 export interface ContractTrading {
   facts: SeriesFacts
   sides: Record<BotSide, ContractSide>
-  /** Real money first, and for each bot in the order of its plan. */
+  /** Of every bot, real money first, and for each bot in the order of its plan. */
   lines: TradedLine[]
+  /** How many paper bots beside the main one trade there now. An older backend leaves it out. */
+  others?: number
   /** How many strategies the nights test there (`testedOn`). */
   strategies: number
 }
 
-/** One bot in one asset class: all strategies that it is on there, held against their tests together. */
+/** The bots of a side that count in one asset class: all strategies that they are on there, held against their tests together. */
 export interface ClassEdge {
   side: BotSide
   of: Named
@@ -111,13 +127,18 @@ export interface ClassEdge {
   comparison: Comparison
 }
 
+/** The bots of a side that count, together. */
 export interface BotTrading {
+  /** What the bar at the top of every page shows too. */
   account: AccountTotal
   /** "Running", "Off", "Stopped itself". */
   word: string
   dot: FeedState
-  /** Whether it trades right now. */
+  /** Whether one of them trades right now. */
   isTrading: boolean
+  /** How many there are in use, and how many of them trade right now. An older backend leaves both out. */
+  bots?: number
+  trading?: number
   returns: Returns
   /** Markets that it holds something of right now. */
   open: number
@@ -139,17 +160,7 @@ export interface Trading {
   problems: string[]
 }
 
-type Sources = Pick<
-  Everything,
-  | "byHash"
-  | "onDuty"
-  | "fills"
-  | "tradedBy"
-  | "daysOf"
-  | "readings"
-  | "gone"
-  | "now"
->
+type Sources = Pick<Everything, "byHash" | "bots" | "gone" | "now">
 
 /** The test of a strategy on a series that its trades there are held against. */
 function testOn(
@@ -180,13 +191,13 @@ export const testedOn = (
     })
     .sort((a, b) => (b.scores?.profit ?? 0) - (a.scores?.profit ?? 0))
 
-/** A strategy on a series, whoever knows of it first. */
-const lineKey = (side: BotSide, hash: string, series: string): string =>
-  `${side} ${series} ${hash}`
+/** A strategy of a bot on a series, whoever knows of it first. */
+const lineKey = (bot: string, hash: string, series: string): string =>
+  `${bot} ${series} ${hash}`
 
 function linesOf(
-  side: BotSide,
-  { byHash, onDuty, tradedBy }: Sources
+  { id: bot, name, side, onDuty, strategies, tradedBy }: EachBot,
+  byHash: Sources["byHash"]
 ): TradedLine[] {
   const lineOf = (
     hash: string,
@@ -194,11 +205,11 @@ function linesOf(
     series: string,
     duty: Duty
   ): TradedLine => {
-    const live = tradedBy(side, hash).get(series)?.each ?? null
+    const live = tradedBy(hash).get(series)?.each ?? null
     const test = testOn(row, series)
     return {
-      key: lineKey(side, hash, series),
-      side,
+      key: lineKey(bot, hash, series),
+      ...{ side, bot, name },
       facts: factsOf(series),
       hash,
       ref: row.ref,
@@ -209,34 +220,38 @@ function linesOf(
       comparison: compareWithTest(live, test?.stats ?? null),
     }
   }
-  const now = onDuty[side].flatMap(({ hash, series, isRunning }) => {
+  const now = onDuty.flatMap(({ hash, series, isRunning }) => {
     const row = byHash.get(hash)
     return row
       ? [lineOf(hash, row, series, isRunning ? "running" : "assigned")]
       : []
   })
   const known = new Set(now.map(({ key }) => key))
-  const past = Array.from(byHash).flatMap(([hash, row]) =>
-    [...tradedBy(side, hash).keys()]
-      .filter((series) => !known.has(lineKey(side, hash, series)))
+  const past = strategies.flatMap((hash) => {
+    const row = byHash.get(hash)
+    if (!row) return []
+    return [...tradedBy(hash).keys()]
+      .filter((series) => !known.has(lineKey(bot, hash, series)))
       .map((series) => lineOf(hash, row, series, "past"))
-  )
+  })
   return [...now, ...past]
 }
 
 function classesOf(
   side: BotSide,
   lines: readonly TradedLine[],
-  daysOf: Sources["daysOf"]
+  bots: readonly EachBot[]
 ): ClassEdge[] {
+  const daysOf = ({ bot, hash, facts }: TradedLine) =>
+    bots.find(({ id }) => id === bot)?.daysOf(hash, facts.series) ?? []
   const now = lines
     .filter(({ duty }) => duty !== "past")
     .sort((a, b) => placeOf(a.facts.series) - placeOf(b.facts.series))
   return byClass(now, ({ facts }) => facts).map(({ of, members }) => {
     const { live, test, promised, comparison } = compareTogether(
-      members.map(({ hash, facts, test }) => ({
-        days: daysOf(side, hash, facts.series),
-        test: test?.stats ?? null,
+      members.map((line) => ({
+        days: daysOf(line),
+        test: line.test?.stats ?? null,
       }))
     )
     const each = live && {
@@ -273,89 +288,121 @@ export const loudest = (
 ): Comparison["kind"] | null =>
   LOUDEST.find((one) => comparisons.some(({ kind }) => kind === one)) ?? null
 
-/** The fills of each series by themselves. */
-function bySeries(fills: readonly LegTally[]): Map<string, LegTally[]> {
-  const found = new Map<string, LegTally[]>()
-  for (const fill of fills) {
-    const series = seriesOf(fill.ticker)
-    const group = found.get(series)
-    if (group) group.push(fill)
-    else found.set(series, [fill])
-  }
-  return found
-}
+const botOfLine = ({ bot, side }: TradedLine) => ({ id: bot, side })
+
+const byDuty = (a: TradedLine, b: TradedLine): number =>
+  ORDER.indexOf(a.duty) - ORDER.indexOf(b.duty)
+
+/** The markets that each of these bots holds something of right now, by their series. */
+const heldBy = (bots: readonly EachBot[]): string[] =>
+  bots.flatMap(({ reading }) =>
+    botsPositions(reading?.status).map(({ ticker }) => seriesOf(ticker))
+  )
 
 /**
  * @param stateOf What a bot is doing, in a word. `load.ts` takes it from the words of the Bot page.
  * @param accountOf What its account is worth.
  */
 export function tradingOf(
-  sources: Sources & { problems: readonly string[] },
+  sources: Sources & Pick<Everything, "problems" | "listProblem">,
   stateOf: (
     reading: BotReading | null
   ) => Pick<BotTrading, "word" | "dot" | "isTrading">,
   accountOf: (reading: BotReading | null) => AccountTotal
 ): Trading {
-  const { fills, readings, gone, now, problems } = sources
-  const lines = {
-    real: linesOf("real", sources),
-    paper: linesOf("paper", sources),
+  const { bots, byHash, gone, now, problems, listProblem } = sources
+  const lines = bots.flatMap((bot) => linesOf(bot, byHash))
+  const linesOn = groupBy(lines, ({ facts }) => facts.series)
+  const states = new Map(
+    bots.map(({ id, reading }) => [id, reading && stateOf(reading)])
+  )
+  const isOn = (bot: string): boolean => states.get(bot)?.isTrading === true
+  const counted = (side: BotSide) => {
+    const own = bots.filter((bot) => bot.side === side && countsForSide(bot))
+    const filled = own.map(({ fills }) =>
+      groupBy(fills, ({ ticker }) => seriesOf(ticker))
+    )
+    return { own, filled, held: heldBy(own) }
   }
-  const filled = { real: bySeries(fills.real), paper: bySeries(fills.paper) }
-  const held = (side: BotSide): string[] =>
-    botsPositions(readings[side]?.status).map(({ ticker }) => seriesOf(ticker))
-  const holding = { real: held("real"), paper: held("paper") }
-  const others = BOTH.flatMap((side) => [
-    ...filled[side].keys(),
-    ...holding[side],
-    ...lines[side].map(({ facts }) => facts.series),
-  ])
+  const sides = { real: counted("real"), paper: counted("paper") }
   const series = [
-    ...new Set([...SERIES_FACTS.map((one) => one.series), ...others]),
+    ...new Set([
+      ...SERIES_FACTS.map((one) => one.series),
+      ...bots.flatMap(({ fills }) =>
+        fills.map(({ ticker }) => seriesOf(ticker))
+      ),
+      ...heldBy(bots),
+      ...linesOn.keys(),
+    ]),
   ].sort((a, b) => placeOf(a) - placeOf(b))
   const sideOf = (side: BotSide, of: string): ContractSide => {
-    const own = filled[side].get(of) ?? []
-    const there = lines[side].filter(({ facts }) => facts.series === of)
-    const duties = there.map(({ duty }) => duty)
+    const { filled, held } = sides[side]
+    // Each bot by itself: two that bought in one market made two trades.
+    const days = filled.flatMap((each) => boughtDays(each.get(of) ?? []))
+    const hasTraded = filled.some((each) => each.has(of))
+    const there = (linesOn.get(of) ?? [])
+      .filter((line) => line.side === side && countsForSide(botOfLine(line)))
+      .sort(byDuty)
+    const onDuty = there.filter(isOnDuty)
+    const nearestBot = there[0]?.bot ?? side
     return {
       // Trades that no strategy can be named for count too.
-      duty: nearest(duties) ?? (own.length > 0 ? "past" : null),
-      returns: returnsOf(boughtDays(own), now),
-      open: holding[side].filter((one) => one === of).length,
-      verdict: loudest(
-        there
-          .filter(({ duty }) => duty !== "past")
-          .map(({ comparison }) => comparison)
-      ),
+      duty:
+        nearest(there.map(({ duty }) => duty)) ?? (hasTraded ? "past" : null),
+      ...{ bot: nearestBot, dot: states.get(nearestBot)?.dot },
+      isTrading: onDuty.some(({ bot }) => isOn(bot)),
+      returns: returnsOf(days, now),
+      open: held.filter((one) => one === of).length,
+      verdict: loudest(onDuty.map(({ comparison }) => comparison)),
     }
   }
   const botOf = (side: BotSide): BotTrading => {
-    const days = boughtDays(fills[side])
+    const { own, held } = sides[side]
+    const days = own.flatMap(({ fills }) => boughtDays(fills))
+    // The one from before the list comes first, and always is there.
+    const inUse = own.filter(({ id, reading }) => reading || id === side)
+    const speaks = inUse.find(({ id }) => isOn(id)) ?? inUse[0]
+    const accounts = inUse.map(({ reading }) => accountOf(reading))
     return {
-      account: accountOf(readings[side]),
-      ...stateOf(readings[side]),
+      account:
+        accounts.find(({ total }) => total !== null) ??
+        accounts[0] ??
+        accountOf(null),
+      ...stateOf(speaks?.reading ?? null),
+      bots: inUse.length,
+      trading: inUse.filter(({ id }) => isOn(id)).length,
       returns: returnsOf(days, now),
-      open: holding[side].length,
+      open: held.length,
       pulse: pulsesOf(days, newYorkDay(now)),
     }
   }
+  const countedLines = lines.filter((line) => countsForSide(botOfLine(line)))
   return {
     now,
     bots: { real: botOf("real"), paper: botOf("paper") },
-    scores: scoreBook(sources.byHash.values()),
-    contracts: series.map((of) => ({
-      facts: factsOf(of),
-      sides: { real: sideOf("real", of), paper: sideOf("paper", of) },
-      lines: BOTH.flatMap((side) =>
-        lines[side].filter(({ facts }) => facts.series === of)
-      ),
-      strategies: testedOn(sources, of).length,
-    })),
+    scores: scoreBook(byHash.values()),
+    contracts: series.map((of) => {
+      const there = linesOn.get(of) ?? []
+      const others = there.filter(
+        (line) => line.duty === "running" && !countsForSide(botOfLine(line))
+      )
+      return {
+        facts: factsOf(of),
+        sides: { real: sideOf("real", of), paper: sideOf("paper", of) },
+        lines: there,
+        others: new Set(others.map(({ bot }) => bot)).size,
+        strategies: testedOn(sources, of).length,
+      }
+    }),
     classes: BOTH.flatMap((side) =>
-      classesOf(side, lines[side], sources.daysOf)
+      classesOf(
+        side,
+        countedLines.filter((line) => line.side === side),
+        bots
+      )
     ),
     gone,
-    problems: [...problems],
+    problems: listProblem === null ? [...problems] : [...problems, listProblem],
   }
 }
 
@@ -373,7 +420,7 @@ export const NOT_TRADED: Omit<ContractTrading, "facts"> = {
   strategies: 0,
 }
 
-/** A strategy on one contract type: its test, and what each bot made with it. */
+/** A strategy on one contract type: its test, and what the bots made with it. */
 export interface StrategyHere {
   hash: string
   ref: StrategyRef
@@ -381,29 +428,38 @@ export interface StrategyHere {
   test: TradedLine["test"]
   /** Null while no night has scored it there. */
   scores: KScores | null
+  /** Of the bots that count, the one of each side that is nearest to trading it. */
   sides: Record<BotSide, TradedLine | null>
+  /** Every other bot that trades or traded it there, those on duty first. An older backend leaves it out. */
+  others?: TradedLine[]
 }
 
-/** Every strategy that a bot trades or traded there, those on duty first, and then every other one that is tested there. */
+/** Every strategy that a bot which counts trades or traded there, those on duty first, then every other one that is tested there, and last what only other bots traded. */
 export function strategiesOn(
   lines: readonly TradedLine[],
   tested: readonly TestedLine[]
 ): StrategyHere[] {
-  const order = [...lines].sort(
-    (a, b) => ORDER.indexOf(a.duty) - ORDER.indexOf(b.duty)
-  )
+  const counts = (line: TradedLine): boolean => countsForSide(botOfLine(line))
+  const order = [...lines].sort(byDuty)
+  const byHash = groupBy(order, ({ hash }) => hash)
   const found = new Map<string, StrategyHere>()
-  for (const { hash, ref, title, test } of [...order, ...tested])
-    if (!found.has(hash))
-      found.set(hash, {
-        ...{ hash, ref, title, test },
-        scores: tested.find((one) => one.hash === hash)?.scores ?? null,
-        sides: {
-          real: lines.find((o) => o.hash === hash && o.side === "real") ?? null,
-          paper:
-            lines.find((o) => o.hash === hash && o.side === "paper") ?? null,
-        },
-      })
+  for (const { hash, ref, title, test } of [
+    ...order.filter(counts),
+    // The paper bots beside the main one try out nearly every strategy, so theirs stand by their test like any other.
+    ...tested,
+    ...order,
+  ]) {
+    if (found.has(hash)) continue
+    const own = byHash.get(hash) ?? []
+    const nearestOn = (side: BotSide): TradedLine | null =>
+      own.find((line) => line.side === side && counts(line)) ?? null
+    const sides = { real: nearestOn("real"), paper: nearestOn("paper") }
+    found.set(hash, {
+      ...{ hash, ref, title, test, sides },
+      scores: tested.find((one) => one.hash === hash)?.scores ?? null,
+      others: own.filter((line) => line !== sides[line.side]),
+    })
+  }
   return [...found.values()]
 }
 
@@ -411,6 +467,9 @@ export function strategiesOn(
 export interface ContractTrade {
   key: string
   side: BotSide
+  /** The id on the list and the name of the bot. An older backend leaves both out. */
+  bot?: string
+  name?: string
   ticker: string
   ts: number
   /** The side of the contract that it bought. */
@@ -422,36 +481,38 @@ export interface ContractTrade {
   pnl: number | null
 }
 
-/** The newest trades of both bots on one contract type, the newest first. */
-export const tradesOn = (
-  fills: Everything["fills"],
+/**
+ * The newest trades on one contract type, the newest first: so many of the bots that count, and
+ * as many of the other paper bots, which often make the same trade and would leave no room.
+ */
+export function tradesOn(
+  bots: Everything["bots"],
   series: string,
   most: number
-): ContractTrade[] =>
-  BOTH.flatMap((side) =>
-    mergeTallies(
-      fills[side].filter(({ ticker }) => seriesOf(ticker) === series)
-    )
-      .map(tradeOf)
-      .map(({ ticker, ts, side: bought, qty, price, pnl }) => ({
-        key: `${side} ${ticker}`,
-        side,
-        ticker,
-        ts,
-        bought,
-        qty,
-        price,
-        pnl,
-      }))
-  )
-    .sort((a, b) => b.ts - a.ts)
-    .slice(0, most)
+): ContractTrade[] {
+  const newest = (some: readonly EachBot[]): ContractTrade[] =>
+    some
+      .flatMap(({ id: bot, name, side, fills }) =>
+        mergeTallies(fills.filter(({ ticker }) => seriesOf(ticker) === series))
+          .map(tradeOf)
+          .map(({ ticker, ts, side: bought, qty, price, pnl }) => ({
+            key: `${bot} ${ticker}`,
+            ...{ side, bot, name, ticker, ts, bought, qty, price, pnl },
+          }))
+      )
+      .sort((a, b) => b.ts - a.ts)
+      .slice(0, most)
+  return [
+    ...newest(bots.filter(countsForSide)),
+    ...newest(bots.filter((bot) => !countsForSide(bot))),
+  ].sort((a, b) => b.ts - a.ts)
+}
 
 /** Whether a bot trades there now or will from its next start on. */
 export const isOnDuty = ({ duty }: Pick<ContractSide, "duty">): boolean =>
   duty === "running" || duty === "assigned"
 
-/** The contract types that a bot trades, or is told to. */
+/** The contract types that a bot which counts trades, or is told to. */
 export const activeContracts = (
   contracts: readonly ContractTrading[]
 ): ContractTrading[] =>

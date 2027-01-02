@@ -226,8 +226,8 @@ The numbers of `load.ts` are worked out anew at every look, against the test as 
 record is what was known at the time, so a test that is made again cannot make a bot look better
 or worse than it was.
 
-What the bots made is the same in both. The record and the trading pages are about the two bots
-from before the list of bots (`tradedBy` of `load.ts`), and the Strategies page counts every bot
+What the bots made is the same in both. The record and the trading pages take each bot by itself
+(`EachBot` of `load.ts`), and the Strategies page adds up every bot of a side
 (`StrategyRow.coins`). `apps/web/app/strategies/tracks-agree.test.ts` holds `strategies_record`
 and `trading_overview` against each other on the same trades.
 
@@ -559,8 +559,11 @@ still tested on the past, or after the nightly job has failed for days.
   the better version, or the bot, its plan or the tests could not be read.
   `apps/web/app/strategies/no-proposal.ts` writes the words once. The page shows them in one
   line for each bot at its end, and agents read them under `noProposals` in `strategies_list`.
-- **Both are about two bots:** those from before the list of bots, one with real money and one
-  on paper. A bot that was made later gets neither a proposal nor a reason.
+- **Both are about every bot in use with real money, and every paper bot that was not made for one
+  version** (`hasProposals` in `apps/web/app/strategies/load.ts`). A bot that was made for a version
+  is there to try that one, so it gets neither a proposal nor a reason, and neither does one that
+  nobody gave a strategy. An agent reads of the paper bots the main one alone: another one can be
+  in a blind test.
 - **A proposal moves no bot.** It is worked out when the page is read, and
   nothing is stored. The press sends `assign`, or `assign_set` with everything else of the
   plan as it was (`apps/web/app/strategies/proposals.ts`). It names the plan that it was made

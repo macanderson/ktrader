@@ -9,7 +9,7 @@
 import { tradingHoursProblem } from "@ktrader/core/trading-hours"
 
 import { ASSETS, COINS as COIN_ROWS, KALSHI_SERIES } from "./series-rows"
-import type { Coin } from "./series-rows"
+import type { Coin, KalshiSeries } from "./series-rows"
 
 export type { Coin } from "./series-rows"
 
@@ -26,6 +26,8 @@ export interface UpDownSeries {
   dataset: string
   /** Whether a rule was tested on this series' own history. */
   tested: boolean
+  /** What its market tickers end in. Left out: the minute of the close. */
+  tickerEnd?: KalshiSeries["tickerEnd"]
 }
 
 /**
@@ -76,7 +78,7 @@ const upDownAmong = (
   underlyings: ReadonlyMap<string, Coin>
 ): readonly UpDownSeries[] =>
   KALSHI_SERIES.flatMap(
-    ({ series, asset, kind, minutes, title, tested = false }) => {
+    ({ series, asset, kind, minutes, title, tickerEnd, tested = false }) => {
       need(
         [...COIN_ROWS, ...ASSETS].find(({ id }) => id === asset),
         `asset ${asset}, which ${series} names`
@@ -88,7 +90,12 @@ const upDownAmong = (
           `The trading hours of ${coin.name} in series-rows.ts have no room for a contract of ${series}.`
         )
       const dataset = `${asset.toLowerCase()}-${minutes}m`
-      return [{ series, coin, minutes, title, dataset, tested }]
+      return [
+        {
+          ...{ series, coin, minutes, title, dataset, tested },
+          ...(tickerEnd !== undefined && { tickerEnd }),
+        },
+      ]
     }
   )
 

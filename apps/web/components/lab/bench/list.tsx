@@ -20,6 +20,7 @@ import {
   NOT_KNOWN,
   openNeedsWords,
   paceWords,
+  sinceWords,
   tradesWords,
 } from "@/lib/lab/bench/words"
 import type { BenchLegTold, BenchMade } from "@/server/capabilities/bench"
@@ -132,6 +133,7 @@ function BenchRow({
   const { name, contracts, state, because, also, needs, bots } = leg
   const { expected, arrived } = leg
   const none = hasTrades ? "No trades" : NOT_KNOWN
+  const since = sinceWords(leg)
   const title = contracts === null ? name : `${name}, ${contracts}`
   const known = needs.filter(({ have }) => have !== null)
   // The same ones stand under many strategies, so they take one line.
@@ -153,6 +155,9 @@ function BenchRow({
         </Badge>
       </header>
       <div className="grid gap-1 text-pretty">
+        {since !== null && (
+          <p className="text-muted-foreground tabular-nums">{since}</p>
+        )}
         <p>{because.text}</p>
         {also.map(({ condition, text }) => (
           <p key={condition} className="text-muted-foreground">

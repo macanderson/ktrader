@@ -1,4 +1,4 @@
-/** What both bots trade, contract type by contract type, in the words and units that an agent reads. */
+/** What the bots with real money and the main paper bot trade, contract type by contract type, in the words and units that an agent reads. */
 import type { PulseKey, PulseMetric } from "@ktrader/core/records/pulse"
 import type { Returns } from "@ktrader/core/records/returns"
 
@@ -113,6 +113,7 @@ const average = (
   }
 
 const plainLine = ({
+  bot,
   title,
   ref,
   duty,
@@ -120,7 +121,7 @@ const plainLine = ({
   test,
   comparison,
 }: TradedLine) => ({
-  ...{ title, ref, duty },
+  ...{ bot, title, ref, duty },
   live: live && { ...average(live), madeDollars: inDollars(live.pnl) },
   test: average(test?.stats ?? null),
   against: comparison.kind,
@@ -164,6 +165,7 @@ const plainHere = ({ title, ref, test, scores }: StrategyHere) => ({
 
 const plainTrade = ({
   side,
+  bot = side,
   ticker,
   ts,
   bought,
@@ -171,7 +173,7 @@ const plainTrade = ({
   price,
   pnl,
 }: ContractTrade) => ({
-  ...{ bot: side, ticker, time: at(ts), bought },
+  ...{ bot, ticker, time: at(ts), bought },
   contracts: inContracts(qty),
   priceCents: inCents(price),
   madeDollars: inDollars(pnl),

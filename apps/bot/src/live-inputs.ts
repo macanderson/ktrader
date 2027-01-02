@@ -135,10 +135,14 @@ export class LiveInputs {
   }
 }
 
-/** The market that an event is about. Null for one about several, or about none. */
+/**
+ * The market whose newest state an event is about: it is counted, and wakes a rule with a pace of
+ * its own. Null for one about several markets or about none, and for `facts` and `minute`, which
+ * no such rule sees.
+ */
 export const tickerOf = (event: MarketEvent): string | null =>
   event.type === "print"
     ? event.print.ticker
-    : "ticker" in event
-      ? event.ticker
-      : null
+    : event.type === "facts" || event.type === "minute" || !("ticker" in event)
+      ? null
+      : event.ticker
