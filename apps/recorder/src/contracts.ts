@@ -392,7 +392,13 @@ export class ContractRecorder {
     const { onlyInBook: before } = market
     // Not one change since the last time: this market's changes do not reach us.
     const isSilent = before?.changes === mismatch.changes
-    if (pending.isNewer && ours && book && !isSilent && isOneAction(ours, book)) {
+    if (
+      pending.isNewer &&
+      ours &&
+      book &&
+      !isSilent &&
+      isOneAction(ours, book)
+    ) {
       this.onlyInBooks += 1
       market.onlyInBook = { fromTs, changes: mismatch.changes }
       return

@@ -1090,12 +1090,7 @@ describe("a fresh book from another moment than ours", () => {
       `0.${String(1_000 + 100 * i)}`,
       "1.00",
     ])
-    test.snapshot(
-      A,
-      [...many, ["0.4000", "10.00"]],
-      [["0.6000", "5.00"]],
-      105
-    )
+    test.snapshot(A, [...many, ["0.4000", "10.00"]], [["0.6000", "5.00"]], 105)
     test.tick(SECOND)
     test.recorder.tick()
     expect(gapsOf(test.lines)).toHaveLength(1)
