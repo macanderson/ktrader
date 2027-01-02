@@ -5,14 +5,14 @@
  * - `package-odds.ts` (here): a thread that trades asks for odds and keeps the last answer.
  *   It waits for nothing. Without a usable answer the rule has no odds and buys nothing,
  *   as one that goes by the nightly numbers does without a night.
- * - `package-odds-main.ts`: the one thread of the process that loads the packages and
- *   answers, with `package-models.ts`. A model that works for seconds, never comes back or
- *   throws can stop that thread and no other. One that runs out of memory can end the whole
- *   process, trading threads included: Node does not always keep that to the thread.
- * - `package-thread.ts`: the first thread starts that one at the first question, and ends
+ * - `package-odds-main.ts`: a process of its own, which loads the packages and answers,
+ *   with `package-models.ts`. A model that works for seconds, never comes back, throws or
+ *   runs out of memory can take that process along and no thread of the bot.
+ * - `package-process.ts`: the first thread starts that one at the first question, and ends
  *   one that hangs. While no run has such a rule nobody asks, so nothing is started.
  *
- * They hear each other on a `BroadcastChannel`, as the threads of the bots do. A question
+ * The threads hear each other on a `BroadcastChannel`, and the process is put on it by
+ * `package-bridge.ts`. A question
  * says all that it is about, so that one which gets lost costs nothing but time. What a model
  * cannot hear from a question comes another way: `package-memory.ts`.
  */
@@ -65,11 +65,16 @@ export interface PackageHeard {
   index: PackageAsk["index"]
 }
 
-/** `WantsMemory` is said here too, for the first thread: it then starts the one that keeps memories. */
+/** `WantsMemory` is said here too, for the first thread: it then starts the process that keeps memories. */
 export type PackageNews =
   PackageAsk | PackageHeard | PackageAnswer | WantsMemory
 
-/** The way to the thread with the packages, and from it. Everybody on it hears everybody else. */
+/** The name of the channel that all threads of the process open. */
+export const PACKAGE_WIRE = "ktrader-package-odds"
+/** The channel for what a model cannot hear: see `package-memory.ts`. No thread that trades opens it. */
+export const MEMORY_WIRE = "ktrader-package-memory"
+
+/** The way to the process with the packages, and from it. Everybody on it hears everybody else. */
 export interface PackageWire<News = PackageNews> {
   post: (news: News) => void
   onNews: (listener: (news: News) => void) => void
@@ -89,7 +94,7 @@ export interface SeenOdds {
 export const ASK_EVERY_MS = 200
 /** Odds from longer ago are none. The contract and its underlying have moved on. */
 export const OLDEST_ODDS_MS = 2_000
-/** A question without an answer is asked again after this long: it can have been lost while the other thread was starting. */
+/** A question without an answer is asked again after this long: it can have been lost while the other process was starting. */
 export const ASK_AGAIN_MS = 5_000
 /** Without usable odds for this long the rule is refused in words. Until then it only buys nothing: a start and a look at new data take a moment. */
 export const NO_ODDS_MS = 10_000

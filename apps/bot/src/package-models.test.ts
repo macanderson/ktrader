@@ -270,4 +270,23 @@ describe("the models of the packages", () => {
     one.answer(askAt(NOW + 2_000 + NEW_MODEL_MS, { index: [] }))
     expect(one.told[1]?.[0]).toBe("memory learned")
   })
+
+  it("keep what they said after they asked for their memory, when an older one is brought", () => {
+    let isBroken = false
+    const one = listening(() => isBroken)
+    const memory = { kind: "memory", ...about, memory: "old" } as const
+    one.answer(askAt(NOW))
+    one.saved.push("learned")
+    one.answer(askAt(NOW + 1_000, { index: [] }))
+    one.remember({ ...memory, readings: [] })
+    expect(one.told[0]?.at(-1)).toBe("memory learned")
+    isBroken = true
+    one.answer(askAt(NOW + 2_000, { index: [] }))
+    isBroken = false
+    one.answer(askAt(NOW + 2_000 + NEW_MODEL_MS, { index: [] }))
+    expect(one.told[1]?.[0]).toBe("memory learned")
+    // One that is made after that is newer.
+    one.remember({ ...memory, memory: "new", readings: [] })
+    expect(one.told[1]?.at(-1)).toBe("memory new")
+  })
 })

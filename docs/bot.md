@@ -674,9 +674,10 @@ was made for. It needs engine 11, so an older bot refuses the strategy.
   given them. The bot reads no last hours of them and asks for no index on Kalshi's channel, and it opens
   nothing there while its desk has no price of the underlying, or one older than 63 seconds. The price comes from
   Kalshi's charts once a minute, from the first look of such a strategy on (`docs/bot-private-package.md`).
-- **Where the package runs.** In one thread for the whole process, whatever the number of bots
-  (`package-odds-main.ts` in `apps/bot/src`). The first question starts it. A process in which no
-  strategy goes by a package starts no thread, loads nothing and asks nobody.
+- **Where the package runs.** In a process of its own, one for the whole bot, whatever the number of bots
+  (`package-odds-main.ts` in `apps/bot/src`). So a package that runs out of memory takes no bot with it. The
+  first question starts it. A bot in which no strategy goes by a package starts no such process, loads nothing
+  and asks nobody.
 - **A thread that trades never waits for it.** It asks over a channel at most every 200 ms for each
   contract and uses the last answer, which may be 2 seconds old at most (`package-odds.ts`). So a
   model may work for seconds: meanwhile there are no odds for those contracts, and all else goes on.
@@ -685,20 +686,22 @@ was made for. It needs engine 11, so an older bot refuses the strategy.
   buy. That is so at once when the package is not installed, cannot be loaded, fails or has another
   version of the model, and after 10 seconds when no answer comes or the model has no odds.
   The model's own reason is passed on.
-- **It mends itself.** A model that failed is made anew after a minute. A thread that ended, or that
+- **It mends itself.** A model that failed is made anew after a minute. A process that ended, or that
   was ended because it gave no answer for a minute, is started again a minute after its last start
-  (`package-thread.ts`).
+  at the earliest. The pause doubles with each failure in a row, up to 15 minutes. The log says each reason
+  once an hour (`package-process.ts`).
 - **A turn waits for its minute.** At a turn on the whole minute the last answer is about the minute
   before. So the turn waits up to 4 seconds until the odds have a reading from the end of its minute, whether the
   rule has `waitsForMinute` or not.
 - **What the package gets**: the contract, its prices and every reading of the index, in order, also those of
   hours without a question. A model that is made anew hears them again. The seconds of an underlying that is no coin
   come from Kalshi's charts (`underlying-seconds.ts`), and only while such a strategy asks. What it cannot hear, such
-  as saved state, is its memory: one more thread makes and keeps it, once a model wants one (`package-keeper.ts`,
-  `docs/bot-private-package.md`). It sees the setting with the names of the packages and no key of the bot.
+  as saved state, is its memory: one more process makes and keeps it, once a model wants one (`package-keeper.ts`,
+  `docs/bot-private-package.md`). The one with the odds gets the setting with the names of the packages and no key
+  of the bot.
 - **Cost.** With the sample: 50 MB and 0.15 seconds of a processor at the start, then about 0.15 ms
-  from a question to its answer. The heap may grow to 256 MB. The thread has the low priority of
-  paper bots.
+  from a question to its answer. The heap may grow to 256 MB. Its process has the low priority of
+  paper bots and is the first to go when memory runs out.
 - **No test on past days** has such odds, so a backtest refuses the strategy and says so.
 
 **The count of turns.** `counts` (`packages/core/src/records/turn-counts.ts`) has one

@@ -1,5 +1,5 @@
 /**
- * Every reading of an underlying that the thread with the packages has heard, so that a
+ * Every reading of an underlying that the process with the packages has heard, so that a
  * model which is made anew hears them too, in order. Nothing is filled in: a second or a
  * minute that nobody heard is missing here, and a model sees it by the times.
  */
@@ -20,14 +20,6 @@ export const MINUTES_KEPT_MS = 72 * HOUR
 
 /** The second or minute that ends at a reading or next after it. A value dated on the whole minute is the last one of that minute. */
 const placeOf = (ts: number, size: number): number => Math.ceil(ts / size)
-
-/**
- * After more than this without a reading at least one whole minute has no last value, and the
- * models ask for their memory again. A shorter gap can cost a minute too: one missing second is
- * enough when it is the one that ends it. Nobody asks then, and the minute comes with the next
- * memory.
- */
-const GAP_MS = MINUTE
 
 interface Known {
   /** The last reading of each second, by its second. */
@@ -66,10 +58,15 @@ export class PackageReadings {
     return true
   }
 
-  /** Whether readings are missing between the newest one of its underlying and this one. Not before the first: what came before that is no gap. */
+  /**
+   * Whether the reading of a whole minute is missing between the newest one of its underlying
+   * and this one. A model can take a minute from that reading alone, so one lost second is
+   * enough. Not before the first: what came before that is no gap.
+   */
   isAfterGap(event: IndexEvent): boolean {
     const newestTs = this.known.get(underlyingOf(event))?.newestTs
-    return newestTs !== undefined && event.tick.ts - newestTs > GAP_MS
+    const lastMinuteTs = (placeOf(event.tick.ts, MINUTE) - 1) * MINUTE
+    return newestTs !== undefined && lastMinuteTs > newestTs
   }
 
   /** All of them, oldest first. */

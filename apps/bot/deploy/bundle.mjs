@@ -3,7 +3,7 @@
  * when it is there, and into parts next to it. Only the image builds it (`Dockerfile`):
  * anywhere else it would hide what changes in the source.
  *
- * The threads that load the packages of contract types (`src/package-odds-main.ts` and
+ * What the processes of the packages of contract types run (`src/package-odds-main.ts` and
  * `src/package-memory-main.ts`) are files of their own and share no part with the others: what
  * a thread that trades holds is the same with them and without them.
  *

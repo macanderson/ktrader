@@ -18,13 +18,13 @@ import { openHub } from "@ktrader/live/open-hub"
 import { timePassed } from "./clock"
 import { jsonLog } from "./log"
 import {
-  keepMemoryThread,
-  keepPackageThread,
+  keepMemoryProcess,
+  keepPackageProcess,
   memoryStarter,
-  PACKAGE_WIRE,
   packageStarter,
   packageWire,
-} from "./package-thread"
+} from "./package-process"
+import { PACKAGE_WIRE } from "./package-odds"
 import { selfLearningStarter } from "./self-learning-process"
 import { runBot } from "./start"
 import type { BotClients } from "./start"
@@ -57,13 +57,13 @@ else {
   )
   // One for both: whatever is said on it costs this thread a copy for each.
   const packages = packageWire(PACKAGE_WIRE)
-  keepPackageThread(
+  keepPackageProcess(
     packages,
     packageStarter(process.env),
     () => performance.now(),
     log
   )
-  keepMemoryThread(
+  keepMemoryProcess(
     packages,
     memoryStarter(process.env),
     (ms, run) => systemClock.after(ms, run),

@@ -76,8 +76,8 @@ it("finds the process that learns in place of the web app", async () => {
 })
 
 /**
- * A stand-in for the bot's image: the thread with the packages in `bundle/`, packages in
- * `node_modules`, and a program that asks it as a thread that trades does.
+ * A stand-in for the bot's image: the processes of the packages in `bundle/`, packages in
+ * `node_modules`, and a program that asks them as a thread that trades does.
  */
 async function imageWithPackages() {
   const bundle = join(folder, "bundle")
@@ -122,6 +122,10 @@ async function imageWithPackages() {
     sampleThat(
       "for (const all = []; ;) all.push(Array(1e5).fill(all.length + 0.5));"
     )
+  )
+  await install(
+    "maps",
+    sampleThat("for (let n = 0, all = new Map(); ; n++) all.set(n, n + 0.5);")
   )
   await install(
     "curious",
@@ -181,7 +185,8 @@ async function imageWithPackages() {
   await writeFile(
     program,
     `
-    import { keepMemoryThread, MEMORY_WIRE, memoryStarter, packageStarter, packageWire } from ${JSON.stringify(join(src, "package-thread"))}
+    import { keepMemoryProcess, memoryStarter, packageStarter, packageWire } from ${JSON.stringify(join(src, "package-process"))}
+    import { MEMORY_WIRE } from ${JSON.stringify(join(src, "package-odds"))}
     import { market, OPEN } from ${JSON.stringify(fileURLToPath(new URL("../../../packages/core/src/sim/testing", import.meta.url)))}
     const channel = packageWire("ktrader-package-odds")
     const thread = packageStarter(process.env)()
@@ -189,7 +194,7 @@ async function imageWithPackages() {
     const memory = memoryStarter(process.env)
     const started = (wanted) => (starts++, memory(wanted))
     const later = (ms, run) => setTimeout(run, ms)
-    keepMemoryThread(channel, started, later, (_, message) => console.error(message))
+    keepMemoryProcess(channel, started, later, (_, message) => console.error(message))
     const now = OPEN + 300_000
     const spec = market({ ticker: "KXBTC15M-26DEC311215-15", seriesTicker: "KXBTC15M" })
     const quote = { ticker: spec.ticker, ts: now, bid: 4000, bidQty: 100, ask: 4200, askQty: 100, last: null }
@@ -231,12 +236,13 @@ async function imageWithPackages() {
   }
 }
 
-it("has a thread that gives the odds of a package, and the others trade on whatever that package does", async () => {
+it("has a process that gives the odds of a package, and the bot trades on whatever that package does", async () => {
   const ask = await imageWithPackages()
   const [
     good,
     hangs,
     grows,
+    maps,
     curious,
     broken,
     missing,
@@ -248,6 +254,7 @@ it("has a thread that gives the odds of a package, and the others trade on whate
     ask("@example/sample"),
     ask("@example/hangs", { END_AFTER: "200" }),
     ask("@example/grows"),
+    ask("@example/maps"),
     ask("@example/curious"),
     ask("@example/broken"),
     ask("@example/missing"),
@@ -261,9 +268,11 @@ it("has a thread that gives the odds of a package, and the others trade on whate
   // Its model remembers nothing, so nobody keeps a memory for it.
   expect(good.starts).toBe(0)
   // It never answered, every look came, and it could be ended.
-  expect(hangs.how).toBe("It ended with code 1.")
+  expect(hangs.how).toBe("It was ended.")
   expect(hangs.turns).toBeGreaterThanOrEqual(200)
-  expect(grows.how).toContain("ERR_WORKER_OUT_OF_MEMORY")
+  expect(grows.how).toContain("ran out of memory")
+  // Here a thread with a limit of its own took the whole process with it.
+  expect(maps.how).toContain("ran out of memory")
   expect(curious.says.problem).toContain("failed: CONTRACT_PACKAGES")
   expect(curious.says.problem).not.toContain("KALSHI")
   expect(broken.says.problem).toContain("could not be loaded. It is broken")
@@ -272,10 +281,10 @@ it("has a thread that gives the odds of a package, and the others trade on whate
   )
   expect(remembers.says.why).toBe("it was told")
   expect(makes.starts).toBe(1)
-  // The thread that made it has the names of the packages and of the store, and no key for Kalshi.
+  // The process that made it has the names of the packages and of the store, and no key for Kalshi.
   expect(makes.says.why).toContain("CONTRACT_PACKAGES")
   expect(makes.says.why).not.toContain("KALSHI")
-  // A setting that is not set stays away: a worker would read the text "undefined".
+  // A setting that is not set stays away.
   expect(makes.says.why).not.toContain("BLOB")
   expect(nothing.says.problem).toContain("CONTRACT_PACKAGES is not set")
   const saved = await readdir(join(folder, "data/documents/memories"), {

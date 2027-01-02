@@ -13,7 +13,7 @@ sample. ktrader's own models and strategies are in a private package.
 
 ## Who loads packages
 
-The engine, once, when it starts. The bot, in a thread of its own, when a strategy first
+The engine, once, when it starts. The bot, in a process of its own, when a strategy first
 asks for the odds of a package (`docs/bot.md`, "Strategies that go by a package"). The web
 app and the stream never do. Lint enforces that.
 
@@ -49,4 +49,4 @@ Export `contracts`, in the shape of `ContractPackage`. Start from `src/sample`.
 - A model that needs more than it can hear has `remember`, and `toSave` when it has something to save
   (`SignalModel`). Every reading comes in order, and a missing one stays missing.
 - Do heavy work in parts, for example one underlying at each `read`. All models of a bot's
-  process share one thread. The bot ends it when no answer comes for a minute.
+  process share one thread of one process. The bot ends it when no answer comes for a minute.

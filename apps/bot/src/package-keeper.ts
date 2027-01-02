@@ -3,7 +3,7 @@
  * `wants` its memory, has the package make a newer one when it is due
  * (`ContractType.memory`), and saves what a model hands back.
  *
- * It runs in a thread of its own (`package-memory-main.ts`), which trades nothing and gives
+ * It runs in a process of its own (`package-memory-main.ts`), which trades nothing and gives
  * no odds. One document for each contract type and version of its model, so the memory of one
  * version is never given to another, and a version that is tried out does not disturb the
  * one that trades.
@@ -109,6 +109,8 @@ export interface KeeperOptions {
   source: MemorySource
   clock: Clock
   log: Log
+  /** Hears that a `make` begins, and with what it gives that it is over: one that never is has to be ended from outside. */
+  making?: (contractTypeId: string) => Promise<() => void>
 }
 
 export interface MemoryKeeper {
@@ -124,6 +126,7 @@ export function keepMemories({
   source,
   clock,
   log,
+  making,
 }: KeeperOptions): MemoryKeeper {
   const kept = new Map<string, Kept>()
   let isStopped = false
@@ -169,7 +172,8 @@ export function keepMemories({
     let saved = one.unsaved ?? stored
     const now = clock.now()
     const problems: string[] = []
-    if (type.memory && (!saved || saved.made.nextTs <= now))
+    if (type.memory && (!saved || saved.made.nextTs <= now)) {
+      const isMade = making && (await making(type.id))
       try {
         const made = await type.memory.make(saved?.made ?? null, source, now)
         saved = savedOf(type, {
@@ -181,7 +185,10 @@ export function keepMemories({
       } catch (error) {
         // The last one is better than none: its model knows how old it is.
         problems.push(sentence(reasonOf(error)))
+      } finally {
+        isMade?.()
       }
+    }
     const unsaved = await save(one)
     if (unsaved !== null) problems.push(unsaved)
     return { saved, failed: problems.length > 0 ? problems.join(" ") : null }

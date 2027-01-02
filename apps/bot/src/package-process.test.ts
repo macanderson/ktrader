@@ -6,10 +6,10 @@ import type { WantsMemory } from "./package-memory"
 import type { PackageAsk, PackageNews } from "./package-odds"
 import {
   HANGS_MS,
-  keepMemoryThread,
-  keepPackageThread,
+  keepMemoryProcess,
+  keepPackageProcess,
   START_AGAIN_MS,
-} from "./package-thread"
+} from "./package-process"
 import { market } from "./testing/bench"
 
 /** The first thread of a process. */
@@ -19,7 +19,7 @@ function firstThread() {
   let now = 0
   let hear: (news: PackageNews) => void = () => undefined
   const log: Log = (_level, message) => lines.push(message)
-  keepPackageThread(
+  keepPackageProcess(
     {
       post: () => undefined,
       onNews: (listener) => {
@@ -109,7 +109,7 @@ it("starts the thread that keeps memories when a model wants one and not before,
   const later: { ms: number; run: () => void }[] = []
   const lines: string[] = []
   let hear: (news: PackageNews) => void = () => undefined
-  keepMemoryThread(
+  keepMemoryProcess(
     { post: () => undefined, onNews: (listener) => (hear = listener) },
     (wanted) => {
       let end: (how: string) => void = () => undefined

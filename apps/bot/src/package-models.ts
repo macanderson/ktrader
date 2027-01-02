@@ -1,5 +1,5 @@
 /**
- * What the thread with the packages does with a question: it hands what the question says
+ * What the process with the packages does with a question: it hands what the question says
  * to the model of that contract type, and reads the odds. One model for each contract type,
  * whoever asks, so that heavy work is done once for all bots of the process.
  *
@@ -43,6 +43,8 @@ interface Kept {
   wantedTs: number
   /** Readings are missing that nobody here can hear any more: a live price brings the last hour and nothing from before. */
   hasGap: boolean
+  /** The model has said a state of its own since it asked, so what it is brought for that is older. */
+  hasNewer: boolean
 }
 
 export interface PackageModels {
@@ -75,6 +77,7 @@ export function packageModels(
       ...{ model: null, failed: null, now: -Infinity },
       ...{ specs: new Map(), quotes: new Map() },
       ...{ memory: undefined, wantedTs: -Infinity, hasGap: false },
+      hasNewer: false,
     }
     kept.set(id, one)
     return one
@@ -155,11 +158,13 @@ export function packageModels(
       one.wantedTs = one.now
       // Once: whoever keeps the memory tries until it has brought it.
       one.hasGap = false
+      one.hasNewer = false
       tell({ kind: "wants", ...about })
     }
     const memory = model.toSave?.() ?? null
     if (memory === null) return
     one.memory = memory
+    one.hasNewer = true
     tell({ kind: "state", ...about, memory })
   }
 
@@ -169,7 +174,9 @@ export function packageModels(
       const type = registry.contractType(contractTypeId)
       if (type?.modelVersion !== modelVersion) return
       const one = keptOf(type)
-      one.memory = memory
+      // The readings that come with it count all the same.
+      if (!one.hasNewer) one.memory = memory
+      one.hasNewer = false
       const isNews = older.filter((event) => readings.add(event)).length > 0
       const { model } = one
       if (!model) {
@@ -178,7 +185,7 @@ export function packageModels(
       } else if (isNews) {
         // It would hear them after later ones. The next question makes one that hears all in order.
         one.model = null
-      } else attempt(one, one.now, () => model.remember?.(memory))
+      } else attempt(one, one.now, () => model.remember?.(one.memory))
     },
     answer(ask) {
       const { spec } = ask
