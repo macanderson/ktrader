@@ -8,6 +8,7 @@ import { join } from "node:path"
 
 import { systemClock } from "@ktrader/live/clock"
 
+import { systemClockSource } from "../clock/system"
 import { freeBytes } from "../disk"
 import { SECOND } from "../format"
 import { consoleLog, reasonOf, sentence } from "../log"
@@ -61,6 +62,7 @@ async function main(): Promise<void> {
       (Number(env.RECORDER_MIN_FREE_MB) || 1_024) * MB + LIMITS.folderBytes,
     freeBytes,
     clock: systemClock,
+    clockSource: systemClockSource(Date.now),
     random: Math.random,
     log,
   })

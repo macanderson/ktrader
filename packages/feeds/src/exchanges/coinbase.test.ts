@@ -115,6 +115,7 @@ describe("Coinbase Exchange", () => {
       {
         kind: "trade",
         ts: T,
+        tsUs: 456,
         sentTs: null,
         id: "7",
         price: 61000.2,
@@ -169,7 +170,7 @@ describe("Coinbase Derivatives", () => {
   const PRODUCT = "BIP-20DEC30-CDE"
   const from = (sequence_num: number, channel: string, event: object) => ({
     channel,
-    timestamp: "2027-01-05T14:30:00.130Z",
+    timestamp: "2027-01-05T14:30:00.130987654Z",
     sequence_num,
     events: [event],
   })
@@ -218,13 +219,26 @@ describe("Coinbase Derivatives", () => {
       {
         kind: "quote",
         ts: T,
+        tsUs: 456,
         sentTs: T + 7,
+        sentUs: 987,
         bid: 61000,
         bidQty: 4,
         ask: 61005,
         askQty: 20,
       },
     ])
+  })
+
+  it("takes the newest change of a message for its time, to the microsecond", () => {
+    const read = coinbaseFuture(PRODUCT).reader()
+    read(whole)
+    const message = book(1, "update", ["bid", "61000", "4"], ["bid", "1", "4"])
+    const { updates } = message.events[0] as { updates: object[] }
+    Object.assign(updates[1] ?? {}, {
+      event_time: TIME.replace(/\.\d+Z/, ".123789Z"),
+    })
+    expect(read(message)).toMatchObject([{ ts: T, tsUs: 789 }])
   })
 
   it("reads new trades and not those from before it came", () => {
@@ -234,7 +248,9 @@ describe("Coinbase Derivatives", () => {
       {
         kind: "trade",
         ts: T,
+        tsUs: 456,
         sentTs: T + 7,
+        sentUs: 987,
         id: "15",
         price: 61005,
         qty: 2,
