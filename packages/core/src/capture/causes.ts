@@ -15,7 +15,7 @@ export const MISS_CAUSES = [
   "no_model",
   /** The bot looked, and its own rule or a limit of the owner said no. */
   "filtered_out",
-  /** The price was too old when it decided, or its order came when the offer was gone or its own time was over. */
+  /** The price was too old when it decided, or its order came when the offer was gone or its own time was over, or never left in time. */
   "too_slow",
   /** An order waited or was turned down, and nothing was bought. */
   "not_filled",
@@ -60,6 +60,8 @@ export const causeOfTurn = (outcome: TurnOutcome): MissCause => CAUSES[outcome]
 const NO_CASH = /\bcash\b|lack of money|The smallest order,/
 /** `oldPriceProblem` in risk/limits.ts. */
 const OLD_PRICE = /^The last price is .* seconds old/
+/** `giveUpUnsent` in apps/bot/src/trader.ts, which ends an order up to a second before its time is over. A test in trader.test.ts holds the two together. */
+const NOT_SENT_IN_TIME = /^It was never sent: .* in time\.$/
 
 type Told = Pick<
   Extract<SignalLine, { kind: "signal" }>,
@@ -94,6 +96,7 @@ export function causeOfLine(
   // An order that was turned down never met the offer, so the offer says nothing about it.
   if (end?.status === "rejected") {
     if (isShortOfCash(end.error)) return "no_cash"
+    if (NOT_SENT_IN_TIME.test(end.error ?? "")) return "too_slow"
     const overTs = end.times?.answeredTs ?? end.ts
     return order.expiresTs !== null && overTs >= order.expiresTs
       ? "too_slow"

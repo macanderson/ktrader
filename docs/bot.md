@@ -942,11 +942,7 @@ spoke of, all of it for an order that the gateway turned down itself (`OrderGate
 was over only after a restart. `bot_delays` gives the middle and the slowest tenth of each day
 (`packages/core/src/records/order-delay.ts`), and `bot_history` the milliseconds of each order.
 `heard` is what the bot can make shorter. The rest of `tick` is the age of a reading when it
-arrives, and a rule that decides at the end of a minute goes by the newest one that is there. That
-one is a second old, because the reading of the minute's end is still on its way, and this is nearly
-all of `heard`. A rule with `entry.waitsForMinute` decides once it is here: a shorter `heard`, and an
-order that leaves that much later. To see what it does, hold `indexAgeMs` and `decidedAfterMs` of
-`bot_status --timings` of two bots that differ in that field alone against each other.
+arrives, and a rule that decides at the end of a minute goes by the newest one that is there.
 
 **How fast it would react to an exchange.** `reaction` of `bot_delays` is the time from hearing a
 price of Kraken or Bitstamp until Kalshi took in an order that such a price would cause: the
@@ -1034,9 +1030,10 @@ no limit and no gate.
   bars did not show counts too. Each signal is taken or has one cause. `causes.ts` maps every outcome of a turn
   to a cause, and a new outcome does not compile until it is there. Of a bid and the order for the rest the last one
   that left says why, and an order that was turned down goes by that (`causeOfLine`).
-- _Too slow_: the price was too old, or the order came when the offer was gone or its own time was over. `orderDelays`
-  has the middle and the slowest tenth of these orders beside those of what was taken, from the same `times` as
-  `bot_delays`. Where both took as long, the seconds alone do not explain the miss.
+- _Too slow_: the price was too old, the order came when the offer was gone or its own time was over, or the bot did
+  not get it out in time. `orderDelays` has the middle and the slowest tenth of these orders beside those of each
+  order that bought, from the same `times` as `bot_delays`. An order that never left has no times and is in
+  neither. Where both took as long, the seconds alone do not explain the miss.
 - _Turns_: the signal log has only the turns that wanted an order, so the bot keeps the rest in
   `turns/<hour>.json` (`apps/bot/src/turn-log.ts`), about once a minute, and no trade waits for it. For
   a bot from before that, a signal that is not in its log is `filtered_out` and counted in `assumed`.

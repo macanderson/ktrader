@@ -67,8 +67,8 @@ export interface CapturedSignal {
   isAssumed: boolean
   /** What one contract made after fees: the bot's own when it was taken. Zero where nobody sold at the price, and null while nobody knows the result. */
   profit: Micros | null
-  /** The milliseconds of the last order that left for it. Null without one, and where the log has no times of it. */
-  delay: OrderDelay | null
+  /** The milliseconds of each order that bought it, as they left. Where nothing was bought, of the last order, which says why. Without those that the log has no times of. */
+  delays: OrderDelay[]
 }
 
 export interface CauseSum {
@@ -95,7 +95,7 @@ export interface CaptureSums {
   capture: number | null
   /** The cause that cost most. Null when no cause cost anything. */
   largest: MissCause | null
-  /** How long the orders took of what was taken, and of what was missed as `too_slow`. */
+  /** `CapturedSignal.delays` of what was taken, and of what was missed as `too_slow`. */
   delays: { taken: DelaySums; tooSlow: DelaySums }
 }
 
@@ -124,7 +124,7 @@ interface OwnSignal {
   side: Side
   cause: MissCause | null
   profit: Micros | null
-  delay: OrderDelay | null
+  delays: OrderDelay[]
 }
 
 /** How near to a trade: taken comes first. */
@@ -209,7 +209,7 @@ function ownSignals(
           )
     const signal: OwnSignal = {
       ...{ version, ticker, closeTs, ts, look, side, cause },
-      delay: end?.times ? delayOf(end.times) : null,
+      delays: end?.times ? [delayOf(end.times)] : [],
       profit:
         cause === null
           ? madeBy({ ticker, fills: own, trade }, side, results)
@@ -226,6 +226,7 @@ function ownSignals(
     const isLastWord = order !== null && known?.cause !== null
     if (!known || isLastWord || nearness(cause) > nearness(known.cause))
       found.set(key, { ...signal, ts: known?.ts ?? ts })
+    else if (cause === null) known.delays.push(...signal.delays)
   }
   return [...found.values()]
 }
@@ -314,7 +315,7 @@ export function sumsOf(signals: readonly CapturedSignal[]): CaptureSums {
 }
 
 const delaysOf = (signals: readonly CapturedSignal[]): DelaySums =>
-  delaySums(signals.flatMap(({ delay }) => delay ?? []))
+  delaySums(signals.flatMap((one) => one.delays))
 
 const madeOf = (signals: readonly CapturedSignal[]): Micros =>
   signals.reduce((sum, { profit }) => sum + (profit ?? 0), 0)
@@ -373,7 +374,7 @@ export function captureLedger({
         ? { cause: mine.cause, isAssumed: false }
         : whyUnseen(signal, kept)),
       profit: isTaken ? mine.profit : (signal.profit ?? 0),
-      delay: mine?.delay ?? null,
+      delays: mine?.delays ?? [],
     })
   }
   for (const {
@@ -384,11 +385,11 @@ export function captureLedger({
     side,
     cause,
     profit,
-    delay,
+    delays,
   } of own.values())
     list.push({
       ...{ version: version.hash, series: seriesOf(ticker), ticker, closeTs },
-      ...{ ts, side, cause, isAssumed: false, profit, delay },
+      ...{ ts, side, cause, isAssumed: false, profit, delays },
     })
 
   const order = new Map([...known.keys()].map((hash, at) => [hash, at]))

@@ -99,7 +99,8 @@ export function plainCapture(
         ...{ strategy: strategyName(one.version), ticker: one.ticker },
         ...{ time: at(one.ts), side: one.side, isAssumed: one.isAssumed },
         madeDollars: inDollars(one.profit),
-        ...(one.delay && namedDelay(one.delay)),
+        // A bid and the order for the rest can both have bought. The last one stands here, and `orderDelays` has both.
+        ...one.delays.slice(-1).map(namedDelay)[0],
       })),
       signalsNotShown: Math.max(0, asked.length - most),
     }),
