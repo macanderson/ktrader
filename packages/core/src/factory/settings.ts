@@ -28,7 +28,7 @@ export const FIRST_READING_ADMITS = ADMITTING_FORMS.includes(PROGRAM_JUDGE_FORM)
  *   half of what it should is shown within 5.
  * - `margin` 3: an honest judge is still on after 120 batches in 96.4% of runs (limit 95%). One that lets one fake
  *   of twenty pass is off within 8 batches in 95%. So when the sum switches the first reading off, the admissions of
- *   the last 8 batches go back into doubt (ktrader-data#242).
+ *   the last `recall` batches go back into doubt, the one that switched it off among them (`bookOf`).
  * - `canaryBar` 3.82: 3.72 times the spread of an honest canary that trades for nothing. 0 alarms in 300 honest
  *   batches, 300 in 300 whose lab was one minute early.
  */
@@ -38,6 +38,7 @@ export const PROGRAM_BATCH = {
   plantSize: 1.25,
   margin: 3,
   misses: 2,
+  recall: 8,
   canaryBar: 3.82,
 } as const
 

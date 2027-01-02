@@ -8,6 +8,7 @@
  *
  * In this order: the lines of the ledger, what is said of a candidate (`Standing`, `bookOf`), then the days:
  * how often they were opened and by whom (`triesOn`, `readersOn`), and who may read them (`readingProblem`).
+ * Who has to be read again: `readings-due.ts`.
  */
 import { MIN_DAYS } from "../sim/stats"
 import { reviewChecks } from "./planted-batch"
@@ -146,10 +147,23 @@ export type JudgeLine =
   | ForwardLine
   | WitnessLine
 
+/**
+ * Why a reading counts no more. "its batch": the check of its batch or those around it (`reviewChecks`). "first reading
+ * off": one of the last `recall` batches before its judge was found to let too much through, or its lab to be early.
+ * "live days": one of those that it admitted did worse live.
+ */
+export interface Doubt {
+  /** `at` of the reading. */
+  reading: number
+  why: "its batch" | "first reading off" | "live days"
+}
+
 export interface Standing {
   frozen: FreezeLine
   /** "stopped": the forward judge ended its test, whatever it had earned before. */
   state: "frozen" | Word | "in doubt" | "proven" | "stopped"
+  /** Of its newest reading. Null for one that counts. */
+  doubt: Doubt | null
   /** The judge and its witness do not say the same. It blocks nothing. */
   isDisputed: boolean
   /** Counts from 1, never given twice: `candidateBar`. Admitted again after a doubt it gets the next one. Null before. */
@@ -177,6 +191,8 @@ export interface BookSettings {
   form: string
   misses: number
   margin: number
+  /** How many batches go back into doubt when the first reading is switched off, the last one among them. */
+  recall: number
 }
 
 const readingsIn = (lines: readonly JudgeLine[]): ReadingLine[] =>
@@ -213,6 +229,24 @@ const refutedIn = (lines: readonly JudgeLine[]): Set<number> =>
     )
   )
 
+/**
+ * The readings, by `at`, that go back into doubt because this judge's first reading was switched off: its last
+ * `recall` batches up to the one that did it, and all that had begun by then and ended later. A judge that lets too
+ * much through is found out only after some batches, and what it let in until then is as doubtful as the last.
+ */
+function recalledBy(
+  lines: readonly JudgeLine[],
+  form: string,
+  { offAt }: Review,
+  { recall }: BookSettings
+): Set<number> {
+  if (offAt === null) return new Set()
+  const ats = readingsIn(lines)
+    .filter((line) => line.form === form)
+    .map(({ at }) => at)
+  return new Set(ats.slice(Math.max(0, ats.indexOf(offAt) + 1 - recall)))
+}
+
 /** All that the lines say, the oldest first. */
 export function bookOf(
   lines: readonly JudgeLine[],
@@ -231,6 +265,18 @@ export function bookOf(
     )
   )
   const refuted = refutedIn(lines)
+  const recalled = new Set(
+    [...reviews].flatMap(([form, review]) => [
+      ...recalledBy(lines, form, review, settings),
+    ])
+  )
+  const doubtOf = (line: ReadingLine): Doubt["why"] | null => {
+    const review = reviews.get(line.form)
+    // What shuts more days to a second reading goes first: `readings-due.ts`.
+    if (refuted.has(line.at)) return "live days"
+    if (recalled.has(line.at)) return "first reading off"
+    return !review || isInDoubt(review, line) ? "its batch" : null
+  }
   let places = 0
   for (const [at, line] of lines.entries()) {
     // Frozen again for a later judge it starts anew. The days that it has read stay read: `openingsOn`.
@@ -241,6 +287,7 @@ export function bookOf(
       candidates.set(line.id, {
         frozen: line,
         state: "frozen",
+        doubt: null,
         isDisputed: false,
         place: null,
         admittedAt: null,
@@ -248,9 +295,8 @@ export function bookOf(
         admittedTo: null,
       })
     if (line.kind === "reading" && !replays.has(line.of)) {
-      const review = reviews.get(line.form)
-      const isDoubted =
-        !review || isInDoubt(review, line) || refuted.has(line.at)
+      const why = doubtOf(line)
+      const isDoubted = why !== null
       // As the ledger stood then: a place that was given is never taken back.
       const then = reviewOf(lines.slice(0, at + 1), line.form, settings)
       const isOn = then.firstReading === "on" && !isInDoubt(then, line)
@@ -259,6 +305,7 @@ export function bookOf(
         if (!one) continue
         if (one.state !== "proven" && one.state !== "stopped")
           one.state = isDoubted ? "in doubt" : word
+        one.doubt = why === null ? null : { reading: line.at, why }
         const isAdmitted =
           word === "passed" &&
           isOn &&

@@ -7,7 +7,7 @@
  *   pnpm --silent --filter @ktrader/live judge forward job.json    the forward judge up to the last of `days`
  *   pnpm --silent --filter @ktrader/live judge witness job.json    does the line of the moment `of` again (`witness.ts`)
  *   pnpm --silent --filter @ktrader/live judge save job.json       puts markets from files into the store (`save-days.ts`)
- *   pnpm --silent --filter @ktrader/live judge list < ledger.jsonl who stands where
+ *   pnpm --silent --filter @ktrader/live judge list < ledger.jsonl who stands where, and who has to be read next
  *
  * `read`, `forward` and `witness` write their lines to `out` and say nothing of them: a word counts once the ledger has it.
  */
@@ -16,16 +16,14 @@ import { dirname, resolve } from "node:path"
 
 import { bookOf } from "@ktrader/core/factory/book"
 import type { FreezeLine, JudgeLine } from "@ktrader/core/factory/book"
+import { readingsDue } from "@ktrader/core/factory/readings-due"
 import type { Seal } from "@ktrader/core/factory/sealed"
-import {
-  FIRST_READING_ADMITS,
-  PROGRAM_BATCH,
-  PROGRAM_JUDGE_FORM,
-} from "@ktrader/core/factory/settings"
+import { FIRST_READING_ADMITS } from "@ktrader/core/factory/settings"
 import { summarize } from "@ktrader/core/sim/stats"
 import { folderStore } from "@ktrader/db"
 
 import { backtestHistory } from "../jobs/backtest-history"
+import { BOOK } from "./family"
 import { practice, readFirst, readForward } from "./judge"
 import { valuesIn } from "./judge-days"
 import type { JudgeSetup, Start } from "./judge-days"
@@ -183,23 +181,33 @@ async function work(mode: string, path: string): Promise<void> {
 }
 
 function list(): void {
-  const { candidates, firstReading } = bookOf(
-    linesOf(readFileSync(0, "utf8")),
-    { form: PROGRAM_JUDGE_FORM, ...PROGRAM_BATCH }
-  )
+  const lines = linesOf(readFileSync(0, "utf8"))
+  const { candidates, firstReading } = bookOf(lines, BOOK)
   say(`The first reading is ${firstReading}.`)
   for (const [
     id,
-    { frozen, state, isDisputed, place, isForward, admittedTo },
+    { frozen, state, doubt, isDisputed, place, isForward, admittedTo },
   ] of candidates)
     say(
       [
         id,
-        `${state}${isDisputed ? ", disputed" : ""}`,
+        `${state}${state === "in doubt" && doubt ? ` (${doubt.why})` : ""}${isDisputed ? ", disputed" : ""}`,
         ...(frozen.openUntil === null ? ["open door"] : []),
         ...(isForward ? [`forward at place ${place?.toString() ?? ""}`] : []),
         ...(admittedTo ? [`admitted to ${admittedTo}`] : []),
         `${frozen.program} at ${frozen.commit.slice(0, 7)}`,
+      ].join(" | ")
+    )
+  const day = (ts: number): string => new Date(ts).toISOString().slice(0, 10)
+  for (const { id, why, waitsFor, readDays } of readingsDue(lines, BOOK))
+    say(
+      [
+        `read next: ${id}`,
+        why,
+        ...(waitsFor ? [`waits for ${waitsFor}`] : []),
+        ...(readDays.length > 0
+          ? [`not on ${readDays.map(day).join(" ")}`]
+          : []),
       ].join(" | ")
     )
 }
