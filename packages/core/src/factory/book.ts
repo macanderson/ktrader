@@ -139,6 +139,16 @@ export interface WitnessLine extends Line {
   missing: readonly string[]
 }
 
+/**
+ * The check of a batch in which no candidate was read: the one that every month gets that had no other. It speaks for its
+ * judge as the check of a reading does, and puts the readings around it in doubt in the same way. The judge never
+ * writes it: `linesIn` of `ledger.ts` makes it out of a row of the kind plant.
+ */
+export interface CheckLine extends Line {
+  kind: "check"
+  check: PlantCheck
+}
+
 export type JudgeLine =
   | FreezeLine
   | StartedLine
@@ -146,6 +156,7 @@ export type JudgeLine =
   | RefusedLine
   | ForwardLine
   | WitnessLine
+  | CheckLine
 
 /**
  * Why a reading counts no more. "its batch": the check of its batch or those around it (`reviewChecks`). "first reading
@@ -200,17 +211,25 @@ export interface BookSettings {
 const readingsIn = (lines: readonly JudgeLine[]): ReadingLine[] =>
   lines.flatMap((line) => (line.kind === "reading" ? [line] : []))
 
-function reviewOf(
+/** All checks of one form of the judge, with the time that the ledger gives them. */
+function checksIn(lines: readonly JudgeLine[], form: string): PlantCheck[] {
+  let last = -Infinity
+  return lines.flatMap((line) => {
+    if (line.kind !== "reading" && line.kind !== "check") return []
+    if (line.form !== form) return []
+    // The ledger alone says when: a job that started first can end last. Whoever writes the check of a month gives its
+    // time, so it can be that of another one. Then it comes right behind: two checks never have one time.
+    const at = line.kind === "check" ? Math.max(line.at, last + 0.001) : line.at
+    last = at
+    return [{ ...line.check, at }]
+  })
+}
+
+const reviewOf = (
   lines: readonly JudgeLine[],
   form: string,
   settings: BookSettings
-): Review {
-  const checks = readingsIn(lines)
-    .filter((line) => line.form === form)
-    // The ledger alone says when: a job that started first can end last.
-    .map(({ check, at }) => ({ ...check, at }))
-  return reviewChecks(checks, settings)
-}
+): Review => reviewChecks(checksIn(lines, form), settings)
 
 const isInDoubt = (review: Review, { at }: ReadingLine): boolean =>
   review.inDoubt.some(
@@ -243,9 +262,7 @@ function recalledBy(
   { recall }: BookSettings
 ): Set<number> {
   if (offAt === null) return new Set()
-  const ats = readingsIn(lines)
-    .filter((line) => line.form === form)
-    .map(({ at }) => at)
+  const ats = checksIn(lines, form).map(({ at }) => at)
   return new Set(ats.slice(Math.max(0, ats.indexOf(offAt) + 1 - recall)))
 }
 

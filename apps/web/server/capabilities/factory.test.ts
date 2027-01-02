@@ -142,6 +142,23 @@ describe("taking a ticket", () => {
     expect(ids.sort()).toEqual(["test:a", "test:b"])
   })
 
+  it("goes by what is out already, also when two ask at once", async () => {
+    // Room for one: nobody knows yet what a test costs, so each is taken for 2 dollars.
+    await on({ budget: { dayCost: 3_000_000 } })
+    await writeIdea("a")
+    await writeIdea("b")
+    await loop()
+    const both = await Promise.allSettled([
+      done("factory_take", { jobs: ["test"] }),
+      done("factory_take", { jobs: ["test"] }),
+    ])
+    expect(both.map(({ status }) => status).sort()).toEqual([
+      "fulfilled",
+      "rejected",
+    ])
+    expect((await told("factory_read", { state: "leased" })).found).toBe(1)
+  })
+
   it("lets a late worker write no result over that of the next one", async () => {
     await on()
     await writeIdea("a")
@@ -204,6 +221,19 @@ describe("writing", () => {
     expect(await told("factory_read", { id: to })).toMatchObject({
       links: [{ from: "good" }],
     })
+  })
+
+  it("refuses an id that the loop may need, so nobody can stand in its way", async () => {
+    await on()
+    for (const id of ["ideas:1", "test:good", "reading:7"])
+      expect(await refused("factory_write", { rows: [row(id)] })).toMatchObject(
+        { reason: "wrong_row" }
+      )
+    await writeIdea("good")
+    expect((await loop()).did.changed).toEqual([
+      "test:good waiting",
+      "ideas:1 waiting",
+    ])
   })
 
   it("has no way to write a ticket by hand", async () => {

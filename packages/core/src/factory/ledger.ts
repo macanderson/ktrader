@@ -11,6 +11,7 @@
  * the signal log goes through `withoutRuns` of `packages/db/src/deleted-runs.ts`.
  */
 import type {
+  CheckLine,
   ForwardLine,
   FreezeLine,
   JudgeLine,
@@ -68,6 +69,9 @@ export interface ScanBody {
 export interface PlantBody {
   /** The id of the row of its reading, or the month that it was made for. */
   batch: string
+  /** `PROGRAM_JUDGE_FORM` of the judge that was checked, and its commit. */
+  form: string
+  judge: string
   /** Which items were fakes and plants: `sealNumbers` of `@ktrader/live/factory/numbers-seal`, never in the clear. */
   key: SealedKey
   /** Null until every word is in. */
@@ -93,6 +97,12 @@ export const TICKET_JOBS = ["repair", "judge", "test", "ideas"] as const
 /** What a worker is asked to do. They are picked in this order. */
 export type TicketJob = (typeof TICKET_JOBS)[number]
 
+/** As `cost` and `usage` of a row, together. Null once one report did not say it. */
+export interface RunCost {
+  cost: number | null
+  usage: number | null
+}
+
 export interface TicketBody {
   job: TicketJob
   /** The id of the row that it is about: an idea, a ticket that failed, a reading. Or a candidate or a month. */
@@ -101,6 +111,10 @@ export interface TicketBody {
   task: string
   /** Somebody has started on it, so part of the work may be there. */
   hasBegun: boolean
+  /** How often somebody took it. Each time is a run of its own, also after it was done and is asked for again. */
+  runs: number
+  /** What the run that it is in, or was in last, has cost by its reports so far. Null before the first one. */
+  spent: RunCost | null
   /** In a row. A ticket that is done starts again from none. */
   failures: number
   /** What went wrong last. */
@@ -170,8 +184,38 @@ export const isKind = <Kind extends LedgerKind>(
   kind: Kind
 ): row is RowOf<Kind> => row.kind === kind
 
+/* Names */
+
+/**
+ * Ids that begin with one of these words and a colon belong to one kind: the loop and `rowOfLine` make them. Somebody else
+ * who took one would stand in the way of that row for ever, because a row is never removed.
+ */
+const OWN_WORDS: Readonly<Record<string, LedgerKind>> = {
+  ...{ repair: "ticket", judge: "ticket", plants: "ticket" },
+  ...{ test: "ticket", ideas: "ticket" },
+  ...{ freeze: "freeze", forward: "verdict", witness: "verdict" },
+  ...{ started: "reading", reading: "reading", refused: "reading" },
+}
+/** `given`: an id that somebody chose, a candidate's too. `made`: one that the loop or `rowOfLine` put words in front of. */
+export const LONGEST_ID = { given: 300, made: 400 } as const
+
+/** What is wrong with the id of a row, or null. */
+export function idProblem(id: string, kind: LedgerKind): string | null {
+  const word = /^([^:]+):/.exec(id)?.[1] ?? ""
+  const owner = Object.hasOwn(OWN_WORDS, word) ? OWN_WORDS[word] : undefined
+  if (owner === kind) return null
+  if (owner !== undefined)
+    return `id: Only a row of the kind ${owner} may begin with "${word}:". Put another word in front.`
+  return id.length > LONGEST_ID.given
+    ? `id: It may have ${LONGEST_ID.given.toString()} letters.`
+    : null
+}
+
+/** A line that the judge wrote itself. */
+export type WrittenLine = Exclude<JudgeLine, CheckLine>
+
 /** The state that a line of the judge has when it comes in. A reading gets another one from the loop. */
-export const stateOfLine = ({ kind }: JudgeLine): string =>
+export const stateOfLine = ({ kind }: WrittenLine): string =>
   ({
     freeze: "frozen",
     started: "started",
@@ -182,7 +226,7 @@ export const stateOfLine = ({ kind }: JudgeLine): string =>
   })[kind]
 
 /** How a line of the judge stands in this ledger. The same line gets the same id, so it comes in once. */
-export function rowOfLine(body: JudgeLine, by: string): Draft {
+export function rowOfLine(body: WrittenLine, by: string): Draft {
   const of =
     body.kind === "freeze" || body.kind === "refused" ? `:${body.id}` : ""
   return {
@@ -200,19 +244,31 @@ export function rowOfLine(body: JudgeLine, by: string): Draft {
   } as Draft
 }
 
-/** The lines of the judge in rows, each once and the oldest first, for `bookOf` and `readingsDue`. */
+/**
+ * The lines of the judge in rows, each once and the oldest first, for `bookOf` and `readingsDue`. The checks of batches
+ * without candidates are among them, each behind a reading of the same moment.
+ */
 export const linesIn = (rows: readonly LedgerRow[]): JudgeLine[] =>
   [
     ...new Map(
-      rows.flatMap((row) =>
-        row.kind === "freeze" ||
-        row.kind === "reading" ||
-        row.kind === "verdict"
-          ? [[row.id, row.body] as const]
+      rows.flatMap((row): [string, JudgeLine][] => {
+        if (isKind(row, "plant")) {
+          const { form, judge, check } = row.body
+          return check
+            ? [[row.id, { kind: "check", form, judge, at: check.at, check }]]
+            : []
+        }
+        return isKind(row, "freeze") ||
+          isKind(row, "reading") ||
+          isKind(row, "verdict")
+          ? [[row.id, row.body]]
           : []
-      )
+      })
     ).values(),
-  ].sort((a, b) => a.at - b.at)
+  ].sort(
+    (a, b) =>
+      a.at - b.at || Number(a.kind === "check") - Number(b.kind === "check")
+  )
 
 /* Links */
 

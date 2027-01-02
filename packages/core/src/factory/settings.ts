@@ -73,7 +73,15 @@ export const LOOP = {
   ideasAhead: 5,
   /** From this day of a month on, a batch with fakes and plants is asked for when the month has had none. */
   plantsFromDay: 20,
-  /** What a ticket counts when nobody says what it cost and nothing is known yet: 2 dollars, a million tokens. */
+  /** A reading that began this long ago and has no answer was left by whoever began it. */
+  answerMs: 86_400_000,
+  /** What one ticket may cost is the dearest of its job in this time. */
+  dearestMs: 7 * 86_400_000,
+  /** Letters of a task and of its parts, and of an error. A row takes 20,000, and a task holds two parts or an error. */
+  taskLetters: 19_000,
+  partLetters: 9_000,
+  errorLetters: 4_000,
+  /** What a run counts when nobody says what it cost and nothing is known yet: 2 dollars, a million tokens. */
   assumed: { cost: 2_000_000, usage: 1_000_000 },
   /** The record that an engine or a kind of payer without one starts from: one of its ideas in twenty passes. */
   prior: { passed: 1, tried: 20 },

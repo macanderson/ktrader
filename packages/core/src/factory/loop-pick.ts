@@ -1,50 +1,91 @@
 /**
  * Which ticket of the factory goes out next (`loop.ts`), and what may still be spent: repairs first, then the judge, a
- * test that somebody has begun, the best new idea, and new ideas last.
+ * test that somebody has begun, the best new idea, and new ideas last. And when the factory stands still (`idleOf`).
  */
 import { TICKET_JOBS } from "./ledger"
-import type { IdeaBody, RowOf, TicketJob } from "./ledger"
+import type { IdeaBody, RowOf, RunCost, TicketJob } from "./ledger"
 import { ideasIn, ticketsIn } from "./loop"
-import type { Budget, LoopView, LoopWish, Ticket } from "./loop"
+import type { Budget, LoopView, LoopWish, Spender, Ticket } from "./loop"
 import { LOOP } from "./settings"
 
 /* The money */
 
+const LIMITS = ["dayCost", "monthCost", "dayUsage", "monthUsage"] as const
+const partOf = (name: keyof Budget): keyof RunCost =>
+  name.endsWith("Cost") ? "cost" : "usage"
+
 export interface BudgetState {
-  /** With what nobody said counted as the dearest known. */
+  /** With what nobody said counted as the dearest of its kind. */
   spent: Record<keyof Budget, number>
-  /** What one more ticket may cost: the dearest known. */
-  next: { cost: number; usage: number }
-  /** The limits that one more ticket could pass. Then only repairs and the judge go on. */
-  near: (keyof Budget)[]
+  /** What one more ticket of each job may cost, and the limits that it could pass. Then only repairs and the judge go on. */
+  next: Record<TicketJob, Price & { near: (keyof Budget)[] }>
+}
+interface Price {
+  cost: number
+  usage: number
 }
 
-/** @param out Tickets that are out now. What they spend is not in the ledger yet. */
-export function budgetOf(
-  { spent, dearest, rows }: LoopView,
-  budget: Budget
-): BudgetState {
-  const out = ticketsIn(rows).filter(({ state }) => state === "leased").length
-  const next = {
-    cost: dearest.cost ?? LOOP.assumed.cost,
-    usage: dearest.usage ?? LOOP.assumed.usage,
-  }
-  const names = ["dayCost", "monthCost", "dayUsage", "monthUsage"] as const
-  const each = (name: keyof Budget): number =>
-    name.endsWith("Cost") ? next.cost : next.usage
-  const sums = Object.fromEntries(
-    names.map((name) => [
+/**
+ * What a run of this kind is taken to cost before anybody knows: the dearest of its kind in the last `LOOP.dearestMs`. An
+ * old one is forgotten, or one that cost more than a limit would keep every later one in for ever. With none to go by
+ * it is `LOOP.assumed`, and never more than a limit: one that is smaller would let nothing out, and nothing would be learned.
+ */
+function priceOf({ dearest }: LoopView, budget: Budget, who: Spender): Price {
+  const price = (part: keyof RunCost): number =>
+    dearest[who]?.[part] ??
+    Math.max(
+      1,
+      Math.min(
+        LOOP.assumed[part],
+        ...LIMITS.flatMap((name) =>
+          partOf(name) === part ? [budget[name] ?? Infinity] : []
+        )
+      )
+    )
+  return { cost: price("cost"), usage: price("usage") }
+}
+
+/**
+ * What was spent, and what may still go out. A limit holds as long as no ticket costs more than the dearest of its job so
+ * far: what is out is never taken back for its cost.
+ */
+export function budgetOf(view: LoopView, budget: Budget): BudgetState {
+  const prices = Object.fromEntries(
+    ([...TICKET_JOBS, "row"] as const).map((who) => [
+      who,
+      priceOf(view, budget, who),
+    ])
+  ) as Record<Spender, Price>
+  /** What the tickets that are out may still spend: it is not in the ledger yet. */
+  const open = (part: keyof RunCost): number =>
+    ticketsIn(view.rows)
+      .filter(({ state }) => state === "leased")
+      .reduce((sum, { body: { job, spent } }) => {
+        const soFar = spent?.[part] ?? 0
+        return sum + Math.max(0, prices[job][part] - soFar)
+      }, 0)
+  const spent = Object.fromEntries(
+    LIMITS.map((name) => [
       name,
-      spent[name].sum + spent[name].unsaid * each(name),
+      Object.entries(view.spent[name].unsaid).reduce(
+        (sum, [who, runs]) => sum + runs * prices[who as Spender][partOf(name)],
+        view.spent[name].sum
+      ),
     ])
   ) as Record<keyof Budget, number>
-  return {
-    spent: sums,
-    next,
-    near: names.filter((name) => {
+  const near = (job: TicketJob): (keyof Budget)[] =>
+    LIMITS.filter((name) => {
       const most = budget[name]
-      return most !== null && sums[name] + (out + 1) * each(name) > most
-    }),
+      const part = partOf(name)
+      return (
+        most !== null && spent[name] + open(part) + prices[job][part] > most
+      )
+    })
+  return {
+    spent,
+    next: Object.fromEntries(
+      TICKET_JOBS.map((job) => [job, { ...prices[job], near: near(job) }])
+    ) as BudgetState["next"],
   }
 }
 
@@ -118,7 +159,7 @@ export function pickTicket(
   if (!isOn) return null
   const tickets = ticketsIn(view.rows)
   const ideas = ideasIn(view.rows)
-  const isNear = budgetOf(view, budget).near.length > 0
+  const { next } = budgetOf(view, budget)
   const withModel = tickets.filter(
     ({ state, body }) => state === "leased" && NEEDS_MODEL.includes(body.job)
   ).length
@@ -131,7 +172,7 @@ export function pickTicket(
       ({ state, body: { job } }) =>
         state === "waiting" &&
         jobs.includes(job) &&
-        (!isNear || ALWAYS.includes(job)) &&
+        (next[job].near.length === 0 || ALWAYS.includes(job)) &&
         (withModel < workers || !NEEDS_MODEL.includes(job))
     )
     .map((ticket) => ({ ticket, worth: worth(ticket) }))
@@ -144,4 +185,46 @@ export function pickTicket(
         a.ticket.place - b.ticket.place
     )
   return best?.ticket ?? null
+}
+
+/* When it stands still */
+
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
+
+/** What is wrong with the factory as a whole, a sentence each. Nothing is late before it was on for that long. */
+export function idleOf(
+  view: LoopView,
+  { onSince, budget }: { onSince: number; budget: Budget },
+  now: number
+): string[] {
+  const { rows, last } = view
+  const { next } = budgetOf(view, budget)
+  /** A limit that holds the work up is the first thing to look at. */
+  const held = (job: TicketJob): string =>
+    next[job].near.length === 0
+      ? ""
+      : ` One more could pass the limit ${next[job].near.join(" and ")}, so none goes out.`
+  const isOld = (ts: number | null, most: number): boolean =>
+    now - Math.max(onSince, ts ?? 0) > most
+  const asleep = ticketsIn(rows).filter(({ state }) => state === "asleep")
+  const why =
+    asleep.length === 0
+      ? ""
+      : ` Tickets that failed too often: ${asleep
+          .slice(0, 5)
+          .map(({ id, body }) => `${id} (${body.error ?? "no error"})`)
+          .join(", ")}.`
+  return [
+    ...(isOld(last.test, LOOP.idleTestMs)
+      ? [
+          `The factory has finished no test for more than ${(LOOP.idleTestMs / HOUR).toString()} hours.${held("test")}${why}`,
+        ]
+      : []),
+    ...(isOld(last.idea, LOOP.idleIdeaMs)
+      ? [
+          `The factory has had no new idea for more than ${(LOOP.idleIdeaMs / DAY).toString()} days.${held("ideas")}`,
+        ]
+      : []),
+  ]
 }

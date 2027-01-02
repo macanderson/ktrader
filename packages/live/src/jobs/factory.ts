@@ -7,14 +7,11 @@
  * bot. It writes to the ledger of the factory and below `factory/` in the document store, and to nothing else:
  * `factory.test.ts` holds it to that.
  */
-import { idleOf, stepOf } from "@ktrader/core/factory/loop"
+import { stepOf } from "@ktrader/core/factory/loop"
+import { idleOf } from "@ktrader/core/factory/loop-pick"
 import { BOOK } from "@ktrader/core/factory/settings"
 import type { Db } from "@ktrader/db"
-import {
-  addToLedger,
-  NO_FACTORY_LEDGER,
-  readFactory,
-} from "@ktrader/db/factory-ledger"
+import { decideInLedger, NO_FACTORY_LEDGER } from "@ktrader/db/factory-ledger"
 
 import { copyLedger } from "../factory-loop/copies"
 import { factoryStatus, readFactorySettings } from "../factory-loop/settings"
@@ -30,9 +27,6 @@ export interface FactoryDid {
   /** What is wrong with the factory as a whole. The health check says it too. */
   problems: string[]
 }
-
-/** Workers write meanwhile. A step that one of them came before is worked out again. */
-const TRIES = 5
 
 export async function runFactory(
   tools: JobTools & { openDb: () => Promise<Db | null> }
@@ -70,20 +64,23 @@ export async function runFactory(
   if (copies.problem !== null)
     return end({ problems: [copies.problem] }, { failed: copies.problem })
 
-  for (let attempt = 1; attempt <= TRIES; attempt++) {
-    const now = clock.now()
-    const view = await readFactory(db, now)
-    if (view === NO_FACTORY_LEDGER) break
-    const steps = stepOf(view, BOOK, now)
-    const added = await addToLedger(db, steps, now)
-    if (added === NO_FACTORY_LEDGER || !added.added) continue
-    did.changed = added.rows.map(({ id, state }) => `${id} ${state}`)
-    did.problems = idleOf(view, settings.sinceTs, now)
-    await factoryStatus.save(store, { ts: now, problems: did.problems })
-    return end({})
-  }
-  return end(
-    {},
-    { failed: "Others wrote to the ledger each time that this run wanted to." }
+  const step = await decideInLedger(
+    db,
+    () => clock.now(),
+    (view, now) => ({
+      additions: stepOf(view, BOOK, now),
+      problems: idleOf(
+        view,
+        { onSince: settings.sinceTs, budget: settings.budget },
+        now
+      ),
+      now,
+    })
   )
+  // `copyLedger` has found it a moment ago.
+  if (step === NO_FACTORY_LEDGER) throw new Error(step)
+  did.changed = step.rows.map(({ id, state }) => `${id} ${state}`)
+  did.problems = step.problems
+  await factoryStatus.save(store, { ts: step.now, problems: step.problems })
+  return end({})
 }

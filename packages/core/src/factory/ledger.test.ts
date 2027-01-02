@@ -4,8 +4,7 @@ import { describe, expect, it } from "vitest"
 import { chainProblem, nextRows } from "./ledger-chain"
 import { draftProblem } from "./ledger-check"
 import { ADDRESS, linesIn, rowOfLine } from "./ledger"
-import type { JudgeLine } from "./book"
-import type { Draft } from "./ledger"
+import type { Draft, WrittenLine } from "./ledger"
 import { idea, ticket } from "./testing/rows"
 
 const NOW = Date.UTC(2026, 10, 2)
@@ -38,12 +37,29 @@ describe("a row", () => {
     )
   })
 
+  it("has no id that the loop or a line of the judge may need", () => {
+    for (const id of [
+      ...["ideas:1", "plants:2026-11", "test:a", "judge:a:new", "repair:x"],
+      ...["freeze:0:a", "started:1", "reading:2", "forward:3", "witness:4"],
+    ])
+      expect(draftProblem(idea(id)), id).toContain("Put another word in front")
+    for (const id of ["idea:1", "ideas", "papers:test:a"])
+      expect(draftProblem(idea(id)), id).toBeNull()
+    expect(draftProblem(ticket("test:a"))).toBeNull()
+    // The loop puts words in front of it, and that is an id too.
+    expect(draftProblem(idea("a".repeat(301)))).toContain("300")
+    expect(draftProblem(ticket(`test:${"a".repeat(300)}`))).toBeNull()
+  })
+
   it("keeps which items of a batch were planted under lock", () => {
     const sealed = { sealed: 1, key: "YQ==", iv: "YQ==", tag: "YQ==" }
     const plant = {
-      ...{ id: "plants:2026-11", rev: 1, kind: "plant", state: "sealed" },
+      ...{ id: "batch:2026-11", rev: 1, kind: "plant", state: "sealed" },
       ...{ by: "judge", cost: 0, usage: 0 },
-      body: { batch: "2026-11", key: { ...sealed, body: "YQ==" }, check: null },
+      body: {
+        ...{ batch: "2026-11", form: "p2", judge: "abc", check: null },
+        key: { ...sealed, body: "YQ==" },
+      },
     }
     expect(draftProblem(plant)).toBeNull()
     const open = [{ id: "1", kind: "fake", name: "a" }]
@@ -60,7 +76,7 @@ describe("a row", () => {
       ...{ fakesBroken: [], plantsFound: ["p"], plantsMissed: [] },
     }
     const live = { earned: [], stopped: [], agreed: [], doubted: [] }
-    const lines: JudgeLine[] = [
+    const lines: WrittenLine[] = [
       {
         ...{ ...head, kind: "freeze", at: 0, id: "a", key: "k", program: "a" },
         ...{ commit: "c", parameters: [], variables: [], trades: ["S"] },

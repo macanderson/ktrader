@@ -31,6 +31,7 @@ export const ticket = (
   ...{ id, rev: 1, kind: "ticket", state: "waiting" },
   body: {
     ...{ job: "test", about: null, task: "Do it.", hasBegun: false },
+    ...{ runs: 0, spent: null },
     ...{ failures: 0, error: null, lease: null, sleep: null, made: [] },
     ...body,
   },

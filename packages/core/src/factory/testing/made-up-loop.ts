@@ -1,40 +1,70 @@
 /** A ledger in memory with the loop on top, for its tests: each `step` writes what the loop says and time goes on. */
 import { nextRows } from "../ledger-chain"
 import { isKind } from "../ledger"
-import type { Draft, LedgerRow, Link } from "../ledger"
-import { reportTicket, stepOf, takeTicket } from "../loop"
-import type { LoopView, LoopWish, Report, Spent } from "../loop"
+import type { Draft, LedgerRow, Link, RunCost } from "../ledger"
+import { reportTicket, stepOf, takeTicket, waitsFor } from "../loop"
+import type { LoopView, LoopWish, Report, Spender, Spent } from "../loop"
 import { pickTicket } from "../loop-pick"
-import { BOOK } from "../settings"
+import { BOOK, LOOP } from "../settings"
 
 export const ON: LoopWish = {
   ...{ isOn: true, workers: 2 },
   budget: { dayCost: null, monthCost: null, dayUsage: null, monthUsage: null },
 }
 
+const spenderOf = (row: LedgerRow): Spender =>
+  isKind(row, "ticket") ? row.body.job : "row"
+
 /** What the store answers, worked out from every row. `packages/db` does the same in SQL. */
 export function viewOf(rows: readonly LedgerRow[], now: number): LoopView {
-  const since = (length: number, what: "cost" | "usage"): Spent => {
+  const since = (length: number, what: keyof RunCost): Spent => {
     const from = new Date(now).toISOString().slice(0, length)
-    const values = rows
-      .filter(({ ts }) => new Date(ts).toISOString().startsWith(from))
-      .map((row) => row[what])
-    return {
-      sum: values.reduce<number>((sum, one) => sum + (one ?? 0), 0),
-      unsaid: values.filter((one) => one === null).length,
+    const all = rows.filter(({ ts }) =>
+      new Date(ts).toISOString().startsWith(from)
+    )
+    const runs = new Map(
+      all
+        .filter((row) => row[what] === null)
+        .map((row) => [
+          isKind(row, "ticket")
+            ? `${row.id} ${row.body.runs.toString()}`
+            : row.place.toString(),
+          spenderOf(row),
+        ])
+    )
+    const unsaid: Spent["unsaid"] = {}
+    for (const who of runs.values()) unsaid[who] = (unsaid[who] ?? 0) + 1
+    return { sum: all.reduce((sum, row) => sum + (row[what] ?? 0), 0), unsaid }
+  }
+  const dearest: LoopView["dearest"] = {}
+  for (const row of rows) {
+    if (row.ts < now - LOOP.dearestMs) continue
+    const most = (dearest[spenderOf(row)] ??= { cost: null, usage: null })
+    for (const what of ["cost", "usage"] as const) {
+      const one = isKind(row, "ticket") ? row.body.spent?.[what] : row[what]
+      // What is under way, or is no ticket, and has cost nothing says nothing about the next one.
+      const says = isKind(row, "ticket") && row.state !== "leased" ? 0 : 1
+      if (one != null && one >= says)
+        most[what] = Math.max(most[what] ?? 0, one)
     }
   }
-  const most = (what: "cost" | "usage"): number | null =>
-    Math.max(0, ...rows.map((row) => row[what] ?? 0)) || null
+  const newest = [...new Map(rows.map((row) => [row.id, row])).values()]
+  const awaited = new Set(newest.flatMap((row) => waitsFor(row)?.row ?? []))
+  const got = new Map(
+    rows
+      .filter(({ id }) => awaited.has(id))
+      .map(({ id, state, place }) => [`${id} ${state}`, { id, state, place }])
+  )
   const last = (fits: (row: LedgerRow) => boolean): number | null =>
     rows.findLast(fits)?.ts ?? null
   return {
-    rows: [...new Map(rows.map((row) => [row.id, row])).values()],
+    rows: newest,
     spent: {
       ...{ dayCost: since(10, "cost"), monthCost: since(7, "cost") },
       ...{ dayUsage: since(10, "usage"), monthUsage: since(7, "usage") },
     },
-    dearest: { cost: most("cost"), usage: most("usage") },
+    dearest,
+    got: [...got.values()],
     last: {
       test: last(
         (row) =>

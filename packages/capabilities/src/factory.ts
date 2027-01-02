@@ -6,6 +6,7 @@
 import {
   LINK_WORDS,
   LEDGER_KINDS,
+  LONGEST_ID,
   TICKET_JOBS,
 } from "@ktrader/core/factory/ledger"
 import { z } from "zod"
@@ -13,7 +14,7 @@ import { z } from "zod"
 import { capability } from "./capability"
 import { why } from "./why"
 
-const id = z.string().regex(/^\S{1,300}$/)
+const id = z.string().regex(/^\S+$/).max(LONGEST_ID.made)
 const ids = z.array(id).max(1_000)
 const money = z.int().min(0).max(Number.MAX_SAFE_INTEGER)
 const limit = (what: string) =>
@@ -21,7 +22,7 @@ const limit = (what: string) =>
 const cost = money
   .nullable()
   .describe(
-    "What it cost in millionths of a dollar. null when you do not know: that counts as the dearest known. Never write 0 for it."
+    "What it cost in millionths of a dollar. null when you do not know: the whole run then counts as the dearest of its kind. Never write 0 for it."
   )
 const usage = money
   .nullable()
@@ -135,7 +136,11 @@ export const factoryCapabilities = {
         rows: z
           .array(
             z.strictObject({
-              id,
+              id: id
+                .max(LONGEST_ID.given)
+                .describe(
+                  "Out of the work, so that the same work gives the same one. Words such as test: and judge: in front are for the loop."
+                ),
               rev: z.int().min(1).describe("1 for a new thing."),
               kind: z.enum(WRITTEN),
               state: z.string().min(1).max(40),

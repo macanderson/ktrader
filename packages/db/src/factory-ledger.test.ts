@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import { ensureSchema, sqlState } from "./client"
 import {
   addToLedger,
+  decideInLedger,
   knownIds,
   listLedger,
   listLinks,
@@ -84,6 +85,23 @@ describe("adding", () => {
     expect(await everything()).toHaveLength(3)
   })
 
+  it("lets two decide one after the other, each on what the one before wrote", async () => {
+    const seen: number[] = []
+    const one = (id: string) =>
+      decideInLedger(
+        test.db,
+        () => NOW,
+        ({ rows }) => {
+          seen.push(rows.length)
+          // Only the first one finds room.
+          return { additions: rows.length === 0 ? [{ draft: idea(id) }] : [] }
+        }
+      )
+    await Promise.all([one("a"), one("b"), one("c")])
+    expect(seen).toEqual([0, 1, 1])
+    expect(await everything()).toHaveLength(1)
+  })
+
   it("refuses a body that does not fit, and all that came with it", async () => {
     const wrong = { ...idea("b"), body: { text: "no idea" } } as never
     await expect(add(idea("a"), wrong)).rejects.toThrow("cannot be written")
@@ -119,12 +137,50 @@ describe("adding", () => {
 it("answers what the loop goes by, as its own tests work it out", async () => {
   const spent = (id: string, cost: number | null, usage: number | null) =>
     idea(id, {}, { cost, usage })
+  const lease = { holder: "w", until: NOW }
+  const unsaid = { cost: null, usage: null }
+  const run = (runs: number, cost: number | null, usage: number | null) => ({
+    ...{ runs, spent: { cost, usage } },
+  })
+  const wake = { row: "b", state: "frozen" }
   for (const [at, ...drafts] of [
-    [NOW - 40 * DAY, spent("old", 9_000_000, 1)],
+    [
+      NOW - 40 * DAY,
+      spent("old", 9_000_000, 1),
+      ticket("dear", run(1, 8_000_000, 1), { state: "done", ...unsaid }),
+    ],
     [NOW - 1.5 * DAY, spent("month", 200, null), spent("unsaid", null, 3)],
-    [NOW, spent("today", null, 7), ticket("t", {}, { state: "done" })],
+    [
+      NOW,
+      spent("today", null, 7),
+      ticket("t", run(1, 0, null), { state: "done", cost: 50, usage: null }),
+      idea("b", {}, { state: "frozen" }),
+      idea("s", { sleep: { why: "x", wake } }, { state: "asleep" }),
+    ],
     [NOW + 1, idea("today", {}, { rev: 2, state: "dead" })],
-    [NOW + 2, ticket("t", {}, { rev: 2 }), ticket("j", { job: "judge" })],
+    [NOW + 1, idea("b", {}, { rev: 2, state: "frozen" })],
+    [
+      NOW + 2,
+      ticket("t", {}, { rev: 2 }),
+      ticket("j", { job: "judge" }),
+      idea("b", {}, { rev: 3, state: "probation" }),
+    ],
+    [
+      NOW + 2,
+      // One run that reports twice without a cost, and another one of the same ticket.
+      ...[1, 2, 3].map((at) =>
+        ticket(
+          "r",
+          { job: "repair", lease, ...run(at < 3 ? 1 : 2, null, 5 * at) },
+          { rev: at, state: "leased", ...unsaid }
+        )
+      ),
+      ticket(
+        "i",
+        { job: "ideas", lease, ...run(1, 0, 0) },
+        { state: "leased" }
+      ),
+    ],
   ] as const)
     await addToLedger(
       test.db,
@@ -135,9 +191,22 @@ it("answers what the loop goes by, as its own tests work it out", async () => {
   if (view === NO_FACTORY_LEDGER) throw new Error(view)
   const expected = viewOf(await everything(), NOW + 3)
   const byPlace = [...expected.rows].sort((a, b) => a.place - b.place)
-  expect(view).toEqual({ ...expected, rows: byPlace })
-  expect(view.spent.monthCost).toEqual({ sum: 1_200, unsaid: 2 })
+  const places = (got: typeof view.got) =>
+    [...got].sort((a, b) => a.place - b.place)
+  expect({ ...view, got: places(view.got) }).toEqual({
+    ...{ ...expected, rows: byPlace, got: places(expected.got) },
+  })
+  expect(view.spent.monthCost.unsaid).toEqual({ row: 2, repair: 2 })
+  // What is under way and has cost nothing so far says nothing, and what was long ago is forgotten.
+  expect(view.dearest).toEqual({
+    row: { cost: 1_000, usage: 100 },
+    test: { cost: 0, usage: null },
+    repair: { cost: null, usage: 15 },
+    ideas: { cost: null, usage: null },
+    judge: { cost: null, usage: null },
+  })
   expect(view.last).toEqual({ test: NOW, idea: NOW })
+  expect(view.got).toContainEqual({ id: "b", state: "frozen", place: 10 })
 })
 
 describe("the database itself", () => {

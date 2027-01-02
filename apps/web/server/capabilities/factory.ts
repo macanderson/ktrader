@@ -13,6 +13,7 @@ import { readingsDue } from "@ktrader/core/factory/readings-due"
 import type { Db } from "@ktrader/db"
 import {
   addToLedger,
+  decideInLedger,
   knownIds,
   NO_FACTORY_LEDGER,
   readFactory,
@@ -47,8 +48,6 @@ const NO_LEDGER = no(
 )
 /** What came of a change is cut at 4,000 letters (`settle`), and a task can be longer. */
 const MOST_TASK = 3_000
-/** Workers write at the same time. Whoever came second looks again. */
-const TRIES = 5
 
 /* Reading */
 
@@ -115,27 +114,22 @@ export const readFactoryState: Reader<"factory_read"> = async (
 
 type Decided = { additions: Addition[]; says: string }
 
-/** Decides on the ledger as it is, writes, and decides again when somebody was faster. */
+/** Decides on the ledger as it is and writes, while nobody else can. */
 async function decideAndWrite(
   db: Db,
   { tools }: Context,
   decide: (view: LoopView, now: number) => Answer<Decided>
 ): Promise<Answer<string>> {
-  for (let attempt = 1; attempt <= TRIES; attempt++) {
-    const now = tools.now()
-    const view = await readFactory(db, now)
-    if (view === NO_FACTORY_LEDGER) return NO_LEDGER
-    const decided = decide(view, now)
-    if (!decided.ok) return decided
-    const added = await addToLedger(db, decided.value.additions, now)
-    if (added === NO_FACTORY_LEDGER) return NO_LEDGER
-    if (added.added) return yes(decided.value.says)
-  }
-  return no(
-    409,
-    "busy",
-    "Others wrote to the ledger at the same time. Nothing was written. Ask again."
+  const done = await decideInLedger(
+    db,
+    () => tools.now(),
+    (view, now) => {
+      const decided = decide(view, now)
+      return { decided, additions: decided.ok ? decided.value.additions : [] }
+    }
   )
+  if (done === NO_FACTORY_LEDGER) return NO_LEDGER
+  return done.decided.ok ? yes(done.decided.value.says) : done.decided
 }
 
 /** Why no ticket goes out, in the order in which somebody would look. */
@@ -144,12 +138,17 @@ function whyNone(
   settings: Parameters<typeof pickTicket>[1]
 ): string {
   if (!settings.isOn) return "The factory is off. factory_set turns it on."
-  const { near } = budgetOf(view, settings.budget)
-  if (near.length > 0)
-    return `One more ticket could pass the limit ${near.join(" and ")}, so only repairs and the judge go out, and none of them waits.`
   const waiting = ticketsIn(view.rows).filter(
     ({ state }) => state === "waiting"
   )
+  const { next } = budgetOf(view, settings.budget)
+  const near = new Set(
+    waiting.flatMap(({ body: { job } }) =>
+      job === "test" || job === "ideas" ? next[job].near : []
+    )
+  )
+  if (near.size > 0)
+    return `One more ticket could pass the limit ${[...near].join(" and ")}. Then only what stays below it goes out, and repairs and the judge. None of that waits for you.`
   return waiting.length === 0
     ? "No ticket waits. The loop looks for new work every five minutes."
     : `${waiting.length.toString()} tickets wait, and none of them is for you now: they are for other jobs, or ${settings.workers.toString()} tickets that need a model are out already, which is the most.`

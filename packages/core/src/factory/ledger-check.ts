@@ -4,14 +4,29 @@
  */
 import { z } from "zod"
 
-import { LEDGER_KINDS, LEDGER_STATES, stateOfLine, TICKET_JOBS } from "./ledger"
+import {
+  idProblem,
+  LEDGER_KINDS,
+  LEDGER_STATES,
+  LONGEST_ID,
+  stateOfLine,
+  TICKET_JOBS,
+} from "./ledger"
 import type { Bodies, Draft, LedgerKind } from "./ledger"
 
 const text = z.string().trim().min(1).max(20_000)
-const id = z
-  .string()
-  .regex(/^\S{1,300}$/, "Has to be 1 to 300 characters without a space.")
+const idUpTo = (most: number) =>
+  z
+    .string()
+    .regex(
+      new RegExp(`^\\S{1,${most.toString()}}$`),
+      `Has to be 1 to ${most.toString()} characters without a space.`
+    )
+const id = idUpTo(LONGEST_ID.made)
 const ids = z.array(id).max(10_000)
+/** Rows get longer ids out of those of candidates, so these are shorter. */
+const candidate = idUpTo(LONGEST_ID.given)
+const candidates = z.array(candidate).max(10_000)
 const ts = z.int().min(0)
 const count = z.int().min(0)
 const days = z.array(z.int().min(0)).max(10_000)
@@ -28,7 +43,7 @@ const sleep = z
   .nullable()
 const word = z.enum(["passed", "not passed", "broken"])
 const line = { form: text, judge: text, at: ts }
-const answers = z.array(z.strictObject({ id, admittedAt: ts }))
+const answers = z.array(z.strictObject({ id: candidate, admittedAt: ts }))
 const numbers = z.unknown()
 
 const plantCheck = z.strictObject({
@@ -66,7 +81,7 @@ const BODIES = {
   freeze: z.strictObject({
     ...line,
     kind: z.literal("freeze"),
-    id,
+    id: candidate,
     key: text,
     program: text,
     commit: text,
@@ -88,7 +103,7 @@ const BODIES = {
     z.strictObject({
       ...line,
       kind: z.literal("started"),
-      ids,
+      ids: candidates,
       days,
       seed: z.number(),
       isReplay: z.boolean(),
@@ -99,7 +114,11 @@ const BODIES = {
       of: ts,
       tries: count,
       results: z.array(
-        z.strictObject({ id, word, sees: z.number().nullable() })
+        z.strictObject({
+          id: candidate,
+          word,
+          sees: z.number().nullable(),
+        })
       ),
       check: plantCheck,
       admits: z.boolean(),
@@ -109,7 +128,7 @@ const BODIES = {
       ...line,
       kind: z.literal("refused"),
       of: ts,
-      id,
+      id: candidate,
       why: text,
       hasRead: z.boolean(),
     }),
@@ -119,24 +138,24 @@ const BODIES = {
       ...line,
       kind: z.literal("forward"),
       day: z.int().min(0),
-      earned: ids,
-      stopped: ids,
+      earned: candidates,
+      stopped: candidates,
       live: z.enum(["saved", "recorded"]),
       agreed: answers,
       doubted: answers,
-      missing: z.array(z.strictObject({ id, why: text })),
+      missing: z.array(z.strictObject({ id: candidate, why: text })),
       numbers,
     }),
     z.strictObject({
       ...line,
       kind: z.literal("witness"),
       of: ts,
-      words: z.array(z.strictObject({ id, word })),
-      earned: ids,
-      stopped: ids,
+      words: z.array(z.strictObject({ id: candidate, word })),
+      earned: candidates,
+      stopped: candidates,
       agreed: answers,
       doubted: answers,
-      missing: ids,
+      missing: candidates,
     }),
   ]),
   scan: z.strictObject({
@@ -148,6 +167,8 @@ const BODIES = {
   }),
   plant: z.strictObject({
     batch: id,
+    form: text,
+    judge: text,
     key: z.strictObject({
       sealed: z.literal(1),
       key: base64,
@@ -163,6 +184,10 @@ const BODIES = {
     about: id.nullable(),
     task: text,
     hasBegun: z.boolean(),
+    runs: count,
+    spent: z
+      .strictObject({ cost: count.nullable(), usage: count.nullable() })
+      .nullable(),
     failures: count,
     error: text.nullable(),
     lease: z.strictObject({ holder: text, until: ts }).nullable(),
@@ -210,7 +235,7 @@ export function draftProblem(draft: unknown): string | null {
     .object({ body: BODIES[kind.data.kind] })
     .safeParse({ body: kind.data.body })
   if (!body.success) return problemsIn(body.error)
-  return stateProblem(draft as Draft)
+  return idProblem(head.data.id, kind.data.kind) ?? stateProblem(draft as Draft)
 }
 
 const problemsIn = ({ issues }: z.ZodError): string =>
