@@ -213,7 +213,8 @@ settled on, so Bitcoin is traded on it while the official index is away. No othe
 coin's estimate was checked (`estimateChecked` in the coin's row). Such a coin is
 traded on its official index alone: its engine never hears the estimate, and while
 the index has not come for five seconds the bot opens nothing on the coin's
-contracts and cancels the bids that wait there. `desk.problem` says why in one
+contracts and cancels the bids that wait there. An underlying that only a package prices comes
+once a minute through `Desk.hear`, and there it is 63 seconds. `desk.problem` says why in one
 sentence. So nothing is bought on a price that nobody vouches for. What the bot
 holds there it still sells, by the strategy's exit plan or after a stop, because the
 contract's own price comes from Kalshi's order book. A rule that buys in turns sells

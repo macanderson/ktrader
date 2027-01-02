@@ -96,6 +96,44 @@ describe("a series whose odds only a package can give", () => {
     )
   })
 
+  it("is open to a bot from a price that is handed over until the next one is late", () => {
+    const heard: unknown[] = []
+    const desk = createDesk({
+      openHub: (of) => ({
+        of,
+        start: () => undefined,
+        stop: () => undefined,
+        on: () => () => undefined,
+        snapshot: () => [],
+      }),
+      inputs: {
+        learned: {},
+        events: [],
+        settings: { bankroll: 0, risk: "standard" },
+      },
+      onIndex: (event) => heard.push(event),
+    })
+    desk.follow(NAMES)
+    const tick = { ts: TUESDAY, value: 150.1, source: "official" } as const
+    const price = { type: "index", coin: "USDJPY", tick } as const
+    desk.hear(price)
+    expect(heard).toEqual([price])
+    for (const [ms, isOpen] of [
+      [0, true],
+      [59_000, true],
+      // The turn after the next minute tries for the last time.
+      [64_000, false],
+    ] as const)
+      expect(desk.problem("KXUSDJPY15M", TUESDAY + ms) === null).toBe(isOpen)
+    // Nobody takes it for another pair's.
+    expect(desk.problem("KXEURUSD15M", TUESDAY)).toContain(
+      "There is no new price of Euro."
+    )
+    // It is asked for an hour back, and only the newest of that says something about now.
+    desk.hear({ ...price, tick: { ...tick, ts: TUESDAY - 120_000 } })
+    expect(desk.problem("KXUSDJPY15M", TUESDAY)).not.toBeNull()
+  })
+
   it("is in no list that jobs, pages and datasets go over", () => {
     const followed = [
       ...UPDOWN_SERIES.map(({ series }) => series),

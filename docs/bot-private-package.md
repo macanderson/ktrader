@@ -21,6 +21,9 @@ An underlying that is no coin comes the same way:
   row, with what the chart has of the time before. Each thread that trades asks Kalshi once a minute for each of
   them, and once more when the answer lacks the second in which the minute ended. An underlying without such a row has
   no live price yet.
+- The seconds go to the package by way of the thread's desk (`Desk.hear`). Until one has come, and from 63 seconds
+  after the newest one on (`RATE_SILENCE`), the desk opens nothing on contracts about that underlying, whatever the
+  package says. So a turn on the minute never buys by the price of the minute before.
 
 **A package that suits a thread that trades.**
 

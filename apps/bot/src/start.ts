@@ -540,7 +540,8 @@ export async function runBot(
       underlyingCharts &&
       new UnderlyingSeconds({
         ...{ rest: underlyingCharts, clock, log },
-        onIndex: (event) => packageOdds?.hear(event),
+        // No hub has these prices. Without them the desk opens nothing there, whatever the odds.
+        onIndex: (event) => desk.hear(event),
       })
     const desk = createDesk({
       openHub: (of) =>
