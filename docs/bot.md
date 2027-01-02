@@ -600,7 +600,7 @@ their newest minute, which they have in every backtest. A rule with `entry.waits
 leaves its turn open until that reading is in, one second at most, and pays for it with a
 later order (`waitForMinute` in `packages/core/src/live/minute-wait.ts`). No backtest shows
 which of the two makes more, only trades do. A strategy that waits is a version of its own,
-because the wait is in its rule. While the price is older
+because the wait is in its rule: `learned-odds@14` ("Waiting for the minute" in `docs/strategies.md`). While the price is older
 than the limit, or the exchange takes no order, the bot leaves the turn open for four seconds
 and tries again at every look, so a price that comes a second late still buys. An order that
 was not sent bought nothing: it is none of `maxEntries`, and no pause follows it. A `cooldown` counts
@@ -1138,7 +1138,7 @@ is no gate and stops nothing. The signs of the watch ring (`docs/shepherd.md`), 
   of trades that both made. Two orders that wait at one limit cost the same whenever both fill, so the
   fees, who waited, and what each made alone stand beside it.
 - _One pace against another_ (`windows`, `windowByWindow` for an agent, `paired.ts`): there when one of the two trades a
-  rule with a pace of its own. The unit is the window that both watched, one without a trade is zero, and what closes in
+  rule with a pace of its own, or one that waits for its minute. The unit is the window that both watched, one without a trade is zero, and what closes in
   the same quarter of an hour is one observation. It gives what the fast one made more after fees, with its margin, the
   least that it is with 95% certainty, and the chance that luck alone does as well, beside each bot's orders, fills, price, fees and
   largest fall. It gives no verdict: the bar and the number of windows stand in the experiment, and it is read at the end.

@@ -1,4 +1,5 @@
 /** The numbers behind the variables. None is a rule of the code, so none has a default where its source names none. */
+import { STREAMS } from "./events"
 import type { Stream } from "./events"
 import { tradingHoursProblem } from "../trading-hours"
 import type { Timetable } from "../trading-hours"
@@ -79,6 +80,29 @@ export function swingStepOf(span: number): number | null {
   const step = Math.max(SWING_STEP, span / MOST_STEPS)
   const isWhole = Number.isInteger(step) && Number.isInteger(span / step)
   return isWhole && span >= 2 * step ? step : null
+}
+
+/** How far back anything is looked at, in ms. Who keeps that much can forget the rest. */
+export function reachOf({
+  ageSeconds,
+  spansSeconds,
+  barReachSeconds,
+  indexSpansSeconds,
+}: VariableSettings): { market: number; index: number } {
+  const market =
+    Math.ceil(
+      Math.max(
+        // A change of speed compares two spans.
+        2 * (spansSeconds.at(-1) ?? 0),
+        barReachSeconds,
+        // The newest minute is the newest for as long.
+        ageSeconds.minutes === undefined ? 0 : 60
+      ) +
+        Math.max(...STREAMS.map((stream) => ageSeconds[stream] ?? 0)) +
+        // A reading of the index counts for a second.
+        1
+    ) * 1_000
+  return { market, index: market + (indexSpansSeconds?.at(-1) ?? 0) * 1_000 }
 }
 
 /** The id of an index as a part of a column's name: "ETHUSD_RTI" is "ethusd_rti". */

@@ -48,17 +48,22 @@ export function moreTradesOf({
   barReachSeconds,
 }: VariableSettings): Variable[] {
   const age = ageSeconds.trades
-  const base = {
+  const common = {
     version: 1,
     of: "market",
     inputs: { trades: age },
     unit: "usual",
   } as const
   const last = { to: age, reach: barReachSeconds }
+  const base = {
+    ...common,
+    readsFrom: { trades: { ago: last.to + last.reach } },
+  }
   const reached = `Looks back ${barReachSeconds} s at most`
 
   const overSpans = spansSeconds.flatMap((span): Variable[] => {
     const [from, over] = [age + span, `over the last ${span} s`]
+    const base = { ...common, readsFrom: { trades: { ago: from } } }
     const list = (view: View) => view.orderList(from, age)
     return [
       {

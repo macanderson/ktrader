@@ -32,6 +32,9 @@ export function lastWhere<T>(
   return low - 1
 }
 
+/** How long the newest minute bar is the newest. */
+export const MINUTE_MS = 60_000
+
 export interface Top {
   bid: BookLevel | null
   ask: BookLevel | null
@@ -297,8 +300,8 @@ export class TradeHistory {
   }
 }
 
-/** Kalshi relays a reading a second. An older one does not stand in for one that is missing. */
-const INDEX_EVERY = 1_000
+/** In ms. Kalshi relays a reading a second. An older one does not stand in for one that is missing. */
+export const INDEX_EVERY = 1_000
 
 export class IndexHistory {
   /** Two lists and not one of pairs: a day of readings is walked through every second, and this is many times as fast. */

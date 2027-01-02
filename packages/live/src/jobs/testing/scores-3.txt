@@ -11,6 +11,7 @@ learned-odds@10 on btc-15m: 36 days, 540 trades, 14.55 made, account 100.00 to 1
 learned-odds@11 on btc-15m: 36 days, 540 trades, 14.55 made, account 100.00 to 197.63, K 37/41, f80f38dc7b3c
 learned-odds@12 on btc-15m: 36 days, 540 trades, 14.55 made, account 100.00 to 197.63, K 37/41, f025418a4847
 learned-odds@13 on btc-15m: 36 days, 641 trades, 34.97 made, account 100.00 to 239.29, K 45/81, b3e5193b73d3
+learned-odds@14 on btc-15m: 36 days, 540 trades, 14.55 made, account 100.00 to 197.63, K 37/41, f2d940b2bf06
 late-favorite@1 on btc-15m: 36 days, 3107 trades, -685.13 made, account 100.00 to 86.00, K 1/1, f20727cb67aa
 first-to-30@1 on btc-15m: 36 days, 3101 trades, -946.51 made, account 100.00 to 99.88, K -/-, 38317ddce674
 snap-back@1 on btc-15m: 36 days, 7350 trades, -1931.22 made, account 100.00 to 88.64, K 1/1, b7091e743c36

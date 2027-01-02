@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -213,8 +214,12 @@ func filled(lines []string) (n uint64) {
 	return n
 }
 
+// Each boss asks under a name of its own. ClickHouse can answer a question and still have it on its
+// list of running ones for a moment, and then refuses the next one that comes with the same id.
+var bosses atomic.Uint64
+
 func (w *world) boss() *clickhouse {
-	return &clickhouse{address: w.set.clickhouseURL, user: "boss", password: "boss", name: "test", settings: loaderSettings}
+	return &clickhouse{address: w.set.clickhouseURL, user: "boss", password: "boss", name: fmt.Sprintf("boss-%d", bosses.Add(1)), settings: loaderSettings}
 }
 
 // ask gives the answer of a SELECT as text: tab-separated, one row a line.

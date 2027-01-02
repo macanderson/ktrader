@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -134,6 +135,38 @@ func TestAStartNamesRebuildWhenATableHasOtherColumns(t *testing.T) {
 	w.rebuild()
 	w.load()
 	sameLake(t, "after the rebuild", w.picture(), want)
+}
+
+// A number that gets more decimals is the one change that a table takes in its place: a rebuild takes the lake away for
+// hours, and no row's number changes.
+func TestAStartGivesANumberMoreDecimals(t *testing.T) {
+	w := newWorld(t)
+	w.first()
+	w.load()
+	want := w.picture()
+	w.spoil("ALTER TABLE lake.index_1s_fast MODIFY COLUMN value Nullable(Decimal(38, 8)), MODIFY COLUMN avg_60s Nullable(Decimal(38, 8))")
+	w.load()
+	sameLake(t, "after a start over fewer decimals", w.picture(), want)
+	if got := w.ask("SELECT groupUniqArray(type) FROM system.columns WHERE table = 'index_1s_fast' AND name IN ('value', 'avg_60s')"); got != "['Nullable(Decimal(38, 18))']" {
+		t.Errorf("the columns are %s", got)
+	}
+}
+
+func TestOnlyMoreDecimalsAreTakenInPlace(t *testing.T) {
+	const has = "`a` Int64, `b` Nullable(Decimal(38, 8)), `c` Decimal(38, 4)"
+	for want, wider := range map[string][]string{
+		"`a` Int64, `b` Nullable(Decimal(38, 18)), `c` Decimal(38, 4)":  {"`b` Nullable(Decimal(38, 18))"},
+		"`a` Int64, `b` Nullable(Decimal(38, 18)), `c` Decimal(38, 18)": {"`b` Nullable(Decimal(38, 18))", "`c` Decimal(38, 18)"},
+		"`a` Int64, `b` Nullable(Decimal(38, 6)), `c` Decimal(38, 4)":   nil,
+		"`a` Int64, `b` Decimal(38, 18), `c` Decimal(38, 4)":            nil,
+		"`a` UInt64, `b` Nullable(Decimal(38, 18)), `c` Decimal(38, 4)": nil,
+		"`a` Int64, `d` Nullable(Decimal(38, 18)), `c` Decimal(38, 4)":  nil,
+		"`a` Int64, `b` Nullable(Decimal(38, 18))":                      nil,
+	} {
+		if got := widened(has, want); !slices.Equal(got, wider) {
+			t.Errorf("%s: %q, wanted %q", want, got, wider)
+		}
+	}
 }
 
 // The loader puts a view where a table of the same name would be. It never does that to a

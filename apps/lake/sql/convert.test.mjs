@@ -422,37 +422,40 @@ test("life and the indexes: a field that its column cannot hold is in extra and 
   const values = (table) =>
     rowsOf(table).map((row) => [row.value, [...row.unknown].sort()])
   assert.deepEqual(values("index_1s"), [
-    ["123.45000000", []],
-    ["123.50000000", ["new_tomorrow"]],
+    ["123.450000000000000000", []],
+    ["123.500000000000000000", ["new_tomorrow"]],
     [null, ["avg_60s_data", "data"]],
-    ["0.00000001", []],
-    [null, ["data"]], // "65000.123456789999": ten decimals
+    ["0.000000010000000000", []],
+    ["65000.123456789999000000", []], // more decimals than the index of PEPE
     [null, ["data"]], // "1.5e-9"
-    ["65000.12000000", ["avg_60s_data", "last_60s_windowed_average_15min"]],
-    ["7.00000000", ["_frame.sending_ts_ms", "data", "index_id", "received_at"]],
-    ["7.00000000", []],
+    ["65000.120000000000000000", ["avg_60s_data"]],
+    [
+      "7.000000000000000000",
+      ["_frame.sending_ts_ms", "data", "index_id", "received_at"],
+    ],
+    ["7.000000000000000000", []],
     [null, ["_frame.msg"]],
   ])
   assert.deepEqual(
     rowsOf("index_1s").map((row) => [row.avg_60s, row.avg_60s_15min]),
     [
-      ["123.45000000", "123.46000000"],
-      ["123.47000000", null],
+      ["123.450000000000000000", "123.460000000000000000"],
+      ["123.470000000000000000", null],
       [null, null],
-      ["65000.12340000", null],
-      ["65000.12345678", null],
-      ["0.00000000", null],
-      [null, null], // a number where text is due, and nine decimals
-      ["7.50000000", null],
-      ["7.50000000", null],
+      ["65000.123400000000000000", null],
+      ["65000.123456780000000000", null],
+      ["0.000000000000000000", null],
+      [null, "65000.123456789000000000"], // a number where text is due
+      ["7.500000000000000000", null],
+      ["7.500000000000000000", null],
       [null, null],
     ]
   )
   for (const row of rowsOf("index_1s")) alarm("index_1s", textOf(row))
   assert.deepEqual(values("index_5hz"), [
-    ["123.45000000", []],
-    ["123.40000000", ["new_tomorrow", "source_ts_ms"]],
-    [null, ["value_usd"]], // "65000.123456789999"
+    ["123.450000000000000000", []],
+    ["123.400000000000000000", ["new_tomorrow", "source_ts_ms"]],
+    ["65000.123456789999000000", []],
     [null, ["value_usd"]], // "1.5e-9"
     [null, ["value_usd"]], // 68000.12, a number where text is due
   ])
@@ -605,15 +608,15 @@ test("the indexes: value, the source time and the averages", () => {
   ]
   assert.deepEqual(pick(rowsOf("index_1s")[0]), [
     "MADEUP_RTI",
-    "123.45000000",
+    "123.450000000000000000",
     "1893456000080",
-    "123.45000000",
-    "123.46000000",
+    "123.450000000000000000",
+    "123.460000000000000000",
     "1893456000081",
     "1893456000082",
   ])
   assert.deepEqual(pick(rowsOf("index_1s")[1]).slice(3, 5), [
-    "123.47000000",
+    "123.470000000000000000",
     null,
   ])
   assert.deepEqual(pick(rowsOf("index_1s")[2]), [
@@ -627,7 +630,7 @@ test("the indexes: value, the source time and the averages", () => {
   ])
   assert.deepEqual(pick(rowsOf("index_5hz")[0]), [
     "MADEUP_RTI",
-    "123.45000000",
+    "123.450000000000000000",
     "1893456000091",
     null,
     null,
@@ -635,7 +638,7 @@ test("the indexes: value, the source time and the averages", () => {
     "1893456000093",
   ])
   assert.deepEqual(pick(rowsOf("index_5hz")[1]).slice(1, 3), [
-    "123.40000000",
+    "123.400000000000000000",
     null,
   ])
 })

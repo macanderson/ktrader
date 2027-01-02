@@ -1,6 +1,6 @@
 /** What is remembered of a contract's own facts and of its minute bars, each piece with its time, like the rest in `history.ts`. */
 import type { MarketEvent, MarketFacts, MinuteBar } from "./events"
-import { lastWhere } from "./history"
+import { lastWhere, MINUTE_MS } from "./history"
 import type { Price, Qty } from "../units"
 
 export interface PriceRange {
@@ -39,8 +39,6 @@ export class FactsHistory {
     )
   }
 }
-
-const MINUTE_MS = 60_000
 
 /** The minute bars of a market, all of them: one a minute until it closes. */
 export class MinuteHistory {

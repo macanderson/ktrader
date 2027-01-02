@@ -163,6 +163,13 @@ function nightly(rule: Rule): Rule {
   return { ...rule, entry: { ...entry, numbers: "nightly" } }
 }
 
+/** The same rule, and each turn is decided only once the odds have the minute that ends there (live/minute-wait.ts). */
+function waiting(rule: Rule): Rule {
+  const { entry } = rule
+  if (entry.kind !== "edge") throw new Error("This rule reads no odds of ours.")
+  return { ...rule, entry: { ...entry, waitsForMinute: true } }
+}
+
 export const STRATEGIES: readonly CatalogStrategy[] = [
   strategy(
     {
@@ -235,6 +242,11 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "Favorites with nightly numbers, edges from half a cent to 1 cent",
         note: "The side that costs 70¢ or more, when it looks 0.5¢ to 1¢ too cheap after the fee. Bids one price step below the offer for 5 seconds, then buys what is left while that edge is there.",
         rule: nightly(bidBelowOfferUpToEdge(withEdge(FAVORITES, 0.5, 1))),
+      },
+      {
+        name: "Favorites with nightly numbers, waits for the newest minute",
+        note: "The same as version 12, but each minute it waits up to a second until our odds have that minute's price. Tests on past days cannot tell the two apart, so they are compared on paper.",
+        rule: waiting(nightly(bidBelowOffer(FAVORITES))),
       },
     ]
   ),

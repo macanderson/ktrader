@@ -582,6 +582,9 @@ function krakenTime(micros) {
 }
 const seconds = (micros) =>
   micros === "0" ? null : String(BigInt(micros) / 1_000_000n)
+/** `datetime` of an order: the nearest second, half a second up. */
+const nearest = (micros) =>
+  micros === "0" ? null : seconds(String(BigInt(micros) + 500_000n))
 const sorted = (list, ...by) =>
   [...list].sort((a, b) => {
     for (const name of by) if (a[name] !== b[name]) return a[name] - b[name]
@@ -828,7 +831,7 @@ const UNDER_BACK = {
             id_str: first.order_id,
             order_type: sideNumber(first.side),
             order_subtype: num(first.order_subtype),
-            datetime: seconds(first.ts_us),
+            datetime: nearest(first.ts_us),
             microtimestamp: time(first.ts_us),
             amount: num(first.qty),
             amount_str: first.qty,
@@ -1413,13 +1416,15 @@ test("columns hold what the frame says: single orders of Bitstamp and its whole 
       order_source: "orderbook",
     }
   )
-  assert.equal(
-    only(
-      "under_orders",
-      (row) => row.kind === "order_deleted",
-      "the order that left"
-    ).side,
-    "sell"
+  const left = only(
+    "under_orders",
+    (row) => row.kind === "order_deleted",
+    "the order that left"
+  )
+  // Its `datetime` is the next second: Bitstamp rounds it.
+  assert.deepEqual(
+    [left.side, left.ts_us, left.extra],
+    ["sell", `${T0 + 1}500000`, "{}"]
   )
   // The recorder from before all-data R1 names no pair beside `book`: pair is '' then.
   const whole = rows.under_orders.filter(

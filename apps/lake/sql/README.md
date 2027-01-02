@@ -98,7 +98,7 @@ lines, `distinct (src_key, src_line)`, and that no row is there twice (`count` i
 - The numbers of the two index tables (`value`, `avg_60s`, `avg_60s_15min`) are the one
   place where a column need not give the text back: an index comes with as many decimals
   as its source likes. The column holds the number when it is equal to the text's, with
-  at most eight decimals, and is NULL otherwise. It is never a cut or rounded number.
+  at most 18 decimals, and is NULL otherwise. It is never a cut or rounded number.
 - Prices and sizes are `Decimal`, never a float. The one float is `funding_rate`, which
   is a double at Kalshi. A rate that no double gives back, such as an integer past 2^53,
   is NULL there and whole in `extra`.

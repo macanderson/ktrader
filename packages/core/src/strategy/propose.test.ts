@@ -234,6 +234,32 @@ describe("what the last days propose", () => {
     expect(swaps([smallWaiting])).toEqual([waiting.id])
   })
 
+  it("proposes the version that does not wait where a test speaks for both, and never its double once the owner deleted it", () => {
+    const edges = (waits?: true): Rule => ({
+      ...EVERY_MINUTE,
+      entry: {
+        ...{ kind: "edge", odds: "blended", minEdge: 1 },
+        ...(waits && { waitsForMinute: waits }),
+      },
+    })
+    const main = version("learned-odds@12", "learned-odds", edges())
+    const double = version("learned-odds@14", "learned-odds", edges(true))
+    // The double comes first and was tested on one good day more.
+    const swaps = (isDeleted: (one: ProposalVersion) => boolean) =>
+      proposeSwaps({
+        places: [{ legId: "one", ...ON_DUTY, series: ["KXBTC15M"] }],
+        catalog: [double, ON_DUTY, main],
+        canTrade: () => true,
+        isDeleted,
+        evidence: (_, to) => ({
+          ...{ from: WEAKER, held: 90 },
+          to: to === double.hash ? test({ 28: { pnl: 6_000_001 } }) : test(),
+        }),
+      }).map(({ to }) => to.id)
+    expect(swaps(() => false)).toEqual([main.id])
+    expect(swaps(({ id }) => id === main.id)).toEqual([])
+  })
+
   it("asks every series of a place, and leaves alone what another place trades there", () => {
     const tests = { [ON_DUTY.hash]: WEAKER, [BETTER.hash]: test() }
     const onTwo = {

@@ -11,6 +11,7 @@ nothing trades on one until a new strategy version reads it and somebody chooses
 | `contract-variables.ts`, `clock-variables.ts` | And: of the contract's own facts and its strike against the index, of the clock       |
 | `minute-variables.ts`                         | And: of Kalshi's minute bars, for markets whose book nobody kept                      |
 | `book-variables.ts`                           | And: of the book: its own price, imbalance, depth, order flow imbalance               |
+| `look-back.ts`                                | How far back each of them reads, and from when on a reader that began late is right   |
 | `settings.ts`                                 | The numbers behind them: ages, spans, bars, what is big. A file gives them            |
 | `view.ts`                                     | All that an entry may look at. Throws `TooFreshError` for what it did not state       |
 | `history.ts`, `contract-history.ts`           | One market's and one index's last minutes, and a contract's own facts and minute bars |
@@ -27,7 +28,8 @@ nothing trades on one until a new strategy version reads it and somebody chooses
 ## Add a variable
 
 1. Add an entry to `registry.ts` or to the file of its input, behind all that are there. State the age of each input from `settings.ageSeconds`, and read
-   through `view` with times in seconds ago. `unit: "usual"` unless the number is a share.
+   through `view` with times in seconds ago. `unit: "usual"` unless the number is a share. When it reads an input from before its age,
+   say from when on in `readsFrom`: `look-back.test.ts` fails otherwise, and says for which column.
 2. A change that can change a number is a new `version` beside the old entry, never an edit.
    The number is then a new column, and the tallies have to be made again: they carry the registry's `id`.
    A change of the way seconds are counted for "usual" changes every entry at once. It gets no version but
@@ -87,6 +89,11 @@ A bot gets them with `readTallies`, which also names the days that are missing: 
 - `only` of `createSeconds` names the columns that its model reads. Nothing else is worked out, and `Registry.id` and the
   saved tallies stay those of the whole registry. Never make a smaller registry for it: that one has another id and no tallies.
 - `makesTallies: false` when it reads every column. Nothing is counted for a day then. With `only` that is so by itself.
+- `looksBack(variable)` and `countsAfter` of `look-back.ts` say from when on a bot that began late has the numbers of the table: once
+  it has heard all that happened after that moment. Until then most columns are null by themselves. Those with `withHoles` are not:
+  a longer span of the index answers although 1 in 20 of its readings are missing, and then it is another number than the table's.
+- `recallIndex(now, readings)` hands it the readings of an index from before its start, or from while its line was down. From then on
+  its numbers are those of a reader that heard them, so a span of a day does not cost a day after a restart.
 - `renewPast(now)` when a missing day is there at last. `tallies` is asked once a day otherwise, so without it the bot has no
   numbers until the next one. The table of such a bot is filled with `late` of `fillSecondTable`.
 

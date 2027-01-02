@@ -3,6 +3,7 @@
  * fills and signals of the bot (`runs-in.ts`) with the tests of its strategies. Only reads,
  * and keeps nothing, so a day can be looked at again while its runs are there.
  */
+import type { Rule } from "@ktrader/core"
 import { createRandom } from "@ktrader/core/math/random"
 import { closesOf, lookAt } from "@ktrader/core/records/bot-look"
 import type {
@@ -59,7 +60,7 @@ export interface Look extends BotLook {
   /** Series that the bot traded and whose prices after a signal are not told, because a test waits. */
   waiting: string[]
   pairs: LookPairs | null
-  /** This bot as the fast one and the other as the slow one, window by window. Null unless one of them traded a rule with a pace of its own. */
+  /** This bot as the fast one and the other as the slow one, window by window. Null unless one of them traded a rule with a pace of its own, or one that waits for its minute. */
   windows: Paired | null
 }
 
@@ -140,18 +141,20 @@ async function testsOf(
     .sort((a, b) => b.fromTs - a.fromTs)
 }
 
-const hasPace = (runs: readonly RunIn[]): boolean =>
-  runs.some(({ legs }) =>
-    legs.some(({ version }) => version.rule.pace !== undefined)
-  )
+/** Whether a rule says itself when it decides: by a pace of its own, or by a wait for the minute. No test on past days shows what that is worth. */
+const saysWhen = ({ pace, entry }: Rule): boolean =>
+  pace !== undefined || (entry.kind === "edge" && entry.waitsForMinute === true)
 
-/** The two bots window by window, for the test of a pace. The turns are a file an hour, so nobody else waits for them. */
+const tradesSuch = (runs: readonly RunIn[]): boolean =>
+  runs.some(({ legs }) => legs.some(({ version }) => saysWhen(version.rule)))
+
+/** The two bots window by window, for the test of when to decide. The turns are a file an hour, so nobody else waits for them. */
 async function windowsOf(
   [tools, own]: [BotTools, RunIn[]],
   [against, other]: [BotTools, RunIn[]],
   { fromTs, toTs }: LookSpan
 ): Promise<Paired | null> {
-  if (!hasPace(own) && !hasPace(other)) return null
+  if (!tradesSuch(own) && !tradesSuch(other)) return null
   // Today is not over, and neither is the window that is open now.
   const span = { fromTs, toTs: Math.min(toTs, tools.now()) }
   const turnsOf = ({ store, viewer }: BotTools) =>

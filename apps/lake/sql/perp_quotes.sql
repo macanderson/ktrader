@@ -7,6 +7,7 @@
 -- and the object is whole in `extra`.
 -- The three `*_notional` columns: Kalshi documents "dollars" and no number of decimals. Six is
 -- a guess. A wrong guess loses nothing: the text is then in `extra`, and `lake_unknown` names it.
+-- `ask` is NULL while nobody sells: Kalshi then sends 922337203685477.5807, and that text is in `extra`.
 -- Left in `extra`: `time` (to the microsecond) and the frame's `sid`.
 WITH
     lake_object(fields, 'reference_price') AS reference,

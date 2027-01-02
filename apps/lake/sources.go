@@ -129,6 +129,9 @@ type source struct {
 	// (seal.go) sorts them otherwise. The loader then converts every file of it again, newest
 	// first. sql_test.go fails when ../sql changes, until somebody has said here whether rows change.
 	conversion int
+	// The same for single streams, where nothing changed for the others: they are not converted again. nil: none.
+	// A raise of `conversion` has to go past every number here.
+	streamConversion func(stream string) int
 	// The first conversion that sorted rows as today's does. Nobody reads a row of an older one until its file is
 	// converted again (hidden.go). Raise it with `conversion` when `sealedRow` shuts more than it did.
 	sorts int
@@ -385,6 +388,13 @@ func sources(set settings) []*source {
 		{
 			name: "tape", bucket: set.tapeBucket, prefix: "tape/v1/", nodes: set.nodes,
 			frames: []string{"frames"}, tables: tapeTables(), feeds: tapeFeeds, since: set.since, live: true, conversion: 4, sorts: 4,
+			// 5: the numbers of an index with more than eight decimals.
+			streamConversion: func(stream string) int {
+				if stream == "index" || stream == "index-5hz" {
+					return 5
+				}
+				return 0
+			},
 			all: func(stream string) bool { return stream == "trades" },
 			// `sid`, `seq` and `sending_ts_ms` stand beside `msg`.
 			content: "JSONExtractString({body}, 'type'), JSONExtractRaw({body}, 'msg')",
@@ -396,6 +406,13 @@ func sources(set settings) []*source {
 			frames: []string{"frames", "under_frames"}, tables: coinTables(), since: set.since, live: true,
 			// Coinbase came after the first files. No row of an older file changed with it, so this stays 1.
 			conversion: 1,
+			// 2: the time of an order in the second half of a second.
+			streamConversion: func(stream string) int {
+				if strings.HasPrefix(stream, "bitstamp-") {
+					return 2
+				}
+				return 0
+			},
 			// An exchange numbers the frames of one connection (`sequence_num`), or sends the same to all. The stamp of
 			// a frame of Coinbase's futures is the connection's own too.
 			content: "if(JSONHas({body}, 'sequence_num'), concat(JSONExtractString({body}, 'channel'), JSONExtractRaw({body}, 'events')), {body})",
@@ -500,6 +517,14 @@ func (f rawFile) label() string {
 		return f.node
 	}
 	return f.source.label
+}
+
+// conversion is the number in the version of this file (`source.conversion`).
+func (f rawFile) conversion() int {
+	if f.source.streamConversion != nil {
+		return max(f.source.conversion, f.source.streamConversion(f.stream))
+	}
+	return f.source.conversion
 }
 
 func (f rawFile) slot() uint64 { return f.ns / slotLength }

@@ -8,7 +8,8 @@
  */
 import { CONTRACT } from "../units"
 import type { MarketFacts } from "./events"
-import { swingOf } from "./index-variables"
+import { swingOf, swingReads } from "./index-variables"
+import type { ReadsFrom } from "./look-back"
 import type { Variable } from "./registry"
 import type { VariableSettings } from "./settings"
 import type { View } from "./view"
@@ -141,19 +142,23 @@ export function contractOf({
     name: string,
     rawUnit: string,
     meaning: string,
-    read: (view: View, facts: MarketFacts, now: number) => number | null
+    read: (view: View, facts: MarketFacts, now: number) => number | null,
+    index: ReadsFrom = {}
   ): Variable => ({
     ...base,
     name,
     rawUnit,
     meaning: `${meaning} Null without a fresh reading of its index or a strike that it needs, and outside the contract's own time.`,
     inputs: { facts: age, index: ageSeconds.index, clock: 0 },
+    readsFrom: { index },
     raw(view) {
       const facts = whileOpen(view, age)
       const now = facts && view.index(ageSeconds.index)
       return facts && now !== null ? read(view, facts, now) : null
     },
   })
+  /** The readings of the average that the contract settles on, those that are missing left out. */
+  const OF_AVERAGE = { since: "average", withHoles: true } as const
   const EDGE =
     "The edge is the strike, for a range the nearer one. Above zero the contract would pay YES."
 
@@ -252,6 +257,7 @@ export function contractOf({
       meaning:
         "All contracts that traded since the open, without block trades. Null when one of them may be missing, and outside the contract's own time.",
       inputs: { facts: age, trades: ageSeconds.trades, clock: 0 },
+      readsFrom: { trades: { since: "open" } },
       raw(view) {
         const facts = whileOpen(view, age)
         const qty = facts && view.qtySince(facts.openTs, ageSeconds.trades)
@@ -289,7 +295,8 @@ export function contractOf({
       "average_missing",
       "readings",
       "How many readings of that average are over and were never heard.",
-      (view, facts) => averageOf(view, facts, ageSeconds.index).missing
+      (view, facts) => averageOf(view, facts, ageSeconds.index).missing,
+      OF_AVERAGE
     ),
     against(
       "average_so_far_bps",
@@ -301,7 +308,8 @@ export function contractOf({
         const average = sum / (due - missing)
         const near = edgeNear(facts, average)
         return near && (near.side * (average - near.edge) * 10_000) / now
-      }
+      },
+      OF_AVERAGE
     ),
     against(
       "average_slack_bps",
@@ -317,7 +325,8 @@ export function contractOf({
           near &&
           (near.side * (end - near.edge) * average.all * 10_000) / (left * now)
         )
-      }
+      },
+      OF_AVERAGE
     ),
     against(
       "index_move_window_before",
@@ -331,7 +340,8 @@ export function contractOf({
           open < ageSeconds.index ? null : view.index(open),
         ]
         return before === null || after === null ? null : after / before - 1
-      }
+      },
+      { since: "window_before" }
     ),
     ...indexSpansSeconds.flatMap((span) => [
       against(
@@ -344,7 +354,8 @@ export function contractOf({
             averageOf(view, facts, ageSeconds.index),
             span,
             ageSeconds.index
-          )
+          ),
+        swingReads(span, ageSeconds.index)
       ),
       against(
         `edge_distance_moves_${span}s`,
@@ -358,7 +369,8 @@ export function contractOf({
           return near && swing
             ? (near.side * (end - near.edge)) / (swing * now)
             : null
-        }
+        },
+        { ...swingReads(span, ageSeconds.index), ...OF_AVERAGE }
       ),
     ]),
   ]

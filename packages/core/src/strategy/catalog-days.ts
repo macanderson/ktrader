@@ -38,7 +38,13 @@ const DAYS: Readonly<Record<string, readonly string[]>> = {
     "ladder-above-98@1",
   ],
   "2026-12-31": ["above-98@3"],
-  "2027-01-02": ["pace-test@1", "pace-test@2", "pace-test@3", "pace-test@4"],
+  "2027-01-02": [
+    "pace-test@1",
+    "pace-test@2",
+    "pace-test@3",
+    "pace-test@4",
+    "learned-odds@14",
+  ],
 }
 
 const DAY_OF: ReadonlyMap<string, string> = new Map(
