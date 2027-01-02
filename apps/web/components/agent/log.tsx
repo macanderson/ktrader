@@ -43,6 +43,16 @@ export function Log({
     else look()
   }, [asked, grown])
 
+  // A note, more lines in the message box and the keyboard of a phone take room from the column.
+  React.useEffect(() => {
+    if (!box.current) return
+    const observer = new ResizeObserver(() => {
+      if (follows.current) goToEnd()
+    })
+    observer.observe(box.current)
+    return () => observer.disconnect()
+  }, [])
+
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       <div
