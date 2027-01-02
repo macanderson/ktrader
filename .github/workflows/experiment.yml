@@ -18,12 +18,3 @@ jobs:
           OWNER_LOCK: "off"
         run: pnpm --filter web build > /dev/null
       - run: cd apps/web && node cold.mjs
-      - if: always()
-        env:
-          E2E_BUILT: "1"
-          E2E_NO_FRONTEND: "1"
-        run: |
-          cd apps/web
-          for i in 1 2 3 4 5 6 7 8; do
-            pnpm exec playwright test agent.e2e.ts -g "while it has no key" --project=phone 2>&1 | grep -E "✘|✓|ERR_" | head -3 || true
-          done
