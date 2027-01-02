@@ -28,6 +28,7 @@ import {
   useDeleting,
 } from "@/components/strategies/deleting"
 import { TrackRecord } from "@/components/strategies/record"
+import { NoProposals } from "@/components/strategies/no-proposals"
 import { Setups } from "@/components/strategies/setups"
 import {
   type Order,
@@ -94,6 +95,7 @@ export function StrategiesView({
   deleted,
   testedTs,
   proposals,
+  noProposals,
   problems,
   tracks,
   setupTests,
@@ -177,6 +179,7 @@ export function StrategiesView({
         paperRunEnds={paperRunEnds}
         scores={scores}
       />
+      <NoProposals noProposals={noProposals} proposals={proposals} />
       <DeletedStrategies rows={deleted} deleting={deleting} />
       <DeletingBar rows={[...listed]} deleting={deleting} />
     </div>

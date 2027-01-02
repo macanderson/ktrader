@@ -76,6 +76,49 @@ func TestRebuildLeavesOutAFileThatDidNotEnd(t *testing.T) {
 	sameLake(t, "after a rebuild and a start", w.picture(), want)
 }
 
+// The same of a day that only the bucket holds: no fast table takes its rows, and its half file would be read by
+// every view for good.
+func TestRebuildFindsAFileThatDidNotEndOnADayThatLeftTheFastDisk(t *testing.T) {
+	w := newWorld(t)
+	w.first()
+	w.load()
+	w.set.fastDays, w.set.fastBookDays = 2, 2
+	w.clock = w.clock.AddDate(0, 0, 7)
+	w.load()
+	want := w.picture()
+	if n := w.number("SELECT count() FROM lake.trades_fast"); n != 0 {
+		t.Fatalf("the day was to leave the fast disk, and %d of its trades lie there", n)
+	}
+
+	for _, object := range w.s3.names(lakeBucket + "/v1/loaded/") {
+		if strings.Contains(object, "trades.b.") {
+			w.s3.remove(object)
+		}
+	}
+	w.loseTheDisk()
+	w.rebuild()
+	if got := w.ask("SELECT DISTINCT src_key FROM lake_load.began"); got != "tape/v1/node=b/date=2030-01-01/hour=00/stream=trades/1893456600000000007.tsv.zst" {
+		t.Errorf("a rebuild notes that %q began and did not end", got)
+	}
+	w.load()
+	sameLake(t, "after a rebuild and a start", w.picture(), want)
+}
+
+// ClickHouse refuses a statement that writes into more than a hundred days at once.
+func TestRebuildOfALakeWithMoreThanAHundredDays(t *testing.T) {
+	w := newWorld(t)
+	w.first()
+	w.load()
+	w.spoil("INSERT INTO FUNCTION s3(" + text(w.set.url(lakeBucket, "v1/loaded/date=2030-01-02/hour=00/made-up.parquet")) + ", 'Parquet') " +
+		"SELECT concat('tape/v1/node=a/date=', toString(toDate('2030-01-02') + number), '/hour=00/stream=trades/1.tsv.zst') AS src_key, " +
+		"etag, lines, blank, rows, unknown_fields, ms, version FROM lake.loaded_fast CROSS JOIN numbers(120) LIMIT 1 BY number")
+	w.loseTheDisk()
+	w.rebuild()
+	if n := w.number("SELECT count() FROM lake.loaded"); n != 123 {
+		t.Errorf("`loaded` names %d files after the rebuild, wanted 123", n)
+	}
+}
+
 // A fast table is never changed under the rows it holds. When ../sql gives other columns, the
 // loader does not start and names the command that makes the table anew.
 func TestAStartNamesRebuildWhenATableHasOtherColumns(t *testing.T) {

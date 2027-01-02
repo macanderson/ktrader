@@ -7,6 +7,10 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 6.0"
     }
+    vercel = {
+      source  = "vercel/vercel"
+      version = "~> 4.0"
+    }
   }
   # run.sh adds the bucket.
   backend "s3" {
@@ -24,6 +28,11 @@ provider "aws" {
   }
 }
 
+# Only the DNS of the domain. It reads VERCEL_API_TOKEN: a token of the team below, and of no other.
+provider "vercel" {
+  team = local.vercel_team
+}
+
 data "aws_caller_identity" "this" {}
 
 locals {
@@ -32,7 +41,11 @@ locals {
   parameters = "/ktrader/stella"
   # The version of apps/stella that runs: a commit on GitHub. The machine takes a new one by
   # itself within five minutes, and the sessions go on (apps/stella/deploy/update.sh).
-  commit = "4405f4f0ea443fa866dcf606d6fdcc896125f332"
+  commit      = "4405f4f0ea443fa866dcf606d6fdcc896125f332"
+  vercel_team = "ktrader"
+  # Vercel keeps its DNS. That Amazon may make certificates for it is said in ../backend/door.tf.
+  domain = "ktrader.app"
+  host   = "stella.${local.domain}"
   # Two parts of the machine have to be in one zone: the disk cannot leave it.
   zone = "us-east-2a"
 }
@@ -41,18 +54,6 @@ variable "alarm_topic" {
   description = "The topic that mails the owner when the server is silent. run.sh looks it up. Empty: no alarm."
   type        = string
   default     = ""
-}
-
-variable "domain" {
-  description = "A name of the server beside CloudFront's own, like stella.ktrader.ai. Empty: none. apps/stella/README.md has the steps."
-  type        = string
-  default     = ""
-}
-
-variable "is_domain_ready" {
-  description = "Whether the certificate for the domain was issued. True once its record is in the DNS."
-  type        = bool
-  default     = false
 }
 
 # Silence is the alarm, so it also goes off when the whole machine is gone.
@@ -90,17 +91,14 @@ resource "aws_cloudwatch_metric_alarm" "silent" {
 
 output "url" {
   description = "STELLA_URL of the web app."
-  value       = "https://${var.is_domain_ready ? var.domain : aws_cloudfront_distribution.stella.domain_name}"
+  value       = "https://${local.host}"
 }
 
 output "machine" {
   value = aws_instance.stella.id
 }
 
-output "domain_records" {
-  description = "What to put into the DNS of the domain: first the proof for the certificate, then the name itself."
-  value = var.domain == "" ? [] : concat(
-    [for o in aws_acm_certificate.stella[0].domain_validation_options : "${o.resource_record_name} ${o.resource_record_type} ${o.resource_record_value}"],
-    ["${var.domain} CNAME ${aws_cloudfront_distribution.stella.domain_name}"],
-  )
+output "cloudfront" {
+  description = "CloudFront's own name for the same door. It works too, also when the domain's DNS does not."
+  value       = aws_cloudfront_distribution.stella.domain_name
 }

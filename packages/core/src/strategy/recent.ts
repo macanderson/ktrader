@@ -66,14 +66,26 @@ export interface RecentPair {
 }
 
 /** The last day that both tests hold may lie this many days back: yesterday, and two more for a job that is late. */
-const MOST_DAYS_BACK = 3
+export const MOST_DAYS_BACK = 3
+
+/** The last whole day that both tests hold. */
+const lastShared = (from: RecentTest, to: RecentTest, now: number): string =>
+  daysBefore(newYorkDay(Math.min(from.through, to.through, now)), 1)
+
+/** Whether `recentPair` compares nothing because that day lies further back than `MOST_DAYS_BACK`. */
+export const areTooOld = (
+  from: RecentTest,
+  to: RecentTest,
+  now: number
+): boolean =>
+  lastShared(from, to, now) < daysBefore(newYorkDay(now), MOST_DAYS_BACK)
 
 /**
  * Two tests over the same days, so that what they made in all can be compared: only whole
  * days that both hold. A version that joined later has a shorter test, and without this
  * the one with more days would look better for that alone. The windows end with the last
- * of these days. Null when that day is too old to be one of "the last days", as while a new
- * version is tested on the past, and when they share no whole day.
+ * of these days. Null when that day is too old to be one of "the last days" (`areTooOld`), as
+ * while a new version is tested on the past, and when they share no whole day.
  */
 export function recentPair(
   from: RecentTest,
@@ -81,12 +93,8 @@ export function recentPair(
   now: number
 ): RecentPair | null {
   const after = newYorkDay(Math.max(from.from, to.from))
-  const last = daysBefore(
-    newYorkDay(Math.min(from.through, to.through, now)),
-    1
-  )
-  if (last <= after || last < daysBefore(newYorkDay(now), MOST_DAYS_BACK))
-    return null
+  const last = lastShared(from, to, now)
+  if (last <= after || areTooOld(from, to, now)) return null
   const windows = ({ days }: RecentTest) =>
     windowsTo(
       days.filter(({ day }) => day > after),

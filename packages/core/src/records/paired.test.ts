@@ -60,6 +60,22 @@ describe("two paces on the same windows", () => {
     })
   })
 
+  it("counts no window that closes after the span, where its trades are not in it either", () => {
+    const turns = windows(0, 4)
+    const upTo = (toTs: number) =>
+      pairedOf(bot("f", [buys(2)], turns), bot("s", [], turns), {
+        ...{ fromTs: START, toTs },
+      })
+    // The third closes at this very moment, and the next span has it.
+    expect(upTo(START + 3 * WINDOW)).toMatchObject({
+      ...{ windows: 2, moments: 2, waiting: 0, fast: { bought: 0 } },
+    })
+    // The fourth is still open.
+    expect(upTo(START + 3 * WINDOW + 60_000)).toMatchObject({
+      ...{ windows: 3, moments: 3, waiting: 0, fast: { bought: 1 } },
+    })
+  })
+
   it("says what was asked for and what was got, and the stake and the fees", () => {
     const { fast } = paired(
       [buys(0, { fee: 1 }), buys(1, { paid: null }), buys(2, { paid: 90 })],
