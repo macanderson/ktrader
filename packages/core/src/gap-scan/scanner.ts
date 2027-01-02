@@ -88,16 +88,14 @@ export class GapScanner {
   }
 
   /**
-   * The lines from now on. Books of contracts that stay are kept. A line that is the same
-   * object as before keeps its gaps, so pass the old one while its contracts are the same.
+   * The lines from now on. Books of contracts that stay are kept. Pass the same object while
+   * nothing about a line changed. One that changed, such as a ladder with a new level, keeps those
+   * of its gaps whose contracts are still on it, so that a list that is read again ends no gap.
    */
   setLines(lines: readonly Line[], now: number): void {
+    const before = new Set(this.lines)
     const staying = new Set(lines)
-    for (const line of this.lines)
-      if (!staying.has(line)) {
-        this.closeAll(line, "closed", now)
-        this.told.delete(line)
-      }
+    const byId = new Map(lines.map((line) => [line.rules.id, line]))
     this.lines = lines
     this.places = new Map()
     for (const line of lines)
@@ -106,8 +104,46 @@ export class GapScanner {
           ...(this.places.get(ticker) ?? []),
           { line, at },
         ])
+    for (const line of before)
+      if (!staying.has(line)) {
+        this.moveGaps(line, byId.get(line.rules.id))
+        this.closeAll(line, "closed", now)
+        this.told.delete(line)
+      }
     for (const ticker of this.books.keys())
       if (!this.places.has(ticker)) this.books.delete(ticker)
+    // Books that are known already say nothing new, so what stands on a new line is looked for here.
+    for (const line of lines)
+      if (!before.has(line))
+        for (const [at, { ticker }] of line.contracts.entries())
+          if (this.books.has(ticker))
+            this.look({ line, at }, now, "price_moved")
+  }
+
+  /** Hands the gaps that are still the same to the line that took the place of theirs. */
+  private moveGaps(from: Line, to: Line | undefined): void {
+    if (to === undefined) return
+    const places = new Map(to.contracts.map(({ ticker }, at) => [ticker, at]))
+    for (const open of [...(this.open.get(from) ?? [])]) {
+      const picks = open.group.picks.flatMap((pick): Pick[] => {
+        const at = places.get(from.contracts[pick.at]?.ticker ?? "")
+        return at === undefined ? [] : [{ ...pick, at }]
+      })
+      const group =
+        picks.length === open.group.picks.length ? to.judge(picks) : null
+      const isSame =
+        group !== null &&
+        group.relation === open.group.relation &&
+        group.certainty === open.group.certainty &&
+        group.floor === open.group.floor &&
+        to.rules.version === from.rules.version
+      if (!isSame) continue
+      this.forget(from, open.gap)
+      this.open.set(to, [
+        ...(this.open.get(to) ?? []),
+        { ...open, group, line: to },
+      ])
+    }
   }
 
   tickers(): string[] {
@@ -428,12 +464,16 @@ export class GapScanner {
     ticker: string | null,
     now: number
   ): void {
-    const left = (this.open.get(line) ?? []).filter((one) => one.gap !== gap)
-    if (left.length > 0) this.open.set(line, left)
-    else this.open.delete(line)
+    this.forget(line, gap)
     gap.closedTs = now
     gap.ending = { why, ticker }
     this.events.onClose(gap)
+  }
+
+  private forget(line: Line, gap: Gap): void {
+    const left = (this.open.get(line) ?? []).filter((one) => one.gap !== gap)
+    if (left.length > 0) this.open.set(line, left)
+    else this.open.delete(line)
   }
 }
 

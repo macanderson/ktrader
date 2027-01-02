@@ -73,6 +73,8 @@ Every relation has one doubt that no rule takes away: Kalshi may review an outco
 - A gap is written down with its legs, prices, depth, the age of each book, fees, profit, the money that is
   tied up, when it pays, when it opened and closed, and why. A fresh copy of its books is asked for at
   once: a gap that the copy does not show is counted as unconfirmed by Kalshi.
+- The list of open contracts is read again every ten minutes. A gap goes on when its line got another contract, and
+  ends when the rules of the line changed or one of its legs is gone.
 
 ## Tries on paper
 
@@ -130,6 +132,7 @@ a number of books takes of the processor and the memory.
 ## Data
 
 Under `gap-scan/` in the document store, which one process writes. A run of a bot, the journal and a balance have none of it.
+It is the super user's alone ([tenants.md](tenants.md)): the page, both capabilities and the route of the switch need `system`.
 
 | Document              | What it holds                                                         |
 | --------------------- | --------------------------------------------------------------------- |
