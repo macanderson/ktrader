@@ -60,11 +60,12 @@ import { readLearning } from "@ktrader/live/trust"
 import type { Learning } from "@ktrader/live/trust"
 
 import { ActivityLog } from "./activity"
+import { ThreadAges } from "./age-log"
 import { ChangeMeter, threadLoad } from "./change-meter"
 import { kalshiClock } from "./clock"
 import { ConfigError, readConfig } from "./config"
 import type { Env } from "./config"
-import { Crew } from "./crew"
+import { Crew, FIRST_THREAD } from "./crew"
 import { legsTraded, seriesFollower, seriesNeeded } from "./follow"
 import { FrameTimes } from "./frame-times"
 import {
@@ -309,6 +310,8 @@ export async function runBot(
   const studyLogs = new Map<string, StudyLog>()
   /** What the decisions of the paper bots at work were made from, by their ids. */
   const predictionLogs = new Map<string, PredictionLog>()
+  /** How old the events are when this thread hears them. Null for a member's bot and on the demo exchange. */
+  let threadAges: ThreadAges | null = null
   let momentsOf: OrderClock["momentsOf"] = () => null
   const orderNotes = new OrderNotes({
     clock,
@@ -349,7 +352,7 @@ export async function runBot(
       ...[...studyLogs.values(), ...predictionLogs.values()],
     ]
     return Promise.race([
-      Promise.all(logs.map((kept) => kept.close())),
+      Promise.all([...logs.map((kept) => kept.close()), threadAges?.close()]),
       new Promise<void>((done) => clock.after(LAST_LINES_MS, done)),
     ])
   }
@@ -403,6 +406,15 @@ export async function runBot(
     )
     momentsOf = (clientId) => orderTimes.momentsOf(clientId)
     const store = orderTimes.watch(journal ?? shared)
+    // The demo exchange has times of its own.
+    if (!member && !switches.allowDemo)
+      threadAges = new ThreadAges({
+        ...{ store, viewer },
+        now: () => clock.now(),
+        tell: (problem) => {
+          toOutput("warn", problem, { event: "ages_stopped" })
+        },
+      })
     const {
       crew,
       startedTs,
@@ -561,13 +573,16 @@ export async function runBot(
     const hearMarket = (event: MarketEvent): void => {
       live.hear(event)
       const ticker = tickerOf(event)
-      if (ticker === null) return
-      const series = seriesOf(ticker)
-      for (const { followsChangesOf, meter, wake } of bots.values())
-        if (followsChangesOf(series)) {
-          meter.hear()
-          wake()
-        }
+      if (ticker !== null) {
+        const series = seriesOf(ticker)
+        for (const { followsChangesOf, meter, wake } of bots.values())
+          if (followsChangesOf(series)) {
+            meter.hear()
+            wake()
+          }
+      }
+      // Last, so that nothing that trades waits for it.
+      threadAges?.hear(event)
     }
     /** Null while no rule of this thread has asked a package for odds: then nothing of it exists here. */
     let packageOdds: PackageOdds | null = null
@@ -965,6 +980,7 @@ export async function runBot(
         load: threadLoad,
       })
       const trader = traderOf(bot, page, meter)
+      threadAges?.begin(bot, crew.threadOf(bot) ?? FIRST_THREAD)
       /** The series whose events are worth a look: see `seriesNeeded`. Worked out once a look, not once an event. */
       let needed = new Set<string>()
       /** The series that a rule of the run follows at every change. Worked out with it. */
@@ -1060,6 +1076,11 @@ export async function runBot(
       key.credentials && clock.known(CLOCK_WAIT_MS),
     ])
     const stopRefreshing = clock.every(MINUTE, () => void refresh())
+    // A timer of its own: no look waits for it.
+    const stopAging = clock.every(
+      MINUTE,
+      () => void threadAges?.flush(clock.now())
+    )
     // Once for a process, and after the prices have their lines.
     const stopAsking = clock.after(ASK_INDEXES_MS, () => void askForIndexes())
     // The one place that tells the desk what to follow: the coins of the runs that are on, and of what is still held.
@@ -1086,6 +1107,7 @@ export async function runBot(
     selfLearning?.stop()
     stopRefreshing()
     stopBeating()
+    stopAging()
     underlyings?.stop()
     frameTimes.stop()
     stopAsking()

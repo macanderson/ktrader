@@ -29,6 +29,11 @@ import {
   riseInBps,
   takeLimit,
   waitingPrice,
+  isSizedByStakeModel,
+  kellyShare,
+  stakeLimit,
+  stakeOddsOf,
+  sureOfStake,
 } from "../rules/signal"
 import type { EntrySizer } from "../rules/signal"
 import { bestBid, onGrid, onYesScale } from "../rules/side"
@@ -74,6 +79,15 @@ interface Attempt {
    * that buys what the bid leaves, on the YES scale, as the turn decided it.
    */
   readonly limit?: Price
+  /** Set while a Kelly stake by a model sizes its orders: their limit goes by it (`stakeLimit`). */
+  readonly byModel?: true
+  /** With `byModel`: the YES odds by which that model sized them, for `isBeyondStake`. */
+  readonly sizedOdds?: number
+  /**
+   * With `byModel`, while the bid is out: what was on offer when the turn was decided, on the side's
+   * own scale. A replay asks what the bid left between two bars, where no price shows.
+   */
+  readonly offer?: Price
 }
 
 /** Reasons to get out at any price. The profit target is not one: it insists on its price. */
@@ -286,11 +300,64 @@ function enter(
   if (!requests.every((request) => request !== null)) return step
   const [bid, offer] = requests
   if (bid && offer && bid.price >= offer.price) return step
+  const byModel = sides.some((side) => isByModel(rule, side, view, sizeOf))
   return requests.reduce(place, {
     ...step,
-    state: { ...state, attempt: { side: signal, ts, index } },
+    state: {
+      ...state,
+      attempt: {
+        ...{ side: signal, ts, index },
+        ...(byModel && modelMarks(rule, view)),
+      },
+    },
   })
 }
+
+/** `isSizedByStakeModel` at the price that the order of `side` is sized at. */
+function isByModel(
+  rule: Rule,
+  side: Side,
+  view: MarketView,
+  sizeOf: EntrySizer
+): true | false {
+  const price = entryPrice(rule, side, view)
+  return price !== null && isSizedByStakeModel(rule, side, price, view, sizeOf)
+}
+
+/**
+ * Whether the Kelly share of a waiting `order` at its own price is nothing by now, or under half of
+ * what it was by the odds that sized it. Half, not `stakeLimit`'s 0.8, because a pull loses the
+ * place in the queue: a stake of 0.8 then lies at 1.6 times Kelly at most.
+ */
+function isBeyondStake(
+  rule: Rule,
+  side: Side,
+  order: Order,
+  view: MarketView,
+  sizedOdds: number | undefined
+): boolean {
+  if (stakeOddsOf(rule, side, view) === null) return false
+  const price = onYesScale(side, order.price)
+  const now = kellyShare(rule, side, price, view)
+  if (now === 0) return true
+  // A state that an older bot saved does not say.
+  if (sizedOdds === undefined) return false
+  const { stakeModelVersion: modelVersion = "" } = rule
+  const stakeOdds = { modelVersion, odds: sizedOdds }
+  return now < kellyShare(rule, side, price, { ...view, stakeOdds }) / 2
+}
+
+const LESS_STAKE_EDGE_WORDS =
+  "The model that sets the stake sees less than half of the edge at its price now."
+
+/** What `Attempt` keeps of a Kelly stake by a model. */
+const modelMarks = (
+  rule: Rule,
+  view: MarketView
+): Pick<Attempt, "byModel" | "sizedOdds"> => ({
+  byModel: true,
+  sizedOdds: stakeOddsOf(rule, "yes", view) ?? undefined,
+})
 
 /** Whether a move of Bitcoin pulls the orders of this rule. Then they may not wait while nobody can see it. */
 const watchesBitcoin = ({ order }: Rule): boolean =>
@@ -373,7 +440,13 @@ export function judgedAt(
  */
 export type Turn =
   | { side: Side; request: NewOrder; then?: NewOrder; why: null }
-  | { side: Side; request: null; why: "price" | "size" }
+  | {
+      side: Side
+      request: null
+      why: "price" | "size"
+      /** The size is nothing because of the model that sets the stake (`Rule.stakeModelVersion`). */
+      stake?: "no odds" | "no edge"
+    }
   | { side: null; request: null; why: KeptOut | "no signal" }
 
 /**
@@ -418,7 +491,30 @@ function takeNow(
     price !== null &&
     price >= priceFromCents(min) &&
     price <= priceFromCents(max)
-  return { side, request: null, why: isPriceRight ? "size" : "price" }
+  if (!isPriceRight) return { side, request: null, why: "price" }
+  const stake = stakeHeldBack(rule, side, view, sizeOf)
+  return { side, request: null, why: "size", ...(stake && { stake }) }
+}
+
+/**
+ * Why the model that sets the stake keeps an order from going out. Null when it is not
+ * that: with a model that is sure of `side` there would still be no order.
+ */
+function stakeHeldBack(
+  rule: Rule,
+  side: Side,
+  view: MarketView,
+  sizeOf: EntrySizer
+): "no odds" | "no edge" | null {
+  if (rule.stakeModelVersion === undefined) return null
+  const sure = sureOfStake(rule, side, view, true)
+  if (entryOrder(rule, side, sure, sizeOf) === null) return null
+  if (stakeOddsOf(rule, side, view) === null) return "no odds"
+  // With an edge at the price it is the size that is too small, or the stake that is full.
+  const price = entryPrice(rule, side, view)
+  return price !== null && kellyShare(rule, side, price, view) === 0
+    ? "no edge"
+    : null
 }
 
 /** How long a rule waits at its bid before it buys at once. Null for a rule that does not. */
@@ -514,7 +610,7 @@ function takeTurn(
   const step =
     attempt === null
       ? first
-      : afterBid(rule, everyMs, first, attempt, view, reactionMs)
+      : afterBid(rule, everyMs, first, attempt, view, sizeOf, reactionMs)
   const { state } = step
   // A turn that bid first is still under way, or it has just sent something.
   if (state.attempt !== null || step.intents.length > 0) return step
@@ -533,9 +629,13 @@ function takeTurn(
   const turn = ts - late
   const decided = { ...state, pausedUntil: turn + everyMs }
   const judged = judgeTurn(rule, view, judgedAt(rule, view), sizeOf)
-  // At every change the turn stays open: the next change may bring what it waits for.
+  // At every change the turn stays open: the next change may bring what it waits for. So it does
+  // while only the odds of the stake's model are missing, as while the entry's are.
   if (judged.request === null)
-    return buysAtChanges(rule) ? step : { state: decided, intents: [] }
+    return buysAtChanges(rule) ||
+      ("stake" in judged && judged.stake === "no odds")
+      ? step
+      : { state: decided, intents: [] }
   const { side, request } = judged
   // Counted from the turn, so that a look that came late does not cost the next one.
   const pausedUntil = turn + turnPause(everyMs / 1_000, rule.cooldown) * 1_000
@@ -545,7 +645,14 @@ function takeTurn(
   }
   // What a turn that bids first bought only shows once its orders are over, so it is counted then.
   const from = view.position.qty
+  const byModel = isByModel(rule, side, view, sizeOf)
+    ? {
+        ...modelMarks(rule, view),
+        offer: entryPrice(rule, side, view) ?? undefined,
+      }
+    : undefined
   const turnOf: Attempt = {
+    ...byModel,
     side,
     ts,
     index: view.past.index(0),
@@ -663,6 +770,7 @@ function afterBid(
   step: RuleStep,
   attempt: Attempt,
   view: MarketView,
+  sizeOf: EntrySizer,
   reactionMs: number
 ): RuleStep {
   const { spec, ts, orders, position } = view
@@ -671,6 +779,12 @@ function afterBid(
   if (orders.length > 0) {
     // Only the bid waits.
     if (over !== null && ts < over) {
+      const [bid] = orders
+      // Only the bid goes: what it leaves is asked again, with the odds of that look and at once.
+      // It does not wait for the bid's time to be over, so it may pay the offer sooner.
+      if (attempt.byModel && side !== "both" && bid)
+        if (isBeyondStake(rule, side, bid, view, attempt.sizedOdds))
+          return cancel(step, bid, ts, LESS_STAKE_EDGE_WORDS)
       const why = whyTakeBack(rule, side, orders, view)
       if (why === null) return step
       // Without its limit nothing buys what the bid leaves: the signal that wanted it is gone.
@@ -697,20 +811,40 @@ function afterBid(
     ts <= over + reactionMs + TURN_MS &&
     ts <= turn + everyMs - LAST_ORDER_MS &&
     expiresTs > ts
-  if (limit !== undefined && left > 0 && isInTime)
+  // A Kelly stake by a model asks it again, for the price and for the size. Without its odds, or
+  // without a price to size at, it waits, as long as there is time.
+  let highest = limit
+  let qty = left
+  if (attempt.byModel && limit !== undefined && left > 0 && isInTime) {
+    const offer = entryPrice(rule, side, view) ?? attempt.offer
+    if (stakeOddsOf(rule, side, view) === null || offer === undefined)
+      return step
+    const most = stakeLimit(rule, side, offer, view)
+    const lowest = priceFromCents(rule.filters.price.min)
+    // No edge at what is on offer: nothing would fill, and what rested below it is another order.
+    if (most === null || most < offer || most < lowest) qty = 0
+    else {
+      highest = onYesScale(side, Math.min(most, onYesScale(side, limit)))
+      qty = Math.min(left, sizeOf(rule, side, offer, view))
+    }
+  }
+  if (highest !== undefined && qty > 0 && isInTime)
     return place(
       {
         ...step,
         state: {
           ...state,
-          attempt: { side, ts: attempt.ts, index: attempt.index, from, goal },
+          attempt: {
+            ...{ side, ts: attempt.ts, index: attempt.index, from, goal },
+            ...(attempt.byModel && { byModel: true as const }),
+          },
         },
       },
       {
         ticker: spec.ticker,
         book: side === "yes" ? "bid" : "ask",
-        price: limit,
-        qty: left,
+        price: highest,
+        qty,
         tif: "gtc",
         postOnly: false,
         reduceOnly: false,
@@ -777,10 +911,14 @@ function entryOrder(
       : Math.min(ts + TAKE_LIFE_MS + 999, spec.closeTs)
   )
   if (limit === null || expiresTs <= ts) return null
+  // A Kelly stake by a model pays no price much dearer than the one it was sized at.
+  const most = isSizedByStakeModel(rule, side, price, view, sizeOf)
+    ? stakeLimit(rule, side, price, view)
+    : null
   return {
     ticker: spec.ticker,
     book: side === "yes" ? "bid" : "ask",
-    price: onYesScale(side, limit),
+    price: onYesScale(side, most === null ? limit : Math.min(limit, most)),
     qty,
     tif: "gtc",
     postOnly: waits,
@@ -813,6 +951,10 @@ function whyPull(
   const { ts, spec, past } = view
   if (attempt === null) return "It is left over from a finished trade."
   if (rule.order.kind === "take") return "It did not trade at once."
+  const isBuy = order.book === "bid" ? "yes" : "no"
+  const { byModel, sizedOdds } = attempt
+  if (byModel && isBeyondStake(rule, isBuy, order, view, sizedOdds))
+    return LESS_STAKE_EDGE_WORDS
   const { cancelAfter, cancelOnMove } = rule.order
   if (ts - order.createdTs >= cancelAfter * 1_000)
     return "It has waited long enough."

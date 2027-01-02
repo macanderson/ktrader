@@ -1,7 +1,7 @@
 /**
  * How old each `MarketEvent` is when a thread of the bot has it, one record an hour and thread:
  * `packages/core/src/records/event-ages.ts`. Nothing is decided by it.
- * Not wired yet: it is joined next in `start.ts`, which feeds `hear` and `advance`.
+ * `age-log.ts` holds one for a thread and saves its records. `start.ts` feeds it.
  *
  * `seenTs` is the bot's clock, which is Kalshi's as the quickest message set it (`clock.ts`), so
  * the shortest way over the network is in no age. Never compare these with another clock's.

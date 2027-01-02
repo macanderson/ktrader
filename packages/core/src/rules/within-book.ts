@@ -11,7 +11,13 @@ import type { Book, Side } from "../market"
 import type { Rule } from "../rule"
 import type { Price, Qty } from "../units"
 import { onYesScale } from "./side"
-import { edgeLimit, entrySize, takeLimit } from "./signal"
+import {
+  edgeLimit,
+  entrySize,
+  isSizedByStakeModel,
+  stakeLimit,
+  takeLimit,
+} from "./signal"
 import type { EntrySizer } from "./signal"
 
 /**
@@ -54,10 +60,12 @@ export function mostFromBook(
   side: Side,
   price: Price,
   view: MarketView,
-  book: Book | null
+  book: Book | null,
+  ceiling: Price | null = null
 ): Qty | null {
-  const reach = reachOf(rule, side, price, view)
-  if (reach === null) return null
+  const own = reachOf(rule, side, price, view)
+  if (own === null) return null
+  const reach = ceiling === null ? own : Math.min(own, ceiling)
   const offers = book === null ? [] : offersOf(book, side)
   if (offers[0]?.[0] === price)
     return offers.reduce((sum, [at, qty]) => (at <= reach ? sum + qty : sum), 0)
@@ -67,12 +75,17 @@ export function mostFromBook(
 
 /**
  * The same size as `sizeOf` gives, and never more than `mostFromBook` allows.
- * Without a sizer the size in the rule is the one that is wanted.
+ * Without a sizer the size in the rule is the one that is wanted. A Kelly stake by a
+ * model counts no offer above its limit (`stakeLimit`).
  */
 export const withinBook =
   (sizeOf: EntrySizer | undefined, book: Book | null): EntrySizer =>
   (rule, side, price, view) => {
-    const wanted = (sizeOf ?? entrySize)(rule, side, price, view)
-    const most = mostFromBook(rule, side, price, view, book)
+    const size = sizeOf ?? entrySize
+    const wanted = size(rule, side, price, view)
+    const ceiling = isSizedByStakeModel(rule, side, price, view, size)
+      ? stakeLimit(rule, side, price, view)
+      : null
+    const most = mostFromBook(rule, side, price, view, book, ceiling)
     return most === null ? wanted : Math.min(wanted, most)
   }

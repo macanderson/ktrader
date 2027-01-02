@@ -1,7 +1,7 @@
 /**
  * Lines of JSON that a bot saves in batches: `<folder><yyyy-mm-dd>/<hh-mm-ss.mmm>.jsonl` in the store, in UTC.
  * A file is written once and never changed. Its name is when it was saved, which is later than its lines were made.
- * `bot-study-log.ts` and `bot-predictions.ts` say what the lines are.
+ * `bot-study-log.ts`, `bot-predictions.ts` and `bot-event-ages.ts` say what the lines are.
  */
 import type { DocumentStore } from "./blob"
 

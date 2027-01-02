@@ -183,6 +183,8 @@ export interface Bench {
     leased: boolean
   }[]
   setOdds(ticker: string, model: number, blended?: number): void
+  /** The stand-in that every trader asks, so that a test can see what it is asked. */
+  engine: Pick<Engine, "push" | "view">
   /** What a rule sees that asks for the nightly numbers. Null for a market without a night. */
   setNight(ticker: string, night: NightOdds | null): void
   /** How late the numbers are that a rule sees from now on. Without `minuteTs` the odds say nothing about their newest minute, and no rule waits for one. */
@@ -308,6 +310,7 @@ export function bench(start = OPEN + 60_000): Bench {
     gateways,
     trail,
     sends,
+    engine,
     setOdds,
     setNight,
     setLate,

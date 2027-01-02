@@ -22,6 +22,9 @@
  * that the test let go by after the last order that the rule allows or during the pause after one, a
  * second try of a rule that had bought, and what a rule buys that sells before the result, or that
  * waits in the book, when the test sent nothing: nobody knows when that would have traded.
+ * An order that the test did not send and this account does is bought at once, at the price that it
+ * would have taken: without the bid of its turn, and without the second look of a stake by a model.
+ * So a day is least sure in an account whose stakes are near the smallest trade.
  *
  * `day-again.test.ts` holds a day that is traded again to the same day traded by `runSetAccount`.
  */
@@ -155,10 +158,16 @@ export function tradeDay(
   }
 
   /** What an ask gets. The rule engine asks under the same terms: here the rule can have bought already what it did not buy in the test. */
-  const sizeOf = (ask: number, spot: Spot, { rule, hour }: DaySeat): Qty => {
+  const sizeOf = (
+    ask: number,
+    spot: Spot,
+    { rule, hour }: DaySeat,
+    /** The ask for what the bid of a turn left: its turn is counted as a buy by then. */
+    isRest = false
+  ): Qty => {
     const { seat, contract, pair } = spot
-    if ((entries[seat] ?? 0) >= rule.maxEntries) return 0
-    if ((asks.ts[ask] ?? 0) < (pausedUntil[seat] ?? 0)) return 0
+    if (!isRest && (entries[seat] ?? 0) >= rule.maxEntries) return 0
+    if (!isRest && (asks.ts[ask] ?? 0) < (pausedUntil[seat] ?? 0)) return 0
     if (
       rule.every === undefined &&
       (ownAt(pair).qty !== 0 || (outOf[seat] ?? 0) > 0)
@@ -187,6 +196,7 @@ export function tradeDay(
       kelly: asks.kelly[ask] ?? 0,
       edge: asks.edge[ask] ?? 1,
       share: asks.share[ask] ?? 1,
+      ...(rule.stakeModelVersion !== undefined && { isByModel: true as const }),
     }
     const stake = stakeBeside(money, worth, trade, lying, trade)
     const offer = asks.offer[ask] ?? null
@@ -224,6 +234,9 @@ export function tradeDay(
     else {
       if (wanted[ask] === NOT_ASKED) wanted[ask] = sizeOf(ask, spot, seat)
       qty = (wanted[ask] ?? 0) - (got[ask] ?? 0)
+      // `afterBid` buys what is left, and no more than its own ask by the model gives.
+      const again = orders.again[at] ?? null
+      if (again !== null) qty = Math.min(qty, sizeOf(again, spot, seat, true))
     }
     if (!(qty > 0)) return
     const all = outAt(contract)
