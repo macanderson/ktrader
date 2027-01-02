@@ -9,7 +9,7 @@ import { join } from "node:path"
 import { DAY_MS } from "@ktrader/core/variables/past"
 
 import { parseLakeRow } from "./lake-events"
-import type { Lake } from "./nightly"
+import type { Lake } from "./lake-rows"
 import { nameOfDay } from "./tallies"
 
 /**
@@ -17,7 +17,18 @@ import { nameOfDay } from "./tallies"
  * slice opens the files of its own minutes alone, about a hundred for each table (`lake/market-rows.sql`), so a shorter one
  * is fine. One of an hour and a half would name more than the 1,000 that ClickHouse takes, and then it lists the bucket.
  */
-const SLICE_MS = 10 * 60_000
+const TEN_MINUTES = 10 * 60_000
+/**
+ * What was said of the contracts and their minute bars are few rows, and the question is as quick for days as for minutes.
+ * Two days of it are some megabytes for contracts of 15 minutes. A ladder with a hundred strikes an hour has some hundred
+ * times as many, so a slice is no longer.
+ */
+const SLICE_MS = {
+  market: TEN_MINUTES,
+  index: TEN_MINUTES,
+  life: 2 * DAY_MS,
+  minute: DAY_MS,
+}
 const TRIES = 3
 /** No whole answer came: a session that broke. Every other end is the lake's answer, and the same the next time. */
 const BROKEN = 2
@@ -90,15 +101,21 @@ export function lakeAt(command = LAKE): Lake {
           day_before: nameOfDay(day - 1),
         })
       )
-      return { login: String(row.login), hidden: Number(row.hidden) }
+      return {
+        login: String(row.login),
+        hidden: Number(row.hidden),
+        minuteHours: Number(row.minute_hours),
+      }
     },
-    async *rows({ asset, of }, from, until) {
-      if (until - from > 2 * DAY_MS) throw new Error("Ask for one day.")
-      for (let at = from; at < until; at += SLICE_MS) {
+    async *rows({ asset, of, stillTs }, from, until) {
+      const sliceMs = SLICE_MS[of]
+      if (until - from > 288 * sliceMs) throw new Error("Ask for one day.")
+      for (let at = from; at < until; at += sliceMs) {
         const text = await ask(`${of}-rows`, {
           asset,
           from_ns: `${at}000000`,
-          until_ns: `${Math.min(at + SLICE_MS, until)}000000`,
+          until_ns: `${Math.min(at + sliceMs, until)}000000`,
+          ...(of === "minute" && { still_ns: `${stillTs ?? from}000000` }),
         })
         // Line by line: all of them as objects would need many times the room of the text.
         for (let start = 0; start < text.length;) {

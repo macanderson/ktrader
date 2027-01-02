@@ -16,9 +16,10 @@ import { describe, expect, it } from "vitest"
 
 import { lakeAt } from "./ask-lake"
 import type { LakeRow } from "./lake-events"
+import type { Lake } from "./lake-rows"
 import { linesOf, rowsOf } from "./made-up-hour"
 import { keepTallies } from "./nightly"
-import type { Kept, Lake } from "./nightly"
+import type { Kept } from "./nightly"
 import { fillSecondTable } from "./second-table"
 import {
   folderOf,
@@ -62,7 +63,11 @@ const index: TalliedAsset = { ...market, asset: "TESTI", of: "index" }
 
 /** The made-up rows as the lake would give them, and what it was asked. */
 function madeUpLake(
-  changes: { login?: string; hidden?: (asked: number) => number } = {}
+  changes: {
+    login?: string
+    hidden?: (asked: number) => number
+    minuteHours?: number
+  } = {}
 ) {
   const asked: string[] = []
   let checks = 0
@@ -72,11 +77,12 @@ function madeUpLake(
       return Promise.resolve({
         login: changes.login ?? "judge",
         hidden: changes.hidden?.(checks) ?? 0,
+        minuteHours: changes.minuteHours ?? 0,
       })
     },
     async *rows({ asset, of }, from, until) {
       await Promise.resolve()
-      asked.push(asset)
+      asked.push(`${asset} ${of}`)
       for (const row of rows) {
         const ms = Number(String(row.recv_ns).slice(0, -6))
         const isOwn =
@@ -187,6 +193,28 @@ describe("the nightly job", () => {
     const columns = new Set(hours.flatMap((means) => Object.keys(means)))
     expect(columns).toContain("move_of_leadi_5s_v1")
     expect(columns).toContain("index_swing_60s_v1")
+  })
+
+  it("waits for the minute bars of a day when a variable with a usual size reads them", async () => {
+    const variables = {
+      ...TEST_SETTINGS,
+      ageSeconds: { ...TEST_SETTINGS.ageSeconds, facts: 1, minutes: 10 },
+      minuteSpans: [1],
+    }
+    const few = await setUp({ variables, assets: [market] })
+    const { made, problems } = await keep(
+      few,
+      madeUpLake({ minuteHours: 23 }).lake
+    )
+    expect(made).toEqual([])
+    expect(problems).toEqual([expect.stringContaining("23 of its 24 hours")])
+    const store = await setUp({ variables, assets: [market, index] })
+    const { lake, asked } = madeUpLake({ minuteHours: 24 })
+    expect((await keep(store, lake, MORNING, 1)).made).toHaveLength(2)
+    // The facts are not among them: no size of a tally comes from them.
+    expect(asked).toEqual([
+      ...["KXETH15M market", "KXETH15M minute", "TESTI index"],
+    ])
   })
 
   it("reads nothing again that it has, and goes on where the last run stopped", async () => {
@@ -438,9 +466,35 @@ describe("the lake as the job asks it", () => {
     expect(refused.asked()).toHaveLength(1)
   })
 
+  it("is asked for days of what is said of contracts, and of the minutes of those still open", async () => {
+    const { lake, asked } = command("true")
+    const from = FIRST * DAY_MS
+    const ask = async (of: "life" | "minute", days: number) => {
+      const stillTs = from + 3 * DAY_MS
+      const rows = lake.rows(
+        { asset: "KXETH15M", of, stillTs },
+        from,
+        from + days * DAY_MS
+      )
+      for await (const _ of rows) throw new Error("There are no rows.")
+    }
+    await ask("life", 33)
+    expect(asked()).toHaveLength(17)
+    expect(asked()[0]).not.toContain("still_ns")
+    await ask("minute", 4)
+    expect(asked()).toHaveLength(21)
+    expect(asked().at(-1)).toContain(
+      `--param_still_ns=${from + 3 * DAY_MS}000000`
+    )
+  })
+
   it("says who asks and what is hidden", async () => {
-    const { lake, asked } = command(`echo '{"login":"judge","hidden":4}'`)
-    expect(await lake.check(FIRST)).toEqual({ login: "judge", hidden: 4 })
+    const { lake, asked } = command(
+      `echo '{"login":"judge","hidden":4,"minute_hours":24}'`
+    )
+    expect(await lake.check(FIRST)).toEqual({
+      ...{ login: "judge", hidden: 4, minuteHours: 24 },
+    })
     expect(asked()[0]).toContain(
       `--param_day=${one} --param_day_before=${nameOfDay(FIRST - 1)}`
     )
