@@ -10,7 +10,7 @@ import type {
   StartedLine,
   WitnessLine,
 } from "./book"
-import { readingsDue } from "./readings-due"
+import { readingsDue, readingsUnderWay } from "./readings-due"
 import { judgeForward } from "./forward"
 import type { ForwardCandidate } from "./forward"
 import type { PlantCheck, Word } from "./planted-batch"
@@ -476,6 +476,51 @@ describe("the book", () => {
       ...{ id: "a", why: "its batch", readDays: daysFrom(0) },
     })
     expect(readingProblem(lucky, "a", daysFrom(20), settings)).toBeNull()
+  })
+
+  it("does not wait for the answer to a start of an earlier judge, which refuses it", () => {
+    const [started] = reading(1, daysFrom(0), { a: "passed" })
+    const newer = { ...settings, form: "t2" }
+    const again = [freeze("a"), started, freeze("a", { form: "t2" })]
+    expect(readingsUnderWay(again, settings)).toEqual([
+      { at: started.at, ids: ["a"] },
+    ])
+    expect(readingsUnderWay(again, newer)).toEqual([])
+    expect(readingsDue(again, newer)).toEqual([
+      {
+        ...{ id: "a", why: "never read", reading: null, waitsFor: null },
+        readDays: daysFrom(0),
+      },
+    ])
+    // Everybody in it was refused, so nobody waits for an answer either.
+    const no = { ...head, kind: "refused", at: 2, of: started.at } as const
+    const refused = { ...no, id: "a", why: "no", hasRead: false }
+    expect(readingsUnderWay([...again, refused], settings)).toEqual([])
+  })
+
+  it("keeps days shut that a doubt may be about, also after a new freeze for another judge", () => {
+    const newer = { ...settings, form: "t2" }
+    const dueOf = (lines: readonly JudgeLine[]) =>
+      readingsDue(lines, newer).find(({ id }) => id === "a")
+    // Its own batch switches the first reading off, and `b` of that batch has read other days before.
+    const off = [
+      ...frozen,
+      ...reading(1, daysFrom(40), { b: "not passed" }),
+      ...reading(
+        2,
+        daysFrom(0),
+        { a: "passed", b: "passed" },
+        { fakesPassed: ["f", "g", "h", "i", "j", "k", "l"] }
+      ),
+    ]
+    const shut = [...daysFrom(0), ...daysFrom(40)]
+    expect(dueOf(off)).toMatchObject({
+      ...{ why: "first reading off", readDays: shut },
+    })
+    const again = [...off, freeze("a", { form: "t2" })]
+    expect(dueOf(again)).toMatchObject({ why: "never read", readDays: shut })
+    expect(readingProblem(again, "a", daysFrom(0), newer)).toContain("has read")
+    expect(readingProblem(again, "a", daysFrom(80), newer)).toBeNull()
   })
 
   it("lets a key read a day once, and another key not at all on a day that was open", () => {
