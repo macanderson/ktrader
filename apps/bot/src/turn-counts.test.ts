@@ -2,6 +2,7 @@ import type { Rule } from "@ktrader/core"
 import { findVersion } from "@ktrader/core/strategy/catalog"
 import { describe, expect, it } from "vitest"
 
+import { OrderTimes } from "./order-times"
 import { bench, LIMITS, market, OPEN, ruleWith } from "./testing/bench"
 import type { TraderOptions } from "./trader"
 
@@ -438,31 +439,171 @@ describe("an order that does not go out", () => {
   })
 })
 
-it.each([
-  // An order lives three to four seconds from the decision, here at the full minute.
-  ["left at once, which is not the fault of the saves", 200, 0],
-  ["left when most of its time was over", 2_500, 1],
-])("counts an order as too late that %s", async (_when, leftMs, lost) => {
-  const { desk, pass, run } = counted({
-    orderClock: {
-      decided: () => undefined,
-      momentsOf: () => null,
-      leftTs: () => OPEN + 60_000 + leftMs,
-    },
-  })
-  await desk.arm(TURNS)
-  await pass(20)
-  const swap = desk.store.compareAndSwap.bind(desk.store)
-  desk.store.compareAndSwap = async (name, body, expected) => {
-    const etag = await swap(name, body, expected)
-    // Writing the log takes longer than the order lives.
-    if (name.includes("/signals/")) desk.gateways[0]?.advance(desk.now + 6_000)
-    return etag
+describe("an order that comes too late", () => {
+  /** A bot whose first look with an order takes `ms` in one place, until its time is over. */
+  async function lateBy(place: "rule" | "books" | "log", ms: number) {
+    let passed = 0
+    const took = (): void => {
+      passed += ms
+      desk.gateways[0]?.advance(desk.now + 6_000)
+    }
+    const nothing = (): void => undefined
+    const { desk, pass, run } = counted({
+      orderClock: new OrderTimes(() => desk.now + passed, nothing),
+      meter: {
+        ...{ begins: nothing, skipped: nothing, capped: nothing },
+        ...{ left: nothing, report: () => null },
+        decided: (orders) => {
+          if (place === "rule" && orders.length > 0) took()
+        },
+      },
+    })
+    await desk.arm(TURNS)
+    await pass(20)
+    const swap = desk.store.compareAndSwap.bind(desk.store)
+    let ordered = 0
+    desk.store.compareAndSwap = async (name, body, expected) => {
+      const etag = await swap(name, body, expected)
+      if (name.endsWith("/state.json") && String(body).includes('"pending"'))
+        ordered += 1
+      if (place === "books" && ordered === 1) {
+        ordered += 1
+        took()
+      }
+      if (place === "log" && name.includes("/signals/")) took()
+      return etag
+    }
+    await pass(30)
+    expect(await run()).toMatchObject({ ordered: 1, too_late: 1 })
+    expect(await run()).not.toHaveProperty("filled")
+    return {
+      lost: (await run())?.lost_to_saves ?? 0,
+      waited: (await desk.status())?.speed?.day.waited,
+    }
   }
-  await pass(30)
-  expect(await run()).toMatchObject({ ordered: 1, too_late: 1 })
-  expect(await run()).not.toHaveProperty("filled")
-  expect((await run())?.lost_to_saves ?? 0).toBe(lost)
+
+  // An order lives three to four seconds from the decision, here at the full minute.
+  it.each([
+    ["books", 2_500, 1],
+    ["log", 2_500, 1],
+    ["books", 200, 0],
+    ["log", 200, 0],
+  ] as const)(
+    "after a save of the %s that took %i ms counts as lost to the saves %i times",
+    async (place, ms, lost) => {
+      expect(await lateBy(place, ms)).toEqual({
+        lost,
+        waited: { count: 1, middleMs: ms, slowMs: ms },
+      })
+    }
+  )
+
+  it("because the rule took long to decide is not the fault of the saves", async () => {
+    expect(await lateBy("rule", 6_000)).toEqual({
+      lost: 0,
+      waited: { count: 1, middleMs: 0, slowMs: 0 },
+    })
+  })
+})
+
+describe("a purchase whose books cannot be saved", () => {
+  /** A bot whose books are refused while `isAway`. */
+  async function refusing(rule: Rule) {
+    const said: string[] = []
+    const { desk, pass, run } = counted({
+      log: (_level, text, { event }) => {
+        if (event === "order_lost_to_saves") said.push(text)
+      },
+    })
+    const store = { isAway: false }
+    const swap = desk.store.compareAndSwap.bind(desk.store)
+    desk.store.compareAndSwap = (name, body, expected) =>
+      store.isAway && name.endsWith("/state.json")
+        ? Promise.reject(new Error("timeout"))
+        : swap(name, body, expected)
+    await desk.arm(rule)
+    await pass(20)
+    return { desk, pass, run, store, swap, said }
+  }
+
+  it("is counted as lost to the saves once they work again, for each turn", async () => {
+    const { desk, pass, run, store, said } = await refusing(TURNS)
+    store.isAway = true
+    await pass(120)
+    expect(desk.sends).toEqual([])
+    expect((await desk.status())?.problem).toContain("timeout")
+    store.isAway = false
+    await pass(5)
+    const lost = { bought: 2, ordered: 2, not_sent: 2, lost_to_saves: 2 }
+    expect(await run()).toEqual(lost)
+    expect(said).toHaveLength(1)
+    // The next turn buys, and nothing is counted again.
+    await pass(60)
+    expect(await run()).toEqual({
+      ...{ ...lost, bought: 3, ordered: 3, filled: 1, markets: 1 },
+    })
+  })
+
+  it("is counted once when the save that would count it fails too", async () => {
+    const { pass, run, store } = await refusing(TURNS)
+    store.isAway = true
+    await pass(40)
+    store.isAway = false
+    await pass(1)
+    store.isAway = true
+    await pass(5)
+    store.isAway = false
+    await pass(5)
+    expect(await run()).toMatchObject({ ordered: 1, lost_to_saves: 1 })
+  })
+
+  it("is not lost when the next look still buys in the same turn", async () => {
+    const { desk, pass, run, store } = await refusing(TURNS)
+    await pass(9)
+    store.isAway = true
+    await pass(2)
+    store.isAway = false
+    await pass(20)
+    expect(desk.sends).toHaveLength(1)
+    expect(await run()).toEqual({
+      ...{ bought: 1, ordered: 1, filled: 1, markets: 1 },
+    })
+  })
+
+  it("is counted for a rule without turns too, once for the order that it tries again and again", async () => {
+    const { pass, run, store } = await refusing(
+      ruleWith({
+        maxEntries: 1,
+        filters: { secondsLeft: { min: 800, max: 840 } },
+      })
+    )
+    store.isAway = true
+    await pass(70)
+    store.isAway = false
+    await pass(10)
+    expect(await run()).toMatchObject({
+      ...{ ordered: 1, not_sent: 1, lost_to_saves: 1 },
+    })
+    expect(await run()).not.toHaveProperty("filled")
+  })
+
+  it("is forgotten by a process that loses the lease, also when it gets it back", async () => {
+    const { desk, pass, run, store, swap } = await refusing(TURNS)
+    store.isAway = true
+    const other = desk.trader("b", {
+      store: { ...desk.store, compareAndSwap: swap },
+    })
+    desk.list(market())
+    await pass(120)
+    expect((await desk.status())?.shift.holder).toBe("b")
+    store.isAway = false
+    await pass(5)
+    other.leave()
+    await pass(20)
+    expect((await desk.status())?.shift.holder).toBe("a")
+    expect(await run()).toMatchObject({ bought: 2, filled: 2 })
+    expect(await run()).not.toHaveProperty("lost_to_saves")
+  })
 })
 
 describe("a slow store", () => {

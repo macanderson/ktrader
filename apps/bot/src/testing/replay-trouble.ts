@@ -39,6 +39,32 @@ export const indexSilent = (
     return into >= ms
   })
 
+/** From `from` until `to` the store says nothing, and each request ends in an error after `timeoutMs`, as at the real one (`TIMEOUT_MS` in `packages/db/src/store-parts.ts`). The timers are the test's own. */
+export function storeAway(
+  store: DocumentStore,
+  now: () => number,
+  { from, to, timeoutMs }: { from: number; to: number; timeoutMs: number }
+): DocumentStore {
+  const answers = async (): Promise<void> => {
+    if (now() < from || now() >= to) return
+    await new Promise((done) => {
+      setTimeout(done, timeoutMs)
+    })
+    throw new Error("The store did not answer.")
+  }
+  return {
+    kind: store.kind,
+    read: async (name) => (await answers(), store.read(name)),
+    list: async (prefix, next) => (await answers(), store.list(prefix, next)),
+    write: async (name, body) => (await answers(), store.write(name, body)),
+    compareAndSwap: async (name, body, expected) => (
+      await answers(),
+      store.compareAndSwap(name, body, expected)
+    ),
+    remove: async (names) => (await answers(), store.remove(names)),
+  }
+}
+
 /** Every read from the store takes `readMs` and every write `writeMs`. The timers are the test's own. */
 export function slowStore(
   store: DocumentStore,

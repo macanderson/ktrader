@@ -3,6 +3,7 @@
  * bot does not. The rule buys every minute, and the markets are made up. The counts
  * are pinned: when one goes up, the bot has become worse at that trouble.
  */
+import { sumsOf } from "@ktrader/core/records/turn-counts"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { journalStore } from "@ktrader/db"
 import type { JournalFiles } from "@ktrader/db"
@@ -20,7 +21,16 @@ import {
   pricesLate,
   pricesRepeated,
   slowStore,
+  storeAway,
 } from "./testing/replay-trouble"
+
+// The journal waits with this one between two tries. Here it waits by the timers of the test, too.
+vi.mock("node:timers/promises", () => ({
+  setTimeout: (ms: number) =>
+    new Promise<void>((done) => {
+      setTimeout(done, ms)
+    }),
+}))
 
 const RULE = STRATEGY_VERSIONS.find(({ id }) => id === "learned-odds@2")?.rule
 const LONG = 240_000
@@ -171,13 +181,18 @@ describe("a slow store", () => {
   })
 
   const withStore = (
-    times: Parameters<typeof slowStore>[1],
+    trouble:
+      | Parameters<typeof slowStore>[1]
+      | { from: number; to: number; timeoutMs: number },
     hasJournal = false
   ) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     return run(one, {
       storeOf: (store, now) => {
-        const remote = slowStore(store, times)
+        const remote =
+          "from" in trouble
+            ? storeAway(store, now, trouble)
+            : slowStore(store, trouble)
         return hasJournal
           ? journalStore({
               ...{ remote, now, monotonic: now },
@@ -208,6 +223,9 @@ describe("a slow store", () => {
       const waits = both.bot.orders.map(({ sentTs, ts }) => sentTs - ts)
       expect(Math.min(...waits)).toBeGreaterThanOrEqual(2_000)
       expect(Math.max(...waits)).toBeLessThan(2_500)
+      // The page says both saves together.
+      const { waited } = both.bot.trader.status?.speed?.day ?? {}
+      expect(waited).toMatchObject({ count: 9, middleMs: 2_000 })
     },
     LONG
   )
@@ -231,6 +249,30 @@ describe("a slow store", () => {
       const waits = both.bot.orders.map(({ sentTs, ts }) => sentTs - ts)
       expect(Math.max(...waits)).toBeLessThan(500)
       expect(both.bot.counts).not.toHaveProperty("lost_to_saves")
+    },
+    LONG
+  )
+
+  // From half a minute before minute 5 of the window on. With a journal the looks go on, so the bot knows
+  // what it wanted to buy. Without one a look waits 10 seconds for each save, and a turn can pass meanwhile.
+  it.each([
+    ["30 s, without a journal,", 30, false, { lost: 1, saves: 0, unseen: 1 }],
+    ["150 s, without a journal,", 150, false, { lost: 3, saves: 0, unseen: 3 }],
+    ["30 s, with a journal,", 30, true, { lost: 1, saves: 1, unseen: 0 }],
+    ["150 s, with a journal,", 150, true, { lost: 3, saves: 2, unseen: 1 }],
+  ])(
+    "that is away for %s costs the orders of that time, and each turn is counted",
+    async (_which, seconds, hasJournal, { lost, saves, unseen }) => {
+      const from = opensAt + 4.5 * MINUTE
+      const to = from + seconds * SECOND
+      const both = await withStore({ from, to, timeoutMs: 10_000 }, hasJournal)
+      expect(costOf(both)).toEqual({ ...NOTHING, lost })
+      const { counts } = both.bot
+      expect(counts.lost_to_saves ?? 0).toBe(saves)
+      expect(counts.not_sent ?? 0).toBe(saves)
+      expect(counts.not_seen ?? 0).toBe(unseen)
+      // No turn of the window is missing in the counts.
+      expect(sumsOf(counts).looks).toBe(15)
     },
     LONG
   )

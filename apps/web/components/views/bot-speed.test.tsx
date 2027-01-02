@@ -87,6 +87,24 @@ describe("how fast the bot is", () => {
     )
   })
 
+  it("goes by the wait for both saves together, where the bot measures that", () => {
+    const wait = (slowMs: number) => ({ count: 40, middleMs: 200, slowMs })
+    const text = (waitedMs: number): string =>
+      words(
+        {
+          sinceTs: 0,
+          day: { ...day, saved: wait(900), waited: wait(waitedMs) },
+        },
+        undefined,
+        { ordered: 40 }
+      )
+    expect(text(1_900)).toContain(
+      "Saving is slow: one in ten orders waited 1.9 s or more for it."
+    )
+    expect(text(1_900)).toMatch(/All saving .* 0\.2 s 1\.9 s or more 40/)
+    expect(text(900)).not.toContain("Saving is slow")
+  })
+
   it("says what is missing when nothing was measured", () => {
     expect(words(undefined)).toContain("Nothing measured yet")
     expect(words({ sinceTs: 0, day: {} })).toContain("Nothing measured yet")
