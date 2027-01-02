@@ -56,10 +56,10 @@ It never restarts Postgres and says when a setting needs that. A new `commit` al
 - **The disk is full:** raise `size` in `database.tf`, apply, then `sudo resize2fs /dev/disk/by-label/ktrader-db`.
 - **No new backup, or none restored:** `journalctl -u ktrader-backup -u ktrader-restore-test -n 100`.
 
-## The copy from Neon
+## The copies from before the move
 
-`sudo -u postgres ktrader-copy-neon` copies the whole database of the parameter `/ktrader/database/NEON_URL` to `neon/` in the
-bucket of backups. It restores the copy and compares every table first. `blob/` there has the documents.
+`neon/` and `blob/` in the bucket of backups hold the database and the documents as they were before they moved here.
+Nothing writes there any more, and no rule deletes them.
 
 ## What it costs
 

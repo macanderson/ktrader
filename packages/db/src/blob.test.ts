@@ -223,6 +223,26 @@ describe("the folder store", () => {
     expect((await store.list("")).documents.map((d) => d.name)).toEqual(["doc"])
     expect((await readdir(folder)).sort()).toEqual(["doc", "doc.1234.tmp"])
   })
+
+  it("lists while others write, whose locks come and go", async () => {
+    const store = folderStore(folder)
+    await store.write("bot/doc", "0")
+    let isOver = false
+    const writing = Promise.all(
+      Array.from({ length: 8 }, async (_, at) => {
+        while (!isOver) await store.write(`bot/${at}/doc`, "x")
+      })
+    )
+    try {
+      for (let round = 0; round < 150; round++)
+        expect(
+          (await store.list("bot/doc")).documents.map(({ name }) => name)
+        ).toEqual(["bot/doc"])
+    } finally {
+      isOver = true
+      await writing
+    }
+  })
 })
 
 describe("openDocuments", () => {

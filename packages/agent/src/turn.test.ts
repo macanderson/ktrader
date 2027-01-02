@@ -382,5 +382,29 @@ it("keeps the token out of an error", async () => {
         stella: connectStella({ url: engine.url, token: "wrong-secret" }),
       }
     ).end
-  ).rejects.toThrow(/^kAI answered 401: (?!.*wrong-secret)/)
+  ).rejects.toThrow(/^K Agent answered 401: (?!.*wrong-secret)/)
+})
+
+it("passes thoughts on only to who reads them, and a call with its input and answer", async () => {
+  const answers = [
+    { thought: "Look first.", ...callsStatus },
+    { thoughts: [{ index: 0, text: "Now say it." }], text: "On." },
+  ]
+  const thoughts = async (showsThinking: boolean) => {
+    const run = turn(
+      fakeOpenAi((_, count) => answers[count - 1] ?? { text: "" }),
+      { showsThinking }
+    )
+    await run.end
+    const tools = run.events.filter(({ type }) => type === "tool")
+    expect(tools).toMatchObject([
+      { state: "started", input: { bot: "paper" } },
+      { state: "done", answer: { text: "It is on." } },
+    ])
+    return run.events.flatMap((event) =>
+      event.type === "thinking" ? [event.text] : []
+    )
+  }
+  expect(await thoughts(true)).toEqual(["Look first.", "Now say it."])
+  expect(await thoughts(false)).toEqual([])
 })

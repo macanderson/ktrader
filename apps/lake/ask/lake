@@ -1,6 +1,6 @@
 #!/bin/bash
 # lake ask "<sql>": one question to the lake's ClickHouse, from a cloud session or on the lake's server.
-# ../README.md has ten questions to start from. README.md beside this file says how the answer travels.
+# ../README.md has eleven questions to start from. README.md beside this file says how the answer travels.
 #
 #   lake ask "<sql>" --purpose "<an issue, plan or run and why, 20 characters or more>"
 #       [--format <a format of ClickHouse>]   TSVWithNames when nothing is said. Not FORMAT in the question

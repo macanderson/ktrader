@@ -1,4 +1,5 @@
 /** The worker of the Backtest page. One run each: what it does is in `run.ts`. */
+import "../no-eval"
 import { PATHS } from "./api"
 import type { DayView, Refusal } from "./api"
 import type { FromWorker, ToWorker } from "./messages"

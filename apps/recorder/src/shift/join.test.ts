@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import { INDEX_STREAM, SPOT_STREAM } from "../families"
 import { HOUR, hourOf, hourStart, MINUTE, SECOND } from "../format"
 import { hourCounter } from "../pack"
+import { clockLine } from "../testing/clock"
 import type { Block } from "./blocks"
 import { carryOf, joinBlocks, joinHour as joinAtOnce } from "./join"
 import type { Carry, ShiftLines } from "./join"
@@ -136,6 +137,14 @@ describe("joining the shifts of an hour", () => {
       seenTs: T + HOUR,
       lines: lines.length - 1,
     })
+  })
+
+  it("leaves out what a shift says of its clock: a file of many machines has no single one", () => {
+    const shift = fresh(A, T + MINUTE, "10.00", [], T + 10 * MINUTE)
+    const clock = JSON.stringify(clockLine(T + 5 * MINUTE))
+    expect(join([{ ...shift, lines: [...shift.lines, clock] }])).toEqual(
+      join([shift])
+    )
   })
 
   it("follows one shift for as long as it knows the book, then goes on with the next one's whole book", async () => {

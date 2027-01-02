@@ -120,6 +120,34 @@ it("serves the client that the web app uses", async () => {
   await expect(coding.read("nosuch", 0)).rejects.toThrow(
     "There is no session with the id nosuch."
   )
+  expect(await coding.read(id, 0, { last: 1, before: 2 })).toMatchObject({
+    from: 1,
+    entries: [{ kind: "said", text: "Hello." }],
+  })
+  await coding.remove(id)
+  expect((await coding.list()).sessions).toEqual([])
+})
+
+it("lets a session ask its owner, for itself only, and delete nothing", async () => {
+  const { url, inner, sessions } = await doors()
+  const { id } = sessions.start(ASKED, null)
+  const post = (at: string, path: string, headers: Record<string, string>) =>
+    fetch(`${at}/sessions/${id}/${path}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ text: "Mint or blue?" }),
+    }).then(({ status }) => status)
+  const door = `http://127.0.0.1:${inner}`
+  expect(await post(door, "question", {})).toBe(404)
+  expect(await post(door, "question", { "x-coding-session": "other" })).toBe(
+    404
+  )
+  expect(await post(door, "remove", { "x-coding-session": id })).toBe(404)
+  expect(sessions.read(id, 0).session.question).toBeNull()
+  expect(await post(door, "question", { "x-coding-session": id })).toBe(200)
+  expect(sessions.read(id, 0).session.question).toBe("Mint or blue?")
+  expect(await post(url, "remove", {})).toBe(401)
+  expect(await post(url, "remove", RIGHT)).toBe(200)
 })
 
 it("serves issues to the client of the web app, and to nobody without the token", async () => {

@@ -16,7 +16,7 @@ func (w *world) settingsOf(t *testing.T) {
 	for name, value := range map[string]string{
 		"LAKE_SEALED":    listFile(t, madeUpList),
 		"CLICKHOUSE_URL": w.set.clickhouseURL, "CLICKHOUSE_USER": w.set.user, "CLICKHOUSE_PASSWORD": w.set.password,
-		"LAKE_BUCKET": lakeBucket, "TAPE_BUCKET": rawBucket, "MARKET_BUCKET": marketBucket, "REGION": "made-up", "LAKE_S3": w.s3.URL,
+		"LAKE_BUCKET": lakeBucket, "TAPE_BUCKET": rawBucket, "MARKET_BUCKET": marketBucket, "DOCUMENTS_BUCKET": documentsBucket, "LAKE_BOTS_SINCE": "2030-01-01", "REGION": "made-up", "LAKE_S3": w.s3.URL,
 		"LAKE_SINCE": "2030-01-01", "LAKE_PAST_SINCE": "2030-01-01", "LAKE_WORKERS": "1", "LAKE_NODES": "", "LAKE_FAST_DAYS": "", "LAKE_FAST_BOOK_DAYS": "",
 	} {
 		t.Setenv(name, value)

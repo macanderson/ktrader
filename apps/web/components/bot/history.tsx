@@ -162,7 +162,7 @@ function Workings({
 const NO_DATABASE = {
   title: "The database is not connected",
   description:
-    "The bot keeps its orders and its profit over time in the database. Connect a Neon database to the project on Vercel, give the bot the same one, and deploy again.",
+    "The bot keeps its orders and its profit over time in the database. Set DATABASE_URL on the server, give the bot the same database, and restart the server.",
 }
 
 const NO_ANSWER = {

@@ -35,6 +35,8 @@ locals {
     tape   = "ktrader-tape-${local.account}"
     market = "ktrader-market-${local.account}"
   }
+  # Made in ../data. The machine reads only what the job `bot-records` writes there for it: the rest is the app's own.
+  documents = "ktrader-documents-${local.account}"
 }
 
 variable "commit" {

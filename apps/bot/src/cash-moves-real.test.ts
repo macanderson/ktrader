@@ -185,6 +185,39 @@ describe("an account with all its cash on another of Kalshi's exchanges", () => 
   })
 })
 
+describe("cash that somebody else than the bot moves away", () => {
+  const byHand = { clientId: null, from: CRYPTO, to: MAIN }
+
+  it("is back on the bot's exchange within half a minute, each time, and the page has nothing to ask for", async () => {
+    const { desk } = await started(dollars(100))
+    const { floor } = desk.exchange
+    await reads(desk, 1)
+    for (const round of [1, 2]) {
+      floor.transfer({ ...byHand, amount: dollars(40) })
+      expect(floor.cash).toBe(dollars(60))
+      await seconds(desk, 30)
+      await desk.until(() => {
+        expect(floor.cash).toBe(dollars(100))
+      })
+      expect(floor.elsewhere).toBe(0)
+      expect(moves(desk)).toHaveLength(round)
+    }
+    expect(await desk.status()).not.toHaveProperty("cashStuck")
+  })
+
+  it("is brought back after a restart too", async () => {
+    const { desk, trader } = await started(dollars(100))
+    const { floor } = desk.exchange
+    await reads(desk, 1)
+    floor.transfer({ ...byHand, amount: dollars(40) })
+    desk.kill(trader)
+    const other = desk.trader("b")
+    await reads(desk)
+    await has(desk, other, dollars(100))
+    expect(floor.elsewhere).toBe(0)
+  })
+})
+
 describe("cash stays where it is", () => {
   it("before anybody has started the bot, and after a stop", async () => {
     const desk = await setUp("real")
@@ -233,35 +266,6 @@ describe("cash stays where it is", () => {
     await desk.control({ money: HALF })
     await desk.until(() => {
       expect(desk.exchange.floor.cash).toBe(dollars(100))
-    })
-  })
-
-  it("where a person moved it by hand, also after a restart", async () => {
-    const { desk, trader } = await started(dollars(100))
-    const { floor } = desk.exchange
-    await reads(desk, 1)
-    floor.transfer({
-      clientId: null,
-      from: CRYPTO,
-      to: MAIN,
-      amount: dollars(40),
-    })
-    await reads(desk)
-    desk.kill(trader)
-    const other = desk.trader("b")
-    // What is paid in there beside it is brought here.
-    floor.deposit(dollars(5), MAIN)
-    await has(desk, other, dollars(60))
-    // Not at once: cash that is new on the other exchange is left there for a few seconds.
-    await reads(desk)
-    await has(desk, other, dollars(65))
-    await reads(desk)
-    expect(floor.elsewhere).toBe(dollars(40))
-    expect(moves(desk)).toHaveLength(1)
-    expect(await desk.status()).toMatchObject({
-      cashElsewhere: dollars(40),
-      cashStuck:
-        "Somebody else moved it there, by hand or with an order in Kalshi's app. The bot leaves it there for a day.",
     })
   })
 

@@ -17,6 +17,7 @@
     "@ktrader/agent": "workspace:*",
     "@ktrader/billing": "workspace:*",
     "@ktrader/capabilities": "workspace:*",
+    "@ktrader/charts": "workspace:*",
     "@ktrader/core": "workspace:*",
     "@ktrader/db": "workspace:*",
     "@ktrader/feeds": "workspace:*",
@@ -38,8 +39,12 @@
     "pdf-lib": "1.17.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "react-markdown": "^10.1.0",
     "recorder": "workspace:*",
-    "server-only": "^0.0.1"
+    "remark-gfm": "^4.0.1",
+    "remend": "^1.5.3",
+    "server-only": "^0.0.1",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",

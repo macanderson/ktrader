@@ -2,7 +2,7 @@
 
 `lake ask "<sql>"` sends one question to the lake's ClickHouse and prints the answer. ClickHouse listens on
 its own machine only, and that machine has no open port, so the question goes through AWS Session Manager.
-`../README.md` has the command, what to know before the first question, and ten questions to start from.
+`../README.md` has the command, what to know before the first question, and eleven questions to start from.
 This page is for whoever changes it, and for when it fails.
 
 | File                       | Holds                                                                               |

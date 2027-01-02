@@ -865,7 +865,11 @@ describe("without the registry", () => {
 it.each(EVERY)(
   "%s is for an account that may test rules",
   async (name, input) => {
-    const member = { userId: "somebody", role: "member" } as const
+    const member = {
+      userId: "somebody",
+      role: "member",
+      accountId: "someones",
+    } as const
     expect(
       await invoke(name, input, { ...asker, viewer: member })
     ).toMatchObject({
