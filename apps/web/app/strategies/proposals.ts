@@ -10,7 +10,8 @@
  *
  * What gets no proposal gets a reason: `no-proposal.ts`.
  */
-import { type BotPlan, defaultPlan, planFor } from "@ktrader/core"
+import { type BotPlan, type BotSide, defaultPlan, planFor } from "@ktrader/core"
+import type { ListedBot } from "@ktrader/core/bots/list"
 import { planKey } from "@ktrader/core/plan-key"
 import { EVERY_SERIES, legsOf, rulesOf } from "@ktrader/core/plan-legs"
 import { STRATEGY_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
@@ -29,15 +30,26 @@ import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import type { BotCommand, BotReading } from "../bot/api"
 import { strategyOf } from "../bot/plan-set"
 import { isPlanUnknown } from "../bot/reading"
-import type { BotSide } from "../bot/side"
-
 import { hashOf } from "./hash"
 import { marketName } from "./markets"
 
-export interface Proposal {
+/** The bot that a proposal is for. */
+export type ProposalBot = Pick<ListedBot, "id" | "name" | "side">
+
+/** Whose proposal it is, or whose strategy has none. */
+export interface OfBot {
+  side: BotSide
+  /** A backend that is some minutes older than the page leaves it out (`docs/web-on-aws.md`, "New versions"). Read it with `botOfProposal`. */
+  bot?: ProposalBot
+}
+
+/** An older backend proposes for the two bots from before the list alone, whose id is their side. */
+export const botOfProposal = ({ bot, side }: OfBot): ProposalBot =>
+  bot ?? { id: side, name: side, side }
+
+export interface Proposal extends OfBot {
   /** Tells it from every other proposal of the page. */
   key: string
-  side: BotSide
   /** "Learned odds 10: by the numbers of each night". */
   from: string
   to: string
@@ -149,7 +161,7 @@ function planAfter(
  * @param gone The strategies that the owner deleted, by `bodyHash`. None of them is proposed.
  */
 export function proposalsFor(
-  side: BotSide,
+  { id, name, side }: ProposalBot,
   reading: ProposalReading | null,
   evidence: ProposalEvidence,
   gone: ReadonlySet<string> = new Set()
@@ -159,8 +171,8 @@ export function proposalsFor(
   const { plan } = reading.control
   return proposeSwaps(askFor(places, reading, evidence, gone)).map(
     (proposal) => ({
-      key: `${side} ${proposal.legId ?? ""} ${proposal.to.id}`,
-      side,
+      key: `${id} ${proposal.legId ?? ""} ${proposal.to.id}`,
+      ...{ side, bot: { id, name, side } },
       from: versionName(proposal.from),
       to: versionName(proposal.to),
       coins: proposal.series.map(({ series, from, to, held }) => ({

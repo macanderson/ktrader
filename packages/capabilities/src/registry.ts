@@ -674,7 +674,7 @@ export const CAPABILITIES = {
   strategies_list: capability({
     title: "List strategies",
     description:
-      "Every strategy for each kind of contract, best first, with its K Profit Score and K Safety Score of the nightly test, whether it improves, what one contract made in the last 7, 28 and 90 days in the test and with each bot, and which bot it is assigned to. The owner picks strategies alone: say which is most likely the best only when asked. Under deleted stands what strategy_restore puts back. Under proposals stands a better version of a strategy that a bot trades, when the last days show one, with the input that carries it out. Under noProposals stands why there is none, for every strategy without one: compared and none better is not the same as not compared yet, and versions counts both, and apart from them those that no daily test ever follows. The two lists are only about the first two bots, real and paper: that they are silent about a bot made with bot_create says nothing about it. strategy_read has every number of one strategy, week by week.",
+      "Every strategy for each kind of contract, best first, with its K Profit Score and K Safety Score of the nightly test, whether it improves, what one contract made in the last 7, 28 and 90 days in the test and with each bot, and which bot it is assigned to. The owner picks strategies alone: say which is most likely the best only when asked. Under deleted stands what strategy_restore puts back. Under proposals stands a better version of a strategy that a bot trades, when the last days show one, with the input that carries it out. Under noProposals stands why there is none, for every strategy without one: compared and none better is not the same as not compared yet, and versions counts both, and apart from them those that no daily test ever follows. The two lists are about every bot with real money and the main paper bot, each by its id. The other paper bots are left out, because one of them can be in a blind test: that the lists are silent about one says nothing about it. strategy_read has every number of one strategy, week by week.",
     needs: "system",
     effect: "read",
     input: z.strictObject({
@@ -699,7 +699,7 @@ export const CAPABILITIES = {
   strategies_record: capability({
     title: "Compare strategies with their tests",
     description:
-      "What the first two bots, paper and real, made with each strategy on each series, beside what the strategy's test had promised for the same contracts. Under against stands ahead, in_line or behind, or that there are too few trades to tell. Promised is by what the test had shown before each day began, so a later test changes nothing. Written down once an hour: bot_status has what happened since. strategy_runs has the runs of every bot.",
+      "What every bot with real money and the main paper bot made with each strategy on each series, each bot by itself, beside what the strategy's test had promised for the same contracts. Under against stands ahead, in_line or behind, or that there are too few trades to tell. Promised is by what the test had shown before each day began, so a later test changes nothing. Written down once an hour: bot_status has what happened since. Another paper bot is here only when bot names it, because one of them can be in a blind test. strategy_runs has the runs of every bot.",
     needs: "system",
     effect: "read",
     input: z.strictObject({
@@ -707,6 +707,11 @@ export const CAPABILITIES = {
         .enum(["paper", "real"])
         .optional()
         .describe("Paper or real money alone. Left out: both."),
+      bot: bot
+        .optional()
+        .describe(
+          "One bot alone, by its id in bots_list. Left out: every bot with real money and the main paper bot."
+        ),
     }),
   }),
   strategy_catalog: capability({
@@ -1368,7 +1373,7 @@ export const CAPABILITIES = {
   trading_overview: capability({
     title: "What the bots trade",
     description:
-      "Every contract type that a bot trades, is assigned or once traded, by asset class: what the first two bots, paper and real, made there, and for each strategy whether its trades are better or worse than its test. Begins with what each bot made today, in 7 days, in 30 days and in all, and with its pulse as on the dashboard: profit, return, win rate, trades, profit per trade, fees and largest fall for 7 days, 30 days and all time, each against the period before (better, worse, same, more, less), and what each day made. Give contract for one contract type alone with its newest trades and every strategy that is tested there, whether or not a bot trades it. bots_list has every other bot.",
+      "Every contract type that a bot trades, is assigned or once traded, by asset class: what all bots with real money made there together and what the main paper bot made, and for each strategy whether its trades are better or worse than its test. Begins with what real money and paper made today, in 7 days, in 30 days and in all, and with its pulse as on the dashboard: profit, return, win rate, trades, profit per trade, fees and largest fall for 7 days, 30 days and all time, each against the period before (better, worse, same, more, less), and what each day made. Give contract for one contract type alone with its newest trades and every strategy that is tested there, whether or not a bot trades it. Each strategy and trade names its bot by id. The other paper bots are left out, because one of them can be in a blind test: bots_list has every bot.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({

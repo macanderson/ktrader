@@ -141,7 +141,14 @@ describe("the strategies by asset class", () => {
             ...row(
               "some",
               [waits],
-              [{ side: "paper", series: "KXETH15M", isRunning: true }]
+              [
+                {
+                  side: "paper",
+                  bot: "paper",
+                  series: "KXETH15M",
+                  isRunning: true,
+                },
+              ]
             ),
             ...more,
           },
@@ -223,10 +230,10 @@ describe("the strategies by asset class", () => {
       "traded",
       [night("KXBTC15M", 40), night("KXETH15M", 10)],
       [
-        { side: "real", series: "KXETH15M", isRunning: false },
-        { side: "paper", series: "KXETH15M", isRunning: true },
+        { side: "real", bot: "real", series: "KXETH15M", isRunning: false },
+        { side: "paper", bot: "paper", series: "KXETH15M", isRunning: true },
         // Nobody has tested it there, and it stands there all the same.
-        { side: "paper", series: "KXINXU", isRunning: true },
+        { side: "paper", bot: "paper", series: "KXINXU", isRunning: true },
       ]
     )
     const shelves = shelvesOf([traded], EVERY_CONTRACT)

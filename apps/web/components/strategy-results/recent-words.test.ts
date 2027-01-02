@@ -108,7 +108,13 @@ describe("a proposal in words", () => {
     expect(proposalTitle(proposal)).toBe(
       "Trade Learned odds 12 in place of Learned odds 4"
     )
-    expect(moveWords("real")).toBe("Move the real-money bot")
+    expect(moveWords({ side: "real" })).toBe("Move the real-money bot")
+    expect(
+      moveWords({
+        side: "real",
+        bot: { id: "b00001", name: "Ether", side: "real" },
+      })
+    ).toBe("Move Ether")
     const [words] = proposalWords(proposal)
     expect(words).toContain(
       "In the last 28 days its test on Bitcoin made $20.60 with one contract an order, in 540 trades."

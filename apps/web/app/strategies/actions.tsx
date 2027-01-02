@@ -1,6 +1,7 @@
 "use client"
 
 import { planFor } from "@ktrader/core"
+import { MAIN_PAPER_BOT } from "@ktrader/core/bots/list"
 import { Badge } from "@ktrader/ui/components/badge"
 import { Button, buttonVariants } from "@ktrader/ui/components/button"
 import {
@@ -31,7 +32,7 @@ import {
   proposalSums,
   proposalWords,
 } from "@/components/strategy-results/recent-words"
-import { BOT_NAMES } from "@/components/strategy-results/words"
+import { BOT_NAMES, botInSentence } from "@/components/strategy-results/words"
 import {
   ConfirmStrategies,
   type StrategiesAsk,
@@ -42,17 +43,14 @@ import { type Held, heldBy, heldOnPage } from "./held"
 import type { StrategiesRead, StrategyRow } from "./load"
 import type { StrategyRef } from "./names"
 import { scoreBook, type ScoreBook } from "./picked"
-import type { Proposal } from "./proposals"
+import { botOfProposal, type Proposal } from "./proposals"
 
 const OFFLINE =
   "The server did not answer. Check the connection, then try again."
 
-/** Gives a bot a command from this page, and says how it went. Never rejects. */
-export async function sendTo(
-  side: BotSide,
-  command: SentCommand
-): Promise<Sent> {
-  const reply = await createApi((...asked) => fetch(...asked), side).command(
+/** Gives a bot of the list a command from this page, by its id, and says how it went. Never rejects. */
+export async function sendTo(bot: string, command: SentCommand): Promise<Sent> {
+  const reply = await createApi((...asked) => fetch(...asked), bot).command(
     command
   )
   if (reply.ok) return { ok: true, text: doneWords(command, reply.value) }
@@ -290,9 +288,12 @@ export function Proposals({
   // It stays when the dialog closes, as `asked` above.
   const [asked, setAsked] = React.useState<Proposal | null>(null)
   const [isAsking, setAsking] = React.useState(false)
-  const move = ({ key, side, command }: Proposal): Promise<Sent> =>
-    run(key, () => sendTo(side, command))
-  const runEnds = asked?.side === "paper" ? paperRunEnds : null
+  const move = ({ key, command, ...whose }: Proposal): Promise<Sent> =>
+    run(key, () => sendTo(botOfProposal(whose).id, command))
+  /** What the move ends, where the bot is the one that `paperRunEnds` is about. */
+  const endsOf = (proposal: Proposal): string | null =>
+    botOfProposal(proposal).id === MAIN_PAPER_BOT ? paperRunEnds : null
+  const runEnds = asked && endsOf(asked)
   const count = proposals.length
   if (count === 0 && ended === null) return null
   return (
@@ -312,13 +313,13 @@ export function Proposals({
         {ended?.botNow !== undefined && asked !== null && (
           <TradesNow
             plan={ended.botNow.control.plan}
-            bot={BOT_NAMES[asked.side]}
+            bot={botInSentence(botOfProposal(asked))}
           />
         )}
         <ul className="grid gap-5">
           {proposals.map((proposal) => {
-            const { key, side } = proposal
-            const ends = side === "paper" ? paperRunEnds : null
+            const { key } = proposal
+            const ends = endsOf(proposal)
             const title = proposalTitle(proposal)
             return (
               <li
@@ -327,7 +328,7 @@ export function Proposals({
               >
                 <div className="grid gap-1">
                   <p className="text-ui text-muted-foreground">
-                    For the {BOT_NAMES[side]}
+                    For {botInSentence(botOfProposal(proposal))}
                   </p>
                   <h3 className="text-lg headline">{title}</h3>
                 </div>
@@ -342,7 +343,7 @@ export function Proposals({
                 <div className="flex items-center gap-1.5">
                   <Button
                     disabled={busy !== null || isReading}
-                    aria-label={`${moveWords(side)}: ${title}`}
+                    aria-label={`${moveWords(proposal)}: ${title}`}
                     onClick={() => {
                       forget()
                       setAsked(proposal)
@@ -350,7 +351,7 @@ export function Proposals({
                     }}
                     className="touch-target"
                   >
-                    {busy === key ? "Moving" : moveWords(side)}
+                    {busy === key ? "Moving" : moveWords(proposal)}
                   </Button>
                   <Explain about="this proposal" isLong>
                     {proposalWords(proposal).map((words) => (
@@ -371,11 +372,11 @@ export function Proposals({
           ask={
             asked && {
               ...(runEnds === null
-                ? { title: "Trade this version?", yes: moveWords(asked.side) }
+                ? { title: "Trade this version?", yes: moveWords(asked) }
                 : endsRun(runEnds, "End the run and move")),
               lines: [
                 runEnds === null
-                  ? `${proposalTitle(asked)} for the ${BOT_NAMES[asked.side]}. This is all that it trades then.`
+                  ? `${proposalTitle(asked)} for ${botInSentence(botOfProposal(asked))}. This is all that it trades then.`
                   : endsRun(runEnds, "").text,
               ],
               plan: asked.plan,

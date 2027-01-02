@@ -1,6 +1,6 @@
 /**
  * Reads what `model.ts` joins: the results of the strategies, the plans and the last word
- * of both bots, and every fill. It is the same read as the Strategies page has.
+ * of every bot, and every fill. It is the same read as the Strategies page has.
  */
 import type { SeriesFacts } from "@ktrader/kalshi/contract-kinds"
 
@@ -52,7 +52,7 @@ export interface OneContract extends Omit<
   contract: ContractTrading
   /** The strategies there, `strategiesOn`. */
   strategies: StrategyHere[]
-  /** The newest trades there, of both bots. */
+  /** The newest trades there, `tradesOn`. */
   trades: ContractTrade[]
 }
 
@@ -69,7 +69,7 @@ export async function readContract(
         ...{ now, bots: both, classes, problems },
         contract,
         strategies: strategiesOn(contract.lines, testedOn(all, series)),
-        trades: tradesOn(all.fills, series, TRADES_SHOWN),
+        trades: tradesOn(all.bots, series, TRADES_SHOWN),
       }
     : null
 }

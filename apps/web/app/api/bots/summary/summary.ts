@@ -9,7 +9,7 @@
  * strategies that often make the same trade, so a sum of them counts one bet many times.
  */
 import { botsPositions } from "@ktrader/core/bot"
-import { MAIN_PAPER_BOT, OLD_BOTS } from "@ktrader/core/bots/list"
+import { countsForSide as counts, OLD_BOTS } from "@ktrader/core/bots/list"
 import { botOfRun } from "@ktrader/core/bots/run-id"
 import type { Quote } from "@ktrader/core/market"
 import type { Position, RunMode } from "@ktrader/core/orders"
@@ -82,10 +82,6 @@ const LIST_DOWN =
 const holdingsDown = (names: readonly string[]): string =>
   `The open trades of ${names.join(", ")} cannot be read right now. Try again in a moment.`
 const SIDES: readonly BotSide[] = ["real", "paper"]
-
-/** Whether the numbers of its side count this bot. */
-const counts = ({ id, side }: { id: string; side: BotSide }): boolean =>
-  side === "real" || id === MAIN_PAPER_BOT
 
 type Rest = Pick<KalshiRest, "markets">
 

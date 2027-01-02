@@ -101,7 +101,7 @@ export function NewVersion({
             has. Assign a strategy on the Strategies page after the move.
           </p>
         ) : (
-          <TradesNow plan={plan} bot={bot} />
+          <TradesNow plan={plan} bot={`the ${bot}`} />
         )}
       </div>
     )

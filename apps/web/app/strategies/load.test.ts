@@ -489,13 +489,12 @@ describe("the Strategies page", () => {
     expect(found?.row.coins).toMatchObject([
       { traded: { paper: { each: { trades: 3 } }, real: null } },
     ])
-    const { daysOf, fills } = await readEverything(tools)
-    expect(fills.paper.map(({ ticker }) => ticker)).toEqual(["KXBTC15M-MANY-1"])
+    // Each bot by itself has its own trade alone.
+    const { bots } = await readEverything(tools)
+    const main = bots.find(({ id }) => id === "paper")
+    expect(main?.fills.map(({ ticker }) => ticker)).toEqual(["KXBTC15M-MANY-1"])
     expect(
-      daysOf("paper", hash, "KXBTC15M").reduce(
-        (sum, day) => sum + day.trades,
-        0
-      )
+      main?.daysOf(hash, "KXBTC15M").reduce((sum, day) => sum + day.trades, 0)
     ).toBe(1)
   })
 

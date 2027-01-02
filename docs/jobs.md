@@ -544,8 +544,11 @@ trade.
   from an older `SCORING` gives way to the new one. One of an earlier day stays as it was
   written, and `readTrack` leaves it out for good.
 - **Every fill** is read each time, added up by the database for each run, strategy and market.
-- It is about the two bots from before the list of bots. Another paper bot can trade the same
-  strategy on the same market at the same time, and one line would count both trades as one.
+- **Every bot has lines of its own**, also one that was put away: two paper bots can trade the same
+  strategy on the same market at the same time, and one line would count both trades as one. `bot`
+  in a line is its id on the list of bots. The two from before the list have none, and their id
+  is `side`, so their lines stay as they always were. `readTrack` gives an agent every bot with real
+  money and the main paper bot, and another paper bot only by its id: one can be in a blind test.
 
 Afterwards it writes down what each strategy that is shared with users made (`refreshSharedResults`, [shared-strategies.md](shared-strategies.md)).
 When something does not answer, the results from before stay, and the run is a good one all the same.
