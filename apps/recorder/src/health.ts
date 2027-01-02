@@ -9,6 +9,7 @@ import type { Server } from "node:http"
 import type { AddressInfo } from "node:net"
 
 import type { ArchiveStatus } from "./archive"
+import type { ClockHealth } from "./clock/watch"
 
 /** The report as it lies in the store for health reports, under `SERVER_HEALTH`. */
 export interface PublishedHealth extends Health {
@@ -39,6 +40,8 @@ export interface Health {
   index: Record<string, number | null>
   /** When each exchange's prices last arrived, by "exchange:coin". */
   spot: Record<string, number | null>
+  /** How far this machine's clock is off. Left out where nobody asks. */
+  clock?: ClockHealth
   disk: { freeMb: number | null }
   copies: ArchiveStatus
   /** The last nightly line. */

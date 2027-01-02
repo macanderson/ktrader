@@ -48,6 +48,8 @@ export interface IndexFeedOptions {
   log: Log
   agent?: Agent
   timing?: Partial<Timing>
+  /** As in `Connection`. */
+  onArrival?: (handle: () => void) => void
   /** The three below are for tests: a made-up line, timers and randomness of their own. */
   dial?: Dial
   timers?: Timers
@@ -216,6 +218,7 @@ export class IndexFeed {
       dial,
       timers,
       random,
+      onArrival: this.options.onArrival,
       channels: [
         {
           name: CHANNEL,

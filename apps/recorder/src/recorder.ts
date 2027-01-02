@@ -9,12 +9,17 @@ import type { Agent } from "node:http"
 import { join } from "node:path"
 
 import type { Exchange } from "@ktrader/feeds/exchanges/exchange"
-import type { SocketConstructor } from "@ktrader/feeds/exchanges/socket"
+import type {
+  SocketConstructor,
+  SocketLike,
+} from "@ktrader/feeds/exchanges/socket"
 import type { Timing } from "@ktrader/kalshi/connection"
 import type { KalshiRest } from "@ktrader/kalshi/rest"
 import type { Clock } from "@ktrader/live/clock"
 
 import { Archive } from "./archive"
+import { ClockWatch } from "./clock/watch"
+import type { ClockSource } from "./clock/watch"
 import type { Config } from "./config"
 import { isDiskFull } from "./disk"
 import { inMaintenance, INDEX_STREAM, SPOT_STREAM } from "./families"
@@ -53,6 +58,8 @@ export interface RecorderOptions {
   socketUrl: string
   rest: Pick<KalshiRest, "list" | "candles" | "trades">
   clock: Clock
+  /** Says how far `clock` is off and gives its microseconds. Without it no file says anything of the clock. */
+  clockSource?: ClockSource
   log: Log
   /** Free bytes on the disk that holds a folder. Null when unknown. */
   freeBytes: (dir: string) => Promise<number | null>
@@ -83,6 +90,43 @@ const SPOT_LATE = MINUTE
 const LONGEST_STANDSTILL = MINUTE
 const MB = 1024 * 1024
 
+/** Whether a line is a message from outside. Our own copy of a book is not. */
+const isMessage = (line: Line): boolean =>
+  line.t === "snapshot"
+    ? line.src === "kalshi"
+    : ["delta", "trade", "market", "index", "spot", "halt"].includes(line.t)
+
+/** The same socket, whose messages come in through `onArrival`. */
+function arriving(
+  Socket: SocketConstructor,
+  onArrival: (handle: () => void) => void
+): SocketConstructor {
+  return class implements SocketLike {
+    private readonly socket: SocketLike
+    constructor(url: string) {
+      this.socket = new Socket(url)
+    }
+    addEventListener: SocketLike["addEventListener"] = (type, listener) => {
+      this.socket.addEventListener(
+        type,
+        type !== "message"
+          ? listener
+          : (event) => {
+              onArrival(() => {
+                listener(event)
+              })
+            }
+      )
+    }
+    send(data: string): void {
+      this.socket.send(data)
+    }
+    close(): void {
+      this.socket.close()
+    }
+  }
+}
+
 export class Recorder {
   /** Resolves with the reason once the recorder has stopped, whoever stopped it. */
   readonly stopped: Promise<string>
@@ -92,6 +136,9 @@ export class Recorder {
   private readonly streams: string[]
   private readonly startedTs: number
   private lastNow = 0
+  /** When the message that is being handled arrived. Null between two messages. */
+  private arrival: { ts: number; us: number | undefined } | null = null
+  private readonly clockWatch: ClockWatch | null
   private journal!: Journal
   private archive!: Archive
   private kalshi!: KalshiFeed
@@ -128,6 +175,16 @@ export class Recorder {
     })
     this.streams = [...options.config.families, INDEX_STREAM, SPOT_STREAM]
     this.startedTs = this.now()
+    this.clockWatch =
+      options.clockSource === undefined
+        ? null
+        : new ClockWatch(options.clockSource, (reading) => {
+            // Nothing is written while recording has stopped, and a file says so by its gap.
+            if (this.paused !== null || this.stopping.signal.aborted) return
+            const stamp = { ts: null, seenTs: this.now() }
+            for (const stream of this.streams)
+              this.write(stream, { t: "clock", ...stamp, ...reading })
+          })
   }
 
   /**
@@ -148,9 +205,30 @@ export class Recorder {
     return recorder
   }
 
-  /** The recorder's clock never runs backwards, so the lines of a file are always in order. */
+  /**
+   * The recorder's clock never runs backwards, so the lines of a file are always in order.
+   * It stands still while a message is handled: whatever comes of it happened when it arrived.
+   */
   private readonly now = (): number =>
+    this.arrival?.ts ??
     (this.lastNow = Math.max(this.lastNow, this.options.clock.now()))
+
+  /** Every message from outside comes in here, before anybody has read it. */
+  private readonly onArrival = (handle: () => void): void => {
+    const ts = this.now()
+    this.arrival = { ts, us: this.options.clockSource?.after(ts) }
+    try {
+      handle()
+    } finally {
+      this.arrival = null
+    }
+  }
+
+  /** The line with the microseconds of its message. Other lines have none: they came from nobody. */
+  private stamped(line: Line): Line {
+    const us = this.arrival?.us
+    return us !== undefined && isMessage(line) ? { ...line, seenUs: us } : line
+  }
 
   /** Every line goes through here on its way to the write-ahead file. */
   private readonly write = (stream: string, line: Line): void => {
@@ -165,7 +243,7 @@ export class Recorder {
       return
     }
     try {
-      this.journal.write(stream, line)
+      this.journal.write(stream, this.stamped(line))
     } catch (error) {
       this.onWriteError(error)
     }
@@ -176,6 +254,8 @@ export class Recorder {
     const { config, clock, log, agent, timing } = options
     const { dataDir, credentials, families } = config
     mkdirSync(join(dataDir, "status"), { recursive: true })
+    // Before there is a file, so that each one begins with it. It takes about 2 ms, and a second at most.
+    await this.clockWatch?.start()
 
     this.archive = await Archive.open({
       dir: join(dataDir, "spool"),
@@ -210,7 +290,14 @@ export class Recorder {
         `Found the files of an earlier run. The time since then is marked as a gap${cut > 0 ? `, and ${cut} bytes of a half-written line were cut off` : ""}.`
       )
 
-    const link = { credentials, url: options.socketUrl, agent, timing }
+    const { onArrival } = this
+    const link = {
+      credentials,
+      url: options.socketUrl,
+      agent,
+      timing,
+      onArrival,
+    }
     this.kalshi = new KalshiFeed({
       ...link,
       rest: options.rest,
@@ -232,18 +319,21 @@ export class Recorder {
       coins: config.coins,
       write,
       now,
-      WebSocket: options.WebSocket,
+      WebSocket: arriving(options.WebSocket ?? WebSocket, onArrival),
       exchanges: options.spotExchanges,
     })
     this.made.feeds = true
     for (const family of families)
       journal.add(family, () => {
+        this.startHour(family)
         this.kalshi.contracts.startHour(family)
       })
     journal.add(INDEX_STREAM, () => {
+      this.startHour(INDEX_STREAM)
       this.index.startHour()
     })
     journal.add(SPOT_STREAM, () => {
+      this.startHour(SPOT_STREAM)
       this.spot.startHour()
     })
     // Every file gets its header before the feeds say anything.
@@ -275,6 +365,18 @@ export class Recorder {
       `Recording ${families.join(", ")}, the official index and prices from Kraken and Bitstamp. Copies go to the ${config.primary.label}${config.second ? ` and the ${config.second.label}` : ". There is no second copy"}.`
     )
     this.tick()
+  }
+
+  /** The top of a new file, right after its header. */
+  private startHour(stream: string): void {
+    const reading = this.clockWatch?.repeated()
+    if (reading && this.paused === null)
+      this.write(stream, {
+        t: "clock",
+        ts: null,
+        seenTs: this.now(),
+        ...reading,
+      })
   }
 
   /** How many things are held in memory, for the memory check. */
@@ -311,6 +413,7 @@ export class Recorder {
     const index = this.index.status()
     const spot = this.spot.status()
     const copies = this.archive.status()
+    const clock = this.clockWatch?.status()
     const problems: string[] = []
     if (this.stopping.signal.aborted) problems.push("The recorder is stopping.")
     if (this.paused === "disk full")
@@ -331,7 +434,7 @@ export class Recorder {
       .map(([key]) => key.replace(":", " "))
     if (late.length > 0)
       problems.push(`No prices are arriving from ${late.join(", ")}.`)
-    problems.push(...copies.problems)
+    problems.push(...copies.problems, ...(clock?.problems ?? []))
     return {
       ok: problems.length === 0,
       ts: now,
@@ -352,6 +455,7 @@ export class Recorder {
       },
       index: index.lastTs,
       spot,
+      ...(clock && { clock: clock.health }),
       disk: { freeMb: this.freeMb },
       copies,
       nightly: this.nightly,
@@ -482,6 +586,7 @@ export class Recorder {
     }
     try {
       this.journal.roll(now)
+      this.clockWatch?.tick()
       this.kalshi.tick()
       if (now - this.secondTs >= SECOND) {
         this.secondTs = now

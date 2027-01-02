@@ -9,6 +9,7 @@ import { KalshiRest } from "@ktrader/kalshi/rest"
 import { authHeaders } from "@ktrader/kalshi/sign"
 import { systemClock } from "@ktrader/live/clock"
 
+import { systemClockSource } from "./clock/watch"
 import { ConfigError, readConfig } from "./config"
 import { freeBytes } from "./disk"
 import { LockError } from "./lock"
@@ -36,6 +37,7 @@ async function main(): Promise<number> {
     socketUrl: LIVE_HOSTS.socket,
     rest,
     clock: systemClock,
+    clockSource: systemClockSource(Date.now),
     random: Math.random,
     log,
     freeBytes,

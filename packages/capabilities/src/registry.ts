@@ -1677,7 +1677,7 @@ export const CAPABILITIES = {
   system_health: capability({
     title: "Check that everything runs",
     description:
-      "Whether the scheduled jobs and the recorder do their work, and which settings of this deployment are missing. Counts over the last day too: jobs.<job>.kalshi says how often a job asked Kalshi and how often it was refused, without live prices, the state and schedule of the exchange and the check of the key, and givenUp how many contracts ended without a result or without all of their trades.",
+      "Whether the scheduled jobs and the recorder do their work, and which settings of this deployment are missing. Counts over the last day too: jobs.<job>.kalshi says how often a job asked Kalshi and how often it was refused, without live prices, the state and schedule of the exchange and the check of the key, and givenUp how many contracts ended without a result or without all of their trades. recorder.clock says how far the clock of the recorder's server was off when it was last measured (offsetUs, in microseconds, above zero when it is ahead), within how much that is certain (errorUs) and how long ago that was (ageMs).",
     needs: "signed_in",
     effect: "read",
     input: nothing,

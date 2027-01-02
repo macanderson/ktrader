@@ -252,6 +252,7 @@ export function carryReader(): { add(line: Line): void; done(): Carry } {
         break
       case "trade":
       case "market":
+      case "clock":
       case "stop":
       case "end":
     }
@@ -432,6 +433,8 @@ function* viewOf(
         wholeOf(key)
         return
       }
+      // A file that is joined from shifts has no single clock, so it says nothing of one.
+      case "clock":
       case "header":
       case "stop":
       case "end":

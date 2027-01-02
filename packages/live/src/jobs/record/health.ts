@@ -43,6 +43,21 @@ export interface NightlyFacts {
   posted: boolean | null
 }
 
+/**
+ * How far the clock of the server is off. `ClockHealth` in apps/recorder/src/clock/watch.ts
+ * says what each one means. An offset above zero: the server's clock is ahead.
+ */
+export interface ClockFacts {
+  measuredTs: number | null
+  offsetUs: number | null
+  errorUs: number | null
+  source: string | null
+  stratum: number | null
+  synchronised: boolean | null
+  unknown: string | null
+  lastStep: { ts: number; stepUs: number } | null
+}
+
 /** What a recorder on a server last said about itself. It writes this once a minute. */
 export interface ServerFacts {
   ts: number
@@ -59,6 +74,8 @@ export interface ServerFacts {
   }
   index: Record<string, number | null>
   spot: Record<string, number | null>
+  /** A recorder from before this does not say. */
+  clock?: ClockFacts
   disk: { freeMb: number | null }
   copies: {
     waiting: { primary: number; second: number }
@@ -110,6 +127,8 @@ export interface RecorderHealth {
   shiftsAtOnce: number
   kalshiConnections: number
   secondCopy: boolean
+  /** The newest measurement of the server's clock and its age. Null while no server says one. */
+  clock: (ClockFacts & { ageMs: number | null }) | null
   shiftsAlive: number
   shifts: ShiftFacts[]
   streams: StreamFacts[]
@@ -157,6 +176,15 @@ function serverHealth(
     kalshiConnections:
       CONNECTIONS_PER_SHIFT * (shiftsAlive > 0 ? atOnce + 1 : 1),
     secondCopy: server.secondCopy,
+    clock: server.clock
+      ? {
+          ...server.clock,
+          ageMs:
+            server.clock.measuredTs === null
+              ? null
+              : Math.max(0, now - server.clock.measuredTs),
+        }
+      : null,
     shiftsAlive,
     shifts: facts.shifts,
     streams: facts.streams,
@@ -234,6 +262,7 @@ export function recorderHealth(input: HealthInput): RecorderHealth {
     shiftsAtOnce: atOnce,
     kalshiConnections: atOnce * CONNECTIONS_PER_SHIFT,
     secondCopy: input.oneCopyWhy === null,
+    clock: null,
     shiftsAlive: alive.length,
     shifts,
     streams,
