@@ -23,7 +23,7 @@ export async function LabStrategies({
   await connection()
   const practice = isPractice(await searchParams)
   const read = await pageReading("labStrategies", null)
-  if (!read.ok) return <NoAnswer />
+  if (!read.ok) return <NoAnswer why={read.why} />
   if (!read.value) return <StrategiesLocked />
   const { sample, strategies, problems } = read.value
   return (

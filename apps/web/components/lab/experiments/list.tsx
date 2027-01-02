@@ -24,7 +24,7 @@ export async function LabExperiments({
   const asked = experimentsAsked(params)
   const practice = isPractice(params)
   const read = await pageReading("experiments", asked)
-  if (!read.ok) return <NoAnswer />
+  if (!read.ok) return <NoAnswer why={read.why} />
   if (!read.value) return <ExperimentsLocked />
   if (practice)
     return (
