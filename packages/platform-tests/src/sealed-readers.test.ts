@@ -101,6 +101,10 @@ const isInScope = (path: string): boolean =>
 const READERS: Readonly<
   Record<string, { uses: string[]; seal: "sealed" | `open: ${string}` }>
 > = {
+  "apps/web/app/api/bot/marks.ts": {
+    uses: ["rest.books", "rest.markets"],
+    seal: "open: the book and the strike of the markets in which a bot holds contracts now",
+  },
   "apps/web/app/api/bot/newest-entries.ts": {
     uses: ["store.list"],
     seal: "open: the commands of a bot and the changes of the list of bots, no market",
@@ -136,6 +140,10 @@ const READERS: Readonly<
   "apps/web/server/capabilities/market.ts": {
     uses: ["rest.books", "rest.event", "rest.markets", "rest.trades"],
     seal: "sealed",
+  },
+  "apps/web/server/capabilities/positions.ts": {
+    uses: ["rest.books", "rest.markets"],
+    seal: "open: the book and the strike of the markets in which a bot holds contracts now",
   },
   "apps/web/server/capabilities/store.ts": {
     uses: ["store.list"],
