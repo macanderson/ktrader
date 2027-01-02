@@ -162,7 +162,8 @@ export async function runBot(run: BotRun): Promise<BotResult> {
   if (run.clockMeasuredMs !== undefined)
     corrected.measure.set(-clockAheadMs - run.clockMeasuredMs)
   /** What the bot takes for the time, as `start.ts` tells it. */
-  const botNow = run.clockMeasuredMs === undefined ? computerNow : corrected.now
+  const botNow =
+    run.clockMeasuredMs === undefined ? computerNow : () => corrected.now()
   const documents = memoryStore()
   const store = run.storeOf?.(documents, botNow) ?? documents
 
