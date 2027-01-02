@@ -18,8 +18,8 @@ the public limit refills per IP address).  A 429 pauses every worker until the b
 time to refill.  401, 403 and 451 stop the run.
 
 Output (git-ignored): ``data/kalshi/tapes/<plan>/part-*.parquet`` and ``ledger.jsonl``.  Jobs
-are recorded in the ledger only after their part is safely on disk, so a run can be killed
-and resumed at any time.
+are recorded in the ledger only after their part is safely on disk, and a part that a kill left
+without its lines gets them from the next run, so a run can be killed and resumed at any time.
 
 Usage: uv run --with httpx --with pandas --with pyarrow --with scipy \
          python research/fetch/tapes.py --plan full --max-minutes 60
@@ -36,6 +36,7 @@ import signal
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -47,6 +48,9 @@ import pyarrow.parquet as pq
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "research/study"))
 import common as c  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).parent))
+from kalshi_15m import whole_lines  # noqa: E402
 
 BASE = "https://api.elections.kalshi.com/trade-api/v2"
 USER_AGENT = "research-fetch/1.0 (python-httpx)"
@@ -216,6 +220,52 @@ def to_table(chunks: list[tuple[str, list]]) -> pa.Table:
     return pa.Table.from_pandas(frame, schema=SCHEMA, preserve_index=False)
 
 
+def entry_of(job: object, trades: int, contracts: float, **more: object) -> dict:
+    """The line of a job in the ledger."""
+    entry = {"ticker": job.ticker, "group": job.group, "close": job.close.isoformat(), "trades": trades, **more, "contracts": round(contracts, 2)}
+    if np.isfinite(job.volume):
+        entry["complete"] = bool(abs(contracts - job.volume) < 0.01)
+    return entry
+
+
+def listed(ledger: Path, key: str) -> set:
+    """What a ledger names.  A last line that a kill cut off is taken out of it."""
+    return {json.loads(x)[key] for x in whole_lines(ledger)}
+
+
+def unlisted(folder: Path, key: str, done: set) -> pd.DataFrame:
+    """The rows of the parts on disk that the ledger does not name.
+
+    A part is written before its lines in the ledger.  A kill between the two leaves rows without a line.  They have to
+    get one before anything is fetched, or the same trades would be fetched again into a second part and count twice.
+    """
+    found = []
+    for path in sorted(folder.glob("part-*.parquet")):
+        keys = pd.read_parquet(path, columns=[key])[key]
+        if not keys.isin(done).all():
+            part = pd.read_parquet(path)
+            if isinstance(keys.dtype, pd.CategoricalDtype):  # it would count the tickers of other parts as empty ones
+                part[key] = part[key].astype(str)
+            found.append(part[~part[key].isin(done)])
+    return pd.concat(found, ignore_index=True) if found else pd.DataFrame()
+
+
+def fetched(folder: Path, jobs: pd.DataFrame, entry_of: Callable[..., dict]) -> set[str]:
+    """The windows that are on disk, after those that only a part names have got their line in the ledger."""
+    ledger = folder / "ledger.jsonl"
+    done = listed(ledger, "ticker")
+    rows = unlisted(folder, "ticker", done)
+    if len(rows):
+        sums = rows.groupby("ticker")["count"].agg(["size", "sum"])
+        known = jobs[jobs["ticker"].isin(sums.index)]
+        with ledger.open("a") as handle:
+            for job in known.itertuples(index=False):
+                trades, contracts = sums.loc[job.ticker]
+                handle.write(json.dumps(entry_of(job, int(trades), float(contracts))) + "\n")
+        done |= set(known["ticker"])
+    return done
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--plan", choices=PLANS, required=True)
@@ -232,8 +282,8 @@ def main() -> int:
     out = OUT / args.plan
     out.mkdir(parents=True, exist_ok=True)
     ledger = out / "ledger.jsonl"
-    done = {json.loads(x)["ticker"] for x in ledger.read_text().splitlines()} if ledger.exists() else set()
     jobs = PLANS[args.plan](np.random.default_rng(SEED))
+    done = fetched(out, jobs, entry_of)
     total = len(jobs)
     jobs = jobs[~jobs["ticker"].isin(done)]
 
@@ -288,9 +338,7 @@ def main() -> int:
                 stop.set()
                 return
             size = sum(float(t["count_fp"]) for t in trades)
-            entry = {"ticker": job.ticker, "group": job.group, "close": job.close.isoformat(), "trades": len(trades), "pages": pages, "contracts": round(size, 2)}
-            if np.isfinite(job.volume):
-                entry["complete"] = bool(abs(size - job.volume) < 0.01)
+            entry = entry_of(job, len(trades), size, pages=pages)
             with lock:
                 chunks.append((job.ticker, trades))
                 lines.append(entry)

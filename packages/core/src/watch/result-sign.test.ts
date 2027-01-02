@@ -124,6 +124,24 @@ describe("what a round gives the sign on results", () => {
     )
   })
 
+  it("says of an alarm before it what all its orders made, also those without a place", () => {
+    const other = signal({ ticker: "KXETH15M-B", side: "no" })
+    const open = signal({ ticker: "KXETH15M-C" })
+    const round = [signal(), other, signal(), open]
+    const endings = new Map<string, Ending>([
+      ["KXETH15M-A", "yes"],
+      ["KXETH15M-B", "yes"],
+    ])
+    const judged = read(round, endings)?.judged
+    expect(judged).toMatchObject({ count: 3, weight: 3 })
+    expect(judged?.sum).toBeCloseTo(0.275 - 0.725 + 0.275, 12)
+    const ten = { ...signal() }
+    if (ten.cost) ten.cost = { ...ten.cost, filledQty: 1_000 }
+    expect(read([ten])?.judged).toMatchObject({ count: 1, weight: 10 })
+    expect(read([ten])?.judged?.sum).toBeCloseTo(2.75, 12)
+    expect(read([signal()], new Map())?.judged).toBeNull()
+  })
+
   it("leaves out what rounding took, in the evidence and in the cost", () => {
     const small = signal({}, { paid: 7_100, paidWithFee: 7_300, rounding: 50 })
     expect(read([small])).toEqual(read([signal()]))
@@ -229,6 +247,11 @@ describe("what a round gives the sign on our odds", () => {
     expect(read([signal({}, null)])).toEqual({
       evidence: oddsEvidence(0.74, 0.7, true),
       measure: [0.74, 0.7],
+      judged: {
+        count: 1,
+        sum: (0.74 - 0.7) * (0.74 - 1),
+        weight: (0.74 - 0.7) ** 2,
+      },
     })
     expect(read([signal()], ended("no"))?.evidence).toEqual(
       oddsEvidence(0.74, 0.7, false)
@@ -245,9 +268,13 @@ describe("what a round gives the sign on our odds", () => {
     expect(read([signal({ blended: null })])).toEqual({
       evidence: null,
       measure: null,
+      judged: null,
     })
-    expect(read([signal()], new Map())?.evidence).toBeNull()
-    expect(read([signal()], ended(4_000))?.evidence).toBeNull()
+    for (const endings of [new Map<string, Ending>(), ended(4_000)])
+      expect(read([signal()], endings)).toMatchObject({
+        evidence: null,
+        judged: null,
+      })
   })
 })
 

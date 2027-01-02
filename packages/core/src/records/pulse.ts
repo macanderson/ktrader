@@ -3,7 +3,7 @@
  * right before it: whether the trading gets better, worse or stays the same. And each of
  * them day by day, for the small line beside the number.
  *
- * It counts days with trades, as `periodDays` and `liveDays` make them, so it is the same
+ * It counts days with trades, as `periodDays` and `boughtDays` make them, so it is the same
  * for a bot's own books and for the account at Kalshi. A day is one of New York's. A share
  * is of what the contracts cost and never of the account (`returns.ts` says why).
  *

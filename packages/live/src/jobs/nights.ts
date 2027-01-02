@@ -58,6 +58,8 @@ const END_MARGIN_MS = 15 * SECOND
 const LEASE_MARGIN_MS = 30 * SECOND
 /** How long a coin waits for a source, from the first day that it does not give. After that it goes on without that source until it has read that day, so that no coin is stuck for good. */
 const PATIENCE_MS = DAY
+/** So long after its end a day waits for both sources even when its coin has lost its patience over an earlier one. The job runs every quarter of an hour, so one short failure does not leave a day without a source for good. */
+const NEW_DAY_MS = 60 * MINUTE
 /** Days of the index that stay: what the next night rests on, and a few to spare. Beside them those that `jobs/earlier-days.ts` and `jobs/earlier-datasets.ts` need next. */
 const DAYS_KEPT = 80
 
@@ -161,7 +163,8 @@ export async function runNights(
       // The patience belongs to the coin until the day that it is stuck on has been read.
       // Each midnight brings a newer day, which is read first and must not begin it anew.
       const isStuck = stuck !== undefined && one.missing.includes(stuck.to)
-      const isPatient = !isStuck || now - stuck.since < PATIENCE_MS
+      const isNew = to !== stuck?.to && now - to < NEW_DAY_MS
+      const isPatient = !isStuck || isNew || now - stuck.since < PATIENCE_MS
       try {
         const day = await readers.get(one.coin)?.(to, now, isPatient)
         if (!day) {

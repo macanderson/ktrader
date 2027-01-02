@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest"
 
 import type { Ending } from "../market"
-import type { TradeTally } from "../records/bot-trades"
+import { tradeOf, type TradeTally } from "../records/bot-trades"
+import { type LedgerFill, runLedger } from "../records/run-ledger"
 import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/learned-odds"
+import { newOrder, nothingBooked, openBooks } from "../sim/contract-books"
+import { summarize } from "../sim/stats"
+import { createRandom } from "../testing/random"
 import { CENT, CONTRACT, DOLLAR } from "../units"
 import { bodyHash } from "./catalog"
 import {
@@ -11,8 +15,10 @@ import {
   compareTogether,
   compareWithTest,
   liveDays,
+  ledgerStats,
   liveByPart,
   liveStats,
+  boughtDays,
   talliesByStrategy,
 } from "./compare"
 import { tradedDays } from "./track"
@@ -204,7 +210,102 @@ describe("the average of a bot's trades", () => {
         fees: 0,
       }),
     ])
-    expect(stats).toMatchObject({ trades: 1, pnl: DOLLAR / 10, net: 5 * CENT })
+    // The exchange set the two off against each other, so one contract was held, and it made 10¢.
+    expect(stats).toMatchObject({ trades: 1, pnl: DOLLAR / 10, net: 10 * CENT })
+  })
+
+  it("counts contracts and money as a replay does, whatever the order of both sides", () => {
+    const source = createRandom(220)
+    const random = () => source.uniform()
+    for (let round = 0; round < 300; round++) {
+      const result = random() < 0.5 ? "yes" : "no"
+      const booked = nothingBooked()
+      const books = openBooks(
+        { ticker: "ONE", closeTs: NOON, result },
+        { kind: "quadratic", multiplier: 0 },
+        booked,
+        () => "reversal"
+      )
+      const sums = { yesQty: 0, yesValue: 0, noQty: 0, noValue: 0 }
+      const closed = { ...sums }
+      const fills: LedgerFill[] = []
+      for (let n = 0; n < 1 + Math.floor(random() * 6); n++) {
+        const isYes = random() < 0.5
+        const held = books.position().qty
+        const price = (40 + Math.floor(random() * 30)) * CENT
+        const wanted = (1 + Math.floor(random() * 3)) * CONTRACT
+        // Every third one that works against what is held is a sale and buys nothing beyond it.
+        const isSale = (isYes ? held < 0 : held > 0) && random() < 1 / 3
+        const qty = isSale ? Math.min(wanted, Math.abs(held)) : wanted
+        const book = isYes ? "bid" : "ask"
+        books.fill(
+          newOrder(
+            {
+              ...{ ticker: "ONE", book, price, qty, tif: "ioc" },
+              ...{ postOnly: false, reduceOnly: isSale },
+              ...{ expiresTs: null, reason: "" },
+            },
+            `${round}-${n}`,
+            qty,
+            NOON
+          ),
+          price,
+          qty,
+          NOON
+        )
+        fills.push({
+          ...{ runId: "r", clientId: `r-${n}`, ticker: "ONE", book, price },
+          ...{ qty, isSale, fee: 0, ts: NOON + n },
+        })
+        for (const into of isSale ? [sums, closed] : [sums]) {
+          into[isYes ? "yesQty" : "noQty"] += qty
+          into[isYes ? "yesValue" : "noValue"] += price * qty
+        }
+      }
+      books.settle()
+      const live = liveStats([
+        tally("ONE", result, { ...sums, closed, fees: 0 }),
+      ])
+      const replayed = summarize(booked.trades)
+      const ledger = ledgerStats(
+        runLedger({
+          ...{ runId: "r", fills, plans: new Map(), signals: [] },
+          results: new Map([["ONE", result]]),
+        })
+      )
+      expect(ledger.pnl).toBe(replayed.pnl)
+      expect(ledger.net).toBeCloseTo(replayed.net, 6)
+      expect(live.pnl).toBe(replayed.pnl)
+      expect(live.net).toBeCloseTo(replayed.net, 6)
+    }
+  })
+
+  it("has every contract that was bought in the days that say what the contracts cost", () => {
+    const both = tally("ONE", "yes", {
+      ...{ noQty: CONTRACT, noValue: 50 * CENT * CONTRACT, fees: 0 },
+    })
+    // 60¢ for YES and 50¢ for NO.
+    const cost = { qty: 2 * CONTRACT, paid: 110 * CENT * CONTRACT }
+    expect(boughtDays([both])).toMatchObject([cost])
+    expect(boughtDays([both])[0]?.paid).toBe(tradeOf(both).paid)
+    expect(liveDays([both])).toMatchObject([{ qty: CONTRACT }])
+  })
+
+  it("promises a rule that gets out on the other side no more than its test does", () => {
+    // Bought at 60¢, out at 64¢ with a normal order for NO at 36¢.
+    const trades = Array.from({ length: 60 }, (_, n) =>
+      tally(`T-${n}`, n % 2 === 0 ? "yes" : "no", {
+        ts: NOON + (n % 6) * DAY,
+        noQty: CONTRACT,
+        noValue: 64 * CENT * CONTRACT,
+        fees: 0,
+      })
+    )
+    const { comparison, promised } = compareTogether([
+      { days: liveDays(trades), test: average(4 * CENT, 100) },
+    ])
+    expect(comparison).toMatchObject({ kind: "in_line", difference: 0 })
+    expect(promised).toBe(60 * 4 * CENT * CONTRACT)
   })
 
   it("counts the contracts that were bought, and not those of the sale before the result", () => {
@@ -290,14 +391,55 @@ describe("the average of a bot's trades", () => {
     })
   })
 
+  it("sets YES off against NO within an account, and never between two", () => {
+    const [yes, no] = [
+      { yesQty: CONTRACT, yesValue: 40 * CENT * CONTRACT, fees: 0 },
+      {
+        ...{ yesQty: 0, yesValue: 0, fees: 0 },
+        ...{ noQty: CONTRACT, noValue: 50 * CENT * CONTRACT },
+      },
+    ]
+    const made = (accounts: [string, string]) => {
+      const runs = accounts.map((account, n) => ({
+        ...{ id: `r${n}`, rule: EVERY_MINUTE, account },
+      }))
+      const tallies = [
+        { ...tally("BTC-1", "yes", yes), runId: "r0" },
+        { ...tally("BTC-1", "yes", no), runId: "r1" },
+      ]
+      const part = liveByPart(runs, tallies, () => "BTC")
+        .get(bodyHash(EVERY_MINUTE))
+        ?.get("BTC")
+      const [line] = tradedDays("paper", runs, tallies, () => "BTC")
+      expect(line?.live).toEqual(part?.days[0])
+      expect(part?.each).toMatchObject({
+        trades: 1,
+        pnl: 10 * CENT * CONTRACT,
+      })
+      return { net: part?.each.net, qty: part?.days[0]?.qty }
+    }
+    // Two contracts in two accounts made 10¢ together.
+    expect(made(["paper a", "paper b"])).toEqual({
+      ...{ net: 5 * CENT, qty: 2 * CONTRACT },
+    })
+    // Two runs of one bot: the exchange set the two off, and one contract made it all.
+    expect(made(["paper a", "paper a"])).toEqual({
+      ...{ net: 10 * CENT, qty: CONTRACT },
+    })
+  })
+
   it("is counted for each part of a strategy's markets by itself", () => {
     const coinOf = (ticker: string): string => ticker.slice(0, 3)
     const found = liveByPart(
       [
-        { id: "a", rule: EVERY_MINUTE },
-        { id: "b", rule: EVERY_MINUTE },
-        { id: "c", rule: LEARNED_ODDS },
-        { id: "d", rule: { ...LEARNED_ODDS, maxEntries: -1 } },
+        { id: "a", rule: EVERY_MINUTE, account: "paper" },
+        { id: "b", rule: EVERY_MINUTE, account: "paper" },
+        { id: "c", rule: LEARNED_ODDS, account: "paper" },
+        {
+          id: "d",
+          rule: { ...LEARNED_ODDS, maxEntries: -1 },
+          account: "paper",
+        },
       ],
       [
         { ...tally("BTC-1", "yes"), runId: "a" },
@@ -333,7 +475,7 @@ describe("the average of a bot's trades", () => {
     // The parts of a strategy add up to the whole of it.
     const whole = liveStats([tally("BTC-1", "yes"), tally("ETH-1", "no")])
     const parts = liveByPart(
-      [{ id: "a", rule: EVERY_MINUTE }],
+      [{ id: "a", rule: EVERY_MINUTE, account: "paper" }],
       [
         { ...tally("BTC-1", "yes"), runId: "a" },
         { ...tally("ETH-1", "no"), runId: "a" },
@@ -365,7 +507,7 @@ describe("a long record", () => {
   }
 
   it("is put under its rule and its parts in a time that grows with it, not with its square", () => {
-    const runs = [{ id: "a", rule: EVERY_MINUTE }]
+    const runs = [{ id: "a", rule: EVERY_MINUTE, account: "paper" }]
     // Some months of a strategy on several coins.
     const tallies = Array.from({ length: 100_000 }, (_, n) => ({
       ...tally(`BTC-${n}`, "yes"),

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import { SIGNAL_GENESIS, type SignalEntry, type SignalLine } from "../bot"
 import type { Side } from "../market"
+import { WAITING_AT_TARGET } from "../orders"
 import { CENT, CONTRACT } from "../units"
 import { bothSides, edgesOf, entrySeen, strikeGap } from "./position-marks"
 
@@ -148,13 +149,19 @@ describe("entrySeen", () => {
   const signal = (
     side: Side,
     index: number | null,
-    over: { ts?: number; qty?: number; ticker?: string; refused?: boolean } = {}
+    over: {
+      ts?: number
+      qty?: number
+      ticker?: string
+      refused?: boolean
+      reason?: string
+    } = {}
   ): SignalLine => ({
     ...{ kind: "signal", runId: "run", side, index },
     ts: over.ts ?? 1_000,
     ticker: over.ticker ?? TICKER,
     closeTs: 900_000,
-    reason: "",
+    reason: over.reason ?? "",
     quote: { ts: 0, bid: null, bidQty: 0, ask: null, askQty: 0 },
     book: null,
     model: null,
@@ -186,6 +193,14 @@ describe("entrySeen", () => {
       spot: 94_120.5,
       ts: 1_000,
     })
+  })
+
+  it("takes no sale of NO that waits at its target for a buy of YES", () => {
+    const sale = signal("yes", 90_000, { reason: WAITING_AT_TARGET })
+    expect(entrySeen(entries([sale, fill(1, 2)]), bought)).toBeNull()
+    expect(
+      entrySeen(entries([sale, fill(1, 2), signal("yes", 88_000)]), bought)
+    ).toEqual({ spot: 88_000, ts: 1_000 })
   })
 
   it("averages several buys by the contracts that each brought", () => {

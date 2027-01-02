@@ -6,7 +6,11 @@ import { ensureSchema } from "@ktrader/db/client"
 import { openTestDatabase } from "@ktrader/db/testing/database"
 import { gapSignStandings } from "@ktrader/live/gap-sign-standing"
 import type { WatchStanding } from "@ktrader/live/gap-sign-standing"
-import { gapSignsDocument, LINES_KEPT } from "@ktrader/live/gap-signs"
+import {
+  GAP_SIGNS,
+  gapSignsDocument,
+  LINES_KEPT,
+} from "@ktrader/live/gap-signs"
 import type { GapSignsRecord } from "@ktrader/live/gap-signs"
 import {
   NO_RESULT_SIGNS,
@@ -14,7 +18,9 @@ import {
   streamKey,
 } from "@ktrader/live/result-signs"
 import type { SavedResultStream } from "@ktrader/live/result-signs"
+import { signTests } from "@ktrader/live/sign-tests"
 import { planOf, signAfter, steady } from "@ktrader/live/testing/gap-days"
+import { onTrial, signTestsTold } from "@ktrader/live/trial-sign-standing"
 import { beforeEach, expect, it } from "vitest"
 
 import { OWNER, type TestTools, testTools } from "../testing/tools"
@@ -30,11 +36,25 @@ const RECORD: GapSignsRecord = {
   },
 }
 
+/** What a watch tells of the tests of its signs when none has rung. */
+const NO_ALARMS = signTestsTold(
+  signTests(
+    {
+      ...{ gaps: null, falls: null, signals: null, verdicts: [] },
+      failed: {},
+      streams: { results: null, odds: null },
+    },
+    0
+  )
+)
+
 /** What it answers beside the gap signs while no bot has traded a round. */
 const NO_ROUNDS = {
   falseAlarmsAYear: 1,
   dividedAmong: { gapSigns: 4, resultSigns: 0 },
   resultSigns: [],
+  onTrial: onTrial(null, null, GAP_SIGNS, 8),
+  tests: NO_ALARMS,
   problems: [],
 }
 

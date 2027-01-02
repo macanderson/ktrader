@@ -26,6 +26,11 @@
  * A series whose sign has not begun is not read at all: not its list of days, and no
  * day of it.
  *
+ * Two signs are on trial and count for nothing yet. The one that goes by how far the gap fell
+ * reads the days that the gap signs took (`../fall-signs.ts`), and the one that counts a
+ * strategy's signals a day reads the bots' logs once a day (`watch-signals.ts`). Both
+ * come after the gap signs in a run.
+ *
  * The signs are written every few days of a series, so a run that is cut off loses
  * little, and the next one carries on where the document stands. Nothing depends on
  * the moment of a run: the same saved days and the same number of false alarms give the
@@ -44,6 +49,7 @@ import type { DatasetManifest, DatasetShard } from "@ktrader/db"
 import { loadDataset, readShard, unpackBars, updateDocument } from "@ktrader/db"
 import { gapSignRuleProblem } from "@ktrader/core/watch/gap-sign"
 
+import { fallSignsOf, feedFallSigns } from "../fall-signs"
 import {
   GAP_SIGNS,
   gapSignsDocument,
@@ -54,6 +60,7 @@ import {
   watchWaitsUntil,
 } from "../gap-signs"
 import type { GapSignPlan, SavedGapSign } from "../gap-signs"
+import { readSignalDays } from "../signal-days"
 import {
   saveWatchState,
   USUAL_WATCH_STATE,
@@ -69,6 +76,7 @@ import { abortAt, problemOf, reportOf } from "./report"
 import { dayOfClose } from "./saved-days"
 import { feedResults, readWatchChoice, surveyResults } from "./watch-results"
 import type { ResultsDid, ResultTools } from "./watch-results"
+import { feedSignalDays, signalDaysLeft } from "./watch-signals"
 
 export const WATCH_LEASE = "watch"
 
@@ -115,6 +123,8 @@ const LEFT: Record<WatchDid["state"], string | null> = {
 
 /** What the report calls the signs that read the bots. */
 const BOTS = "the bots' results"
+/** And the sign that counts their signals. */
+const SIGNALS = "the bots' signals a day"
 const NO_DATABASE =
   "There is no database, so nobody knows what the bots trade. The signs that read them were not fed."
 
@@ -355,13 +365,22 @@ export async function runWatch(
 
   try {
     let run: WatchRun | null = null
+    const signsAt = (years: number): readonly GapSignPlan[] =>
+      request.signs ?? gapSignsOf(watchWaitsUntil, years)
     // Without the lease first: a run with nothing to read writes nothing at all.
     const hasDays = (await survey(request.signs ?? GAP_SIGNS)).work.length > 0
     const rounds =
       results && (await surveyResults(store, results, startedTs, isOver))
     if (rounds?.problem) failed.set(BOTS, rounds.problem)
     if (rounds?.isCut) did.state = "behind"
-    if (hasDays || rounds?.hasWork) {
+    const hasSignalDays =
+      results !== undefined &&
+      signalDaysLeft(
+        await readSignalDays(store),
+        await readGapSigns(store),
+        request.signs ?? GAP_SIGNS
+      ) !== null
+    if (hasDays || rounds?.hasWork || hasSignalDays) {
       lease = await takeLease(
         store,
         WATCH_LEASE,
@@ -376,10 +395,8 @@ export async function runWatch(
       // took is no longer left, and would be counted and named a second time.
       const bots = await feedBots()
       run = bots
-      const { work, startOf } = await survey(
-        request.signs ??
-          gapSignsOf(watchWaitsUntil, watchYears(bots.goesBy, "gaps"))
-      )
+      const years = watchYears(bots.goesBy, "gaps")
+      const { work, startOf } = await survey(signsAt(years))
       if (bots.problem !== null) failed.set(BOTS, bots.problem)
       for (const one of work) {
         if (isOver()) {
@@ -393,8 +410,30 @@ export async function runWatch(
           failed.set(one.plan.dataset, sentenceOf(error))
         }
       }
+      try {
+        const db = isOver() ? null : await results?.openDb()
+        if (db && results)
+          await feedSignalDays({
+            store,
+            db,
+            viewer: results.viewer,
+            gaps: await readGapSigns(store),
+            plans: signsAt(years),
+            years,
+            now: clock.now(),
+          })
+      } catch (error) {
+        if (signal.aborted) throw error
+        failed.set(SIGNALS, sentenceOf(error))
+      }
     }
-    await saveWatchState(store, run)
+    const goesBy =
+      run?.goesBy ??
+      (await watchStateDocument.load(store)).value ??
+      USUAL_WATCH_STATE
+    const years = watchYears(goesBy, "gaps")
+    await feedFallSigns(store, fallSignsOf(signsAt(years), years))
+    await saveWatchState(store, run, clock.now())
   } catch (error) {
     did.state = "behind"
     if (!signal.aborted) did.problem = sentenceOf(error)

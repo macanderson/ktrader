@@ -419,6 +419,13 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     },
     null,
   ],
+  watch_judge: [
+    {
+      ...{ sign: "gap", series: "eth-15m", day: "2027-01-05" },
+      ...{ verdict: "false", why: "The trades went on." },
+    },
+    /did not ring on that day/,
+  ],
   // `experiments.test.ts` has a database for them.
   experiment_register: [
     {
