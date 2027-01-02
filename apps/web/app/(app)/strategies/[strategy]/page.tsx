@@ -48,7 +48,7 @@ async function Strategy({ params }: Pick<Props, "params">) {
     return (
       <>
         <StrategyHeader title="Strategy" />
-        <NoAnswer />
+        <NoAnswer why={read.why} />
       </>
     )
   if (!read.value)

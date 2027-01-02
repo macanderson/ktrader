@@ -117,11 +117,6 @@ describe("on a frontend", () => {
       "OWNER_ACCESS_KEY",
     ],
     [
-      "is older",
-      () => Promise.resolve(new Response("{}", { status: 404 })),
-      "404",
-    ],
-    [
       "breaks",
       () => Promise.resolve(new Response("oops", { status: 500 })),
       "500",
@@ -136,10 +131,49 @@ describe("on a frontend", () => {
     async (_, answer, why) => {
       const lines = loggedLines()
       send.mockImplementation(answer)
-      expect(await pageReading("account", null)).toEqual({ ok: false })
+      expect(await pageReading("account", null)).toEqual({
+        ok: false,
+        why: "silent",
+      })
+      expect(send).toHaveBeenCalledTimes(1)
       const said = JSON.stringify(lines())
       expect(said).toContain(why)
       expect(said).not.toContain(jar[SESSION_COOKIE])
     }
   )
+
+  /** What the machine of the backend that is still on an older version says: `app/api/pages/[name]/route.ts`. */
+  const older = () =>
+    new Response(JSON.stringify({ reason: "bad_request" }), { status: 404 })
+
+  it("asks again when the machine that answers is on an older version than the other", async () => {
+    const lines = loggedLines()
+    const told = { ok: true, value: "the results" }
+    // The load balancer takes turns, and another request can come in between.
+    send
+      .mockResolvedValueOnce(older())
+      .mockResolvedValueOnce(older())
+      .mockResolvedValueOnce(new Response(pack({ told })))
+    expect(await pageReading("labResults", { isUnusedWhole: false })).toEqual({
+      ok: true,
+      value: told,
+    })
+    expect(new Set(send.mock.calls.map(([url]) => String(url))).size).toBe(1)
+    // Without a signal Next.js would hand out the first 404 again.
+    for (const [, init] of send.mock.calls)
+      expect(init?.signal).toBeInstanceOf(AbortSignal)
+    expect(lines()).toHaveLength(1)
+    expect(JSON.stringify(lines())).toContain("runs an older version")
+  })
+
+  it("says that the backend is older when no machine has the page yet", async () => {
+    const lines = loggedLines()
+    send.mockImplementation(() => Promise.resolve(older()))
+    expect(await pageReading("labResults", { isUnusedWhole: false })).toEqual({
+      ok: false,
+      why: "older",
+    })
+    expect(send).toHaveBeenCalledTimes(4)
+    expect(JSON.stringify(lines())).toContain("404")
+  })
 })
