@@ -30,7 +30,7 @@ export default function MarketsPage() {
 async function Markets() {
   await connection()
   const read = await pageReading("trading", null)
-  if (!read.ok) return <NoAnswer />
+  if (!read.ok) return <NoAnswer why={read.why} />
   if (!read.value)
     return (
       <MarketList
