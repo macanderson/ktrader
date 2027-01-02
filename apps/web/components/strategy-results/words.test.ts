@@ -210,6 +210,25 @@ describe("what the tests say", () => {
     )
   })
 
+  it("promises no test to a strategy that never gets one, and says why", () => {
+    const why = "The saved days do not say how large orders were."
+    const never = row({ neverTested: why })
+    expect(testWords(never)).toBe(`No test. ${why}`)
+    expect(noScoresWords(never)).toBe(`K scores: none. ${why}`)
+    expect(nightLacks(null, why)).toBe(why)
+    // A saved day whose night is still to come changes nothing.
+    const line = { series: "KXBTC15M", market: "Bitcoin", line: null }
+    expect(testWords({ ...never, nightly: [line] })).toBe(`No test. ${why}`)
+    // Somebody can test it on finer days by hand.
+    expect(testWords({ ...never, backtested: backtested() })).toContain(
+      "The newest of its 2 backtests"
+    )
+    // One that gets a test still waits for it.
+    expect(testWords(row({ neverTested: null }))).toContain(
+      "No test of the last weeks yet."
+    )
+  })
+
   it("takes the days that were followed before a backtest", () => {
     const coin = bitcoin({ followed: followed() })
     expect(testOf(coin, backtested())?.kind).toBe("followed")
