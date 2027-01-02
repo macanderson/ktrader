@@ -74,12 +74,14 @@ function leadOf(
 /**
  * One line for each bot that says why nothing is suggested for its strategies. When they
  * have different reasons, the line counts them, and each strategy stands behind the icon.
- * A reason that asks for something to be done is always in sight.
+ * A reason that asks for something to be done is always in sight. A backend that is some minutes
+ * older than the page leaves `noProposals` out (`docs/web-on-aws.md`, "New versions"): no line then.
  */
 export function NoProposals({
-  noProposals,
+  noProposals = [],
   proposals,
-}: Pick<StrategiesRead, "noProposals" | "proposals">) {
+}: Pick<StrategiesRead, "proposals"> &
+  Partial<Pick<StrategiesRead, "noProposals">>) {
   const lines = (["real", "paper"] as const).flatMap((side: BotSide) => {
     const reasons = noProposals.filter((one) => one.side === side)
     const [first] = reasons
