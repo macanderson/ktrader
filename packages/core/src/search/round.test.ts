@@ -117,11 +117,19 @@ describe("a plan", () => {
   })
 })
 
+const later = looksOf(
+  markets.filter(({ closeTs }) => closeTs > plan.check.from)
+)
+/** How often somebody asked for the days of the check. */
+let opened = 0
 const inputOf = (ledger: Ledger): RoundInput => ({
   ...{ plan, lane, cuts, variants, looks, scorer, ledger },
   triesBefore: 0,
   checkedBefore: [],
-  openCheck: () => Promise.reject(new Error("Nothing may be checked here.")),
+  openCheck: () => {
+    opened++
+    return Promise.resolve({ looks: later, scorer: scorerOf(later) })
+  },
 })
 const empty = (): Ledger => ({ hashes: new Set(), prints: new Set() })
 const first = newRound(1, plan, lane, 0, variants.length)
@@ -137,8 +145,9 @@ async function runFrom(
 }
 
 describe("a round", () => {
-  it("counts every rule that it scores, and opens no check day for nothing", async () => {
+  it("counts every rule that it scores, and opens the check once and only for a rule that got a place", async () => {
     const ledger = empty()
+    opened = 0
     const state = await runFrom(first, ledger)
     expect(state.stage).toBe("done")
     expect(state.next).toBe(200)
@@ -148,6 +157,8 @@ describe("a round", () => {
     expect(state.bar?.effective).toBeGreaterThan(1)
     expect(state.stands.length).toBeLessThanOrEqual(MOST_REPLAYS)
     expect(state.toCheck.length).toBeLessThanOrEqual(MOST_CHECKS)
+    expect(state.checks.length).toBe(state.toCheck.length)
+    expect(opened).toBe(state.toCheck.length > 0 ? 1 : 0)
   })
 
   it("ends the same when it was stopped and stored in between", async () => {

@@ -11,6 +11,7 @@
  * (`RoundInput.openCheck`), and nothing that they say goes back into the plan.
  */
 import type { BacktestStats } from "../backtest"
+import type { Bits } from "./bits"
 import { confirmed, replayed } from "./confirm"
 import type { Confirmed } from "./confirm"
 import { cover, regionOf } from "./coverage"
@@ -34,7 +35,7 @@ import {
   MOST_REPLAYS,
   replayProblem,
 } from "./tiers"
-import type { Bar } from "./tiers"
+import type { Bar, RoundLuck } from "./tiers"
 import { chosen, COPY_SHARE, groupsOf, overlapOf, pairOf } from "./together"
 import type { PairFigures, Track } from "./together"
 import { summarize } from "../sim/stats"
@@ -44,8 +45,9 @@ import { PRICE_ONE } from "../units"
 const MOST_KEPT = 1_000
 /** Of those that pass the first bar, so many are looked at with their neighbours. */
 const MOST_SIFTED = 300
-/** Rules scored in one step. */
+/** Rules scored in one step, and rules that are looked at with their neighbours in one. */
 const AT_ONCE = 25
+const SIFTED_AT_ONCE = 5
 /** Of an account, what one trade costs when growth is compared. */
 export const FIXED_STAKE = 0.1
 
@@ -66,7 +68,7 @@ export interface Kept {
 export interface Stands extends Kept {
   /** Rules in the group that passed the first bar. */
   group: number
-  /** The share of its neighbours that reach half the bar. */
+  /** The share of its neighbours that earn after fees. */
   broad: number
 }
 
@@ -108,6 +110,9 @@ export interface RoundState {
   /** Rules left out because an earlier round had scored them. */
   known: number
   maxima: number[]
+  /** The same for the sets that are tried in every way: bought plainly, and with their ways. */
+  plainMaxima: number[]
+  waysMaxima: number[]
   coverage: Coverage
   kept: Kept[]
   bar: Bar | null
@@ -172,6 +177,8 @@ export const newRound = (
   nextWay: 0,
   ...{ scored: 0, copies: 0, known: 0 },
   maxima: [],
+  plainMaxima: [],
+  waysMaxima: [],
   coverage: {},
   kept: [],
   bar: null,
@@ -225,11 +232,13 @@ export function roundSteps(input: RoundInput, started: RoundState): RoundSteps {
   const places = placesOf(lane, cuts)
   const seed = plan.seed + 7_919 * state.number
   const meter: LuckMeter = luckMeter(span, seed, state.maxima)
+  const plainMeter = luckMeter(span, seed, state.plainMaxima)
+  const waysMeter = luckMeter(span, seed, state.waysMaxima)
   let fresh: { hash: string; print: number }[] = []
   let check: Awaited<ReturnType<RoundInput["openCheck"]>> | null = null
 
   /** Scores a rule and counts it, unless that was done before. */
-  function count({ rule, hash }: Variant): void {
+  function count({ rule, hash }: Variant, into: LuckMeter): void {
     if (ledger.hashes.has(hash)) {
       state.known++
       return
@@ -248,7 +257,7 @@ export function roundSteps(input: RoundInput, started: RoundState): RoundSteps {
       return
     }
     ledger.prints.add(print)
-    meter.add(score)
+    into.add(score)
     const worst = state.kept.at(-1)
     if (!(t > 0) || (state.kept.length >= MOST_KEPT && t <= (worst?.t ?? 0)))
       return
@@ -264,7 +273,7 @@ export function roundSteps(input: RoundInput, started: RoundState): RoundSteps {
       state.next,
       Math.min(state.to, state.next + AT_ONCE)
     )
-    for (const one of some) count(one)
+    for (const one of some) count(one, meter)
     state.next += some.length
     if (state.next < state.to) return
     state.best = state.kept
@@ -279,31 +288,46 @@ export function roundSteps(input: RoundInput, started: RoundState): RoundSteps {
       state.stage = "sift"
       return
     }
-    for (const other of inEveryWay(one, lane)) count(other)
+    plainMeter.add(scorer.score(one.rule, span))
+    for (const other of inEveryWay(one, lane)) count(other, waysMeter)
     state.nextWay++
   }
 
-  /** The bar, and the rules that stand for the groups above it: broad areas before single peaks. */
+  /** The rules above the bar that were looked at with their neighbours so far. Begun again when a round is taken up in the middle of it. */
+  const ranked: (Kept & { broad: number; smooth: number; bought: Bits })[] = []
+  let good: Kept[] | null = null
+  /** The bar, and then the rules that stand for the groups above it: broad areas before single peaks. */
   function sift(): void {
-    const bar = barOf(meter.maxima(), input.triesBefore)
-    state.bar = bar
-    const good = state.kept.filter((one) => isScoredWell(one, bar))
+    const bar = (state.bar ??= barOf(luckOf(), input.triesBefore))
+    good ??= state.kept.filter((one) => isScoredWell(one, bar))
+    const some = good.slice(ranked.length, MOST_SIFTED).slice(0, SIFTED_AT_ONCE)
+    for (const one of some) ranked.push(withNeighbours(one))
+    if (some.length > 0) return
     state.passed = good.length
     for (const { rule } of good)
       cover(state.coverage, regionOf(rule), { passed: 1 })
-    const ranked = good.slice(0, MOST_SIFTED).map((one) => {
-      const around = neighboursOf(one.rule, places).map(({ rule }) =>
-        strengthOf(scorer.score(rule, span))
-      )
-      const near = around.filter(({ t }) => t >= bar.t / 2).length
-      const mean = around.reduce((sum, { t }) => sum + t, 0) / around.length
-      return {
-        ...one,
-        broad: around.length === 0 ? 1 : near / around.length,
-        smooth: around.length === 0 ? one.t : Math.min(one.t, mean),
-        bought: boughtBits(looks, scorer.trades(one.rule, span)),
-      }
-    })
+    stand()
+  }
+
+  /**
+   * The neighbours are scored to doubt a rule and for nothing else: none of them is kept or
+   * sent on, so looking at them gives luck no further try, and they are not counted.
+   */
+  function withNeighbours(one: Kept): (typeof ranked)[number] {
+    const around = neighboursOf(one.rule, places).map(({ rule }) =>
+      strengthOf(scorer.score(rule, span))
+    )
+    const near = around.filter(({ net }) => net > 0).length
+    const mean = around.reduce((sum, { t }) => sum + t, 0) / around.length
+    return {
+      ...one,
+      broad: around.length === 0 ? 1 : near / around.length,
+      smooth: around.length === 0 ? one.t : Math.min(one.t, mean),
+      bought: boughtBits(looks, scorer.trades(one.rule, span)),
+    }
+  }
+
+  function stand(): void {
     // A rule whose orders wait stands for nobody while one is there that can be replayed.
     const waits = ({ rule }: { rule: SearchRule }): number =>
       rule.order.kind === "wait" ? 1 : 0
@@ -419,8 +443,14 @@ export function roundSteps(input: RoundInput, started: RoundState): RoundSteps {
     })
   }
 
+  const luckOf = (): Pick<RoundState, keyof RoundLuck> => ({
+    maxima: meter.maxima(),
+    plainMaxima: plainMeter.maxima(),
+    waysMaxima: waysMeter.maxima(),
+  })
+
   return {
-    state: () => ({ ...state, maxima: meter.maxima() }),
+    state: () => ({ ...state, ...luckOf() }),
     async step() {
       switch (state.stage) {
         case "conditions":

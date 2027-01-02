@@ -8,7 +8,7 @@
  *    rules ever scored gets there by luck one time in twenty (`luck.ts`), and when enough
  *    trades and days stand behind it.
  * 2. REPLAYED, 50 a round at most, one for each group of near-copies. It passes when half
- *    of the rules one step beside it reach half the bar, when both halves of the search days
+ *    of the rules one step beside it earn after fees too, when both halves of the search days
  *    made money, when it still earns with one order in four late (`withLate`), and when it
  *    still earns with every fill one step of the price worse. What is left with every order
  *    late, and with every fill a whole cent worse, is shown and is no bar: the first is the
@@ -38,7 +38,7 @@ export const MOST_CANDIDATES = 5
 export const CANDIDATE_DAYS = 7
 /** How often a round without any edge may send a rule past the check. The loop stays off above it. */
 export const NO_EDGE_LEVEL = 0.05
-/** The share of neighbours that has to reach half the bar. */
+/** The share of neighbours that has to earn after fees: the quantiles at which a plan cuts are far apart, so more would ask for an edge in places where there is none. */
 export const BROAD = 0.5
 /** Trades on the check days, below which nothing is said. */
 export const FEWEST_CHECK_TRADES = 30
@@ -52,9 +52,34 @@ export interface Bar {
   effectiveEver: number
 }
 
-/** @param before Independent tries of all rounds before. */
-export function barOf(maxima: readonly number[], before: number): Bar {
-  const effective = effectiveTries(heightOf(maxima))
+/** The highest t-values of each drawing (`luckMeter`), in the three parts of a round. */
+export interface RoundLuck {
+  /** All sets of conditions, bought plainly. */
+  maxima: readonly number[]
+  /** The sets that were tried in every way, bought plainly, and in those ways. */
+  plainMaxima: readonly number[]
+  waysMaxima: readonly number[]
+}
+
+/**
+ * The ways to trade are tried only for the sets that looked best, and in another drawing
+ * others would have looked best. So their number of tries cannot be read off the few that
+ * were tried. What can be read off is how many times more one set is worth once it is tried
+ * in every way, and all sets of the round are counted as often.
+ *
+ * @param before Independent tries of all rounds before.
+ */
+export function barOf(
+  { maxima, plainMaxima, waysMaxima }: RoundLuck,
+  before: number
+): Bar {
+  const plain = effectiveTries(heightOf(plainMaxima))
+  const both = effectiveTries(
+    heightOf(
+      plainMaxima.map((one, draw) => Math.max(one, waysMaxima[draw] ?? 0))
+    )
+  )
+  const effective = effectiveTries(heightOf(maxima)) * (both / plain)
   const effectiveEver = before + effective
   return { t: barOfTries(effectiveEver), effective, effectiveEver }
 }
