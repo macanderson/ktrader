@@ -9,9 +9,12 @@ import type { Bench } from "./store"
 
 const NOW = Date.UTC(2026, 11, 30)
 
-function page() {
+/** @param wait Between two questions to the server. */
+function page(
+  wait = () => new Promise<void>((resolve) => setTimeout(resolve, 5))
+) {
   const { setup, tools } = createPractice(() => NOW)
-  const bench = createBench({ setup, ...tools, origin: () => "" })
+  const bench = createBench({ setup, ...tools, origin: () => "", wait })
   const [dataset] = setup.datasets
   const settings = dataset && settingsFor(dataset, [])
   if (!dataset || !settings) throw new Error("nothing to practice on")
@@ -68,6 +71,27 @@ describe("the practice", () => {
       real: outcome?.result.all,
       luck: { runs: 1_000 },
     })
+  })
+
+  it("hands a test to a made-up server, leaves it there and opens its result", async () => {
+    const { bench, request, account } = page()
+    if (request.locked) throw new Error("no open days")
+    void bench.startOnServer(request, account)
+    await Promise.resolve()
+    bench.stop()
+    expect(bench.get().note?.kind).toBe("left")
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    const [run] = bench.get().setup.datasets[0]?.runs ?? []
+    expect(run).toMatchObject({ onServer: true, end: null })
+    await bench.open(run?.id ?? "")
+    const { outcome, progress, setup } = bench.get()
+    expect(progress).toEqual({ phase: "idle" })
+    expect(outcome).toMatchObject({
+      saved: "saved",
+      checks: { real: outcome?.result.all },
+    })
+    expect(outcome?.result.all.trades).toBeGreaterThan(100)
+    expect(setup.datasets[0]?.runs[0]?.end?.kind).toBe("result")
   })
 
   it("takes a stopped run out of the count", async () => {
