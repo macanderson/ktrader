@@ -90,9 +90,7 @@ const notePieces = (
   { text, tone }: Extract<ArtifactBlock, { type: "note" }>,
   width: number
 ): Piece[] =>
-  partsOf(
-    `**${tone === "caution" ? "Caution." : "Note."}** ${text}`
-  )
+  partsOf(`**${tone === "caution" ? "Caution." : "Note."}** ${text}`)
     .flatMap(({ runs }, at) =>
       lines(runs, width, { ...BODY, x: 14, gap: at === 0 ? 14 : 4 })
     )
@@ -157,11 +155,7 @@ const keepAll = (pieces: readonly Piece[]): Piece[] =>
   pieces.map((piece) => ({ ...piece, keep: true }))
 
 /** @param room How high the body of a page is. */
-function piecesOf(
-  block: ArtifactBlock,
-  width: number,
-  room: number
-): Piece[] {
+function piecesOf(block: ArtifactBlock, width: number, room: number): Piece[] {
   switch (block.type) {
     case "heading": {
       const { gap, ...look } = HEADINGS[block.level]

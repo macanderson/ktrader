@@ -16,6 +16,20 @@ const heightOf = (pieces: readonly Piece[]): number =>
     0
   )
 
+/** With every chart lower. Null when there is none. */
+const lowered = (group: readonly Piece[]): Piece[] | null =>
+  group.some(({ lower }) => lower)
+    ? group.map((piece) =>
+        piece.lower
+          ? {
+              ...piece.lower,
+              ...(piece.keep && { keep: true }),
+              ...(piece.entry && { entry: piece.entry }),
+            }
+          : piece
+      )
+    : null
+
 /** @param room How high the body of a page is. */
 export function paginate(pieces: readonly Piece[], room: number): Filled[] {
   const pages: Filled[] = [[]]
@@ -35,14 +49,17 @@ export function paginate(pieces: readonly Piece[], room: number): Filled[] {
     pages.push([])
     y = 0
   }
-  for (let at = 0; at < pieces.length; ) {
+  for (let at = 0; at < pieces.length;) {
     let end = at
     while (pieces[end]?.keep && end < pieces.length - 1) end++
-    const group = pieces.slice(at, end + 1)
+    let group = pieces.slice(at, end + 1)
     const [first] = group
     if (!first) break
-    const wanted = heightOf(group) + (y === 0 ? 0 : first.gap)
-    if (y + wanted > room) {
+    const before = y === 0 ? 0 : first.gap
+    const fits = (some: readonly Piece[]) => y + before + heightOf(some) <= room
+    const lower = fits(group) ? null : lowered(group)
+    if (lower && fits(lower)) group = lower
+    else if (!fits(group)) {
       turn()
       // What belongs together and is longer than a page goes on by itself, piece by piece.
       if (heightOf(group) + (first.repeat?.height ?? 0) > room) {
@@ -60,11 +77,7 @@ export function paginate(pieces: readonly Piece[], room: number): Filled[] {
   return pages
 }
 
-export const marksOf = (
-  page: Filled,
-  left: number,
-  top: number
-): Mark[] =>
+export const marksOf = (page: Filled, left: number, top: number): Mark[] =>
   page.map(({ piece, y }) => ({
     kind: "group",
     by: [left, top + y],

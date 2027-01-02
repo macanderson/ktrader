@@ -307,6 +307,8 @@ const NO_LOOK: ReadonlySet<string> = new Set<CapabilityName>([
   "flow_history",
   "news_read",
   "chart_draw",
+  "artifact_list",
+  "artifact_read",
   "arxiv_search",
   "web_search",
   "web_read",

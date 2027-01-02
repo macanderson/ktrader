@@ -4,9 +4,33 @@ export const MARK_HEIGHT = 88
 
 /** Corners in the box above. `isMint` is the part that has the brand's one colour. */
 const SHAPES = [
-  { isMint: false, spots: [[0, 0], [18, 0], [18, 88], [0, 88]] },
-  { isMint: true, spots: [[26, 54], [50.4, 23.5], [72, 23.5], [39.17, 64.54]] },
-  { isMint: false, spots: [[41.4, 71.4], [52, 58.1], [72, 88], [51.4, 88]] },
+  {
+    isMint: false,
+    spots: [
+      [0, 0],
+      [18, 0],
+      [18, 88],
+      [0, 88],
+    ],
+  },
+  {
+    isMint: true,
+    spots: [
+      [26, 54],
+      [50.4, 23.5],
+      [72, 23.5],
+      [39.17, 64.54],
+    ],
+  },
+  {
+    isMint: false,
+    spots: [
+      [41.4, 71.4],
+      [52, 58.1],
+      [72, 88],
+      [51.4, 88],
+    ],
+  },
 ] as const
 
 /** The mark with its upper left corner at a place, as one path for each colour. */

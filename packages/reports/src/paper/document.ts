@@ -74,9 +74,15 @@ const markWide = (height: number) => (height * MARK_WIDTH) / MARK_HEIGHT
 /** The mark with the name beside it. */
 const logo = (x: number, y: number, height: number): Mark[] => [
   ...marksAt(x, y, height),
-  words("ktrader", x + markWide(height) + height * 0.38, y + height * 0.79, height * 0.86, {
-    strong: true,
-  }),
+  words(
+    "ktrader",
+    x + markWide(height) + height * 0.38,
+    y + height * 0.79,
+    height * 0.86,
+    {
+      strong: true,
+    }
+  ),
 ]
 
 /** The top of a report without a cover: whose it is, its name and what it is about. */
@@ -117,7 +123,9 @@ function coverPage(report: Artifact, width: number, height: number): Page {
   ): void => {
     const line = Math.round(size * 1.3)
     for (const one of wrap(text, size, inner, strong)) {
-      marks.push(words(one, SIDE, y + baseline(size, line), size, { strong, color }))
+      marks.push(
+        words(one, SIDE, y + baseline(size, line), size, { strong, color })
+      )
       y += line
     }
   }
@@ -183,7 +191,11 @@ function contentsPages(
       for (const { piece, y } of page) {
         const entry = pieces.find((one) => one === piece)
         if (!entry) {
-          marks.push({ kind: "group", by: [SIDE, TOP + y], marks: [...piece.marks] })
+          marks.push({
+            kind: "group",
+            by: [SIDE, TOP + y],
+            marks: [...piece.marks],
+          })
           continue
         }
         const { lines, indent, level, page: own } = entry

@@ -19,11 +19,8 @@ for (const [name, report] of Object.entries(SAMPLE_REPORTS)) {
   writeFileSync(join(folder, `${name}.pdf`), await pdfOf(paper))
   writeFileSync(join(folder, `${name}-preview.html`), previewHtml(paper))
   for (const ink of ["light", "dark"] as const)
-    writeFileSync(
-      join(folder, `${name}-${ink}.html`),
-      screenHtml(report, ink)
-    )
-  console.log(
-    `${name}: ${paper.ownPages} pages, ${paper.pages.length} with the cover`
+    writeFileSync(join(folder, `${name}-${ink}.html`), screenHtml(report, ink))
+  process.stdout.write(
+    `${name}: ${paper.ownPages} pages, ${paper.pages.length} in the file\n`
   )
 }

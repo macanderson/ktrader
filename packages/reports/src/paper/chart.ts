@@ -2,7 +2,7 @@
 import type { Chart } from "@ktrader/capabilities/chart"
 import { layoutChart } from "@ktrader/charts/layout"
 import { hintsOf, legendOf, swatch } from "@ktrader/charts/legend"
-import type { Mark } from "@ktrader/charts/scene"
+import type { Mark, Scene } from "@ktrader/charts/scene"
 import { isEmptyChart } from "@ktrader/charts/series"
 import { readable, tablesOf } from "@ktrader/charts/table"
 import { EMPTY_WORDS, GIVEN_WORDS, MONEY_WORDS } from "@ktrader/charts/words"
@@ -14,6 +14,8 @@ import { baseline, type Piece, together, words } from "./piece"
 import { tablePieces } from "./table"
 
 const GAP = 18
+/** A chart loses this much of its height at most before it goes on to the next page. */
+const LOWER = 0.78
 
 /** Lines of words as marks, and where the next thing goes. */
 function column(width: number) {
@@ -78,7 +80,11 @@ function around(chart: Chart, width: number) {
 }
 
 /** @param room How high the body of a page is. */
-export function chartPieces(chart: Chart, width: number, room: number): Piece[] {
+export function chartPieces(
+  chart: Chart,
+  width: number,
+  room: number
+): Piece[] {
   const { above, below } = around(chart, width)
   if (isEmptyChart(chart)) {
     above.write(EMPTY_WORDS, 11.5, PAPER.soft)
@@ -91,19 +97,23 @@ export function chartPieces(chart: Chart, width: number, room: number): Piece[] 
       ? whole
       : layoutChart(chart, { width, ink: "print", height: left }).scene
   if (scene.height > left) return asTable(chart, width)
+  const pieceOf = ({ height, marks }: Scene): Piece => ({
+    gap: GAP,
+    height: above.height + height + 6 + below.height,
+    marks: [
+      ...above.marks,
+      { kind: "group", by: [0, above.height], marks },
+      { kind: "group", by: [0, above.height + height + 6], marks: below.marks },
+    ],
+  })
+  const lower = layoutChart(chart, {
+    ...{ width, ink: "print" },
+    height: Math.round(scene.height * LOWER),
+  }).scene
   return [
     {
-      gap: GAP,
-      height: above.height + scene.height + 6 + below.height,
-      marks: [
-        ...above.marks,
-        { kind: "group", by: [0, above.height], marks: scene.marks },
-        {
-          kind: "group",
-          by: [0, above.height + scene.height + 6],
-          marks: below.marks,
-        },
-      ],
+      ...pieceOf(scene),
+      ...(lower.height < scene.height && { lower: pieceOf(lower) }),
     },
   ]
 }

@@ -74,7 +74,8 @@ function textHtml(text: string): string {
 
 const titleHtml = (title: string | null): string =>
   title === null ? "" : `<p class="title">${escaped(title)}</p>`
-const softHtml = (text: string): string => `<p class="soft">${escaped(text)}</p>`
+const softHtml = (text: string): string =>
+  `<p class="soft">${escaped(text)}</p>`
 
 function tableHtml({
   title,

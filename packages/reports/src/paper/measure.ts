@@ -9,14 +9,14 @@ export const fontBytes = (strong: boolean): Uint8Array =>
 
 interface Face {
   /** How wide a sign is for a letter of size 1. Undefined when the font does not have it. */
-  widthOf(sign: string): number | undefined
+  widthOf: (sign: string) => number | undefined
 }
 
 function open(strong: boolean): Face {
   const font = fontkit.create(fontBytes(strong))
   const widths = new Map<string, number | undefined>()
   return {
-    widthOf(sign) {
+    widthOf: (sign) => {
       if (!widths.has(sign)) {
         const code = sign.codePointAt(0) ?? 0
         widths.set(

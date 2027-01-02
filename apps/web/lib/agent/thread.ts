@@ -4,6 +4,7 @@
  * `panel.tsx` keeps a copy in the tab's own storage, with the place up to which it has read.
  */
 import type { ApprovalCard } from "@ktrader/capabilities/approval"
+import type { ArtifactCard } from "@ktrader/capabilities/artifact"
 import type { Chart } from "@ktrader/capabilities/chart"
 
 import {
@@ -26,6 +27,7 @@ export type Item =
   | { kind: "agent"; text: string; thinking?: string }
   | ({ kind: "tool" } & ToolStep)
   | { kind: "chart"; chart: Chart }
+  | { kind: "report"; report: ArtifactCard }
   | { kind: "approval"; approval: ApprovalCard }
   | { kind: "cost"; costUsd: number | null; models: string[] }
 
@@ -158,6 +160,8 @@ export function receive(thread: Thread, sent: ChatSent): Thread {
     }
     case "chart":
       return add(thread, { kind: "chart", chart: sent.chart })
+    case "report":
+      return add(thread, { kind: "report", report: sent.report })
     case "approval":
       return withCard(thread, sent.approval)
     case "question":
@@ -262,6 +266,13 @@ export const historyOf = (
         case "chart":
           return [
             { role: "event", text: `A chart was drawn: ${item.chart.title}` },
+          ]
+        case "report":
+          return [
+            {
+              role: "event",
+              text: `The report "${item.report.title}" is in the library. Its id is ${item.report.id}, version ${item.report.version}.`,
+            },
           ]
         // An answer that broke off did not tell of them in its own words.
         case "approval":

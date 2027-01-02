@@ -16,6 +16,8 @@ export interface Piece {
   keep?: boolean
   /** Comes again above this piece when it begins a page: the head of a table. */
   repeat?: Omit<Piece, "repeat">
+  /** The same a little lower, for a page where it only just does not fit: a chart. */
+  lower?: Omit<Piece, "lower">
   /** A line in the table of contents. */
   entry?: { text: string; level: 1 | 2 }
 }

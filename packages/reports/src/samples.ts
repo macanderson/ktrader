@@ -138,6 +138,8 @@ const LONG: Artifact = {
       left: 0,
       origin: MADE_UP,
     },
+    { type: "heading", text: "What was expected", level: 1 },
+    ...chart("calibration"),
     { type: "heading", text: "What to try next", level: 1 },
     {
       type: "table",
@@ -192,9 +194,18 @@ const WIDE: Artifact = {
         const won = (at * 5) % 8 > 2
         const profit = won ? 4.12 : -5.88
         return [
-          ...[`Dec 30, 2026 ${1 + (at % 12)}:${String((at * 15) % 60).padStart(2, "0")} PM`],
+          ...[
+            `Dec 30, 2026 ${1 + (at % 12)}:${String((at * 15) % 60).padStart(2, "0")} PM`,
+          ],
           ...[`Bitcoin, 15 minutes, sample ${at + 1}`, at % 2 ? "Up" : "Down"],
-          ...["10.00", "58.8¢", "$5.88", "$0.17", "+2.1¢", won ? "Won" : "Lost"],
+          ...[
+            "10.00",
+            "58.8¢",
+            "$5.88",
+            "$0.17",
+            "+2.1¢",
+            won ? "Won" : "Lost",
+          ],
           ...[signed(profit), signed(at * 0.38 - 3)],
         ]
       }),
