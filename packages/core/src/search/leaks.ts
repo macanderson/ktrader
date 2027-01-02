@@ -36,7 +36,9 @@ export function withOtherFuture(
     odds: other(market.odds, price),
     bigNet: other(market.bigNet, () => 1_000 * random.normal()),
     index: other(market.index, () => last * (1 + 0.01 * random.normal())),
-    ...(nightly && { nightly: { ...nightly, odds: other(nightly.odds, price) } }),
+    ...(nightly && {
+      nightly: { ...nightly, odds: other(nightly.odds, price) },
+    }),
     result: market.result === "yes" ? "no" : "yes",
   }
 }

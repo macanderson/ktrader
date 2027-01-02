@@ -13,6 +13,8 @@
 import type { BacktestStats } from "../backtest"
 import { confirmed, replayed } from "./confirm"
 import type { Confirmed } from "./confirm"
+import { cover, regionOf } from "./coverage"
+import type { Coverage } from "./coverage"
 import type { Looks } from "./looks"
 import { luckMeter } from "./luck"
 import type { LuckMeter } from "./luck"
@@ -106,6 +108,7 @@ export interface RoundState {
   /** Rules left out because an earlier round had scored them. */
   known: number
   maxima: number[]
+  coverage: Coverage
   kept: Kept[]
   bar: Bar | null
   passed: number
@@ -167,6 +170,7 @@ export const newRound = (
   nextWay: 0,
   ...{ scored: 0, copies: 0, known: 0 },
   maxima: [],
+  coverage: {},
   kept: [],
   bar: null,
   passed: 0,
@@ -194,7 +198,8 @@ export function trackOf(
     const cents = (paid + fees) / qty / 100
     const gain = PRICE_ONE / 100 - cents
     // What it loses when YES wins, and when NO wins. Below zero it earns.
-    const mine: [number, number] = (row & 1) === 0 ? [-gain, cents] : [cents, -gain]
+    const mine: [number, number] =
+      (row & 1) === 0 ? [-gain, cents] : [cents, -gain]
     atRisk.set(Math.floor(row / (looks.each * 2)), mine)
   }
   return { bought: boughtBits(looks, trades), growth, traded, atRisk }
@@ -204,13 +209,11 @@ export function trackOf(
 const printOf = (trades: number, pnl: number, paid: number): number =>
   (trades * 1_000_003 + pnl * 31 + paid * 7_919) % Number.MAX_SAFE_INTEGER
 
-export function roundSteps(
-  input: RoundInput,
-  started: RoundState
-): RoundSteps {
+export function roundSteps(input: RoundInput, started: RoundState): RoundSteps {
   const { plan, lane, cuts, variants, looks, scorer, ledger } = input
   const state: RoundState = {
     ...started,
+    coverage: { ...started.coverage },
     kept: [...started.kept],
     replays: [...started.replays],
     checks: [...started.checks],
@@ -234,13 +237,15 @@ export function roundSteps(
     const print = printOf(trades, pnl, paid)
     fresh.push({ hash, print })
     state.scored++
-    if (trades === 0 || ledger.prints.has(print)) {
+    const isCopy = trades === 0 || ledger.prints.has(print)
+    const { net, t } = isCopy ? { net: 0, t: 0 } : strengthOf(score)
+    cover(state.coverage, regionOf(rule), { tried: 1, best: t })
+    if (isCopy) {
       state.copies++
       return
     }
     ledger.prints.add(print)
     meter.add(score)
-    const { net, t } = strengthOf(score)
     const worst = state.kept.at(-1)
     if (!(t > 0) || (state.kept.length >= MOST_KEPT && t <= (worst?.t ?? 0)))
       return
@@ -252,7 +257,10 @@ export function roundSteps(
   }
 
   function scoreConditions(): void {
-    const some = variants.slice(state.next, Math.min(state.to, state.next + AT_ONCE))
+    const some = variants.slice(
+      state.next,
+      Math.min(state.to, state.next + AT_ONCE)
+    )
     for (const one of some) count(one)
     state.next += some.length
     if (state.next < state.to) return
@@ -278,6 +286,8 @@ export function roundSteps(
     state.bar = bar
     const good = state.kept.filter((one) => isScoredWell(one, bar))
     state.passed = good.length
+    for (const { rule } of good)
+      cover(state.coverage, regionOf(rule), { passed: 1 })
     const ranked = good.slice(0, MOST_SIFTED).map((one) => {
       const around = neighboursOf(one.rule, places).map(({ rule }) =>
         strengthOf(scorer.score(rule, span))
@@ -294,12 +304,17 @@ export function roundSteps(
     const groups = groupsOf(ranked.toSorted((a, b) => b.smooth - a.smooth))
     const standing = groups.flatMap((group) => {
       const [first] = group
-      return first && first.broad >= BROAD ? [{ first, size: group.length }] : []
+      return first && first.broad >= BROAD
+        ? [{ first, size: group.length }]
+        : []
     })
     const byHash = new Map(standing.map((one) => [one.first.hash, one]))
     // Those with a place are the ones that add most to what the bots trade.
     const taken = chosen(
-      standing.map(({ first }) => ({ hash: first.hash, track: trackFor(first.rule) })),
+      standing.map(({ first }) => ({
+        hash: first.hash,
+        track: trackFor(first.rule),
+      })),
       knownTracks(),
       MOST_REPLAYS
     )
@@ -444,7 +459,10 @@ const NOTHING: Confirmed = {
 }
 
 /** The rules of a round that passed everything, the one that adds most first. */
-export const survivorsOf = ({ checks, stands }: RoundState): (Stands & {
+export const survivorsOf = ({
+  checks,
+  stands,
+}: RoundState): (Stands & {
   check: CheckResult
 })[] =>
   checks.flatMap((check) => {

@@ -44,7 +44,9 @@ export const overlapOf = (a: Bits, b: Bits): number => {
 }
 
 /** Puts near-copies together. The first of each group is the one that came first in the list. */
-export function groupsOf<T extends { bought: Bits }>(ranked: readonly T[]): T[][] {
+export function groupsOf<T extends { bought: Bits }>(
+  ranked: readonly T[]
+): T[][] {
   const groups: T[][] = []
   for (const one of ranked) {
     const same = groups.find(
@@ -79,7 +81,10 @@ function rangeOf(r: number, count: number): Ranged {
   return { value: r, low: Math.tanh(z - error), high: Math.tanh(z + error) }
 }
 
-export function correlationOf(a: readonly number[], b: readonly number[]): number {
+export function correlationOf(
+  a: readonly number[],
+  b: readonly number[]
+): number {
   const count = a.length
   const meanOf = (list: readonly number[]): number =>
     list.reduce((sum, one) => sum + one, 0) / count
@@ -116,7 +121,8 @@ export function pairOf(a: Track, b: Track): PairFigures {
   }
   const least = Math.min(countBits(a.bought), countBits(b.bought))
   const share = overlapOf(a.bought, b.bought)
-  const error = least === 0 ? 1 : 1.96 * Math.sqrt((share * (1 - share)) / least)
+  const error =
+    least === 0 ? 1 : 1.96 * Math.sqrt((share * (1 - share)) / least)
   return {
     overlap: {
       value: share,

@@ -73,11 +73,13 @@ export interface SearchPlan {
   known: readonly { name: string; rule: SearchRule }[]
 }
 
-/** A day between the search and the check, so that no market is known from both sides. */
 const DAY = 86_400_000
 
 /** What is wrong with a plan, in one sentence. Null when nothing is. */
-export function planProblem(plan: SearchPlan, lockedFrom: number): string | null {
+export function planProblem(
+  plan: SearchPlan,
+  lockedFrom: number
+): string | null {
   const { search, check, quantiles, lanes } = plan
   const spans = [search, check]
   if (spans.some(({ from, to }) => from % DAY !== 0 || to % DAY !== 0))
@@ -97,12 +99,20 @@ export function planProblem(plan: SearchPlan, lockedFrom: number): string | null
       return `Lane ${id} draws a number of triples that is none.`
     for (const axis of axes) variableOf(axis.variable)
   }
+  const cutAt = new Map<string, string>()
+  for (const axis of lanes.flatMap((lane) => lane.axes)) {
+    const [key, cuts] = [featureKey(axis), JSON.stringify(axis.cuts ?? null)]
+    if ((cutAt.get(key) ?? cuts) !== cuts)
+      return `Two lanes cut ${key} at other places.`
+    cutAt.set(key, cuts)
+  }
   return null
 }
 
 /** Cents are cut where a price can lie, and everything else at three digits. */
 const roundCut = (value: number, axis: Axis): number =>
-  axis.transform.kind !== "relative" && variableOf(axis.variable).unit === "cents"
+  axis.transform.kind !== "relative" &&
+  variableOf(axis.variable).unit === "cents"
     ? Math.round(value) / 100
     : Number(value.toPrecision(3))
 
@@ -110,28 +120,37 @@ const roundCut = (value: number, axis: Axis): number =>
 export type Cuts = Record<string, number[]>
 
 /**
- * The cuts of a plan on the looks of its search days. They are worked out once and then
- * kept with the plan: a day that is added later moves no cut.
+ * Where a plan cuts one axis, on the looks of its search days. It is worked out once and
+ * then kept with the plan: a day that is added later moves no cut.
  */
-export function cutsOf(looks: Looks, plan: SearchPlan): Cuts {
+export function cutsOn(
+  looks: Looks,
+  { quantiles }: SearchPlan,
+  axis: Axis
+): number[] {
+  if (axis.cuts) return [...axis.cuts]
   const offered = offeredRows(looks)
-  const cuts: Cuts = {}
-  for (const axis of plan.lanes.flatMap((lane) => lane.axes)) {
-    const key = featureKey(axis)
-    if (key in cuts) continue
-    if (axis.cuts) {
-      cuts[key] = [...axis.cuts]
-      continue
-    }
-    const values = columnOf(looks, axis)
-      .filter((value, row) => !Number.isNaN(value) && hasBit(offered, row))
-      .sort()
-    const at = plan.quantiles.map((one) =>
-      roundCut(values[Math.floor(one * (values.length - 1))] ?? NaN, axis)
-    )
-    cuts[key] = [...new Set(at)].filter((one) => Number.isFinite(one))
-  }
-  return cuts
+  const values = columnOf(looks, axis)
+    .filter((value, row) => !Number.isNaN(value) && hasBit(offered, row))
+    .sort()
+  const at = quantiles.map((one) =>
+    roundCut(values[Math.floor(one * (values.length - 1))] ?? NaN, axis)
+  )
+  return [...new Set(at)].filter((one) => Number.isFinite(one))
+}
+
+/** All cuts of a plan. It takes seconds on a year: whoever shares a process goes axis by axis. */
+export const cutsOf = (looks: Looks, plan: SearchPlan): Cuts =>
+  Object.fromEntries(
+    axesOf(plan).map((axis) => [featureKey(axis), cutsOn(looks, plan, axis)])
+  )
+
+/** Every axis of a plan once. Two lanes that share one cut it at the same places: the first one says where. */
+export const axesOf = ({ lanes }: SearchPlan): Axis[] => {
+  const axes = new Map<string, Axis>()
+  for (const axis of lanes.flatMap((lane) => lane.axes))
+    if (!axes.has(featureKey(axis))) axes.set(featureKey(axis), axis)
+  return [...axes.values()]
 }
 
 /** A choice of one from each list. */
@@ -180,14 +199,19 @@ export const variantOf = (rule: SearchRule): Variant | null => {
  * Every set of conditions of a lane in its one order, bought plainly. Two conditions on one
  * axis never stand together: a band of a value is made by the base of a lane.
  */
-export function variantsOf(plan: SearchPlan, lane: Lane, cuts: Cuts): Variant[] {
+export function variantsOf(
+  plan: SearchPlan,
+  lane: Lane,
+  cuts: Cuts
+): Variant[] {
   const bases = product(lane.base).map((sets) => sets.flat())
   const byAxis = lane.axes.map((axis) => conditionsOn(axis, cuts))
   const extras: Condition[][] = byAxis.flat().map((one) => [one])
   if (lane.depth === 2)
     byAxis.forEach((mine, at) => {
       for (const others of byAxis.slice(at + 1))
-        for (const one of mine) for (const other of others) extras.push([one, other])
+        for (const one of mine)
+          for (const other of others) extras.push([one, other])
     })
   const found = new Map<string, Variant>()
   const add = (when: readonly Condition[]): void => {
@@ -205,7 +229,11 @@ export function variantsOf(plan: SearchPlan, lane: Lane, cuts: Cuts): Variant[] 
     list[Math.floor(random.uniform() * list.length)]
   const wanted = found.size + lane.triples
   // A lane with few axes runs out of new triples, so the drawing ends by itself.
-  for (let tries = 0; found.size < wanted && tries < 20 * lane.triples; tries++) {
+  for (
+    let tries = 0;
+    found.size < wanted && tries < 20 * lane.triples;
+    tries++
+  ) {
     const axes = new Set<Condition[]>()
     while (axes.size < Math.min(3, byAxis.length)) {
       const axis = pick(byAxis)
@@ -219,9 +247,7 @@ export function variantsOf(plan: SearchPlan, lane: Lane, cuts: Cuts): Variant[] 
 
 /** One set of conditions in every other way of its lane. */
 export const inEveryWay = ({ rule }: Variant, lane: Lane): Variant[] =>
-  lane.ways.flatMap(
-    (way) => variantOf({ ...rule, ...way }) ?? []
-  )
+  lane.ways.flatMap((way) => variantOf({ ...rule, ...way }) ?? [])
 
 /** Every place at which a lane cuts a feature, those of its base too: where the neighbours of a rule are. */
 export function placesOf({ base }: Lane, cuts: Cuts): Cuts {
@@ -237,7 +263,10 @@ export function placesOf({ base }: Lane, cuts: Cuts): Cuts {
  * The rules one step away: one cut moved to the next place on its axis. An edge that is real
  * is there too. A condition that is cut at no known place has no neighbours.
  */
-export function neighboursOf({ when, ...rest }: SearchRule, cuts: Cuts): Variant[] {
+export function neighboursOf(
+  { when, ...rest }: SearchRule,
+  cuts: Cuts
+): Variant[] {
   return when.flatMap((one, at) => {
     const places = (cuts[featureKey(one)] ?? []).toSorted((a, b) => a - b)
     const mine = places.indexOf(one.threshold)

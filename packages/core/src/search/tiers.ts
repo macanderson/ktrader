@@ -9,9 +9,10 @@
  *    trades and days stand behind it.
  * 2. REPLAYED, 50 a round at most, one for each group of near-copies. It passes when half
  *    of the rules one step beside it reach half the bar, when both halves of the search days
- *    made money, when it still earns with late orders and no fill at a price that was gone,
- *    and when it still earns with every fill one step of the price worse. What is left with
- *    every fill a whole cent worse is shown and is no bar: near 99 cents a cent is ten steps.
+ *    made money, when it still earns with one order in four late (`withLate`), and when it
+ *    still earns with every fill one step of the price worse. What is left with every order
+ *    late, and with every fill a whole cent worse, is shown and is no bar: the first is the
+ *    far end of what bars allow, and near 99 cents a cent is ten steps.
  * 3. CHECKED, 10 a round and 200 in all at most, each idea once, on days that chose
  *    nothing. It passes when luck alone does as well in one of twenty rounds: the 5% are
  *    shared out over the rules that the round checks. Older research has seen these days, and
@@ -66,6 +67,19 @@ export const isScoredWell = (
   one.trades >= MIN_TRADES &&
   one.days >= MIN_DAYS
 
+/**
+ * The share of orders that come after every move of the minute that follows. Bars say that
+ * a price moved and not when. An order is on its way for a second at most, so one in sixty
+ * would be even odds, and moves crowd behind the moment at which everybody looks.
+ */
+export const LATE_SHARE = 0.25
+
+/** What a rule makes in all with that share of its orders late. */
+export const withLate = (
+  plain: Pick<BacktestStats, "pnl">,
+  late: Pick<BacktestStats, "pnl">
+): number => (1 - LATE_SHARE) * plain.pnl + LATE_SHARE * late.pnl
+
 /** Why a rule stops at the replay, in one sentence. Null when it goes on. */
 export function replayProblem(
   { plain, late, stepWorse, halves }: Confirmed,
@@ -73,7 +87,8 @@ export function replayProblem(
 ): string | null {
   if (plain.trades !== counted.trades || plain.pnl !== counted.pnl)
     return `The backtest made ${plain.trades} trades and the search counted ${counted.trades}, or their profit differs.`
-  if (!(late.net > 0)) return "It earns nothing with late orders."
+  if (!(withLate(plain, late) > 0))
+    return "It earns nothing with one order in four late."
   if (!(stepWorse.net > 0))
     return "It earns nothing when every fill is a step of the price worse."
   if (halves.some(({ net }) => !(net > 0)))
@@ -84,7 +99,9 @@ export function replayProblem(
 /** How likely a rule that earns nothing does at least as well on these days. */
 export const chanceOf = ({ t, days }: BacktestStats): number =>
   // `studentCdf` counts in standard deviations of its own curve, which is wider than one.
-  days < 5 ? 1 : 1 - studentCdf(t * Math.sqrt((days - 3) / (days - 1)), days - 1)
+  days < 5
+    ? 1
+    : 1 - studentCdf(t * Math.sqrt((days - 3) / (days - 1)), days - 1)
 
 /**
  * Why a rule stops at the check. Null when it goes on.
@@ -102,7 +119,9 @@ export function checkProblem(
   const chance = chanceOf(plain)
   if (chance > most)
     return `Luck alone does as well ${percent(chance)} of the time there, and ${percent(most)} is the most.`
-  return late.net > 0 ? null : "It earns nothing there with late orders."
+  return withLate(plain, late) > 0
+    ? null
+    : "It earns nothing there with one order in four late."
 }
 
 const percent = (share: number): string => `${(100 * share).toPrecision(2)}%`

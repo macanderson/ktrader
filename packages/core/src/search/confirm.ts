@@ -81,7 +81,11 @@ export function replayed(
       const place = at * each + look
       const day = dayOf[place] ?? 0
       if (day < from || day >= to) return null
-      return hasBit(rows, place * 2) ? 0 : hasBit(rows, place * 2 + 1) ? 1 : null
+      return hasBit(rows, place * 2)
+        ? 0
+        : hasBit(rows, place * 2 + 1)
+          ? 1
+          : null
     })
     if (wanted.every((side) => side === null)) return
     const steps = startReplay(market, {
@@ -187,7 +191,9 @@ export function confirmed(
     plain: summarize(plain),
     late: summarize(replayed(looks, scorer, rule, span, true)),
     stepWorse: summarize(
-      plain.flatMap((trade) => withWorseFills([trade], stepAt(trade.entryPrice)))
+      plain.flatMap((trade) =>
+        withWorseFills([trade], stepAt(trade.entryPrice))
+      )
     ),
     centWorse: summarize(withWorseFills(plain)),
     halves: [

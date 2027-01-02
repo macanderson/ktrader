@@ -58,25 +58,30 @@ export function luckMeter(
       const day = Math.floor(random.uniform() * count)
       times[day * draws + draw] = (times[day * draws + draw] ?? 0) + 1
     }
-  const sums = new Float64Array(draws)
-  const squares = new Float64Array(draws)
+  /** By drawing, of what is left of each day once the rule earns nothing: the sum, the squares, with the size, and the size itself and squared. */
+  const [sums, squares, crossed, sizes, sizes2] = Array.from(
+    { length: 5 },
+    () => new Float64Array(draws)
+  ) as [Float64Array, Float64Array, Float64Array, Float64Array, Float64Array]
   return {
     add(score) {
       const { pnlOf, qtyOf, pnl, qty, days: active } = score
       if (qty === 0 || active < 2) return
       const net = pnl / qty
-      sums.fill(0)
-      squares.fill(0)
+      for (const one of [sums, squares, crossed, sizes, sizes2]) one.fill(0)
       for (let day = 0; day < count; day++) {
         const size = qtyOf[days.from + day] ?? 0
         if (size === 0) continue
         const off = (pnlOf[days.from + day] ?? 0) - net * size
-        const square = off * off
+        const [off2, offSize, size2] = [off * off, off * size, size * size]
         const at = day * draws
         for (let draw = 0; draw < draws; draw++) {
           const drawn = times[at + draw] ?? 0
           sums[draw] = (sums[draw] ?? 0) + drawn * off
-          squares[draw] = (squares[draw] ?? 0) + drawn * square
+          squares[draw] = (squares[draw] ?? 0) + drawn * off2
+          crossed[draw] = (crossed[draw] ?? 0) + drawn * offSize
+          sizes[draw] = (sizes[draw] ?? 0) + drawn * size
+          sizes2[draw] = (sizes2[draw] ?? 0) + drawn * size2
         }
       }
       const spread = active / (active - 1)
@@ -84,7 +89,16 @@ export function luckMeter(
       for (let draw = 0; draw < draws; draw++) {
         const sum = sums[draw] ?? 0
         if (sum <= 0) continue
-        const t = sum / Math.sqrt((squares[draw] ?? 0) * spread + sum * ahead)
+        // The drawn days vary around what the rule makes on them, as in `summarizeDays`.
+        const mean = sum / (sizes[draw] ?? 1)
+        const around =
+          (squares[draw] ?? 0) -
+          2 * mean * (crossed[draw] ?? 0) +
+          mean * mean * (sizes2[draw] ?? 0)
+        const error = Math.sqrt(Math.max(0, around) * spread + sum * ahead)
+        // All its trades on one drawn day: nobody can say how it varies.
+        if (!(error > 0)) continue
+        const t = sum / error
         if (t > (highest[draw] ?? 0)) highest[draw] = t
       }
     },
@@ -105,11 +119,11 @@ export function heightOf(
  * How many independent tries of a normal curve reach this height as often. It can be more
  * than the rules that were scored, where wins and losses have long tails.
  */
-export const effectiveTries = (
-  height: number,
-  chance = LUCK_CHANCE
-): number =>
-  Math.max(1, Math.log1p(-chance) / Math.log(Math.min(1 - 1e-15, normCdf(height))))
+export const effectiveTries = (height: number, chance = LUCK_CHANCE): number =>
+  Math.max(
+    1,
+    Math.log1p(-chance) / Math.log(Math.min(1 - 1e-15, normCdf(height)))
+  )
 
 /** The t-value that the best of so many independent worthless tries passes with this chance. */
 export const barOfTries = (tries: number, chance = LUCK_CHANCE): number =>
