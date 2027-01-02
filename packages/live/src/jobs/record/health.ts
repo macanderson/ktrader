@@ -267,7 +267,7 @@ export function recorderHealth(input: HealthInput): RecorderHealth {
   const missing: string[] = []
   if (facts === null && !input.readProblem)
     missing.push(
-      "The Blob store is not connected, so nothing can be recorded. Connect a private Blob store to the project on Vercel and deploy again."
+      "The document store is not connected, so nothing can be recorded. Set DOCUMENTS_BUCKET on the server and restart it."
     )
   if (input.keyProblem !== null)
     missing.push(

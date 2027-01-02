@@ -137,12 +137,12 @@ const NOT_ALLOWED = no(
 const NO_FILE_STORAGE = no(
   503,
   "no_file_storage",
-  "There is no file storage, so there is no data to test on. Connect a Blob store to the project on Vercel and deploy again."
+  "There is no file storage, so there is no data to test on. Set DOCUMENTS_BUCKET on the server and restart it."
 )
 const NO_DATABASE = no(
   503,
   "no_database",
-  "There is no database, and a committed rule is kept there. Connect a Neon database to the project on Vercel and deploy again."
+  "There is no database, and a committed rule is kept there. Set DATABASE_URL on the server and restart it."
 )
 const UNREACHABLE = no(
   503,

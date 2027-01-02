@@ -261,7 +261,7 @@ export const serverProblem = (viewer: Viewer): Answer<never> | null =>
 export const NO_FILE_STORAGE = no(
   503,
   "no_file_storage",
-  "There is no file storage, so the bot cannot be given a command. Connect a Blob store to the project on Vercel and deploy again."
+  "There is no file storage, so the bot cannot be given a command. Set DOCUMENTS_BUCKET on the server and restart it."
 )
 const BAD_REQUEST = no(
   400,

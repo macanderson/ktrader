@@ -4,13 +4,13 @@ One server that runs the bot (`docs/bot.md`) all day: the one with real money an
 the one on paper, side by side. The web app sees both, because it uses the same Blob
 store and the same database.
 
-| What                                       | Where                                   |
-| ------------------------------------------ | --------------------------------------- |
-| The server, `c8g.xlarge`, 20 GB disk       | us-east-2 (Ohio), close to Kalshi       |
-| Books, commands, status and the signal log | The web app's private Vercel Blob store |
-| Runs, orders, fills and the equity curve   | The web app's Neon database             |
-| The keys                                   | Parameter Store, encrypted              |
-| What it does right now                     | The Bot page, and `ktrader-bot status`  |
+| What                                       | Where                                  |
+| ------------------------------------------ | -------------------------------------- |
+| The server, `c8g.xlarge`, 20 GB disk       | us-east-2 (Ohio), close to Kalshi      |
+| Books, commands, status and the signal log | The web app's bucket in S3             |
+| Runs, orders, fills and the equity curve   | The web app's Postgres                 |
+| The keys                                   | Parameter Store, encrypted             |
+| What it does right now                     | The Bot page, and `ktrader-bot status` |
 
 It can have a server of its own, apart from the recorder's, so that an update of
 one never touches the other. Or it shares the recorder's server, which costs

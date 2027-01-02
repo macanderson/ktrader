@@ -46,7 +46,7 @@ test.describe("Bot", () => {
     const main = await open(page)
     await expect(main).toContainText("File storage is not connected")
     await expect(main).toContainText(
-      "Connect a Blob store to the project on Vercel, give the bot the same store, and deploy again."
+      "Set DOCUMENTS_BUCKET on the server, give the bot the same store, and restart the server."
     )
     // What to set, by name.
     await expect(main).toContainText("BLOB_STORE_ID")
