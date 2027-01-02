@@ -225,3 +225,32 @@ describe("research", () => {
     })
   })
 })
+
+describe("a ticket of the factory", () => {
+  const ticket = { id: "ideas:1", run: 1 }
+
+  it("wakes it once nothing else waits, once for each run of the ticket", () => {
+    // The day comes first.
+    expect(dueWake(NEVER_AWAKE, [], NOON, null, ticket)?.why).toEqual({
+      ...{ day: "2026-12-31", alarms: [] },
+    })
+    const after = wake(NEVER_AWAKE, [], NOON)
+    const due = dueWake(after, [], NOON + HOUR, null, ticket)
+    expect(due?.why).toEqual({ day: null, alarms: [], ticket })
+    // Research is due as well, and it comes before a ticket.
+    expect(
+      dueWake(after, [], NOON + HOUR, 1, ticket)?.why.research
+    ).toBeDefined()
+    if (!due) throw new Error("nothing is due")
+    const over = ended(
+      begun(after, due, { wake: "w", now: NOON + HOUR }),
+      null,
+      NOON + HOUR + MINUTE
+    )
+    expect(dueWake(over, [], NOON + 2 * HOUR, null, ticket)).toBeNull()
+    const again = { ...ticket, run: 2 }
+    expect(dueWake(over, [], NOON + 2 * HOUR, null, again)?.why.ticket).toEqual(
+      again
+    )
+  })
+})

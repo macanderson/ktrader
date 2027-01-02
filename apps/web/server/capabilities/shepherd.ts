@@ -83,7 +83,9 @@ const plainWake = (
     title,
     text,
   })),
-  research: wake.why.research !== undefined,
+  // A ticket of the factory is research as well.
+  research: wake.why.research !== undefined || wake.why.ticket !== undefined,
+  ticket: wake.why.ticket?.id,
   tries: wake.tries,
   report: wake.report,
   problem:
@@ -133,6 +135,7 @@ export async function newestWakes(
     whyOff: power.isOn ? null : power.why,
     mayCostDollarsAWake: power.isOn ? power.limitUsd : null,
     researchEveryHours: power.isOn ? power.researchEveryHours : null,
+    takesTickets: power.isOn ? power.takesTickets : undefined,
     nextDayWakes: at(nextDayTs(now)),
     problem: state.problem,
     changesProblem,

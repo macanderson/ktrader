@@ -729,6 +729,9 @@ the web app because the shepherd works through the capabilities, and those live 
   own with one question (`RESEARCH` in `instructions.ts`), may cost as much as any other, and waits while a
   day or an alarm is not over (`dueWake`). One that did not end well is tried again like every wake, until the next
   turn begins. A turn that was missed is not made up for.
+- **A ticket of the factory is its fourth reason,** switched on by `SHEPHERD_TAKES_TICKETS=yes`. Each run of a ticket that it can do is one
+  reason, and it wakes the shepherd only when nothing else does. Such a wake has no brief: what is known already would spoil the
+  ticket (`docs/factory.md`, "Who works"). It costs up to the limit of a wake, and the factory counts it as a run of unknown cost.
 - **An update of the server waits for a wake** (`follow` in `apps/web/deploy/aws/ktrader-web.sh`): a restart would end it.
   `ktrader-web update` by hand does not wait.
 - **A reason to wake it** is a day, from noon UTC on, or an alarm of the watch, for a week after the
@@ -1213,6 +1216,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `agent/<userId>/shepherd/wakes/<name>.json` | shepherd                 | `ShepherdWake`: why it woke, what it knew and asked, its report and its cost. The newest name comes first. Never removed                         |
 | `jobs/leases/shepherd.json`                 | shepherd                 | `{ holder, until }`: which run is awake right now                                                                                                |
 | `factory/settings.json`                     | `factory_set`            | `FactorySettings`: whether the factory is on, its workers and what it may spend                                                                  |
+| `factory/workers.json`                      | `factory_take`, shepherd | Which workers asked for a ticket in the last two hours, of which kind and for which jobs. Losing it costs no more than one critique              |
 | `factory/status.json`                       | factory                  | `FactoryStatus`: what the last run found wrong with the factory as a whole                                                                       |
 | `factory/ledger/<day>.json`                 | factory                  | `{ day, rows, links }`: the rows of the factory's ledger of one UTC day. Made once and never written again                                       |
 
@@ -1378,6 +1382,7 @@ Notes for whoever wires a page:
 | `SOURCE_CONTACT`                          | News and release dates from BLS, see "The news job"                                                    |
 | `SHEPHERD_WAKE_LIMIT_USD`                 | The shepherd, see "The shepherd's job"                                                                 |
 | `SHEPHERD_RESEARCH_HOURS`                 | Its research around the clock, see the same                                                            |
+| `SHEPHERD_TAKES_TICKETS`                  | `yes`: a ticket of the factory wakes it, see the same                                                  |
 
 To run a job by hand:
 

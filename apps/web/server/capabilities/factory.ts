@@ -32,7 +32,7 @@ import { sawWorker } from "@ktrader/live/factory-loop/workers"
 
 import type { Answer } from "../http"
 import { logError } from "../log"
-import { registryDb, clipped } from "./experiments-read"
+import { clipped } from "./experiments-read"
 import { NO_LEDGER } from "./factory-read"
 import { agentOf, type Changes, type Context, no, yes } from "./handler"
 import { databaseChange, sentFields } from "./rehearsal"

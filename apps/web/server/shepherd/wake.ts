@@ -1,11 +1,11 @@
 /**
- * When the shepherd wakes: once a day, at every alarm of the watch, and for research around
- * the clock. Pure: the time, the alarms and what is stored come from outside. `job.ts` asks `dueWake` at each of its runs,
+ * When the shepherd wakes: once a day, at every alarm of the watch, for research around
+ * the clock, and for a ticket of the factory. Pure: the time, the alarms and what is stored come from outside. `job.ts` asks `dueWake` at each of its runs,
  * and `store.ts` keeps the state.
  *
- * A reason is what a wake is for: a day, an alarm or a turn of research. One wake takes the day
+ * A reason is what a wake is for: a day, an alarm, a turn of research or a ticket. One wake takes the day
  * and every alarm that there is. Research has a wake of its own, and only when neither of them
- * waits: money first, and a whole wake for one question. A reason is over once a wake for it ended well, or once `MOST_TRIES` of them did not:
+ * waits: money first, and a whole wake for one question. A ticket has one too, once nothing else waits. A reason is over once a wake for it ended well, or once `MOST_TRIES` of them did not:
  * then nothing wakes the shepherd for it again, and its job counts as failed until a later
  * wake ends well.
  */
@@ -41,12 +41,20 @@ export interface WatchAlarm {
   text: string
 }
 
+/** A ticket of the factory that the shepherd can have. Its next run is another reason, so one that failed can come again. */
+export interface WaitingTicket {
+  id: string
+  run: number
+}
+
 export interface WhyAwake {
   /** The day that began, as "2026-12-31". Null when only alarms woke it. */
   day: string | null
   alarms: WatchAlarm[]
   /** When the turn of research began, as "2026-12-31T04:30". Missing in a wake for anything else. */
   research?: string
+  /** Missing in a wake for anything else. */
+  ticket?: WaitingTicket
 }
 
 export interface ShepherdState {
@@ -87,10 +95,14 @@ export function researchTurn(now: number, everyHours: number): string {
   return new Date(began).toISOString().slice(0, 16)
 }
 
-const reasonsOf = ({ day, alarms, research }: WhyAwake): string[] => [
+const ticketReason = ({ id, run }: WaitingTicket): string =>
+  `ticket-${id}-${run.toString()}`
+
+const reasonsOf = ({ day, alarms, research, ticket }: WhyAwake): string[] => [
   ...(day === null ? [] : [`day-${day}`]),
   ...alarms.map(({ id }) => id),
   ...(research === undefined ? [] : [`research-${research}`]),
+  ...(ticket === undefined ? [] : [ticketReason(ticket)]),
 ]
 
 /** The wake that has to begin now. Null when there is nothing to wake it for, or it is too early to try again. */
@@ -99,7 +111,9 @@ export function dueWake(
   alarms: readonly WatchAlarm[],
   now: number,
   /** Null when research is switched off. */
-  researchEveryHours: number | null = null
+  researchEveryHours: number | null = null,
+  /** The one that waits for it now. */
+  ticket: WaitingTicket | null = null
 ): DueWake | null {
   const isOver = new Set(over.map(({ reason }) => reason))
   const day = dayOf(now)
@@ -113,6 +127,12 @@ export function dueWake(
     const turn = researchTurn(now, researchEveryHours)
     if (!isOver.has(`research-${turn}`)) why.research = turn
   }
+  if (
+    reasonsOf(why).length === 0 &&
+    ticket !== null &&
+    !isOver.has(ticketReason(ticket))
+  )
+    why.ticket = ticket
   const reasons = reasonsOf(why)
   if (reasons.length === 0) return null
   // A new reason starts the count anew: an alarm does not wait for the day's next try.

@@ -40,3 +40,18 @@ it("does research only as often as somebody says, and says so when that cannot b
       why: expect.stringContaining("SHEPHERD_RESEARCH_HOURS") as string,
     })
 })
+
+it("works for the factory only when somebody says so, and says when that cannot be read", () => {
+  const takes = (written: string) =>
+    shepherdSwitch({
+      SHEPHERD_WAKE_LIMIT_USD: "2",
+      SHEPHERD_TAKES_TICKETS: written,
+    })
+  expect(takes(" yes ")).toMatchObject({ isOn: true, takesTickets: true })
+  expect(takes(" ")).not.toHaveProperty("takesTickets")
+  expect(takes("true")).toMatchObject({
+    isOn: false,
+    isMistake: true,
+    why: expect.stringContaining("SHEPHERD_TAKES_TICKETS") as string,
+  })
+})
