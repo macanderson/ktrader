@@ -40,7 +40,7 @@ import type { Ending, Side } from "./market"
 import type { RunMode } from "./orders"
 import { holdsToResult } from "./rule"
 import type { Rule } from "./rule"
-import { edgeAt, entryCost, entryPrice } from "./rules/signal"
+import { edgeAt, entryCost, entryPrice, stakeOddsOf } from "./rules/signal"
 import { onceForEach } from "./rules/hash"
 import { tradeHash } from "./rules/trade-hash"
 import { CONTRACT, DOLLAR, PRICE_ONE } from "./units"
@@ -100,7 +100,14 @@ export function expectedEdge(
   const { entry } = rule
   const price = entryPrice(rule, side, view)
   const which = entry.kind === "edge" ? entry.odds : "blended"
-  const edge = edgeAt(rule, side, price, view, which)
+  // The stake of a rule with a model of the stake goes by that model's edge, so that is the edge measured.
+  const staked = stakeOddsOf(rule, side, view)
+  const edge =
+    rule.stakeModelVersion === undefined
+      ? edgeAt(rule, side, price, view, which)
+      : staked === null || price === null
+        ? null
+        : staked * PRICE_ONE - entryCost(rule, price, view)
   return edge === null ? null : Math.round(edge * (DOLLAR / PRICE_ONE))
 }
 

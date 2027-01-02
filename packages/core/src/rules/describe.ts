@@ -43,11 +43,14 @@ export function ruleInWords(rule: Rule): RuleWords {
       { label: "Only with", text: only.map(({ part }) => part).join(", ") },
       { label: "Orders", text: orderPart(order) },
       { label: "Sells", text: exitPart(exit) },
-      { label: "Size", text: sizePart(size) },
+      {
+        label: "Size",
+        text: `${sizePart(size)}${stakeModelPart(rule)}`,
+      },
       { label: "How often", text: oftenPart(rule) },
       ...(pace ? [{ label: "Pace", text: pacePart(pace) }] : []),
     ],
-    sentence: `${buys} ${entryWords(entry, market)}${comma}${more}.${market === "ladder" ? LADDER : ""}${waitsForMinute(entry) ? ` Decides ${MINUTE}.` : ""}${orderWords(order)} ${exitWords(exit)}.${pace ? paceWords(pace) : ""}`,
+    sentence: `${buys} ${entryWords(entry, market)}${comma}${more}.${market === "ladder" ? LADDER : ""}${waitsForMinute(entry) ? ` Decides ${MINUTE}.` : ""}${orderWords(order)} ${exitWords(exit)}.${pace ? paceWords(pace) : ""}${stakeModelWords(rule)}`,
   }
 }
 
@@ -137,6 +140,8 @@ function sourceWords({
       return ", worked out with the numbers that are learned again each night"
     case "package":
       return `, worked out by the model ${modelVersion} of a package`
+    case "variables":
+      return `, worked out from what the market does right now by ${modelName(modelVersion)}`
   }
 }
 
@@ -218,6 +223,23 @@ function sizePart(size: Rule["size"]): string {
       return `${share} for a bankroll of ${dollars(bankroll)}${most}`
     }
   }
+}
+
+/** The first digits of a model's hash tell two of them apart. Nobody reads 64. */
+const modelName = (hash: string): string => `model ${hash.slice(0, 8)}`
+
+function stakeModelPart({ size, stakeModelVersion }: Rule): string {
+  if (stakeModelVersion === undefined) return ""
+  const model = modelName(stakeModelVersion)
+  return size.kind === "kelly"
+    ? `, by the odds of ${model} alone. Buys nothing while it has no odds or no edge`
+    : `. A Kelly stake of the bot goes by the odds of ${model}`
+}
+
+function stakeModelWords({ stakeModelVersion }: Rule): string {
+  return stakeModelVersion === undefined
+    ? ""
+    : ` A Kelly stake goes by the odds of ${modelName(stakeModelVersion)} alone, and buys nothing without an edge by them.`
 }
 
 function oftenPart(rule: Rule): string {

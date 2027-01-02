@@ -262,6 +262,7 @@ and `packages/db/src/bot*.ts`. In the database, runs with real money have the mo
 | `activity.json`                  | the bot       | The live log: its newest 500 lines                                   |
 | `turns/<hour>.json`              | the bot       | What every turn was counted as, for the capture ledger               |
 | `study/<day>/<time>.jsonl`       | the bot       | What studies of its fills need: "Notes for studies" below            |
+| `event-ages/<day>/<time>.jsonl`  | the bot       | How old prices and trades were when it had them, per tenant          |
 | `predictions/<day>/<time>.jsonl` | the bot       | What each decision on paper was made from: "Predictions" below       |
 | `command-record/<number>.json`   | the web app   | The list of commands: who told the bot what, and the outcome         |
 | `commands/<year>-<month>.json`   | nobody        | The same from before January 2027. Read, and never written again     |

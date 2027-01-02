@@ -10,7 +10,7 @@ import type { MarketView } from "../engine"
 import type { MarketSpec, Side } from "../market"
 import { flatPosition } from "../risk/account"
 import type { Rule } from "../rule"
-import { edgeAt, entryPrice } from "../rules/signal"
+import { edgeAt, entryPrice, kellyShare } from "../rules/signal"
 import type { EntrySizer } from "../rules/signal"
 import { onGrid, onYesScale } from "../rules/side"
 import { CONTRACT, PRICE_ONE, priceFromCents } from "../units"
@@ -45,6 +45,8 @@ export interface TurnReading {
   side: Side | null
   /** Why it buys nothing. Null when it buys. `paused`: it bought a short while ago. `missed`: nobody could decide. */
   why: Turn["why"] | "paused" | "missed"
+  /** With `why` "size": it is the model that sets the stake. Left out, it is not. */
+  stake?: "no odds" | "no edge"
   /** The order: how many contracts, and the most that each may cost. Null without one. */
   qty: Qty | null
   limit: Price | null
@@ -159,6 +161,7 @@ export function turnReading(
     ageMs: Number.isFinite(quoteAgeMs) ? quoteAgeMs : null,
     side,
     why: judged.why,
+    ...("stake" in judged && judged.stake && { stake: judged.stake }),
     qty: request?.qty ?? null,
     limit: side && last && onYesScale(side, last.price),
     highest: named && highestPrice(rule, named, view),
@@ -193,6 +196,8 @@ export const emptyTurn = (
 
 /** One contract. A page that asks what the rule makes of the market does not ask for a size. */
 const ONE: EntrySizer = () => CONTRACT
+const ONE_WITH_EDGE: EntrySizer = (rule, side, price, view) =>
+  kellyShare(rule, side, price, view) > 0 ? CONTRACT : 0
 
 /**
  * What the rule would do if its turn were now. It says nothing about the size:
@@ -204,10 +209,12 @@ export function readingNow(
 ): TurnReading {
   const { spec, ts } = seen
   const view = { ...seen, position: flatPosition(spec.ticker), orders: [] }
-  return {
-    ...turnReading(rule, view, ts, judgeTurn(rule, view, ts, ONE)),
-    qty: null,
-  }
+  // A Kelly stake by a model buys only with that model's odds and an edge by them. A fixed one does
+  // not ask it. The account may size otherwise than the rule says, which a page does not know.
+  const isByModel =
+    rule.stakeModelVersion !== undefined && rule.size.kind === "kelly"
+  const judged = judgeTurn(rule, view, ts, isByModel ? ONE_WITH_EDGE : ONE)
+  return { ...turnReading(rule, view, ts, judged), qty: null }
 }
 
 /** All turns of a rule that buys in turns on one market, oldest first. Empty for any other rule. */

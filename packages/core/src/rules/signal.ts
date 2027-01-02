@@ -174,6 +174,94 @@ function oddsOf(side: Side, view: MarketView, which: Odds): number | null {
 }
 
 /**
+ * By the model that the rule's stake goes by. Null without a number from that very model,
+ * and for one that is no probability.
+ */
+export function stakeOddsOf(
+  { stakeModelVersion }: Pick<Rule, "stakeModelVersion">,
+  side: Side,
+  { stakeOdds }: MarketView
+): number | null {
+  if (!stakeOdds || stakeOdds.modelVersion !== stakeModelVersion) return null
+  const { odds } = stakeOdds
+  if (!(odds >= 0 && odds <= 1)) return null
+  return side === "yes" ? odds : 1 - odds
+}
+
+/** A view with made-up stake odds, by which nothing is traded. */
+type ProbeView = MarketView & { readonly isStakeProbe?: true }
+
+/** Whether `view` only asks what a stake would be. A sizer that keeps what it is asked keeps none of it. */
+export const isStakeProbe = (view: MarketView): boolean =>
+  (view as ProbeView).isStakeProbe === true
+
+/** `view` with the stake's model sure that `side` wins, or that it loses. A probe (`isStakeProbe`). */
+export const sureOfStake = (
+  { stakeModelVersion = "" }: Pick<Rule, "stakeModelVersion">,
+  side: Side,
+  view: MarketView,
+  wins: boolean
+): ProbeView => ({
+  ...view,
+  isStakeProbe: true,
+  stakeOdds: {
+    modelVersion: stakeModelVersion,
+    odds: (side === "yes") === wins ? 1 : 0,
+  },
+})
+
+/**
+ * Whether the size that `sizeOf` gives at `price` goes by the model of the rule's stake: a
+ * Kelly stake, which is nothing when that model is sure to lose. A fixed stake is not.
+ * Only says something where `sizeOf` gives a size by the odds of `view`.
+ */
+export const isSizedByStakeModel = (
+  rule: Rule,
+  side: Side,
+  price: Price,
+  view: MarketView,
+  sizeOf: EntrySizer
+): boolean =>
+  rule.stakeModelVersion !== undefined &&
+  !(sizeOf(rule, side, price, sureOfStake(rule, side, view, false)) > 0)
+
+/** How much of the Kelly stake at the worst price paid a stake of one times Kelly may be: see `stakeLimit`. */
+const LEAST_PER_COST = 0.8
+
+/**
+ * The highest price of `side` that an order with a Kelly stake by a model may pay, when its size
+ * was worked out at `sizedAt`: where the Kelly share per cost of a contract is still at least 0.8
+ * of that at `sizedAt`. An order fixes its contracts, which cost more at a higher price. Contracts
+ * sized at f of Kelly then cost at most f / 0.8 of the Kelly stake at the worst price paid, so a
+ * stake of 0.8 is never above full Kelly, unless the owner's smallest trade or the first hundredth
+ * of a contract raised the size. Null when the share at `sizedAt` is nothing, as without
+ * odds, or when the price filter allows no such price.
+ */
+export function stakeLimit(
+  rule: Rule,
+  side: Side,
+  sizedAt: Price,
+  view: MarketView
+): Price | null {
+  const odds = stakeOddsOf(rule, side, view)
+  if (odds === null) return null
+  const perCost = (price: Price): number =>
+    kellyShare(rule, side, price, view) / entryCost(rule, price, view)
+  const least = perCost(sizedAt) * LEAST_PER_COST
+  if (!(least > 0)) return null
+  const top = Math.min(
+    Math.ceil(odds * PRICE_ONE),
+    priceFromCents(rule.filters.price.max)
+  )
+  let price = onGrid(side, top, "down", view)
+  while (price !== null && price > 0) {
+    if (perCost(price) >= least) return price
+    price = onGrid(side, price - 1, "down", view)
+  }
+  return null
+}
+
+/**
  * The highest price of `side` that still leaves the edge the rule needs after the
  * fee at that price, and that its price filter allows. Null when no price does, or
  * when the rule does not go by an edge.
@@ -260,7 +348,10 @@ export function kellyShare(
   const { entry } = rule
   const each = entryCost(rule, price, view)
   const which = entry.kind === "edge" ? entry.odds : "blended"
-  const odds = oddsOf(side, view, which) ?? 0
+  const odds =
+    (rule.stakeModelVersion === undefined
+      ? oddsOf(side, view, which)
+      : stakeOddsOf(rule, side, view)) ?? 0
   return Math.max(0, (odds * PRICE_ONE - each) / (PRICE_ONE - each))
 }
 

@@ -128,6 +128,9 @@ export interface MarketFacts {
   /** The longest bar. */
   stepMs: number
   hasOdds: boolean
+  /** Whether markets carry the odds of the models over variables that the rule names. */
+  hasEntryModel: boolean
+  hasStakeModel: boolean
   hasIndex: boolean
   hasLastWindow: boolean
   hasBigOrders: boolean
@@ -143,6 +146,8 @@ const NO_FACTS: MarketFacts = {
   hasLevels: false,
   stepMs: 0,
   hasOdds: false,
+  hasEntryModel: false,
+  hasStakeModel: false,
   hasIndex: false,
   hasLastWindow: false,
   hasBigOrders: false,
@@ -159,6 +164,8 @@ export const joinFacts = (days: readonly MarketFacts[]): MarketFacts =>
       hasLevels: a.hasLevels || b.hasLevels,
       stepMs: Math.max(a.stepMs, b.stepMs),
       hasOdds: a.hasOdds || b.hasOdds,
+      hasEntryModel: a.hasEntryModel || b.hasEntryModel,
+      hasStakeModel: a.hasStakeModel || b.hasStakeModel,
       hasIndex: a.hasIndex || b.hasIndex,
       hasLastWindow: a.hasLastWindow || b.hasLastWindow,
       hasBigOrders: a.hasBigOrders || b.hasBigOrders,
@@ -197,6 +204,17 @@ function factsWhere(
     hasLevels: tested.some(({ kind }) => kind === "above"),
     stepMs: contracts.reduce((ms, one) => Math.max(ms, one.stepMs), 0),
     hasOdds: contracts.some(hasOwnOdds),
+    hasEntryModel: contracts.some(
+      (one) =>
+        rule.entry.kind === "edge" &&
+        one.modelVersion !== undefined &&
+        one.modelVersion === rule.entry.modelVersion
+    ),
+    hasStakeModel: contracts.some(
+      ({ stakeOdds }) =>
+        stakeOdds !== undefined &&
+        stakeOdds.modelVersion === rule.stakeModelVersion
+    ),
     hasIndex: !contracts.every(({ index }) => index.every(isMissing)),
     hasLastWindow: !contracts.every(
       ({ lastWindowSd }) => lastWindowSd === null
@@ -626,10 +644,16 @@ function newsOf(
   }
 }
 
-/** Which odds decide about the side or the size, if any do. */
-function oddsUsed({ entry, size }: Rule): "model" | "blended" | null {
+/** Which of our own odds decide about the side or the size, if any do. A stake by a model asks for none. */
+function oddsUsed({
+  entry,
+  size,
+  stakeModelVersion,
+}: Rule): "model" | "blended" | null {
   if (entry.kind === "edge") return entry.odds
-  return size.kind === "kelly" ? "blended" : null
+  return size.kind === "kelly" && stakeModelVersion === undefined
+    ? "blended"
+    : null
 }
 
 /**
@@ -651,18 +675,49 @@ export function marketsFor(
     ? [...hours, ...ladderHours(contracts, numbers)]
     : marketsWith(
         numbers,
-        contracts.filter(({ kind }) => kind === rule.market)
+        contracts.filter(({ kind }) => kind === rule.market),
+        rule.entry.kind === "edge" ? rule.entry.modelVersion : undefined
       )
 }
 
 const NO_PACKAGE_ODDS =
   "This strategy goes by odds from a package of contract types, and the past days of this app do not have them. Test it where the package is made."
 
+const NO_VARIABLES_ODDS =
+  "This strategy goes by odds from a model over variables, and the past days of this app do not have them. Test it in the study that made the model."
+
+/**
+ * Why no saved day has the odds that a rule asks for. Null when the days can have them.
+ *
+ * @param found Odds of the rule's models that somebody has put on the markets (`models/bars.ts`).
+ */
+export function noSavedOdds(
+  rule: Pick<Rule, "entry" | "stakeModelVersion">,
+  found: Partial<Pick<MarketFacts, "hasEntryModel" | "hasStakeModel">> = {}
+): string | null {
+  const numbers = numbersOf(rule)
+  // With a fixed stake too: a test with another stake is no test of this rule.
+  if (
+    (numbers === "variables" && !found.hasEntryModel) ||
+    (rule.stakeModelVersion !== undefined && !found.hasStakeModel)
+  )
+    return NO_VARIABLES_ODDS
+  return numbers === "package" ? NO_PACKAGE_ODDS : null
+}
+
 /**
  * Why bars with one price every `step` seconds cannot answer a rule, in words for its
  * owner. Null when they can. It acts between two bars, or needs to know what came first in one.
  */
 export function barsProblem(
+  rule: Parameters<typeof stepProblem>[0] & Pick<Rule, "stakeModelVersion">,
+  step: number
+): string | null {
+  return noSavedOdds(rule) ?? stepProblem(rule, step)
+}
+
+/** The half of `barsProblem` that is about how often the bars have a price. */
+function stepProblem(
   {
     market,
     entry,
@@ -677,7 +732,6 @@ export function barsProblem(
   >,
   step: number
 ): string | null {
-  if (numbersOf({ entry }) === "package") return NO_PACKAGE_ODDS
   const tooFew = `This data has one price every ${step} seconds, too few for this rule.`
   // It would be tested as if it looked once a bar, and that is the rule at the other pace.
   if (followsChanges({ pace }) && step > 1)
@@ -760,18 +814,20 @@ export function problemWith(
     return isLadder(rule) && facts.hasLevels
       ? "This data does not say yet which levels of an hour this rule looks at. The data job adds that by itself."
       : "There is no data for this kind of market."
-  if (numbersOf(rule) === "package") return NO_PACKAGE_ODDS
+  const missing = noSavedOdds(rule, facts)
+  if (missing !== null) return missing
   if (oddsUsed(rule) !== null && !facts.hasOdds)
     return "This rule needs ktrader's own odds, and this data comes without them."
   if (account) {
     const unfit = accountProblem(account)
     if (unfit !== null) return unfit
-    if (account.money.sizing.kind === "kelly" && !facts.hasOdds)
+    const byOwnOdds = rule.stakeModelVersion === undefined
+    if (account.money.sizing.kind === "kelly" && byOwnOdds && !facts.hasOdds)
       return "Sizing by the edge needs ktrader's own odds, and this data comes without them. Choose another size for the trades."
   }
 
   const { entry, order } = rule
-  const unanswered = barsProblem(rule, facts.stepMs / 1_000)
+  const unanswered = stepProblem(rule, facts.stepMs / 1_000)
   if (unanswered !== null) return unanswered
 
   const watchesBitcoin =
