@@ -317,6 +317,7 @@ export class Recorder {
     const kalshi = this.kalshi.status()
     const index = this.index.status()
     const spot = this.spot.status()
+    const extra = this.options.fast?.()
     const copies = this.archive.status()
     const problems: string[] = []
     if (this.stopping.signal.aborted) problems.push("The recorder is stopping.")
@@ -339,7 +340,6 @@ export class Recorder {
     if (late.length > 0)
       problems.push(`No prices are arriving from ${late.join(", ")}.`)
     problems.push(...copies.problems)
-    const extra = this.options.fast?.()
     return {
       ok: problems.length === 0,
       ts: now,
