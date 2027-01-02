@@ -38,7 +38,7 @@ for (let i = 0; i < 24; i++) {
     cdp.on(`Network.${e}`, (p) => { if (ids.has(p.requestId)) log.push(`${e}@${Date.now() - t0}${p.dataLength ? "/" + p.dataLength : ""}${p.canceled ? " canceled" : ""}`) })
   for (const e of ["request", "requestfinished", "requestfailed"])
     page.on(e, (r) => { if (r.url().includes("/agent/chat")) log.push(`${e}@${Date.now() - t0}`) })
-  page.on("console", (m) => if (/READ|CANCEL|ABORT/.test(m.text())) log.push(` ${m.text().slice(0, 220)}`))
+  page.on("console", (m) => { if (/READ|CANCEL|ABORT/.test(m.text())) log.push(m.text().slice(0, 220)) })
   await page.goto(`http://localhost:${port}/?practice`)
   await page.getByRole("button", { name: "Agent" }).click()
   await page.getByText("needs the key of a model provider").waitFor()
