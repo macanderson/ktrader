@@ -700,7 +700,7 @@ what a candidate is, what a round is and what an earned place shows.
 `runFactory` in `packages/live/src/jobs/factory.ts`. `docs/factory.md` says what it does. Until
 `factory_set` turns the factory on, a run reads that one setting and ends. A run first checks the ledger
 against its last daily copy and copies the days that are over. Then it takes one step of the loop. Two runs at once
-do no harm: the second one finds the rows of the first and decides again.
+do no harm: the second one waits and then decides on what the first one wrote.
 
 ## The shepherd's job
 
