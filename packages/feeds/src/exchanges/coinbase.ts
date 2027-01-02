@@ -49,8 +49,9 @@ export const MOST_LEVELS = 250_000
 
 class Side {
   private readonly levels = new Map<number, number>()
-  /** The best price. Null when the side is empty. */
-  best: number | null = null
+  private found: number | null = null
+  /** The best price was taken away, so `found` has to be looked for among all levels. */
+  private lost = false
 
   constructor(private readonly better: (a: number, b: number) => boolean) {}
 
@@ -58,21 +59,36 @@ class Side {
     return this.levels.size
   }
 
+  /** The best price. Null when the side is empty. */
+  get best(): number | null {
+    if (this.lost) {
+      this.lost = false
+      this.found = null
+      for (const level of this.levels.keys())
+        if (this.found === null || this.better(level, this.found))
+          this.found = level
+    }
+    return this.found
+  }
+
   get bestQty(): number {
     return this.best === null ? 0 : (this.levels.get(this.best) ?? 0)
   }
 
+  /**
+   * Looks for no new best price: a jump takes hundreds of levels away in one message, and a look
+   * through the book for each would hold up the messages behind it just when their time matters.
+   */
   set(price: number, qty: number): void {
-    if (qty > 0) {
-      this.levels.set(price, qty)
-      if (this.best === null || this.better(price, this.best)) this.best = price
+    if (qty <= 0) {
+      this.levels.delete(price)
+      if (price === this.found) this.lost = true
       return
     }
-    this.levels.delete(price)
-    if (price !== this.best) return
-    this.best = null
-    for (const level of this.levels.keys())
-      if (this.best === null || this.better(level, this.best)) this.best = level
+    this.levels.set(price, qty)
+    // While the best price is lost, whoever asks for it next looks at this level too.
+    if (!this.lost && (this.found === null || this.better(price, this.found)))
+      this.found = price
   }
 }
 

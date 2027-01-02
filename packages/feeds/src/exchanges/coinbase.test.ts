@@ -74,6 +74,23 @@ describe("Coinbase Exchange", () => {
     ).toMatchObject([{ bid: 60999, bidQty: 2, ask: 61001, askQty: 1 }])
   })
 
+  it("finds the best prices again after a jump, with one look through the book", () => {
+    const read = coinbaseSpot("BTC-USD").reader()
+    const level = (i: number) => String(61_000 - i * 0.01)
+    const all = Array.from({ length: 30_000 }, (_, i) => level(i))
+    read({
+      ...snapshot,
+      bids: all.map((price) => [price, "1"]),
+    })
+    const taken = all.slice(0, 20_000).map((price) => ["buy", price, "0"])
+    const before = process.cpuUsage()
+    const [quote] = read(change(...taken, ["buy", level(19_999), "3"]))
+    const { user, system } = process.cpuUsage(before)
+    expect(quote).toMatchObject({ bid: Number(level(19_999)), bidQty: 3 })
+    // Below 30 ms. A look for each level that goes takes seconds.
+    expect((user + system) / 1_000).toBeLessThan(500)
+  })
+
   it("says nothing while the book is crossed or a side is empty", () => {
     const read = coinbaseSpot("BTC-USD").reader()
     read(snapshot)
