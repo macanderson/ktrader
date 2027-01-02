@@ -3,6 +3,10 @@
 // Line: `<receive time, ns since 1970>\t<frame as Kalshi sent it>\n`. Kalshi's JSON has
 // no raw newline. Lines of our own have `"type":"tape"`.
 //
+// When a line was recorded: after each sync that took new lines along, the writer adds `saved`. Its own time is
+// when the disk had confirmed them, `upto` the receive time of the last of them and `lines` how many. So a line was
+// safe on the disk at the first `saved` after it, and that minus its receive time is how long it was at risk.
+//
 // `x.open` is being written. `x.tsv.zst` is complete. `x.cut.tsv.zst` was left by a
 // crash: readable up to the last sync, its zstd stream has no end.
 package main
@@ -41,6 +45,8 @@ type segment struct {
 	path  string
 	until int64
 	lines int64
+	// The lines since the last sync, and the receive time of the last of them.
+	unsaved, last int64
 }
 
 type tapeWriter struct {
@@ -48,6 +54,10 @@ type tapeWriter struct {
 	seg         *segment
 	lastSync    int64
 	closed      func(path string)
+	// Tests have a clock of their own.
+	now func() time.Time
+	// Notes that come from no connection, for the one stream that carries them (clock.go). nil: none.
+	notes <-chan frame
 }
 
 // segmentName sorts by time. The folder is the key in the bucket, below the node.
@@ -67,15 +77,24 @@ func (w *tapeWriter) write(f frame) error {
 			return err
 		}
 	}
+	if err := w.seg.add(f); err != nil {
+		return err
+	}
+	w.seg.unsaved++
+	w.seg.last = f.at
+	return w.syncIfDue(f.at)
+}
+
+func (s *segment) add(f frame) error {
 	var stamp [20]byte
 	line := append(strconv.AppendInt(stamp[:0], f.at, 10), '\t')
 	for _, part := range [][]byte{line, f.data, {'\n'}} {
-		if _, err := w.seg.enc.Write(part); err != nil {
+		if _, err := s.enc.Write(part); err != nil {
 			return err
 		}
 	}
-	w.seg.lines++
-	return w.syncIfDue(f.at)
+	s.lines++
+	return nil
 }
 
 func (w *tapeWriter) syncIfDue(now int64) error {
@@ -83,13 +102,27 @@ func (w *tapeWriter) syncIfDue(now int64) error {
 		return nil
 	}
 	w.lastSync = now
-	if err := w.seg.enc.Flush(); err != nil {
-		return err
+	return w.sync()
+}
+
+// sync puts the lines on the disk and says so behind them. That note itself is saved with the next lines.
+func (w *tapeWriter) sync() error {
+	s := w.seg
+	if s.unsaved == 0 {
+		return nil
 	}
-	if err := w.seg.buf.Flush(); err != nil {
-		return err
+	for _, step := range []func() error{s.enc.Flush, s.buf.Flush, s.file.Sync} {
+		if err := step(); err != nil {
+			return err
+		}
 	}
-	return w.seg.file.Sync()
+	now := time.Now
+	if w.now != nil {
+		now = w.now
+	}
+	saved := note(now(), "saved", map[string]any{"upto": s.last, "lines": s.unsaved})
+	s.unsaved = 0
+	return s.add(saved)
 }
 
 func (w *tapeWriter) open(at int64) error {
@@ -117,6 +150,11 @@ func (w *tapeWriter) close() error {
 	s := w.seg
 	if s == nil {
 		return nil
+	}
+	if err := w.sync(); err != nil {
+		w.seg = nil
+		s.file.Close()
+		return err
 	}
 	w.seg = nil
 	for _, step := range []func() error{s.enc.Close, s.buf.Flush, s.file.Sync, s.file.Close} {

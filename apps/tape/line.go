@@ -58,6 +58,9 @@ type line struct {
 
 	frames chan frame
 	stats  lineStats
+	// Kalshi's lists of markets that have not been read once since the start. Until then nobody knows every market
+	// that this line wants. nil: it waits for none.
+	unlisted *atomic.Int32
 
 	// The id of the command that waits for its answer. 0 when none does.
 	awaiting atomic.Int64
@@ -69,6 +72,11 @@ type line struct {
 	stale [][]string
 	// Books that were asked for in full and have not come, by command id.
 	asked map[int64]map[string]struct{}
+	// This connection has said `whole`: every market it wants was subscribed. Said once, because new markets come all
+	// the time. Until then it says `lacking` every `lackingEvery`, and `lacked` is when it did last.
+	whole        bool
+	lacked       time.Time
+	lackingEvery time.Duration
 }
 
 type lineStats struct {
@@ -81,7 +89,7 @@ type lineStats struct {
 func newLine(name string, creds credentials, gate *pacer) *line {
 	return &line{name: name, creds: creds, url: socketURL, path: socketPath, gate: gate, spacing: commandSpacing,
 		pause: time.Second, part: rand.Float64,
-		frames: make(chan frame, queueLength), books: newBooks(), asked: map[int64]map[string]struct{}{}}
+		frames: make(chan frame, queueLength), books: newBooks(), asked: map[int64]map[string]struct{}{}, lackingEvery: time.Minute}
 }
 
 func (l *line) follow(tickers ...string) {
@@ -136,6 +144,20 @@ func (l *line) refresh() {
 	defer l.mu.Unlock()
 	l.stale = slices.Collect(slices.Chunk(l.books.held(), batchSize))
 	clear(l.asked)
+}
+
+func (l *line) listsUnread() int32 {
+	if l.unlisted == nil {
+		return 0
+	}
+	return l.unlisted.Load()
+}
+
+// isWhole: every book is there, or the line holds none.
+func (l *line) isWhole() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.whole || (len(l.books.want) == 0 && l.unlisted == nil)
 }
 
 func (l *line) note(event string, fields map[string]any) {
@@ -199,6 +221,7 @@ func (l *line) connect(parent context.Context) error {
 	l.books.disconnected()
 	l.patience = patience{}
 	l.stale = nil
+	l.whole, l.lacked = false, time.Now()
 	clear(l.asked)
 	l.mu.Unlock()
 	l.awaiting.Store(0)

@@ -36,23 +36,25 @@ type lineReport struct {
 }
 
 type health struct {
-	OK       bool         `json:"ok"`
-	Problems []string     `json:"problems"`
-	Missing  []string     `json:"missing"`
-	Refused  int64        `json:"refused"`
-	Node     string       `json:"node"`
-	Started  time.Time    `json:"started"`
-	Markets  int64        `json:"markets"`
-	Wanted   int64        `json:"wanted"`
-	Frames   int64        `json:"frames"`
-	Bytes    int64        `json:"bytes"`
-	Missed   int64        `json:"missed"`
-	Waiting  int64        `json:"filesWaiting"`
-	Sent     int64        `json:"filesSent"`
-	Stored   int64        `json:"bytesStored"`
-	FreePct  float64      `json:"diskFreePct"`
-	HeapMB   uint64       `json:"heapMb"`
-	Lines    []lineReport `json:"lines"`
+	OK       bool      `json:"ok"`
+	Problems []string  `json:"problems"`
+	Missing  []string  `json:"missing"`
+	Refused  int64     `json:"refused"`
+	Node     string    `json:"node"`
+	Started  time.Time `json:"started"`
+	Markets  int64     `json:"markets"`
+	Wanted   int64     `json:"wanted"`
+	Frames   int64     `json:"frames"`
+	Bytes    int64     `json:"bytes"`
+	Missed   int64     `json:"missed"`
+	Waiting  int64     `json:"filesWaiting"`
+	Sent     int64     `json:"filesSent"`
+	Stored   int64     `json:"bytesStored"`
+	FreePct  float64   `json:"diskFreePct"`
+	HeapMB   uint64    `json:"heapMb"`
+	// The lines that do not hold every book yet. Empty: the other node may be restarted.
+	Lacking []string     `json:"lacking"`
+	Lines   []lineReport `json:"lines"`
 }
 
 // freeDisk says how much of the disk under `dir` is free, in percent. known: the system told. A variable,
@@ -69,7 +71,7 @@ func diskOf(dir string) (percent float64, known bool) {
 
 func look(set settings, started time.Time, lines []*line, bucket *store) health {
 	h := health{Node: set.node, Started: started, Waiting: bucket.waiting.Load(),
-		Sent: bucket.sent.Load(), Stored: bucket.bytes.Load(), Problems: []string{}, Missing: []string{}}
+		Sent: bucket.sent.Load(), Stored: bucket.bytes.Load(), Problems: []string{}, Missing: []string{}, Lacking: []string{}}
 	for _, l := range lines {
 		s := &l.stats
 		r := lineReport{Name: l.name, Connected: s.connected.Load(), Want: s.want.Load(), Have: s.have.Load(),
@@ -93,6 +95,9 @@ func look(set settings, started time.Time, lines []*line, bucket *store) health 
 		l.mu.Unlock()
 		if refusals > 0 && !onPerps(l.name) {
 			h.Problems = append(h.Problems, fmt.Sprintf("%s waits: Kalshi did not take %d commands in a row", l.name, refusals))
+		}
+		if !r.Connected || !l.isWhole() {
+			h.Lacking = append(h.Lacking, l.name)
 		}
 		h.Markets += r.Have
 		h.Wanted += r.Want
@@ -141,6 +146,8 @@ func report(ctx context.Context, set settings, lines []*line, bucket *store) {
 	}
 	page("/health", func(h health) bool { return h.OK })
 	page("/health/complete", func(h health) bool { return len(h.Missing) == 0 })
+	// No alarm asks this one: after a start it says no for more than an hour. The upgrade of the other node does.
+	page("/health/whole", func(h health) bool { return h.OK && len(h.Lacking) == 0 })
 	server := &http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", set.port), Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := server.ListenAndServe(); err != nil && ctx.Err() == nil {

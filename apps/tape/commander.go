@@ -214,7 +214,22 @@ func (l *line) command(ctx context.Context, conn *websocket.Conn, answers <-chan
 		l.stats.want.Store(int64(len(l.books.want)))
 		l.stats.have.Store(int64(len(l.books.have)))
 		l.stats.refused.Store(int64(len(l.books.refused)))
+		whole := !l.whole && c.sid != 0 && len(l.books.todo) == 0 && len(c.suspects) == 0 && l.listsUnread() == 0
+		l.whole = l.whole || whole
+		have, missing := len(l.books.have), len(l.books.todo)
+		lacking := !l.whole && (len(l.books.want) > 0 || l.unlisted != nil) && time.Since(l.lacked) >= l.lackingEvery
+		if lacking {
+			l.lacked = time.Now()
+		}
 		l.mu.Unlock()
+		// A start needs 85 minutes until it knows every combo. While it lacks books the lake takes them from the
+		// other node (apps/lake/fill.go), and that one may not be restarted (`/health/whole`).
+		if whole {
+			l.note("whole", map[string]any{"markets": have})
+		}
+		if lacking {
+			l.note("lacking", map[string]any{"markets": have, "missing": missing, "lists_unread": l.listsUnread()})
+		}
 		for i := range jobs {
 			job := (turn + i) % len(jobs)
 			did, err := jobs[job]()
