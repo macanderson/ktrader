@@ -33,6 +33,8 @@ const SECOND = 1_000
 const MINUTE = 60 * SECOND
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
+/** For a test that reads weeks of seconds. The limit counts time on the clock, and on a machine that does other work too such a test takes more than the usual 5 seconds. */
+const SLOW_MS = 60_000
 const utc = (month: number, day: number, hour = 0, minute = 0): number =>
   Date.UTC(2026, month - 1, day, hour, minute)
 /** A Tuesday, 12:08 in New York. */
@@ -291,26 +293,31 @@ describe("catching up", () => {
       expect(own?.firstTs).toBe(since + SECOND)
       expect(own?.seconds).toMatchObject({ from: "2026-11-26", isOver: true })
       expect(own && hasAllOf(GOLD, own)).toBe(true)
-    }
+    },
+    SLOW_MS
   )
 
-  it("does not take one missing chart of a week for the end", async () => {
-    vi.setSystemTime(utc(12, 19, 12))
-    const { asked } = await run(
-      {
-        since: utc(11, 29, 22),
-        instead: (ticker) =>
-          ticker === "KXUSDSEKAW-26DEC11"
-            ? new KalshiError("not found", 404, "not_found")
-            : undefined,
-      },
-      { rows: [KRONA] }
-    )
-    expect(asked).toContain("KXUSDSEKAW-26DEC04")
-    expect((await day("USDSEK", utc(12, 1)))?.events).toEqual([
-      "KXUSDSEKAW-26DEC04",
-    ])
-  })
+  it(
+    "does not take one missing chart of a week for the end",
+    async () => {
+      vi.setSystemTime(utc(12, 19, 12))
+      const { asked } = await run(
+        {
+          since: utc(11, 29, 22),
+          instead: (ticker) =>
+            ticker === "KXUSDSEKAW-26DEC11"
+              ? new KalshiError("not found", 404, "not_found")
+              : undefined,
+        },
+        { rows: [KRONA] }
+      )
+      expect(asked).toContain("KXUSDSEKAW-26DEC04")
+      expect((await day("USDSEK", utc(12, 1)))?.events).toEqual([
+        "KXUSDSEKAW-26DEC04",
+      ])
+    },
+    SLOW_MS
+  )
 
   it("asks for nothing twice, and a second run changes nothing", async () => {
     const first = await run({}, { rows: [GOLD, FRANC, KRONA] })

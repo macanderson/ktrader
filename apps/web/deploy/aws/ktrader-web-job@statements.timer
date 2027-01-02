@@ -1,0 +1,11 @@
+# 41 * * * * in apps/web/jobs.json. deploy/deploy.test.ts compares the two.
+
+[Unit]
+Description=ktrader scheduled job statements, on time
+
+[Timer]
+OnCalendar=*:41:00
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

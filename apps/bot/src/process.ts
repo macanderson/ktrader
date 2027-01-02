@@ -18,11 +18,13 @@ import { openHub } from "@ktrader/live/open-hub"
 import { timePassed } from "./clock"
 import { jsonLog } from "./log"
 import {
-  keepPackageThread,
-  PACKAGE_WIRE,
+  keepMemoryProcess,
+  keepPackageProcess,
+  memoryStarter,
   packageStarter,
   packageWire,
-} from "./package-thread"
+} from "./package-process"
+import { PACKAGE_WIRE } from "./package-odds"
 import { selfLearningStarter } from "./self-learning-process"
 import { runBot } from "./start"
 import type { BotClients } from "./start"
@@ -43,20 +45,31 @@ const clients: BotClients = {
   signals: process,
   startSelfLearning: selfLearningStarter(process.env),
   packageWire: () => packageWire(PACKAGE_WIRE),
+  underlyingCharts: rest,
 }
 const wire = channelWire("ktrader-bot")
 const task = taskOfThread()
 if (task) yieldToReal(task.thread)
-else
-  keepPackageThread(
-    packageWire(PACKAGE_WIRE),
+else {
+  const log = jsonLog(
+    () => systemClock.now(),
+    () => null
+  )
+  // One for both: whatever is said on it costs this thread a copy for each.
+  const packages = packageWire(PACKAGE_WIRE)
+  keepPackageProcess(
+    packages,
     packageStarter(process.env),
     () => performance.now(),
-    jsonLog(
-      () => systemClock.now(),
-      () => null
-    )
+    log
   )
+  keepMemoryProcess(
+    packages,
+    memoryStarter(process.env),
+    (ms, run) => systemClock.after(ms, run),
+    log
+  )
+}
 const code = task
   ? await runBot(process.env, clients, placeOf(task, wire))
   : await runThreads(process.env, clients, wire, workersOf(import.meta.url))

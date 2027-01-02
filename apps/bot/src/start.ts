@@ -114,6 +114,7 @@ import { StudyLog } from "./study-log"
 import { TurnLog } from "./turn-log"
 import { Trader } from "./trader"
 import type { TraceLine, TraderOptions } from "./trader"
+import { UnderlyingSeconds } from "./underlying-seconds"
 import { venueOpener } from "./venues"
 import type { TradeKey } from "./venues"
 
@@ -176,8 +177,10 @@ export interface BotClients {
   signals: Pick<NodeJS.EventEmitter, "on">
   /** Starts a process that learns once in place of the web app: see `self-learning.ts`. The first thread calls it for all. Without it no bot of this process ever learns. */
   startSelfLearning?: (order: SelfLearningOrder) => SelfLearningProcess
-  /** Opens the way to the thread with the packages of contract types: see `package-odds.ts`. Called once a rule of this thread wants their odds, and never before. Left out, such a rule has none. */
+  /** Opens the way to the process with the packages of contract types: see `package-odds.ts`. Called once a rule of this thread wants their odds, and never before. Left out, such a rule has none. */
   packageWire?: () => PackageWire
+  /** Public reads of Kalshi's charts, for the live price of an underlying that is no coin: see `underlying-seconds.ts`. Asked once a rule that goes by a package asks about one, and never before. Left out, no package hears such a price. */
+  underlyingCharts?: Pick<KalshiRest, "read">
   /** Takes one line of the log. Standard output unless told otherwise. */
   write?: (line: string) => void
 }
@@ -561,7 +564,19 @@ export async function runBot(
     }
     /** Null while no rule of this thread has asked a package for odds: then nothing of it exists here. */
     let packageOdds: PackageOdds | null = null
-    const { packageWire } = clients
+    const { packageWire, underlyingCharts } = clients
+    /** Does nothing before a rule of this thread has asked a package for odds. */
+    const underlyings =
+      underlyingCharts &&
+      new UnderlyingSeconds({
+        ...{ rest: underlyingCharts, clock, log },
+        // No hub has these prices. Without them the desk opens nothing there, whatever the odds.
+        // `orderTimes` is left out: no order says which of them it went by, and it would go through a whole hour of them for each one.
+        onIndex: (event) => {
+          desk.hear(event)
+          packageOdds?.hear(event)
+        },
+      })
     const desk = createDesk({
       openHub: (of) =>
         clients.openHub({
@@ -814,6 +829,7 @@ export async function runBot(
         ...(packageWire && {
           packageOdds: (view, modelVersion) => {
             packageOdds ??= new PackageOdds(packageWire(), randomUUID())
+            underlyings?.want(view.spec.coin)
             return packageOdds.oddsOf(view, modelVersion, () => {
               bots.get(bot.id)?.wake()
             })
@@ -1050,6 +1066,7 @@ export async function runBot(
     selfLearning?.stop()
     stopRefreshing()
     stopBeating()
+    underlyings?.stop()
     frameTimes.stop()
     stopAsking()
     leave()

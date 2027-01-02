@@ -9,11 +9,13 @@
  *
  * Kalshi tells what the account holds now and never what it held before, so the balances
  * are worked out backwards from today's cash. What its lists do not explain is therefore
- * in every balance before the first line, and `cashLinesOf` names the amount.
+ * in every balance before the first line, and `cashLinesOf` names the amount. What changed
+ * later between two readings without a line is a line of its own, `unexplained`.
  */
 import { paidFor } from "../market"
 import type { Ending, Side } from "../market"
 import type { BookSide } from "../orders"
+import { newYorkDay } from "../time"
 import { PRICE_ONE } from "../units"
 import type { Micros, Price, Qty } from "../units"
 
@@ -35,6 +37,13 @@ export interface LedgerFill {
   subaccount: number | null
   /** Null when nobody can tell. */
   by: PlacedBy | null
+  /**
+   * The bot that placed it, by its id. Null for a fill of no bot. Left out where nobody
+   * asked: then a market is one trade, whoever traded it.
+   */
+  bot?: string | null
+  /** The name of the strategy that placed it. Null when it is not known. */
+  strategy?: string | null
 }
 
 export interface LedgerSettlement {
@@ -52,12 +61,25 @@ export interface MarketEnd {
   ts: number
 }
 
-/** `done` is the only state that moved money. */
-export type TransferState = "done" | "waiting" | "failed"
+/**
+ * `done` is the only state that moved money. `returned` is a deposit that the bank took
+ * back: it did not stay, so it is in no sum.
+ */
+export type TransferState = "done" | "waiting" | "failed" | "returned"
+
+/**
+ * `move` is cash that went from one part of the account to another. `start` is the play
+ * money that a paper account began with.
+ */
+export type TransferKind =
+  "deposit" | "withdrawal" | "credit" | "interest" | "move" | "start"
+
+/** Who says it: the exchange, the owner who typed or imported it, or ktrader, which worked it out. */
+export type TransferSource = "exchange" | "entered" | "worked_out"
 
 export interface LedgerTransfer {
   id: string
-  kind: "deposit" | "withdrawal" | "credit"
+  kind: TransferKind
   ts: number
   /** Above zero. */
   amount: Micros
@@ -70,6 +92,16 @@ export interface LedgerTransfer {
   /** The way of paying, or the reason of a credit. */
   method: string
   state: TransferState
+  /** Of a move: whether the cash of this account got more or less of it. Left out when it stayed in the account. */
+  way?: "in" | "out"
+  /** Left out: the exchange. */
+  source?: TransferSource
+}
+
+/** What the exchange said the cash was at a moment. */
+export interface CashLook {
+  ts: number
+  cash: Micros
 }
 
 export interface AccountLedger {
@@ -80,6 +112,10 @@ export interface AccountLedger {
   transfers: readonly LedgerTransfer[]
   /** The cash of all subaccounts together, now. Null when it was not read. */
   cash: Micros | null
+  /** What earlier readings found. Cash that changed between two of them without a line is unexplained. */
+  looks?: readonly CashLook[]
+  /** The lists that could not be read, and what the exchange answered. The statement names them. */
+  unread?: readonly { list: string; problem: string }[]
 }
 
 interface Line {
@@ -116,10 +152,11 @@ export interface SettlementLine extends Line {
 }
 
 export interface TransferLine extends Line {
-  kind: LedgerTransfer["kind"]
+  kind: TransferKind | "unexplained"
   amount: Micros
   method: string
   state: TransferState
+  source: TransferSource
 }
 
 export type CashLine = TradeLine | SettlementLine | TransferLine
@@ -161,7 +198,90 @@ const payoutOf = (held: Qty, result: Ending): Micros =>
   held > 0 ? held * paidFor("yes", result) : -held * paidFor("no", result)
 
 const ORDER: Record<CashLine["kind"], number> = {
-  ...{ deposit: 0, credit: 1, trade: 2, settlement: 3, withdrawal: 4 },
+  ...{
+    unexplained: -2,
+    start: -1,
+    deposit: 0,
+    credit: 1,
+    interest: 1,
+    move: 1,
+  },
+  ...{ trade: 2, settlement: 3, withdrawal: 4 },
+}
+
+/** What a transfer did to the cash once it is done. */
+const movedBy = ({ kind, amount, fee, way }: LedgerTransfer): Micros => {
+  if (kind === "withdrawal") return -amount
+  if (kind === "deposit") return amount - fee
+  if (kind === "move")
+    return way === undefined ? 0 : way === "in" ? amount : -amount
+  return amount
+}
+
+/**
+ * A reading of the cash counts only when nothing moved for this long before and after it:
+ * the exchange writes a fill down a moment before or after the cash moves.
+ */
+const QUIET_MS = 10 * 60_000
+
+/** An amount that no list explains, as a line of its own. */
+export const unexplainedLine = (ts: number, amount: Micros): TransferLine => ({
+  ...{ kind: "unexplained", id: `unexplained:${ts}`, ts },
+  ...{ cash: amount, amount: Math.abs(amount), fee: 0, method: "" },
+  ...{ state: "done", source: "worked_out", balance: null },
+})
+
+/** Where the cash changed between two quiet readings by more or less than the lines between them say. */
+function gapsBetween(
+  looks: readonly CashLook[],
+  lines: readonly CashLine[]
+): TransferLine[] {
+  const moved = lines
+    .filter(({ cash }) => cash !== 0)
+    .sort((a, b) => a.ts - b.ts)
+  const gaps: TransferLine[] = []
+  let next = 0
+  let said = 0
+  let last: CashLook | null = null
+  for (const look of [...looks].sort((a, b) => a.ts - b.ts)) {
+    for (; (moved[next]?.ts ?? Infinity) <= look.ts; next += 1)
+      said += moved[next]?.cash ?? 0
+    const isQuiet =
+      look.ts - (moved[next - 1]?.ts ?? -Infinity) >= QUIET_MS &&
+      (moved[next]?.ts ?? Infinity) - look.ts >= QUIET_MS
+    if (!isQuiet) continue
+    const gap: Micros = last === null ? 0 : look.cash - last.cash - said
+    if (gap !== 0) gaps.push(unexplainedLine(look.ts, gap))
+    last = look
+    said = 0
+  }
+  return gaps
+}
+
+/**
+ * An entered line has a day and no time. Where the cash changed by the very same amount on that
+ * day without a line, that is its moment: at any other, both ends of the wait would be unexplained.
+ */
+function enteredInPlace(
+  looks: readonly CashLook[],
+  lines: readonly CashLine[]
+): CashLine[] {
+  const isEntered = (line: CashLine): line is TransferLine =>
+    "source" in line && line.source === "entered" && line.cash !== 0
+  if (looks.length === 0 || !lines.some(isEntered)) return [...lines]
+  const free = gapsBetween(
+    looks,
+    lines.filter((line) => !isEntered(line))
+  )
+  return lines.map((line) => {
+    if (!isEntered(line)) return line
+    const at = free.findIndex(
+      ({ cash, ts }) =>
+        cash === line.cash && newYorkDay(ts) === newYorkDay(line.ts)
+    )
+    const [gap] = at === -1 ? [] : free.splice(at, 1)
+    return gap ? { ...line, ts: gap.ts } : line
+  })
 }
 
 /** Every line of the account, the oldest first, with the cash after each. */
@@ -170,7 +290,7 @@ export function cashLinesOf(ledger: AccountLedger): CashLines {
   const heldAt = new Map<string, Qty>()
   const heldOn = new Map<string, Qty[]>()
   const lastFill = new Map<string, number>()
-  const lines: CashLine[] = []
+  let lines: CashLine[] = []
   for (const fill of fills) {
     const place = placeOf(fill)
     const held = heldAt.get(place) ?? 0
@@ -219,19 +339,18 @@ export function cashLinesOf(ledger: AccountLedger): CashLines {
       balance: null,
     })
   }
-  for (const { id, kind, ts, amount, fee, method, state } of ledger.transfers) {
-    const moved =
-      kind === "withdrawal"
-        ? -amount
-        : kind === "deposit"
-          ? amount - fee
-          : amount
+  for (const transfer of ledger.transfers) {
+    const { id, kind, ts, amount, fee, method, state } = transfer
     lines.push({
       ...{ kind, id, ts, amount, fee, method, state },
-      cash: state === "done" ? moved : 0,
+      source: transfer.source ?? "exchange",
+      cash: state === "done" ? movedBy(transfer) : 0,
       balance: null,
     })
   }
+  const looks = ledger.looks ?? []
+  lines = enteredInPlace(looks, lines)
+  lines.push(...gapsBetween(looks, lines))
 
   lines.sort((a, b) => a.ts - b.ts || ORDER[a.kind] - ORDER[b.kind])
   if (ledger.cash === null) return { lines, unexplained: null }

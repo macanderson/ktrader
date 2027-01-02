@@ -379,7 +379,7 @@ one strategy of a run that traded several. A page never sends a rule.
 
 **No button undoes a change that its page has not seen.** The editor of the strategies, "Assign",
 the setups with real money and the proposals name the plan that its page read (`onPlan`, by `planKey` in
-`apps/web/app/bot/plan-set.ts`). Once the bot has another plan, the server refuses the command
+`packages/core/src/plan-key.ts`). Once the bot has another plan, the server refuses the command
 with `plan_changed`, leaves the plan as it is, and answers with the bot as it stands (`botNow`).
 The page shows that plan beside what the person had entered, asks again about it, and the next
 press is made for it (`madeFor`). A proposal fits one plan only, so there the page brings new
@@ -388,9 +388,13 @@ proposals instead. The paper run has a name of its own, also when its rule was a
 A press that is repeated because its answer was lost finds the plan that it asks for in place. It
 is done then, and nothing changes: a paper run that began on that rule since goes on.
 
-**One way in does not check yet**: a strategy that is picked while both bots move to a new version
-(`move`) is assigned by the new version itself, minutes later, whatever the bot has by then
-(`assignPicks` in `apps/bot/src/release.ts`). Issue 472 is for that.
+"Move both bots" is checked twice, because the new version assigns a picked strategy itself, minutes
+after the press. The press names the plan of each bot that gets one (`moveTo` in
+`apps/web/app/bot/release.ts`), and the server refuses it as above, for both bots at once. The move
+keeps those names (`BotMove.onPlan`), and the new version compares them again at the end
+(`assignPicks` in `apps/bot/src/release.ts`). A bot that has another plan by then keeps it, the move
+still ends well, and the Bot page says which strategy was not assigned and why. An agent reads the same
+in `versions.lastMove.problem` of `bot_status`.
 
 Two commands name no plan, both on paper, because they replace everything on purpose:
 `start_over`, and `paper_run`, which puts its frozen rule, its limits and a new account in place
@@ -672,11 +676,12 @@ was made for. It needs engine 11, so an older bot refuses the strategy.
 - **Series that only such a strategy can trade** are those of an underlying that no code here prices
   (`PACKAGE_SERIES` in `packages/kalshi/src/coins.ts`): Kalshi's 15-minute currency pairs. A paper bot can be
   given them. The bot reads no last hours of them and asks for no index on Kalshi's channel, and it opens
-  nothing there while no price of the underlying has reached its desk. Nothing brings one yet
-  (`docs/bot-private-package.md`).
-- **Where the package runs.** In one thread for the whole process, whatever the number of bots
-  (`package-odds-main.ts` in `apps/bot/src`). The first question starts it. A process in which no
-  strategy goes by a package starts no thread, loads nothing and asks nobody.
+  nothing there while its desk has no price of the underlying, or one older than 63 seconds. The price comes from
+  Kalshi's charts once a minute, from the first look of such a strategy on (`docs/bot-private-package.md`).
+- **Where the package runs.** In a process of its own, one for the whole bot, whatever the number of bots
+  (`package-odds-main.ts` in `apps/bot/src`). So a package that runs out of memory takes no bot with it. The
+  first question starts it. A bot in which no strategy goes by a package starts no such process, loads nothing
+  and asks nobody.
 - **A thread that trades never waits for it.** It asks over a channel at most every 200 ms for each
   contract and uses the last answer, which may be 2 seconds old at most (`package-odds.ts`). So a
   model may work for seconds: meanwhile there are no odds for those contracts, and all else goes on.
@@ -685,18 +690,22 @@ was made for. It needs engine 11, so an older bot refuses the strategy.
   buy. That is so at once when the package is not installed, cannot be loaded, fails or has another
   version of the model, and after 10 seconds when no answer comes or the model has no odds.
   The model's own reason is passed on.
-- **It mends itself.** A model that failed is made anew after a minute. A thread that ended, or that
+- **It mends itself.** A model that failed is made anew after a minute. A process that ended, or that
   was ended because it gave no answer for a minute, is started again a minute after its last start
-  (`package-thread.ts`).
+  at the earliest. The pause doubles with each failure in a row, up to 15 minutes. The log says each reason
+  once an hour (`package-process.ts`).
 - **A turn waits for its minute.** At a turn on the whole minute the last answer is about the minute
   before. So the turn waits up to 4 seconds until the odds have a reading from the end of its minute, whether the
   rule has `waitsForMinute` or not.
 - **What the package gets**: the contract, its prices and every reading of the index, in order, also those of
-  hours without a question. A model that is made anew hears them again. What it cannot hear, such as saved state,
-  is its memory (`package-memory.ts`). It sees the setting with the names of the packages and no key of the bot.
+  hours without a question. A model that is made anew hears them again. The seconds of an underlying that is no coin
+  come from Kalshi's charts (`underlying-seconds.ts`), and only while such a strategy asks. What it cannot hear, such
+  as saved state, is its memory: one more process makes and keeps it, once a model wants one (`package-keeper.ts`,
+  `docs/bot-private-package.md`). The one with the odds gets the setting with the names of the packages and no key
+  of the bot.
 - **Cost.** With the sample: 50 MB and 0.15 seconds of a processor at the start, then about 0.15 ms
-  from a question to its answer. The heap may grow to 256 MB. The thread has the low priority of
-  paper bots.
+  from a question to its answer. The heap may grow to 256 MB. Its process has the low priority of
+  paper bots and is the first to go when memory runs out.
 - **No test on past days** has such odds, so a backtest refuses the strategy and says so.
 
 **The count of turns.** `counts` (`packages/core/src/records/turn-counts.ts`) has one

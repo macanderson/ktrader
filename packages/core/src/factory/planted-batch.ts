@@ -311,6 +311,8 @@ export interface Review {
   inDoubt: { after: number | null; before: number | null; why: string[] }[]
   /** Whether the first reading may still admit. Off is for good: another version of the judge starts without checks. */
   firstReading: "on" | "off"
+  /** `at` of the check that switched it off. Null while it is on. */
+  offAt: number | null
 }
 
 const isBeyondLuck = (
@@ -339,7 +341,7 @@ export function reviewChecks(
   let open: Review["inDoubt"][number] | null = null
   let passed = 0
   let expected = 0
-  let isOff = false
+  let offAt: number | null = null
   let last = -Infinity
   for (const check of checks) {
     if (!(check.at > last))
@@ -352,7 +354,7 @@ export function reviewChecks(
     expected += check.statedRate * check.fakes
     const isEarly = check.canary === "alarm"
     const isBlind = check.canary === "blind"
-    isOff ||= isEarly || isBeyondLuck(passed, expected, margin)
+    if (isEarly || isBeyondLuck(passed, expected, margin)) offAt ??= check.at
 
     const why = [
       ...(isEarly ? ["The canary found the lab early."] : []),
@@ -381,6 +383,7 @@ export function reviewChecks(
   }
   return {
     inDoubt,
-    firstReading: isOff ? "off" : "on",
+    firstReading: offAt === null ? "on" : "off",
+    offAt,
   }
 }

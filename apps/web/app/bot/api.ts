@@ -41,7 +41,7 @@ import type {
 } from "@ktrader/core/records/bot-trades"
 import type { OwnTrade } from "@ktrader/core/records/own-trades"
 import type { Fall, PeriodDay } from "@ktrader/core/records/period"
-import type { BotRelease, StrategyPicks } from "@ktrader/core/release"
+import type { BotRelease, PicksOn, StrategyPicks } from "@ktrader/core/release"
 import type { TradedPart } from "@ktrader/core/strategy/traded-parts"
 
 import type { SetLeg } from "./plan-set"
@@ -120,7 +120,7 @@ export type BotCommand =
   /**
    * Puts a strategy on duty: `strategy` names it (`app/strategies/names.ts`). A bot that
    * is on changes over by itself, and one that is off trades it from the next start on. A
-   * paper run ends with it. With `onPlan` (`planKey` in `plan-set.ts`) it is refused
+   * paper run ends with it. With `onPlan` (`planKey` in `@ktrader/core/plan-key`) it is refused
    * unless the bot still has that plan. A press that is repeated because its answer was lost
    * finds what it asks for in place, and then it is done and changes nothing.
    */
@@ -169,9 +169,16 @@ export type BotCommand =
   | { kind: "clear"; clientId: string }
   /**
    * Moves both bots to another version that is ready on their server. Each keeps its
-   * strategy, unless `strategies` names a version of the catalog for it.
+   * strategy, unless `strategies` names a version of the catalog for it. `onPlan` as in
+   * `assign`, for each bot that gets one: the new version looks at it again at the end of
+   * the move, and a bot with another plan by then keeps it.
    */
-  | { kind: "move"; commit: string; strategies: StrategyPicks }
+  | {
+      kind: "move"
+      commit: string
+      strategies: StrategyPicks
+      onPlan?: PicksOn
+    }
 
 /**
  * A command in the list. An older list also has some that are no longer given: the
@@ -257,6 +264,11 @@ export interface BotReading {
   stops: StopDistance[] | null
   /** The versions on the bot's server, for both bots. Null when no server says, or when it could not be read. */
   release: BotRelease | null
+  /**
+   * What each of the two bots that a move can give a new strategy trades. Left out while
+   * there is none to pick. A bot whose plan nobody can tell is missing in it.
+   */
+  plans?: Partial<Record<BotSide, BotPlan | null>>
 }
 
 /** The newest nightly test of one of our setups: one new account that trades all of it. */

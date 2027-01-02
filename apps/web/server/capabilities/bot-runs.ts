@@ -3,8 +3,8 @@
  * Each of them can end a paper run for good, and then its card says so.
  */
 import {
-  isForAnother,
   lateSettings,
+  picksChanged,
   PLAN_CHANGED,
   readBot,
 } from "../../app/api/bot/service"
@@ -20,6 +20,7 @@ import {
 } from "@ktrader/core"
 import { DEFAULT_MONEY, followsEdge, PAPER_LIMITS } from "@ktrader/core/money"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
+import { isForAnother } from "@ktrader/core/plan-key"
 import { moveProblem } from "@ktrader/core/release"
 import { findVersion, versionName } from "@ktrader/core/strategy/catalog"
 import { dollars } from "@ktrader/ui/lib/format"
@@ -352,7 +353,7 @@ export const botRuns: Pick<
   },
 
   bot_move: {
-    async prepare({ commit: to, paper, real }, context) {
+    async prepare({ commit: to, paper, real, onPlan }, context) {
       const read = await readingOf("paper", context)
       if (!read.ok) return read
       const { release, now } = read.value
@@ -367,6 +368,11 @@ export const botRuns: Pick<
       )
       if (release === null || problem !== null)
         return no(409, "not_ready", problem ?? "No other version is ready.")
+      const changed = await picksChanged(await context.tools.bot("paper"), {
+        strategies: { paper, real },
+        onPlan,
+      })
+      if (changed !== null) return no(409, "plan_changed", changed)
       const strategy = (id: string | null): string => {
         const version = id === null ? undefined : findVersion(id)
         return id === null
@@ -384,10 +390,15 @@ export const botRuns: Pick<
         ...(paper === null ? [] : paperRunEnds(read.value))
       )
     },
-    run: ({ commit: to, paper, real }, context) =>
+    run: ({ commit: to, paper, real, onPlan }, context) =>
       send(
         "paper",
-        { kind: "move", commit: to, strategies: { paper, real } },
+        {
+          kind: "move",
+          commit: to,
+          strategies: { paper, real },
+          ...(onPlan !== undefined && { onPlan }),
+        },
         context,
         () => "Asked the bot's server to move to the other version."
       ),

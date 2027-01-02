@@ -29,6 +29,13 @@ export interface ReadyVersion extends BotVersion {
 export type StrategyPicks = Record<BotSide, string | null>
 
 /**
+ * The plan that each bot with a new strategy had when the owner asked, by `planKey`. One
+ * that has another plan at the end of the move keeps it. A side that is left out was not
+ * looked at, and its new strategy replaces any plan.
+ */
+export type PicksOn = Partial<Record<BotSide, string>>
+
+/**
  * What this version reads in the trading settings and one from before it takes for
  * damaged: that bot would read no command any more and stay off. A setting that comes
  * later belongs here too, and in `settingsInUse`.
@@ -46,6 +53,8 @@ export interface BotMove {
   id: string
   commit: string
   strategies: StrategyPicks
+  /** Left out by a page from before it, and by an agent that wants to replace any plan. */
+  onPlan?: PicksOn
   askedTs: number
   /** `asked` until the server has seen it. The old version trades until `done`, and goes on after `failed`. */
   state: "asked" | "moving" | "done" | "failed"
@@ -271,7 +280,7 @@ export function moveProblem(
 /** The document with a new move in it, for the server to find. */
 export const withMove = (
   release: BotRelease,
-  ask: Pick<BotMove, "id" | "commit" | "strategies">,
+  ask: Pick<BotMove, "id" | "commit" | "strategies" | "onPlan">,
   now: number
 ): BotRelease => ({
   ...release,

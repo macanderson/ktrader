@@ -38,6 +38,8 @@ export interface Saved extends CodingSession {
   told: string | null
   /** Whether the session that started it knows how it ended. */
   isReported: boolean
+  /** The most that one answer counted: `cost.ts`. Not there before the first one. */
+  dearestUsd?: number
 }
 
 export interface Store {

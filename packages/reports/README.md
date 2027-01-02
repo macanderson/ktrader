@@ -1,7 +1,7 @@
 # @ktrader/reports
 
 ktrader's one template for a report. Whatever shows, prints or saves one uses it: the library, the statement of the
-account (`apps/web/app/reports/pdf.ts`), and what comes next. Do not add a second layout or a second writer of PDFs.
+account (`apps/web/app/reports/report.ts`), and what comes next. Do not add a second layout or a second writer of PDFs.
 
 In goes an `Artifact` (`@ktrader/capabilities/artifact`): blocks with every value as words, so nothing is read or
 counted here. Charts are the whole `Chart` of `@ktrader/charts`.

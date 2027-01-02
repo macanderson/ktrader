@@ -31,6 +31,7 @@ import { type Changes, no, yes } from "./handler"
 import { botChanges } from "./bot-changes"
 import type { botListChanges } from "./bot-list"
 import { detail, plan, ruleDetails } from "./change-words"
+import type { factoryChanges } from "./factory"
 import type { strategyRecordChanges } from "./strategy-records"
 
 /** Whether a change to the agent's settings is more than another order of its keys. */
@@ -46,11 +47,12 @@ const changesModel = ({
 const refsOf = (names: readonly string[]): StrategyRef[] =>
   names.filter(isStrategyRef)
 
-/** Every change but those that `candidates.ts`, `gap-scan.ts`, `search.ts`, `experiments.ts`, `bot-list.ts`, `issues.ts`, `users.ts`, `artifacts.ts`, `sharing.ts` and `coding.ts` hold beside their readers, and those of the Lab's store. */
+/** Every change but those that `candidates.ts`, `gap-scan.ts`, `factory.ts`, `search.ts`, `experiments.ts`, `bot-list.ts`, `issues.ts`, `users.ts`, `artifacts.ts`, `sharing.ts`, `statement.ts` and `coding.ts` hold beside their readers, and those of the Lab's store. */
 export const changes: Omit<
   Changes,
   | "candidate_write"
   | "gap_scan_switch"
+  | keyof typeof factoryChanges
   | "search_set"
   | "strategy_share"
   | "shared_strategy_start"
@@ -66,6 +68,7 @@ export const changes: Omit<
       | `conversation_${string}`
       | `issue_${string}`
       | `artifact_${string}`
+      | `statement_${string}`
     >
 > = {
   ...botChanges,
