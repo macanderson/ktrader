@@ -1,6 +1,6 @@
 // The questions of the variables (packages/live/src/variables/lake/*.sql) on a real ClickHouse, over rows that the
-// SQL of this folder makes of made-up raw lines. What comes out is packages/live/src/variables/lake/made-up/rows.txt,
-// which the parity test there sends through the lab and compares with the bot. ../variables_test.go asks a lake that the
+// SQL of this folder makes of made-up raw lines. What comes out is `rows.txt` in packages/live/src/variables/lake/made-up
+// and made-up-facts, which the two parity tests there send through the lab and compare with the bot. ../variables_test.go asks a lake that the
 // loader filled, and counts which files are opened.
 //
 // Run: node --test apps/lake/sql/variables.test.mjs, with the ClickHouse of clickhouse-version.txt on the path or

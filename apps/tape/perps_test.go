@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -48,6 +49,11 @@ func TestTheListOfPerpetualFuturesDecidesWhichBooksAreFollowed(t *testing.T) {
 	}))
 	defer server.Close()
 	l := newLine(perpsBooks, credentials{}, &pacer{})
+	l.unlisted = &atomic.Int32{}
+	l.unlisted.Store(1)
+	if l.isWhole() {
+		t.Error("whole before the list was read")
+	}
 	l.follow("STAYS", "ENDED")
 	l.books.confirmed([]string{"STAYS", "ENDED"})
 	ctx, stop := context.WithCancel(context.Background())
@@ -67,6 +73,9 @@ func TestTheListOfPerpetualFuturesDecidesWhichBooksAreFollowed(t *testing.T) {
 	}
 	stop()
 	<-stopped
+	if left := l.listsUnread(); left != 0 {
+		t.Errorf("%d lists left to read", left)
+	}
 	if got := l.books.missing(9); !slices.Equal(got, []string{"NEW"}) {
 		t.Errorf("asks for %v", got)
 	}

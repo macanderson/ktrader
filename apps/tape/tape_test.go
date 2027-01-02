@@ -8,7 +8,9 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"io"
 	rand2 "math/rand/v2"
 	"os"
@@ -125,7 +127,8 @@ func read(t *testing.T, path string) (string, error) {
 func TestSegmentsRotateAndKeepEveryByte(t *testing.T) {
 	dir := t.TempDir()
 	var closed []string
-	w := &tapeWriter{dir: dir, stream: "trades", closed: func(path string) { closed = append(closed, path) }}
+	w := &tapeWriter{dir: dir, stream: "trades", closed: func(path string) { closed = append(closed, path) },
+		now: func() time.Time { return time.Unix(0, 1798606800004000000) }}
 	start := time.Date(2026, 12, 30, 4, 59, 59, 0, time.UTC).UnixNano()
 	for _, f := range []frame{{start, []byte(`{"a":1}`)}, {start + int64(time.Second), []byte(`{"b":"é"}`)}} {
 		if err := w.write(f); err != nil {
@@ -138,8 +141,32 @@ func TestSegmentsRotateAndKeepEveryByte(t *testing.T) {
 	if len(closed) != 2 || !strings.Contains(closed[0], "hour=04/stream=trades/") || !strings.Contains(closed[1], "hour=05/") {
 		t.Fatalf("closed %v", closed)
 	}
-	if text, err := read(t, closed[1]); err != nil || text != "1798606800000000000\t{\"b\":\"é\"}\n" {
+	if text, err := read(t, closed[1]); err != nil || text != "1798606800000000000\t{\"b\":\"é\"}\n1798606800004000000\t{\"event\":\"saved\",\"lines\":1,\"type\":\"tape\",\"upto\":1798606800000000000}\n" {
 		t.Fatalf("read %q, %v", text, err)
+	}
+}
+
+// The note of the clock can overtake a frame that was received before it and waits in the queue.
+func TestANoteFromElsewhereDoesNotSayThatEverythingBeforeItIsSaved(t *testing.T) {
+	var closed []string
+	w := &tapeWriter{dir: t.TempDir(), stream: "trades", closed: func(path string) { closed = append(closed, path) }}
+	start := time.Date(2026, 12, 30, 5, 0, 0, 0, time.UTC)
+	for _, err := range []error{w.write(frame{start.UnixNano(), []byte(`{"a":1}`)}), w.aside(note(start.Add(time.Millisecond), "clock", nil)), w.close()} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if text, err := read(t, closed[0]); err != nil || !strings.Contains(text, fmt.Sprintf(`"upto":%d`, start.UnixNano())) {
+		t.Errorf("%v, and the file says %s", err, text)
+	}
+	if err := w.aside(note(start, "clock", nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.close(); err != nil {
+		t.Fatal(err)
+	}
+	if text, err := read(t, closed[1]); err != nil || strings.Contains(text, "upto") {
+		t.Errorf("no message was saved, and the file says %s (%v)", text, err)
 	}
 }
 
@@ -159,6 +186,48 @@ func TestACrashKeepsWhatWasSynced(t *testing.T) {
 	}
 	if text, _ := read(t, found[0]); text != "1798606800000000000\t{}\n" {
 		t.Fatalf("read %q", text)
+	}
+}
+
+// Every line has a time of receipt and, in the first `saved` after it, the time when the disk had it. A quiet
+// stream says nothing: a note about a note would never end.
+func TestTheTapeSaysWhenItsLinesWereSaved(t *testing.T) {
+	var closed string
+	clock := time.Date(2026, 12, 30, 5, 0, 0, 0, time.UTC)
+	w := &tapeWriter{dir: t.TempDir(), stream: "trades", closed: func(path string) { closed = path },
+		now: func() time.Time { return clock.Add(3 * time.Millisecond) }}
+	at := func(ms int) int64 { return clock.Add(time.Duration(ms) * time.Millisecond).UnixNano() }
+	do := func(err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	do(w.write(frame{at(0), []byte(`{"n":1}`)}))
+	do(w.write(frame{at(10), []byte(`{"n":2}`)}))
+	for second := 1; second < 5; second++ {
+		do(w.syncIfDue(at(second * 1000)))
+	}
+	do(w.write(frame{at(5500), []byte(`{"n":3}`)}))
+	do(w.write(frame{at(5600), []byte(`{"n":4}`)}))
+	do(w.close())
+	text, err := read(t, closed)
+	do(err)
+	var got []string
+	for _, line := range strings.Split(strings.TrimSpace(text), "\n") {
+		_, body, _ := strings.Cut(line, "\t")
+		var row struct {
+			N, Lines, Upto int64
+		}
+		do(json.Unmarshal([]byte(body), &row))
+		if row.N > 0 {
+			got = append(got, fmt.Sprint(row.N))
+		} else {
+			got = append(got, fmt.Sprintf("%d lines to %d", row.Lines, (row.Upto-at(0))/1e6))
+		}
+	}
+	want := []string{"1", "2", "2 lines to 10", "3", "1 lines to 5500", "4", "1 lines to 5600"}
+	if !slices.Equal(got, want) {
+		t.Errorf("the tape says %q, wanted %q", got, want)
 	}
 }
 

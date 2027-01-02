@@ -273,8 +273,12 @@ export function combine(
   const least = EDGE / PRICE_ONE
   const isKnown = market >= least && market <= 1 - least
   const { share, error } = (isKnown && trust[part]) || { share: 0, error: 0 }
+  const odds = pulled(market, model, share)
   const gap = gapOf(model, market)
-  // Worked out, a share of 0 would not give Kalshi's price to the last digit.
-  const odds = share === 0 ? market : sigmoid(logit(market) + share * gap)
   return { odds, share, error: odds * (1 - odds) * Math.abs(gap) * error }
 }
+
+/** Kalshi's odds, moved by this share of the gap towards ours. */
+export const pulled = (market: number, model: number, share: number): number =>
+  // Worked out, a share of 0 would not give Kalshi's price to the last digit.
+  share === 0 ? market : sigmoid(logit(market) + share * gapOf(model, market))

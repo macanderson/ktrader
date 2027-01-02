@@ -18,14 +18,21 @@ const OFFERED: Record<RuleMarket, readonly string[]> = {
   ladder: ["KXBTCD"],
   range: ["KXBTC"],
 }
-const ON_PAPER = ["above-98@2 KXDOGE15M", "above-98@3 KXDOGE15M"]
+const ON_PAPER = [
+  "above-98@2 KXDOGE15M",
+  "above-98@3 KXDOGE15M",
+  "pace-test@1 KXDOGE15M",
+  "pace-test@2 KXDOGE15M",
+  "pace-test@3 KXDOGE15M",
+  "pace-test@4 KXDOGE15M",
+]
 const ALL = [
   ...UPDOWN_SERIES.map(({ series }) => series),
   ...["KXBTCD", "KXBTC", "KXNONE"],
 ]
 
 it.each(["paper", "real"] as const)(
-  "lets a bot (%s) trade the offered series, and the favorites above 98¢ on Dogecoin on paper alone",
+  "lets a bot (%s) trade the offered series, and the favorites above 98¢ and the tests of the pace on Dogecoin on paper alone",
   async (side) => {
     const tools = await testTools().bot("paper")
     const allowed: string[] = []

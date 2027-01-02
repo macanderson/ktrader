@@ -15,92 +15,40 @@ import type { StudyLine, TurnNote } from "@ktrader/core/records/study-log"
 
 import type { DocumentStore } from "./blob"
 import { botFolder } from "./bot-owner"
+import { lineFile, lineFiles, readLines, type Span } from "./bot-line-files"
 import type { BotOwner } from "./bot-owner"
 import { isNumber, isText, listOf, shape } from "./check"
-
-const DAY = 86_400_000
-/** Files that are read at the same time. */
-const AT_ONCE = 20
 
 const studyOf = (owner: BotOwner): string => `${botFolder(owner)}study/`
 
 /** The file that is saved at this moment. */
-export function studyFileOf(owner: BotOwner, savedTs: number): string {
-  const [day = "", time = ""] = new Date(savedTs).toISOString().split("T")
-  return `${studyOf(owner)}${day}/${time.slice(0, -1).replaceAll(":", "-")}.jsonl`
-}
-
-async function namesIn(
-  store: DocumentStore,
-  prefix: string
-): Promise<string[]> {
-  const names: string[] = []
-  for (let next: string | null = null; ;) {
-    const page = await store.list(prefix, next)
-    names.push(...page.documents.map(({ name }) => name))
-    next = page.next
-    if (next === null) return names
-  }
-}
+export const studyFileOf = (owner: BotOwner, savedTs: number): string =>
+  lineFile(studyOf(owner), savedTs)
 
 /** Every kind has these two. What a newer bot adds stays in the line. */
-function lineOf(text: string): StudyLine | null {
-  try {
-    const line: unknown = JSON.parse(text)
-    return typeof line === "object" &&
-      line !== null &&
-      "kind" in line &&
-      "ts" in line &&
-      typeof line.ts === "number"
-      ? (line as StudyLine)
-      : null
-  } catch {
-    return null
-  }
-}
-
-interface Span {
-  fromTs: number
-  toTs: number
-}
+const isLine = (line: unknown): line is StudyLine =>
+  typeof line === "object" &&
+  line !== null &&
+  "kind" in line &&
+  "ts" in line &&
+  typeof line.ts === "number"
 
 /** The lines of a span in the order they were saved, each as `of` makes it. What `of` gives null for is left out, and so is a damaged line. */
-async function linesOf<T>(
+const linesOf = <T>(
   store: DocumentStore,
   names: readonly string[],
   { fromTs, toTs }: Span,
   of: (line: StudyLine) => T | null
-): Promise<T[]> {
-  const found: T[] = []
-  for (let at = 0; at < names.length; at += AT_ONCE) {
-    const read = await Promise.all(
-      names.slice(at, at + AT_ONCE).map((name) => store.read(name))
-    )
-    for (const file of read)
-      for (const text of new TextDecoder().decode(file?.body).split("\n")) {
-        const line = lineOf(text)
-        if (!line || line.ts < fromTs || line.ts >= toTs) continue
-        const one = of(line)
-        if (one !== null) found.push(one)
-      }
-  }
-  return found
-}
+): Promise<T[]> =>
+  readLines(store, names, (line) =>
+    isLine(line) && line.ts >= fromTs && line.ts < toTs ? of(line) : null
+  )
 
-/** The files saved from the day of `fromTs` until the end of the day after `toTs`. */
-async function filesOf(
+const filesOf = (
   store: DocumentStore,
   owner: BotOwner,
-  { fromTs, toTs }: Span
-): Promise<string[]> {
-  const names: string[] = []
-  const first = Math.floor(fromTs / DAY) * DAY
-  for (let day = first; day < toTs + DAY; day += DAY) {
-    const name = new Date(day).toISOString().slice(0, 10)
-    names.push(...(await namesIn(store, `${studyOf(owner)}${name}/`)))
-  }
-  return names
-}
+  span: Span
+): Promise<string[]> => lineFiles(store, studyOf(owner), span)
 
 /** The lines whose `ts` is from `fromTs` until just before `toTs`, in the order they were saved. A damaged line is left out. */
 export const readStudyLog = async (
