@@ -27,13 +27,16 @@ const cutWords = (within: Locator): Promise<(string | null)[]> =>
       .map((one) => one.textContent)
   )
 
-/** The names of the tables inside that are wider than their box. */
+/** The names of the tables inside that are wider than the box that cuts them off. */
 const cutTables = (page: Page): Promise<(string | null)[]> =>
   main(page).evaluate((box) =>
     [...box.querySelectorAll("table")]
       .filter((table) => table.checkVisibility())
-      .filter(({ parentElement: around }) =>
-        around ? around.scrollWidth > around.clientWidth : false
+      .filter(
+        ({ parentElement: around }) =>
+          around !== null &&
+          getComputedStyle(around).overflowX !== "visible" &&
+          around.scrollWidth > around.clientWidth
       )
       .map(({ caption }) => caption?.textContent ?? null)
   )
@@ -43,7 +46,9 @@ test("the status bar says in full where its prices come from", async ({
 }) => {
   await openPractice(page, UP_DOWN)
   const bar = statusBar(page)
-  await expect(bar.getByText("Practice data", { exact: true })).toBeVisible()
+  await expect(
+    seen(bar.getByText("Practice data", { exact: true }))
+  ).toBeVisible()
   await expect(bar.getByRole("timer")).toBeVisible()
   expect(await cutWords(bar)).toEqual([])
   await expectNoSidewaysScroll(page)
