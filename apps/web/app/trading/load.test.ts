@@ -117,9 +117,9 @@ const on = (contracts: readonly ContractTrading[], series: string) => {
 
 describe("what the bots trade", () => {
   it("joins plans, fills and tests for each contract type, and adds up", async () => {
-    const who = { userId: "trading", role: "owner" } as const
+    const who = { userId: "owner", role: "owner" } as const
     const store = blobStore()
-    const tools = toolsFor("trading", store)
+    const tools = toolsFor("owner", store)
     const paper = [
       ...Array.from({ length: 6 }, (_, n) => `KXBTC15M-T-${n}`),
       ...Array.from({ length: 2 }, (_, n) => `KXEURUSD-T-${n}`),
@@ -255,7 +255,7 @@ describe("what the bots trade", () => {
   })
 
   it("has the newest trades of both bots on the page of a contract type", async () => {
-    const tools = toolsFor("trading", blobStore())
+    const tools = toolsFor("owner", blobStore())
     const found = await readContract(tools, factsNamed("KXBTC15M"))
     expect(found?.trades).toHaveLength(7)
     expect(found?.trades[0]).toMatchObject({

@@ -24,6 +24,7 @@ describe("getViewer and can", () => {
       "backtest",
       "practice_bot",
       "real_money",
+      "system",
     ] as const)
       expect(can(viewer, feature)).toBe(true)
   })
@@ -32,6 +33,7 @@ describe("getViewer and can", () => {
     for (const feature of ["live", "journal", "backtest"] as const)
       expect(can(member, feature)).toBe(false)
     expect(can(member, "practice_bot") || can(member, "real_money")).toBe(false)
+    expect(can(member, "system")).toBe(false)
   })
 })
 

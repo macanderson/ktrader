@@ -97,7 +97,7 @@ describe("the command of a setup", () => {
   const sent = (side: "paper" | "real", ...strategies: SetupStrategy[]) => {
     const found = planOfSetup(of(...strategies), NEWEST)
     if (found === null) throw new Error("This bot cannot trade it.")
-    return commandOfSetup(found, side)
+    return commandOfSetup(found, side, null)
   }
   const strategy = `version:${LEARNED}`
 
@@ -115,12 +115,17 @@ describe("the command of a setup", () => {
       },
     ]
     expect(sent("paper", bitcoin, eth)).toEqual({ kind: "start_over", legs })
-    expect(sent("real", bitcoin, eth)).toEqual({ kind: "assign_set", legs })
+    // With real money it also names the plan that it replaces.
+    expect(sent("real", bitcoin, eth)).toEqual({
+      ...{ kind: "assign_set", legs, onPlan: "none" },
+    })
   })
 
   it("names one strategy with the whole stake on Bitcoin alone, which a bot of any age trades", () => {
     expect(sent("paper", bitcoin)).toEqual({ kind: "start_over", strategy })
-    expect(sent("real", bitcoin)).toEqual({ kind: "assign", strategy })
+    expect(sent("real", bitcoin)).toEqual({
+      ...{ kind: "assign", strategy, onPlan: "none" },
+    })
     expect(sent("real", { ...bitcoin, share: 0.5 }).kind).toBe("assign_set")
   })
 })

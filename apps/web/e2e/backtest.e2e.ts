@@ -136,7 +136,7 @@ test("says what is missing when there is no storage", async ({
   await page.goto(`${bare.origin}/backtest`)
   await expect(main(page).getByText("No data to test on")).toBeVisible()
   await expect(
-    main(page).getByText(/Connect a Blob store to the project on Vercel/)
+    main(page).getByText(/Set DOCUMENTS_BUCKET on the server and restart it/)
   ).toBeVisible()
   const setup = main(page).getByRole("region", { name: "Setup" })
   await expect(setup.getByText("File storage")).toBeVisible()
@@ -233,6 +233,9 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   const sure = await explained(verdict, "how sure the end is")
   expect(sure).toContain("In 9 of 10 reshuffled histories")
   expect(sure).toContain(followed)
+  await expect(verdict).toContainText(
+    `It had ${OPEN_DAYS} days of data, Sep 7 to Oct 11, 2026.`
+  )
   const leftOut = await explained(verdict, "what this test leaves out")
   expect(leftOut).toContain(holes)
   expect(leftOut).toContain("The newest weeks are locked and not part of this.")

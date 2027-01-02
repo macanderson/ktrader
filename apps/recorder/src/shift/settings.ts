@@ -7,7 +7,7 @@
 import { COINS, FIRST_FAMILIES, INDEX_IDS } from "../families"
 import type { Coin } from "../families"
 import { MINUTE, SECOND } from "../format"
-import { forbiddenIn, VENUES } from "../sources"
+import { forbiddenIn } from "../sources"
 
 export type Env = Readonly<Record<string, string | undefined>>
 
@@ -100,7 +100,9 @@ export function readShiftSettings(env: Env): ShiftSettings {
     ),
     coins: COINS,
     indexIds,
-    spot: VENUES.flatMap((venue) => COINS.map((coin) => `${venue}:${coin}`)),
+    spot: ["kraken", "bitstamp"].flatMap((venue) =>
+      COINS.map((coin) => `${venue}:${coin}`)
+    ),
     verifyMs,
     listMs: 5 * MINUTE,
     notifyUrl,

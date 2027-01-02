@@ -64,6 +64,7 @@ import {
   planNamed,
   Refused,
   sendCommand,
+  serverProblem,
 } from "../bot/service"
 import {
   type ListLogEntry,
@@ -418,6 +419,8 @@ export async function changeBots(
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
   const change = parseChange(body)
   if (change === null) return NOT_READ
+  const unserved = serverProblem(viewer)
+  if (unserved) return unserved
   if (store.kind === "memory") return NO_FILE_STORAGE
   const list = await readBotList(store, viewer).catch(() => null)
   const entry: ListLogEntry = {

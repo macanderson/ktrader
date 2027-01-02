@@ -364,7 +364,11 @@ describe("deleting a run", () => {
       const answer = await deleteRun(tools, { runId })
       return answer.ok ? null : answer.refusal.reason
     }
-    const member: Viewer = { userId: "someone", role: "member" }
+    const member: Viewer = {
+      userId: "someone",
+      role: "member",
+      accountId: "someones",
+    }
     expect(await reasonOf({ ...bench(), viewer: member })).toBe("not_allowed")
     expect(await reasonOf(bench(), 7)).toBe("bad_request")
     expect(await reasonOf(bench(), "none")).toBe("no_such_run")

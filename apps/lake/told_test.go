@@ -128,3 +128,34 @@ func TestTheTextsOfPolymarketAndOfTheMatchListAreRead(t *testing.T) {
 	w.sorted(f, "open poly_quotes", "shut poly_quotes", "shut poly_quotes", "shut poly_quotes", "shut poly_quotes")
 	w.well()
 }
+
+// A record of our own bots is sorted by every text that it holds, the fields around it too.
+func TestARecordOfOurBotsIsSortedByEveryMarketThatItNames(t *testing.T) {
+	w := newWorld(t)
+	w.only = []string{"bots"}
+	line := func(minute int, kind, ticker, around, more string) string {
+		return at(minute, 0, fmt.Sprintf(`{"type":"signal_log","bot":"made-up","run":"run-1","ticker":%q,"seq":1%s,"msg":{"seq":1,"line":{"kind":%q,"ts":1%s}}}`, ticker, around, kind, more))
+	}
+	var late, early, want, wantEarly []string
+	for _, c := range []struct{ kind, ticker, around, more, side string }{
+		{"signal", openMarket, "", "", "open"},
+		{"signal", "KXSHUT-30JAN01-T1", "", "", "shut"},
+		{"signal", openMarket, "", `,"reason":"as KXSHUT-30JAN01-T1 does"`, "shut"},
+		{"signal", openMarket, "", `,"reason":"first\nKXSHUT-30JAN01-T1"`, "shut"},
+		{"fill", openMarket, "", `,"why":"kxshut-30jan01-t1"`, "shut"},
+		{"order", openMarket, "", `,"of":{"x_KXSHUT_x":1}`, "shut"},
+		{"signal", openMarket, `,"twin":"KXSHUT-30JAN01-T1"`, "", "shut"},
+		{"signal", openMarket, "", `,"reason":"KXSHUTTER-30JAN01-T1"`, "open"},
+		// The settings of a run name the series that it trades and say nothing of them. A field that nobody knows can.
+		{"run", "", "", `,"rule":{"markets":["KXSHUT"]}`, "open"},
+		{"run", "", `,"twin":"KXSHUT-30JAN01-T1"`, "", "shut"},
+	} {
+		late, want = append(late, line(10, c.kind, c.ticker, c.around, c.more)), append(want, c.side+" bot_log")
+		early, wantEarly = append(early, line(1, c.kind, c.ticker, c.around, c.more)), append(wantEarly, "open bot_log")
+	}
+	after, before := w.putIn("lake", "bots", 10, late), w.putIn("lake", "bots", 1, early)
+	w.load()
+	w.sorted(after, want...)
+	w.sorted(before, wantEarly...)
+	w.well()
+}

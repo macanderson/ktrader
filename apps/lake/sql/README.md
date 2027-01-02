@@ -69,6 +69,9 @@ their lines hold, and test these files. Never run `notes.sql` over them: it woul
 | `series`, `events`, `markets`, `milestones`, `live` | `ref_frames.sql`                | `ref_series`, `ref_events`, `ref_markets`, `ref_milestones`, `ref_live`, one a stream, `ref_notes` into `notes` |
 | `past-trades`, `past-candles`                       | `frames.sql`, `past_frames.sql` | `past_trades` into `trades`, `past_candles` into `candles_1m`, `past_notes` into `notes`                        |
 
+What our own bots wrote down (`lake/v1`) is made by the job `bot-records`: `packages/live/src/jobs/bot-records.ts`. Run
+`frames.sql` and `bot_frames.sql` first, then `bot_log.sql` into `bot_log` and `bot_notes.sql` into `notes`.
+
 `../sources.go` has the same as code, and its tests fail when a file here belongs to no source.
 
 **Every non-empty line of the tape is one row of one table.** `goes_to` in `frames.sql` decides, by

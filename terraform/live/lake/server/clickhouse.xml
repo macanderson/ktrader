@@ -31,5 +31,10 @@
             <region>REGION</region>
             <use_environment_credentials>true</use_environment_credentials>
         </market>
+        <documents>
+            <endpoint>https://DOCUMENTS_BUCKET.s3.REGION.amazonaws.com/</endpoint>
+            <region>REGION</region>
+            <use_environment_credentials>true</use_environment_credentials>
+        </documents>
     </s3>
 </clickhouse>

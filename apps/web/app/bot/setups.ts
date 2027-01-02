@@ -18,7 +18,7 @@ import {
 import { keyOfParts, partsOfSetup } from "@ktrader/kalshi/setup-parts"
 
 import type { BotCommand } from "./api"
-import { planOfLegs, strategyOf } from "./plan-set"
+import { planKey, planOfLegs, strategyOf } from "./plan-set"
 import type { BotSide } from "./side"
 
 export interface SetupPlan {
@@ -76,18 +76,22 @@ export const setupsWithout = (
   )
 
 /**
- * What the button of a setup sends. The bot on paper starts over on the setup. The bot
- * with real money gets the strategies alone: only its owner's own start, settings, and
- * limits say when and how much it trades.
+ * What the button of a setup sends. The bot on paper starts over on the setup, whatever it
+ * trades. The bot with real money gets the strategies alone: only its owner's own start,
+ * settings, and limits say when and how much it trades. The server refuses them once the bot
+ * has another plan than `held`.
+ *
+ * @param held The plan that the page read.
  */
 export function commandOfSetup(
   { plan, legs }: Pick<SetupPlan, "plan" | "legs">,
-  side: BotSide
+  side: BotSide,
+  held: BotPlan | null
 ): Extract<BotCommand, { kind: "start_over" | "assign" | "assign_set" }> {
   if (plan.kind === "rule") {
     const strategy = strategyOf(plan.rule)
     return side === "real"
-      ? { kind: "assign", strategy }
+      ? { kind: "assign", strategy, onPlan: planKey(held) }
       : { kind: "start_over", strategy }
   }
   const sent = legs.map(({ id, rule, markets }) => ({
@@ -96,6 +100,6 @@ export function commandOfSetup(
     markets,
   }))
   return side === "real"
-    ? { kind: "assign_set", legs: sent }
+    ? { kind: "assign_set", legs: sent, onPlan: planKey(held) }
     : { kind: "start_over", legs: sent }
 }

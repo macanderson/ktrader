@@ -51,7 +51,11 @@ import { NOW, order, RULE } from "./testing/samples"
 import type { Viewer } from "./viewer"
 
 const owner: Viewer = { userId: "owner", role: "owner" }
-const other: Viewer = { userId: "other", role: "member" }
+const other: Viewer = {
+  userId: "other",
+  role: "member",
+  accountId: "other",
+}
 
 /** Two strategies side by side: one on two series with a share each, one on a third. */
 const LEGS: PlanLeg[] = [

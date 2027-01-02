@@ -500,7 +500,7 @@ export function BotRecord({
         <EmptyState
           size="small"
           title="The database is not connected"
-          description="The record is counted from the trades in the database. Connect a Neon database to the project on Vercel, give the bot the same one, and deploy again."
+          description="The record is counted from the trades in the database. Set DATABASE_URL on the server, give the bot the same database, and restart the server."
         />
       ) : record?.state === "unreachable" || failed !== null ? (
         <EmptyState

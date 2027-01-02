@@ -8,13 +8,14 @@ import {
 } from "./experiments/address"
 
 export type LabTab =
-  "results" | "experiments" | "changes" | "strategies" | "odds"
+  "results" | "experiments" | "changes" | "strategies" | "gaps" | "odds"
 
 const TABS: readonly LabTab[] = [
   "results",
   "experiments",
   "changes",
   "strategies",
+  "gaps",
   "odds",
 ]
 
@@ -45,6 +46,8 @@ export const labTabPath = (tab: LabTab, practice = false): Route => {
       return changesPath(null, practice)
     case "strategies":
       return withPractice("/lab/strategies", practice)
+    case "gaps":
+      return withPractice("/lab/gaps", practice)
     case "odds":
       return "/lab/odds"
   }

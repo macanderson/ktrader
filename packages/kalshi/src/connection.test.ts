@@ -136,6 +136,34 @@ describe("Connection", () => {
     expect(connection.has("orderbook_delta", B)).toBe(false)
   })
 
+  it("reads a message by itself, or inside `onArrival` when somebody wants to know when it came", async () => {
+    const clock = testClock(NOON + 60_000)
+    const { now } = clock
+    const exchange = await MockExchange.start({ now })
+    exchange.floor.addMarket(market(0))
+    const book = listenTo("orderbook_delta")
+    const order: string[] = []
+    book.channel.onMessage = (frame) => order.push(frame.type)
+    const connection = new Connection({
+      url: exchange.hosts.socket,
+      credentials: exchange.credentials,
+      channels: [book.channel],
+      now,
+      timing: QUICK,
+      onArrival: (handle) => {
+        order.push("arrived")
+        handle()
+      },
+    })
+    running.push(exchange, connection)
+    connection.want("orderbook_delta", [A])
+    connection.start()
+    await eventually(() => {
+      expect(order).toContain("orderbook_snapshot")
+    })
+    expect(order[order.indexOf("orderbook_snapshot") - 1]).toBe("arrived")
+  })
+
   it("adds the next market before it drops the last one", async () => {
     const trades = listenTo("trade", { addParams: { extra: 1 } })
     const { exchange, connection } = await setUp([trades.channel])

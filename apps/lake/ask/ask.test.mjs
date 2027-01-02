@@ -1,5 +1,5 @@
 // Proves `lake ask`: neither `author` nor `judge` gets a sealed row through any table, view or the
-// s3() function, the role decides the login, and the ten questions of ../README.md run on made-up rows.
+// s3() function, the role decides the login, and the eleven questions of ../README.md run on made-up rows.
 //
 // Run: node --test apps/lake/ask/ask.test.mjs, with the ClickHouse of ../sql/clickhouse-version.txt
 // on the path or named in CLICKHOUSE. It starts a server of its own, about 40 seconds. No AWS:
@@ -100,6 +100,7 @@ const TABLES = [
   "perp_trades",
   "perp_quotes",
   "notes",
+  "bot_log",
 ]
 // These name a market. The others hold no row of one.
 const WITH_TICKER = TABLES.filter(
@@ -145,6 +146,7 @@ async function boss(sql) {
 /** The frames as rows, one file a table, made by the SQL of ../sql in `clickhouse local`. */
 function convert() {
   const testdata = join(lake, "testdata")
+  const bots = join(lake, "sql", "bots_testdata")
   const sql = (name) => readFileSync(join(lake, "sql", `${name}.sql`), "utf8")
   writeFileSync(
     join(folder, "convert.sql"),
@@ -153,6 +155,12 @@ function convert() {
          toUInt32(_row_number + 1) AS src_line, extract(_path, 'node=([^/]+)') AS node, line
        FROM file('${testdata}/tape/v1/**/*.tsv', 'LineAsString');`,
       sql("frames"),
+      // The records of our own bots come from files of their own.
+      sql("bot_frames").replace(
+        "FROM raw_lines",
+        `FROM (SELECT substring(_path, ${bots.length + 2}) AS src_key, toUInt32(assumeNotNull(_row_number) + 1) AS src_line,
+           'bot' AS node, line FROM file('${bots}/lake/v1/**/*.tsv', 'LineAsString'))`
+      ) + ";",
       ...TABLES.map(
         (name) =>
           `SELECT * FROM (${sql(name)}\n) INTO OUTFILE '${folder}/files/${name}.native' FORMAT Native;`
@@ -1274,17 +1282,17 @@ const PARAMETERS = {
   index: "MADEUP_RTI",
 }
 
-test("the ten questions of ../README.md run as author on the made-up rows, and each gives rows", async () => {
+test("the eleven questions of ../README.md run as author on the made-up rows, and each gives rows", async () => {
   const readme = readFileSync(join(lake, "README.md"), "utf8")
   const questions = [
     ...readme.matchAll(/^### (\d+)\. ([^\n]+)\n[^]*?```sql\n([^]*?)```/gm),
   ].map(([, number, title, sql]) => ({ number: Number(number), title, sql }))
   assert.deepEqual(
     questions.map(({ number }) => number),
-    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
-    "ten questions, each `### <n>. <question>` with one block of sql"
+    [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+    "eleven questions, each `### <n>. <question>` with one block of sql"
   )
-  assert.equal(readme.match(/```sql/g).length, 10)
+  assert.equal(readme.match(/```sql/g).length, 11)
   await Promise.all(
     questions.map(async ({ number, title, sql }) => {
       const names = [...sql.matchAll(/\{(\w+):/g)].map(([, name]) => name)
@@ -1297,6 +1305,12 @@ test("the ten questions of ../README.md run as author on the made-up rows, and e
       assert.equal(got.code, 0, `${number}. ${title}\n${got.err}`)
       const lines = got.text.trimEnd().split("\n")
       assert.ok(lines.length >= 2, `${number}. ${title}: no row\n${got.text}`)
+      // The full book of 00:00:00.003 has 333 contracts at the price of our order, and a change adds 12.
+      if (number === 11) {
+        const [names, ...rows] = lines.map((line) => line.split("\t"))
+        const waited = rows.map((row) => row[names.indexOf("waited")])
+        assert.deepEqual(waited, ["345"], got.text)
+      }
       assert.ok(
         !/\bfrom\s+(?!lake\.|system\.columns|\(\s*select\s)/i.test(sql),
         `${number}: it names its table as lake.<table>`

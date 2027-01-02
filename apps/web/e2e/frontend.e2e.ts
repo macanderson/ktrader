@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect } from "@playwright/test"
 import type { BrowserContext, Page } from "@playwright/test"
 
 import {
@@ -9,7 +9,7 @@ import {
   MADE_UP_KEY,
   MADE_UP_TOKEN,
 } from "./servers"
-import { seen, wordsOf } from "./support"
+import { seen, watched as test, wordsOf } from "./support"
 
 /**
  * A frontend (`BACKEND_URL`): a build that has no database, no store and no samples, in
@@ -99,6 +99,7 @@ const SHOWN: [sample: string | null, paths: string[]][] = [
       "/lab/experiments",
       "/lab/strategies",
       "/lab/strategies/learned-odds",
+      "/lab/gaps",
       "/lab/odds",
       "/backtest",
       "/flow?practice",
@@ -257,6 +258,7 @@ test("without its backend every page says so, and the menu stays", async ({
     "/lab/experiments/sample-early-exit",
     "/lab/strategies",
     "/lab/strategies/learned-odds",
+    "/lab/gaps",
     "/lab/odds",
     "/backtest",
     "/settings/profile",

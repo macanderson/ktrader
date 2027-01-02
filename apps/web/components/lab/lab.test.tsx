@@ -73,6 +73,7 @@ describe("the tabs", () => {
       ["/lab/changes", "Changes"],
       ["/lab/strategies", "Strategies"],
       ["/lab/strategies/learned-odds", "Strategies"],
+      ["/lab/gaps", "Gaps"],
       ["/lab/odds", "Odds"],
     ] as const) {
       const open = at(path).match(/<a[^>]*aria-current="page"[^>]*>([^<]*)/g)
@@ -87,6 +88,7 @@ describe("the tabs", () => {
       "/lab/experiments",
       "/lab/changes",
       "/lab/strategies",
+      "/lab/gaps",
       "/lab/odds",
     ])
     expect(hrefs(at("/lab", "practice="))).toEqual([
@@ -94,6 +96,7 @@ describe("the tabs", () => {
       "/lab/experiments?practice=",
       "/lab/changes?practice=",
       "/lab/strategies?practice=",
+      "/lab/gaps?practice=",
       "/lab/odds",
     ])
   })
