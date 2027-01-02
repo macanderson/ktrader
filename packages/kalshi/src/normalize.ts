@@ -162,6 +162,29 @@ export function specFrom(value: unknown, context: MarketContext): MarketSpec {
 }
 
 /**
+ * What a market's facts take from its own fields, read as `specFrom` reads them, for `facts-feed.ts`: the
+ * lifecycle messages name these fields as REST does, and say them piece by piece.
+ */
+export function termsFrom(
+  row: Row,
+  series: string
+): Pick<
+  MarketSpec,
+  "kind" | "floorStrike" | "capStrike" | "floorInclusive" | "bands"
+> & { decimals: number } {
+  const kind = KINDS[series] ?? "other"
+  const decimals = decimalsFrom(row, series)
+  return {
+    kind,
+    decimals,
+    floorStrike: floorFrom(row, kind, decimals),
+    capStrike: capFrom(row, kind, decimals),
+    floorInclusive: strikeTypeOf(row) !== "greater",
+    bands: bandsFrom(row),
+  }
+}
+
+/**
  * How Kalshi says a market ended. `scalar` means that it was settled at a value
  * between yes and no: `field` then holds what one YES contract pays, in dollars,
  * with up to six decimals. It is rounded to the 1/10,000 dollar that prices are
