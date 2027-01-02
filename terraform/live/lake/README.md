@@ -52,7 +52,7 @@ the machine (`server/update.sh`), which installs, fetches the list, runs the doo
 (`server/start.sh`): with a `lake rebuild` first when the bucket holds Parquet and the disk is empty. ClickHouse
 restarts only for another version or other settings. Then the checks, a line for each, `pass` or `FAIL`: what
 has to run does, with one loader; the list is the one that was applied; a second loader and a rebuild beside it
-are refused; everything since 30 December 2026 is loaded; `lake health`; the newest row is under 15 minutes old
+are refused; everything since 30 December 2026 is loaded and sorted as this commit sorts; `lake health`; the newest row is under 15 minutes old
 for an hour on end; `lake check 2026-12-31`, and every whole day with `--every-day`; a query over that day of
 all trades within 10 seconds, from the fast disk and from S3; `lake ask` as `author` and as `judge` through
 Session Manager; a sealed row refused to both, by asking for a count; held rows for `judge` alone; the log of
@@ -85,7 +85,10 @@ the loader again. When it fails the loader stays off until one went through.
 Terraform puts that file into the lake's private bucket as `server/sealed.tsv`, and writes its name and hash into the
 plan and the state, never a line. `ktrader-lake-seal` fetches it at every install, before every start of the loader and
 every five minutes. A list with a fault is not taken, the one before stays, and `ktrader-lake-silent` rings.
-**A changed list:** merge it in `ktrader-data`, then `terraform/run.sh lake apply`.
+**A changed list:** merge it in `ktrader-data`, then `terraform/run.sh lake apply`. Files with rows that a new line can
+shut are read by nobody but the loader at once, and come back one by one as the loader has sorted them again, newest
+first. The same holds after an update whose loader sorts better than the one before (`apps/lake/hidden.go`), and the
+check of the backlog waits for it: `SELECT count() FROM lake_load.unsorted` as `loader` says how many are left.
 
 Through the bucket and not through Parameter Store (decision of 1 January 2027, no ADR number: cloud session): the
 machine reads that bucket anyway, and its role goes on without a right to any parameter.

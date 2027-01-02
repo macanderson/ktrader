@@ -15,6 +15,9 @@ import (
 	"time"
 )
 
+// For a statement that writes into the partitions of more days than the hundred that ClickHouse takes at once.
+const everyDay = "max_partitions_per_insert_block = 0"
+
 // swap puts a table that was filled as `<name>_new` in the place of `<name>`.
 func (l *loader) swap(ctx context.Context, database, table string) error {
 	var there []struct {
@@ -69,7 +72,7 @@ func (l *loader) rebuild(ctx context.Context) error {
 	steps := []string{
 		l.olderTable(open, "loaded", loadedColumns),
 		fresh(fastTable(open.database, "loaded_fast_new", loadedColumns, "src_key")),
-		"INSERT INTO lake.loaded_fast_new SELECT * FROM lake.loaded_older",
+		"INSERT INTO lake.loaded_fast_new SELECT * FROM lake.loaded_older SETTINGS " + everyDay,
 	}
 	for _, statement := range steps {
 		if err := l.db.run(ctx, statement); err != nil {
@@ -134,5 +137,46 @@ func (l *loader) refill(ctx context.Context, k kind, t table) error {
 		}
 		log.Printf("%s.%s: %s is on the fast disk again", k.database, t.name, one.Day)
 	}
+	if err := l.noteHalves(ctx, k, t); err != nil {
+		return err
+	}
 	return l.swap(ctx, k.database, t.name+"_fast")
+}
+
+// noteHalves does the same for the days that only the bucket holds, and reads none of their rows: an object's
+// name says of which file it is. Only an object that no row of `loaded` stands for is opened, for its `src_key`.
+func (l *loader) noteHalves(ctx context.Context, k kind, t table) error {
+	var objects []struct {
+		Path string `json:"path"`
+	}
+	if err := l.db.rows(ctx, "", fmt.Sprintf("SELECT DISTINCT _path AS path FROM s3(%s, 'One') WHERE %s < %s ORDER BY path",
+		text(l.set.url(l.set.lakeBucket, k.folder+"/"+t.name+"/**.parquet")), dayOfPath, text(l.firstFast(t).Format(time.DateOnly))), &objects); err != nil {
+		return err
+	}
+	if len(objects) == 0 {
+		return nil
+	}
+	loaded := map[string]bool{}
+	if err := l.keys(ctx, fmt.Sprintf("SELECT src_key FROM lake.loaded_fast WHERE _partition_id < '%s'", l.firstFast(t).Format("20060102")), loaded); err != nil {
+		return err
+	}
+	known := map[string]bool{}
+	for key := range loaded {
+		if f, isFile := l.fileOf(key); isFile {
+			known[f.lakeKey(k.folder, t.name)] = true
+		}
+	}
+	for _, object := range objects {
+		// `<bucket>/<key>`.
+		_, key, _ := strings.Cut(strings.TrimPrefix(object.Path, "/"), "/")
+		if known[key] {
+			continue
+		}
+		if err := l.db.run(ctx, fmt.Sprintf("INSERT INTO lake_load.began SELECT DISTINCT src_key, 'began', now64(9) FROM s3(%s, 'Parquet', 'src_key String')",
+			text(l.set.url(l.set.lakeBucket, key)))); err != nil {
+			return err
+		}
+		log.Printf("%s.%s: %s is of a file that is not loaded: the loader takes it out at its next start", k.database, t.name, key)
+	}
+	return nil
 }

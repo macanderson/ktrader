@@ -659,9 +659,7 @@ test.describe("Strategies", () => {
   }) => {
     const main = await open(page, context)
     await main.getByRole("button", { name: /^Suggestions/ }).click()
-    const proposal = main
-      .getByRole("listitem")
-      .filter({ hasText: "For the paper bot" })
+    const proposal = main.getByRole("listitem").filter({ hasText: CARD })
     await proposal.getByRole("button", { name: /^Move the paper bot/ }).click()
     // An agent was faster. It gave each bot one for which nothing better is known.
     await assignElsewhere(page, "real", "version:learned-odds@10")

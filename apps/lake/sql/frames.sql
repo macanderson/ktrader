@@ -129,7 +129,9 @@ CREATE OR REPLACE FUNCTION lake_unknown AS (table_name, extra) ->
         -- By the file's name where two files fill one table. A trade's time in full, and the path that gave the row.
         'past_trades', ['created_time', '_frame.from'],
         'past_candles', ['_frame.from'],
-        'match', ['kalshi_side', 'family', 'outcome']
+        'match', ['kalshi_side', 'family', 'outcome'],
+        -- What the recorder writes beside Kalshi's object.
+        'ref_live', ['event_tickers']
     )[table_name], k), lake_extra_names(extra));
 
 -- 4 Numbers that `extra` could not give back. `extra` is built from JSONExtractKeysAndValuesRaw,
