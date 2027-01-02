@@ -25,6 +25,14 @@ export class FactsHistory {
     return true
   }
 
+  /**
+   * Something may have been missed: nothing is known until the market's facts come again, and then from the time that
+   * they say. False when nothing was known before.
+   */
+  lose(): boolean {
+    return this.known.splice(0).length > 0
+  }
+
   at(ts: number): MarketFacts | null {
     return (
       this.known[lastWhere(this.known, (one) => one.ts <= ts)]?.facts ?? null

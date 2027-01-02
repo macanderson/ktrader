@@ -41,7 +41,7 @@ const TODAY = Math.floor(NOW / DAY) * DAY
 const BEGAN = TODAY - 2 * DAY
 const dayOf = (ts: number): string => new Date(ts).toISOString().slice(0, 10)
 const [ETHER, BITCOIN] = ["KXETH15M-W1-00", "KXBTC15M-W1-00"]
-const [HOURLY, CURRENCY] = ["KXBTCD-W1-T1", "KXEURUSD15M-W1-00"]
+const [HOURLY, CURRENCY] = ["KXBTCD-W1-T1", "KXEURUSD15M-W1-30"]
 
 let database: TestDatabase
 let tools: TestTools

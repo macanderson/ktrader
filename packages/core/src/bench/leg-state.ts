@@ -96,7 +96,7 @@ const notesOn = (bots: readonly BenchBot[]): string[] =>
   })
 
 /** The bot whose stake stands highest. One that does not say is no lower than the others. */
-const highest = (bots: readonly BenchBot[]): BenchBot | undefined =>
+export const highest = (bots: readonly BenchBot[]): BenchBot | undefined =>
   bots.reduce<BenchBot | undefined>(
     (best, bot) =>
       best === undefined ||
@@ -128,6 +128,13 @@ const LEFT_OPEN: Readonly<
     states: ["idle"],
   },
 }
+
+/** Whether the leg may stand further than `state`, because a source that could tell did not answer. */
+export const isLeftOpen = (
+  state: BenchState,
+  unread: readonly BenchSource[]
+): boolean =>
+  unread.some((source) => LEFT_OPEN[source]?.states.includes(state) === true)
 
 const GIVEN_UP: Readonly<Record<BenchGivenUp["how"], string>> = {
   withdrawn: "This version was withdrawn",
@@ -261,7 +268,8 @@ function needsOf(
   }
 }
 
-const onMoneyOf = (bots: readonly BenchBot[]): BenchBot[] =>
+/** The bots with real money that are on. */
+export const onMoneyOf = (bots: readonly BenchBot[]): BenchBot[] =>
   bots.filter(({ side, isOn }) => side === "real" && isOn === true)
 
 /** Why the leg is in none of the states, as far as the bots can say it. */

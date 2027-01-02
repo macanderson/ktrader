@@ -30,8 +30,10 @@
  * Every fact is Kalshi's own and was read there: a series and its title from
  * `GET /series/<ticker>`, the id of an index from the documentation of the
  * `cfbenchmarks_value` channel, the decimals of a reading and the series that
- * draws the index from `GET /live_data/events/<event>`, and the decimals of a
- * result from the strikes and results of the series' settled markets.
+ * draws the index from `GET /live_data/events/<event>`, the decimals of a
+ * result from the strikes and results of the series' settled markets, and how a
+ * ticker ends from `GET /markets?series_ticker=<ticker>`. Of KXNDQ15M no market was
+ * found there, so how its tickers end is not known.
  *
  * A row here says nothing about what a rule earns on a series. What a rule made
  * in its tests is on the pages that show results.
@@ -133,6 +135,12 @@ export interface KalshiSeries {
   minutes: number
   /** Kalshi's title of the series, which its links are made from. */
   title: string
+  /**
+   * The digits that every market ticker of an up-or-down series ends in, where they are
+   * not the minute of its close. Left out: they are that minute. Kalshi ends every
+   * 15-minute currency contract in "-30": KXEURUSD15M-26DEC021245-30 closes at 12:45 PM.
+   */
+  tickerEnd?: "30"
   /**
    * True when a rule was tested on this series' own history. Left out: none
    * was yet. An up-or-down series of a coin is heard, kept and learned from
@@ -434,6 +442,7 @@ export const KALSHI_SERIES: readonly KalshiSeries[] = [
     kind: "updown",
     minutes: 15,
     title: "15-minute EURUSD",
+    tickerEnd: "30",
   },
   {
     series: "KXEURUSDAH",
@@ -448,6 +457,7 @@ export const KALSHI_SERIES: readonly KalshiSeries[] = [
     kind: "updown",
     minutes: 15,
     title: "Fifteen-min USDJPY",
+    tickerEnd: "30",
   },
   {
     series: "KXGBPUSD15M",
@@ -455,6 +465,7 @@ export const KALSHI_SERIES: readonly KalshiSeries[] = [
     kind: "updown",
     minutes: 15,
     title: "15-minute GBPUSD",
+    tickerEnd: "30",
   },
   {
     series: "KXUSDCAD15M",
@@ -462,6 +473,7 @@ export const KALSHI_SERIES: readonly KalshiSeries[] = [
     kind: "updown",
     minutes: 15,
     title: "15-minute USDCAD",
+    tickerEnd: "30",
   },
   {
     series: "KXAUDUSD15M",
@@ -469,6 +481,7 @@ export const KALSHI_SERIES: readonly KalshiSeries[] = [
     kind: "updown",
     minutes: 15,
     title: "15-minute AUDUSD",
+    tickerEnd: "30",
   },
   {
     series: "KXINX15M",

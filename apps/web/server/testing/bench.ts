@@ -33,10 +33,15 @@ import {
   candidateTestsDocument,
   startCandidateTests,
 } from "@ktrader/live/candidate-tests"
+import { systemClock } from "@ktrader/live/clock"
+import type { JobReport } from "@ktrader/live/jobs/report"
 import { saveFirstDays } from "@ktrader/live/testing/candidate-days"
 import { afterAll, beforeAll, beforeEach } from "vitest"
 
+import type { BotTools } from "../../app/api/bot/service"
+import type { BotSide } from "../../app/bot/side"
 import { readLabBench } from "../../lib/lab/bench/load"
+import { type BenchMovesDid, runBenchMoves } from "../bench-moves-job"
 import type { BenchLegTold, StrategyBench } from "../capabilities/bench"
 import type { Asker } from "../capabilities/invoke"
 
@@ -108,6 +113,26 @@ export const legOf = (
   return leg
 }
 
+/** The two bots from before the list, as the owner's own job has them and not as an agent. */
+const botsOfOwner = async (
+  tools: TestTools
+): Promise<Record<BotSide, BotTools>> => ({
+  paper: { ...(await tools.bot("paper")), caller: "person" },
+  real: { ...(await tools.bot("real")), caller: "person" },
+})
+
+/** The job that writes the log of moves, for the owner and at the time of the test's clock. */
+export const lookAtBench = (
+  tools: TestTools
+): Promise<JobReport<BenchMovesDid>> =>
+  runBenchMoves({
+    store: tools.store,
+    clock: { ...systemClock, now: tools.now },
+    deadline: Infinity,
+    openDb: tools.openDb,
+    bots: () => botsOfOwner(tools),
+  })
+
 interface BotId {
   id: string
   side: "paper" | "real"
@@ -119,13 +144,15 @@ export function benchWorld() {
     test: TestDatabase
     tools: TestTools
     asker: Asker
+    /** For a second world in one test: everything is empty again. */
+    startAgain: () => Promise<void>
   }
   beforeAll(async () => {
     world.test = await openTestDatabase()
     await ensureSchema(world.test.db)
   })
   afterAll(() => world.test.close())
-  beforeEach(async () => {
+  world.startAgain = async () => {
     await startOver(world.test)
     world.tools = testTools(OWNER, () => Promise.resolve(world.test.db))
     world.asker = {
@@ -135,7 +162,8 @@ export function benchWorld() {
     await saveFirstDays(world.tools.store)
     await says({ id: "real", side: "real" }, {})
     await says({ id: "paper", side: "paper" }, {})
-  })
+  }
+  beforeEach(world.startAgain)
 
   const says = ({ id, side }: BotId, more: Partial<Said>): Promise<void> =>
     writeBotStatus(
@@ -167,6 +195,14 @@ export function benchWorld() {
     return list?.bots.find((bot) => bot.name === name)?.id ?? ""
   }
 
+  /** One bot on paper and one with real money, both started. */
+  const makeBoth = async () => ({
+    wren: await makeBot("Wren", ON_PAPER, SOLANA, { money: "paper" }),
+    heron: await makeBot("Heron", WITH_MONEY, ETHER, {
+      ...{ money: "real", series: ETHER, sharePercent: 40 },
+    }),
+  })
+
   return {
     world,
     says,
@@ -188,13 +224,16 @@ export function benchWorld() {
       if (!read.ok) throw new Error(read.problem)
       return read.value
     },
-    /** One bot on paper and one with real money, both started. */
-    makeBoth: async () => ({
-      wren: await makeBot("Wren", ON_PAPER, SOLANA, { money: "paper" }),
-      heron: await makeBot("Heron", WITH_MONEY, ETHER, {
-        ...{ money: "real", series: ETHER, sharePercent: 40 },
-      }),
-    }),
+    makeBoth,
+    /** The same, and the one with real money tells a stake. Before that the log of moves waits for it. */
+    makeBothTell: async (): ReturnType<typeof makeBoth> => {
+      const both = await makeBoth()
+      await says(
+        { id: both.heron, side: "real" },
+        runOf(WITH_MONEY, ETHER, 0.35)
+      )
+      return both
+    },
     /** Where a document of a bot lies. */
     fileOf: (bot: BotId, name: "control.json" | "status.json"): string =>
       `${botFolder(ownerOfBot(OWNER, bot))}${name}`,

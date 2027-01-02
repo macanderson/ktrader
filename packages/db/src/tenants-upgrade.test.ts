@@ -45,7 +45,7 @@ const MADE = [
   "user_profiles",
 ]
 /** Tables that later migrations added. They are empty too. */
-const MADE_LATER = ["factory_ledger", "factory_link"]
+const MADE_LATER = ["bench_moves", "factory_ledger", "factory_link"]
 
 let test: TestDatabase
 let owner: Viewer

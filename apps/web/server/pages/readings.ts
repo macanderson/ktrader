@@ -175,7 +175,7 @@ export const READINGS = {
     return shown.ok ? shown.value : null
   }),
 
-  /** What both bots trade, for the dashboard, the markets and the Bot page. */
+  /** What the bots trade, for the dashboard, the markets and the Bot page. */
   trading: reading(isNothing, async () => {
     const bots = await bothBots()
     return (

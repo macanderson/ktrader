@@ -1,5 +1,6 @@
 import type { Fill, RunMode } from "@ktrader/core"
 import { planFor } from "@ktrader/core"
+import { newRunId } from "@ktrader/core/bots/run-id"
 import { newClientId } from "@ktrader/core/risk/order-machine"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { SCORING } from "@ktrader/core/sim/scoring"
@@ -323,15 +324,56 @@ describe("the track job", () => {
     expect(await desk.lines()).toMatchObject([{ test: { days: 10 } }])
   })
 
-  it("keeps the runs of another paper bot out of the line of the old one", async () => {
+  it("writes two lines for two paper bots that traded the same, and the old one's as it always was", async () => {
     const desk = deskOf()
     const both = { ticker: "KXBTC15M-OTHERS-1", ts: NOW - HOUR }
     await desk.trade("p8", "paper", [{ ...both, result: "yes" }])
     await desk.trade("rmjq2x0abb0000z", "paper", [both])
     await desk.look()
-    expect(await desk.lines()).toMatchObject([
-      { runs: ["p8"], live: { trades: 1, qty: 300 } },
+    const lines = await desk.lines()
+    const old = lines.filter(({ runs }) => runs.includes("p8"))
+    expect(old).toMatchObject([{ runs: ["p8"], live: { trades: 1, qty: 300 } }])
+    // A reader from before every bot had its line finds what it always found.
+    expect(old[0]).not.toHaveProperty("bot")
+    expect(lines.filter((line) => !old.includes(line))).toMatchObject([
+      {
+        ...{ bot: "b0000z", runs: ["rmjq2x0abb0000z"] },
+        live: { trades: 1, qty: 300 },
+      },
     ])
+  })
+
+  it("writes the lines of every bot, two with real money and three on paper, and tells an agent of the main paper bot alone", async () => {
+    const desk = deskOf()
+    const ticker = "KXBTC15M-FIVE-1"
+    const both = { ticker, ts: NOW - HOUR }
+    await desk.trade(newRunId(true, NOW), "live", [{ ...both, result: "yes" }])
+    await desk.trade(newRunId(true, NOW, "b0000r"), "live", [both])
+    await desk.trade(newRunId(false, NOW), "paper", [both])
+    await desk.trade(newRunId(false, NOW, "b0000p"), "paper", [both])
+    await desk.trade(newRunId(false, NOW, "b0000q"), "paper", [both])
+    await desk.look()
+    const seen = async (caller: "person" | "agent", bots?: readonly string[]) =>
+      (await readTrack(desk.store, desk.viewer, [], caller, bots))
+        .map(({ bot, side, live }) => `${side} ${bot ?? "old"} ${live.trades}`)
+        .sort()
+    expect(await seen("person")).toEqual([
+      "paper b0000p 1",
+      "paper b0000q 1",
+      "paper old 1",
+      "real b0000r 1",
+      "real old 1",
+    ])
+    // One of the other paper bots can be in a blind test, so an agent has to name it.
+    expect(await seen("agent")).toEqual([
+      "paper old 1",
+      "real b0000r 1",
+      "real old 1",
+    ])
+    expect(await seen("agent", ["b0000q"])).toEqual(["paper b0000q 1"])
+    expect(await seen("person", ["paper"])).toEqual(["paper old 1"])
+    // Once more with nothing new: no line is written again.
+    expect((await desk.look()).did.written).toEqual([])
   })
 
   it("counts a line again that was written with another count of the same trades", async () => {

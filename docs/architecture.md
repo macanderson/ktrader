@@ -923,7 +923,7 @@ names a series, except for the live odds that only Bitcoin's contracts have (`ha
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `/`                     | How each account does, whether that gets better or worse, and every market being traded                                   |
 | `/markets`              | Which contract types there are, and who trades each                                                                       |
-| `/markets/<contract>`   | One contract type: both bots, the live odds, each strategy against its test, newest trades                                |
+| `/markets/<contract>`   | One contract type: the bots, the live odds, each strategy against its test, newest trades                                 |
 | `/bots`                 | Every bot: its share of the capital, its trades and its profit against the tests                                          |
 | `/bot`                  | One bot: the profit and loss of its run against the tests, what it does now, its settings                                 |
 | `/strategies`           | What can be traded, best first in each asset class, and the record of paper and real money                                |
@@ -932,7 +932,7 @@ names a series, except for the live odds that only Bitcoin's contracts have (`ha
 | `/lab/experiments`      | Every experiment of the registry, newest first, and each on `/lab/experiments/<id>`. `/lab/experiments/new` registers one |
 | `/lab/changes`          | Every change to the trading, with its reason and what came of it                                                          |
 | `/lab/strategies`       | The strategies, and on `/lab/strategies/<id>` each version, what is new in it, and its tests                              |
-| `/lab/bench`            | How far each strategy is, from a paper bot to real money, its evidence and what it needs. It changes nothing              |
+| `/lab/bench`            | How far each strategy is, from a paper bot to real money, its evidence, what it needs and its last moves                  |
 | `/lab/gaps`             | What the gap scanner finds on paper, and its switch (`docs/gap-scan.md`)                                                  |
 | `/lab/odds`             | How ktrader makes up its mind, and how good its odds have been                                                            |
 | `/shared`               | For a member: what is shared with them, and their bot (`docs/shared-strategies.md`)                                       |
@@ -943,8 +943,11 @@ names a series, except for the live odds that only Bitcoin's contracts have (`ha
 `tradingOf` in `apps/web/app/trading/model.ts` joins what the bots trade with the tests,
 once, for all of these pages, and each shows another part. So two pages never disagree about
 a number, and none is a copy of another: before you put a block on a second page, link to the
-page that has it. It counts the trades of the first two bots alone, like the track job
-(`docs/jobs.md`). The strategy pages count those of every bot.
+page that has it. Its number for real money is that of every bot with real money together, and
+its number for paper that of the main paper bot alone (`countsForSide` in
+`packages/core/src/bots/list.ts`). Each other paper bot stands with its name beside them and is
+never added. An agent does not get those: one can be in a blind test (`isShownTo` in
+`apps/web/app/strategies/bot-readings.ts`).
 
 The dashboard at `/` is a row of numbers to watch for each account, real money first and
 never added to paper: profit, return, win rate, trades, profit per trade, fees and largest

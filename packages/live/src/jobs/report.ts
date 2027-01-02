@@ -25,6 +25,12 @@ export interface JobReport<Did> {
    * and when only something beside the main task went wrong.
    */
   failed?: string
+  /**
+   * What the run could not read, or not all of it, in words that fit "could not read all of …".
+   * Empty when it read everything, and missing when it did not look or never says. A run is a good
+   * one all the same, so health speaks up when something stays in here for a day (`UNREAD_LATE_MS`).
+   */
+  unread?: string[]
 }
 
 export interface JobTools {
@@ -108,6 +114,7 @@ export function reportOf<Did>(
     left: string | null
     missing?: Missing[]
     failed?: string | null
+    unread?: string[]
   }
 ): JobReport<Did> {
   const missing = new Set<Missing>(rest.missing)
@@ -120,5 +127,6 @@ export function reportOf<Did>(
     did: rest.did,
     left: rest.left,
     ...(rest.failed ? { failed: rest.failed } : {}),
+    ...(rest.unread ? { unread: rest.unread } : {}),
   }
 }
