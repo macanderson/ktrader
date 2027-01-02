@@ -2,6 +2,7 @@ import { generateKeyPairSync } from "node:crypto"
 
 import { isMisdated, quoteAge } from "@ktrader/core"
 import type { Book, BookSide, Price, Qty, Quote } from "@ktrader/core"
+import type { MarketEvent } from "@ktrader/core/variables/events"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
@@ -15,6 +16,27 @@ import { ScriptLine } from "./testing/script-line"
 import { StepClock } from "./testing/step-clock"
 
 const market = (n: number) => windowSpec(NOON + n * 900_000)
+/** Set by a test: every feed of facts then fails on every message, as a fault of its own would. */
+const factsFault = vi.hoisted(() => ({ isOn: false }))
+vi.mock(import("./facts-feed"), async (importOriginal) => {
+  const real = await importOriginal()
+  return {
+    ...real,
+    createFactsFeed: (options) => {
+      const feed = real.createFactsFeed(options)
+      return {
+        get size() {
+          return feed.size
+        },
+        hear: (message, seenTs) => {
+          if (factsFault.isOn) throw new TypeError("a fault of the feed")
+          return feed.hear(message, seenTs)
+        },
+      }
+    },
+  }
+})
+
 /** The contract that is trading, and the next one. */
 const A = market(0).ticker
 const B = market(1).ticker
@@ -609,6 +631,79 @@ describe("news", () => {
     await eventually(() => expect(only("missed")).toHaveLength(2))
     exchange.announce({ event_type: "close_date_updated", market_ticker: A })
     await eventually(() => expect(only("missed")).toHaveLength(3))
+  })
+})
+
+describe("the facts of markets", () => {
+  const news = () => {
+    const { eventTicker, openTs, closeTs } = market(2)
+    const ticker = market(2).ticker
+    const listed = {
+      event_type: "created",
+      market_ticker: ticker,
+      open_ts: openTs / 1_000,
+      close_ts: closeTs / 1_000,
+      additional_metadata: { event_ticker: eventTicker },
+    }
+    const strike = {
+      event_type: "metadata_updated",
+      market_ticker: ticker,
+      floor_strike: 60_250.5,
+      strike_type: "greater_or_equal",
+    }
+    return { ticker, listed, strike }
+  }
+
+  /** The same news, and what came of it at both doors. */
+  async function tell(options: Partial<SocketOptions>) {
+    const line = await setUp({}, {}, options)
+    await eventually(() => expect(line.only("missed")).toHaveLength(1))
+    const { ticker, listed, strike } = news()
+    line.exchange.announce(listed)
+    line.exchange.announce(strike)
+    line.exchange.settle(A, "yes")
+    await eventually(() => expect(line.only("market")).toHaveLength(3))
+    const told = [...line.only("market"), ...line.only("missed")]
+    return { ...line, ticker, told }
+  }
+
+  it("go to whoever hears the market events, dated by Kalshi", async () => {
+    const heard: MarketEvent[] = []
+    const { ticker, clock } = await tell({
+      onMarketEvent: (event) => heard.push(event),
+    })
+    const facts = heard.filter((event) => event.type === "facts")
+    expect(facts.map((one) => [one.ticker, one.facts.floorStrike])).toEqual([
+      [ticker, null],
+      [ticker, 60_250.5],
+    ])
+    for (const { ts, seenTs } of facts) {
+      expect(ts).toBeGreaterThanOrEqual(NOON)
+      expect(ts).toBeLessThanOrEqual(clock.now())
+      expect(seenTs).toBeGreaterThanOrEqual(NOON)
+    }
+  })
+
+  it("change nothing of what the others hear, also when their feed fails", async () => {
+    const without = await tell({})
+    const heard: MarketEvent[] = []
+    const onMarketEvent = (event: MarketEvent) => heard.push(event)
+    const listening = await tell({ onMarketEvent })
+    expect(listening.told).toEqual(without.told)
+    expect(heard.filter((event) => event.type === "facts")).not.toEqual([])
+
+    heard.length = 0
+    factsFault.isOn = true
+    try {
+      const faulty = await tell({ onMarketEvent })
+      expect(faulty.told).toEqual(without.told)
+      // The connection did not take it for a message that it could not read.
+      expect(faulty.only("missed")).toHaveLength(1)
+      expect(faulty.socket.status().isLive).toBe(true)
+      expect(heard.filter((event) => event.type === "facts")).toEqual([])
+    } finally {
+      factsFault.isOn = false
+    }
   })
 })
 

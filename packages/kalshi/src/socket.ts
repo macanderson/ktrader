@@ -22,6 +22,8 @@ import type { MarketEvent } from "@ktrader/core/variables/events"
 import { BITCOIN, upDownOf } from "./coins"
 import { Connection, REAL_TIMERS } from "./connection"
 import type { Channel, ClockMeasure, Dial, Timers, Timing } from "./connection"
+import { createFactsFeed } from "./facts-feed"
+import type { FactsEvent, FactsFeed } from "./facts-feed"
 import { LIVE_HOSTS } from "./hosts"
 import {
   eventFeesFrom,
@@ -104,7 +106,8 @@ export interface SocketOptions {
   credentials: KalshiCredentials
   onEvent: (event: SocketEvent) => void
   /**
-   * Every change of a book, every trade and every reading of the index as it arrives, for the
+   * Every change of a book, every trade, every reading of the index and every change of a market's
+   * facts (`facts-feed.ts`, of the series of `series`) as it arrives, for the
    * variables (`packages/core/src/variables`). `onEvent` gives a book ten times a second at most,
    * and what came and went in between cannot be seen there. Left out, nothing is made for it.
    * It runs in the socket's own turn, so it may not throw.
@@ -168,6 +171,8 @@ export class KalshiSocket {
   /** Empty: this connection asks for no index. */
   private readonly indexId: string
   private readonly series: ReadonlySet<string>
+  /** Null without `onMarketEvent`. */
+  private readonly facts: FactsFeed | null
   private stopTicking: (() => void) | undefined
   private secondTs = 0
 
@@ -210,6 +215,7 @@ export class KalshiSocket {
     this.now = now ?? Date.now
     this.emit = onEvent
     this.onMarketEvent = onMarketEvent
+    this.facts = onMarketEvent ? createFactsFeed() : null
     this.timers = options.timers ?? REAL_TIMERS
     this.indexId = index === null ? "" : (index ?? BITCOIN.index)
     this.series = new Set(series ?? BITCOIN_SERIES)
@@ -477,7 +483,7 @@ export class KalshiSocket {
     this.requote(ticker)
   }
 
-  private onNews({ type, msg }: Frame): void {
+  private onNews({ type, msg, sentTs }: Frame): void {
     const row = asRow(msg, type)
     // Everything that happens on Kalshi passes through here.
     const ticker = row.market_ticker ?? row.event_ticker
@@ -491,6 +497,19 @@ export class KalshiSocket {
       const news = marketChangeFrom(row)
       if (news) this.emit({ type: "market", ...news })
     }
+    this.tellFacts({ type, msg, sentTs })
+  }
+
+  /** After what `onEvent` hears, which the facts must never stand in the way of. */
+  private tellFacts(message: Pick<Frame, "type" | "msg" | "sentTs">): void {
+    let events: FactsEvent[]
+    try {
+      events = this.facts?.hear(message, this.now()) ?? []
+    } catch {
+      // A fault of the feed. Facts are missing then, and all else of the connection goes on.
+      return
+    }
+    for (const event of events) this.onMarketEvent?.(event)
   }
 
   private reportGaps(tickers: string[]): void {
