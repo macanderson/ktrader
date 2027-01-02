@@ -1,0 +1,104 @@
+# New versions of what this repository uses, as pull requests of Dependabot. An agent merges them
+# like its own (AGENTS.md, "Merge by yourself").
+# .github/checks/dependency-updates.test.mjs fails when a lockfile or Dockerfile is in no list here.
+#
+# One pull request can start every machine of CI, so each kind has a day of its own and few are
+# open at once. New majors are apart from the rest: one that breaks something holds up nothing else.
+# A version is a week old before it is proposed: a stolen release is mostly found within days.
+#
+# Dependabot does not see what is named elsewhere: gitleaks in ci.yml, the images and tools named in
+# .github/checks/*.sh and in terraform, "packageManager" in package.json, and research/.
+version: 2
+updates:
+  - package-ecosystem: npm # pnpm as well
+    directories:
+      - "/"
+      - "/infra"
+    schedule: { interval: weekly, day: monday, time: "04:10" }
+    cooldown: { default-days: 7 }
+    open-pull-requests-limit: 3
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # Goes with .nvmrc: .github/checks/repository.test.mjs, "the version of Node".
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: github-actions
+    directories:
+      - "/"
+      - "/.github/actions/hand-on"
+      - "/.github/actions/setup"
+    schedule: { interval: weekly, day: tuesday, time: "04:10" }
+    cooldown: { default-days: 7 }
+    open-pull-requests-limit: 2
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+      major:
+        update-types: [major]
+
+  # A merge that renews the base of the recorder's image starts the recorder again, in a quiet
+  # minute. No bot moves: a person or an agent chooses its version.
+  - package-ecosystem: docker
+    directories:
+      - "/.github/checks/image-scanner"
+      - "/apps/bot/deploy"
+      - "/apps/engine/deploy"
+      - "/apps/recorder/deploy"
+      - "/apps/stream/deploy"
+      - "/apps/web/deploy"
+      - "/terraform/live/studies/machine"
+    schedule: { interval: weekly, day: wednesday, time: "04:10" }
+    cooldown: { default-days: 7 }
+    open-pull-requests-limit: 1
+    groups:
+      # Without "update-types": a new hash under the same tag is neither a minor nor a patch.
+      images:
+        patterns: ["*"]
+    ignore:
+      # Goes with .nvmrc, as above.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+      # Goes with GitHub's ubuntu-latest: terraform/live/studies/machine/Dockerfile.
+      - dependency-name: ubuntu
+        update-types:
+          ["version-update:semver-major", "version-update:semver-minor"]
+
+  - package-ecosystem: gomod
+    directories:
+      - "/apps/lake"
+      - "/apps/lake/past"
+      - "/apps/lake/reference"
+      - "/apps/tape"
+    schedule: { interval: weekly, day: thursday, time: "04:10" }
+    cooldown: { default-days: 7 }
+    open-pull-requests-limit: 2
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+      major:
+        update-types: [major]
+
+  # The providers in the lock files. A merge changes nothing at AWS or Vercel: terraform/run.sh does.
+  - package-ecosystem: terraform
+    directories:
+      - "/terraform/live/backend"
+      - "/terraform/live/cost"
+      - "/terraform/live/data"
+      - "/terraform/live/frontend"
+      - "/terraform/live/lake"
+      - "/terraform/live/market"
+      - "/terraform/live/past"
+      - "/terraform/live/platform"
+      - "/terraform/live/stella"
+      - "/terraform/live/studies"
+    schedule: { interval: weekly, day: friday, time: "04:10" }
+    cooldown: { default-days: 7 }
+    open-pull-requests-limit: 2
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+      major:
+        update-types: [major]
