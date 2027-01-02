@@ -8,6 +8,7 @@ import {
   combine,
   learnFrom,
   PARTS,
+  isTested,
   trustAt,
   trustOn,
   withEarlier,
@@ -139,6 +140,10 @@ describe("learning how far to trust our odds", () => {
       expect(error).toBeLessThan(0.2)
     }
     expect(sharesOf(trustAt(null, OPEN))).toEqual([0, 0, 0, 0, 0])
+    // Results have tested the odds from the moment that they say something.
+    expect(isTested([])).toBe(false)
+    expect(isTested(before)).toBe(false)
+    expect(isTested(trustAt(known, MIDNIGHT + 14 * DAY))).toBe(true)
   })
 
   it("lets a result count from the next midnight on, not sooner", () => {

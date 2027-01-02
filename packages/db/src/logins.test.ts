@@ -14,10 +14,26 @@ import { openTestDatabase, type TestDatabase } from "./testing/database"
 import { fill, NOW, order, run } from "./testing/samples"
 import { getViewer } from "./viewer"
 
-const LOGINS = readFileSync(
-  new URL("../scripts/logins.sql", import.meta.url),
-  "utf8"
+const read = (name: string) =>
+  readFileSync(new URL(`../scripts/${name}`, import.meta.url), "utf8")
+const LOGINS = read("logins.sql")
+// The two ways of README.md: a new database, and one where a login owns the tables already.
+const [, HOW = ""] = read("README.md").split("## Making the two logins, once")
+const [NEW_DATABASE = "", TAKE_OVER = ""] = HOW.split(
+  "**A database where one login owns"
 )
+/** The statements of README.md that begin so, each on a line of its own there. */
+const statements = (part: string, begin: string): string[] =>
+  part.match(new RegExp(`^ *${begin}\\b.*;$`, "gm")) ?? []
+/** Which of the two logins Postgres lets in, once each has its password. */
+const canSignIn = async ({ postgres }: TestDatabase) =>
+  (
+    await postgres.query<{ rolname: string }>(
+      `select rolname from pg_roles where rolcanlogin
+         and rolname in ('ktrader_migrator', 'ktrader_runtime') order by 1`
+    )
+  ).rows.map((row) => row.rolname)
+const BOTH = ["ktrader_migrator", "ktrader_runtime"]
 
 let test: TestDatabase
 const signIn = (login: string) =>
@@ -110,10 +126,7 @@ it("keeps the login of today working until the app has changed over", async () =
 })
 
 it("keeps the login of today working when it is done as README.md says, by a superuser", async () => {
-  const [grant] =
-    /GRANT ktrader_migrator TO <today's login>.*;/.exec(
-      readFileSync(new URL("../scripts/README.md", import.meta.url), "utf8")
-    ) ?? []
+  const [grant] = statements(TAKE_OVER, "GRANT ktrader_migrator")
   expect(grant).toBeDefined()
   const own = await openTestDatabase()
   try {
@@ -128,11 +141,38 @@ it("keeps the login of today working when it is done as README.md says, by a sup
     await postgres.exec("set session authorization postgres")
     await postgres.exec(String(grant).replace("<today's login>", "today"))
     await postgres.exec(LOGINS)
+    for (const statement of statements(TAKE_OVER, "ALTER ROLE"))
+      await postgres.exec(statement)
+    expect(await canSignIn(own)).toEqual(BOTH)
     await postgres.exec("set session authorization today")
     await checkSchema(db)
     await postgres.exec(
       "insert into ktrader.settings select id, 'key', '1', now() from ktrader.users"
     )
+  } finally {
+    await own.close()
+  }
+})
+
+it("makes both logins of a new database as README.md says", async () => {
+  const own = await openTestDatabase()
+  try {
+    const { postgres, db } = own
+    for (const statement of statements(NEW_DATABASE, "CREATE ROLE"))
+      await postgres.exec(statement)
+    // The test has one database, so that one gets the owner that a new one would get.
+    await postgres.exec(`do $$ begin
+      execute format('alter database %I owner to ktrader_migrator', current_database());
+    end $$;`)
+    await postgres.exec("set session authorization ktrader_migrator")
+    await ensureSchema(db)
+    await postgres.exec("set session authorization postgres")
+    await postgres.exec(LOGINS)
+    for (const statement of statements(NEW_DATABASE, "ALTER ROLE"))
+      await postgres.exec(statement)
+    expect(await canSignIn(own)).toEqual(BOTH)
+    await postgres.exec("set session authorization ktrader_runtime")
+    await checkSchema(db)
   } finally {
     await own.close()
   }

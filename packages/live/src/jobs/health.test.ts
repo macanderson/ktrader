@@ -16,6 +16,7 @@
 import type { MarketBars } from "@ktrader/core"
 import { prediction } from "@ktrader/core/records/testing"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import { TEST_SETTINGS } from "@ktrader/core/variables/testing"
 import { startJudgedCandidate } from "@ktrader/core/watch/candidate-judge"
 import type { JudgedCandidate } from "@ktrader/core/watch/candidate-judge"
 import type { DocumentStore, Viewer } from "@ktrader/db"
@@ -39,6 +40,7 @@ import { dayOf, saveDays, signAfter, steady } from "../testing/gap-days"
 import { advanceTrust } from "../trust"
 import { saveUnderlyingsKept } from "../underlyings-kept"
 import type { KeptUnderlying } from "../underlyings-kept"
+import { keepRegistry, tallyStatus } from "../variables/tallies"
 import { watchStateDocument } from "../watch-state"
 import { ARCHIVE_SERIES } from "./archive"
 import { jobsHealth, LATE_AFTER_MS } from "./health"
@@ -191,6 +193,18 @@ describe("jobsHealth", () => {
     const [old, fresh] = [faded("a", NOW - 7 * DAY), faded("b", NOW - 6 * DAY)]
     await saveSigns(old, fresh)
     expect(await look()).toMatchObject({ ok: true, late: [], news: [fresh] })
+  })
+
+  it("says what keeps the nightly workflow from the tallies of the variables, and names no job", async () => {
+    await keepRegistry(
+      store,
+      { variables: TEST_SETTINGS, assets: [] },
+      NOW - DAY
+    )
+    await tallyStatus.save(store, { ts: NOW - DAY, problems: ["No tally."] })
+    expect(await look()).toMatchObject({
+      ...{ ok: false, late: [], problems: ["No tally."] },
+    })
   })
 
   it("is well when every job did its work", async () => {

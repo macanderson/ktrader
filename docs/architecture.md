@@ -111,8 +111,8 @@ in which nobody traded from one whose trades are not known.
 
 **Variables.** `packages/core/src/variables` works out numbers about a market second by second, for
 studies and for bots with the same code (its `README.md`). They hear every message through
-`onMarketEvent` of `openHub`, before the hub thins it out, or the same from recorded rows. No
-strategy reads one yet, so no bot listens.
+`onMarketEvent` of `openHub`, before the hub thins it out, or the same from recorded rows. A nightly
+workflow keeps what they are measured against in the document store. No strategy reads one yet, so no bot listens.
 
 One worker in the browser owns the stream and connects to public exchanges
 directly, so public data never passes through our server. It runs the engine and
@@ -163,6 +163,7 @@ them: in the address of a page, in `GET /api/bot/history` and in the capabilitie
 facet any of the chosen ids will do, and the facets narrow each other. A series without a row is
 "Other" and keeps its ticker as its asset, so it counts in the whole and never as Bitcoin. The row
 of a series whose asset is in `ASSETS` names contracts and does no more: nothing reads their prices.
+So do the rows of the hourly levels of every coin but Bitcoin: no bot hears them.
 
 A hub is about one series and its coin (`createHub({ of })`): the coin's
 own index, its own contracts, and its own estimate from the exchanges' price of that
@@ -625,7 +626,8 @@ nothing else. A version that is new in the list gets the last 45 days too.
 The saved prices are one a minute. A version that they cannot answer (`savedDaysProblem`
 in `packages/core/src/sim/backtest.ts`) is not followed: the replay would trade it on
 another signal than the bot's. The page then says why it has no test. `isVersionFollowed` in
-`packages/live/src/strategies.ts` answers for the job and the pages whether a version is followed on a series.
+`packages/live/src/strategies.ts` answers for the job and the pages whether a version is followed on a series,
+and `neverFollowedProblem` beside it why one is followed nowhere.
 
 All price levels of an hour settle on one number, so an hour counts as one result however
 many levels a rule traded. The hour that ends at 5 PM in New York is left out, because its

@@ -9,7 +9,7 @@
  * A number is taken on GitHub before the file exists: it is the ref refs/adr/0007,
  * made with a push that GitHub refuses when the ref is already there. So two agents
  * can never hold the same number, whatever branch or computer they work on.
- * docs/adr/README.md says how to use this. Runs on plain Node 22: no install.
+ * docs/adr/README.md says how to use this. Runs on plain Node: no install.
  */
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"

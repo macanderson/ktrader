@@ -9,12 +9,15 @@
 # Nothing secret goes into the image. Keys and settings come when the container starts.
 #
 # The base is pinned, so that one commit always starts from the same one. To renew it:
-#   docker buildx imagetools inspect node:22-bookworm-slim
-FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS base
+#   docker buildx imagetools inspect node:26-bookworm-slim
+FROM node:26-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS base
 
 ENV CI=true NEXT_TELEMETRY_DISABLED=1
-RUN corepack enable
 WORKDIR /app
+# pnpm in the version that package.json names. Node brings no Corepack any more.
+COPY package.json ./
+RUN npm install --global "$(node -p 'require("./package.json").packageManager.split("+")[0]')" \
+  && rm -rf /root/.npm
 # What is left out of the build is listed in Dockerfile.dockerignore next to this file.
 COPY . .
 

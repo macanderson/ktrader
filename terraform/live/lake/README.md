@@ -38,7 +38,7 @@ node terraform/live/lake/up.mjs check          # only the checks
 
 **It needs**
 
-- `aws`, `session-manager-plugin`, `terraform` 1.17, `jq`, `git` and Node 22 on this computer. It says which is missing.
+- `aws`, `session-manager-plugin`, `terraform` 1.17, `jq`, `git` and Node (`.nvmrc`) on this computer. It says which is missing.
 - AWS: the profile `ktrader` or keys in the environment, with the rights of an administrator of the account
   (it makes roles, a machine, a bucket, documents and alarms). `aws login --profile ktrader` signs in. As the
   account's root user all works but the two roles, which root cannot take: it then says so in the check.
@@ -157,6 +157,8 @@ The role that a caller comes with decides its login, and nothing in its command 
 | `ktrader-lake-author` | Whoever has a right to take roles in this account: sessions, studies, scans             | `author` |
 | `ktrader-lake-judge`  | A workflow of `ktrader-data` on its branch `main`, through GitHub's sign-in. No session | `judge`  |
 
+A third role, `ktrader-lake-variables`, reads as `judge` too and may write below `variables/` in the app's documents. The
+same workflows can take it: the nightly job of the variables does (`variables-job.tf`).
 `up.mjs` takes `ktrader-lake-judge` too, under the name `ktrader-lake-check`, for its two questions of a count.
 `terraform/run.sh lake output ask_roles` has both addresses. Each role has one policy of the same name with `-ask-`: a
 session on this machine with its login's document, and the machine's id. It allows no session without a document, so no
