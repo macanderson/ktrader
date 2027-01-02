@@ -247,7 +247,7 @@ last deployment, and go back to the one before when that one broke it.
 | Updates of the server's system                   | Every month        | "Security updates" in `docs/bot-on-aws.md`                              |
 | Updates of the packages and of Node              | Every month        | A pull request, CI, then an update of the bot and the recorder          |
 | A try of the alarm                               | Every three months | "The alarm" in `docs/bot-on-aws.md`                                     |
-| The payment cards at AWS, Vercel and Neon        | Before they expire | On each provider's billing page                                         |
+| The payment cards at AWS and Vercel              | Before they expire | On each provider's billing page                                         |
 | A new key for Kalshi or the store                | When it changes    | Parameter Store and Vercel's settings, then a restart of both processes |
 | Reading the paper bot's results against its test | Every month        | The Strategies page                                                     |
 | A check of every line of the signal log          | Once a year        | "Reading every line" in `docs/bot.md`                                   |

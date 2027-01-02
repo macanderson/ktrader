@@ -6,7 +6,11 @@ import { fieldsOf, SETTINGS_PAGES } from "./registry"
 import { DEFAULT_SETTINGS } from "./values"
 
 const owner: Viewer = { userId: "owner", role: "owner" }
-const member: Viewer = { userId: "member", role: "member" }
+const member: Viewer = {
+  userId: "member",
+  role: "member",
+  accountId: "someones",
+}
 const all = SETTINGS_PAGES.flatMap(fieldsOf)
 
 it("locks nothing for the owner", () => {

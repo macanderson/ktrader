@@ -46,14 +46,29 @@ resource "aws_route53_record" "jobs" {
 }
 
 # 80: Ubuntu's own packages, which are signed. 443: Kalshi, the exchanges, the models, AWS.
-# 5432: Neon until the database moves, then only our own, through the group ktrader-database-clients.
 resource "aws_vpc_security_group_egress_rule" "out" {
-  for_each          = toset(["80", "443", "5432"])
+  for_each          = toset(["80", "443"])
   security_group_id = aws_security_group.backend.id
   ip_protocol       = "tcp"
   cidr_ipv4         = "0.0.0.0/0"
   from_port         = tonumber(each.key)
   to_port           = tonumber(each.key)
+}
+
+# The group ktrader-database-clients only lets a machine in at the database. The way out is this rule:
+# without it the app has no database.
+data "aws_security_group" "database" {
+  vpc_id = data.aws_vpc.main.id
+  name   = "ktrader-database"
+}
+
+resource "aws_vpc_security_group_egress_rule" "database" {
+  security_group_id            = aws_security_group.backend.id
+  description                  = "Our own Postgres"
+  referenced_security_group_id = data.aws_security_group.database.id
+  ip_protocol                  = "tcp"
+  from_port                    = 5432
+  to_port                      = 5432
 }
 
 data "aws_security_group" "database_clients" {

@@ -282,9 +282,9 @@ export function shareSizer(
 
 /**
  * The same sizer, asked with another position. A leg's rule sees what the leg
- * bought itself, because a rule sells what it finds. Its stake also counts what
- * the account holds on the market and no leg bought: that is bought already,
- * whoever bought it.
+ * bought itself, because a rule sells what it finds. In a run without `ownOnly`
+ * (`SizeChoices` in `money.ts`) its stake also counts what the account holds on the
+ * market and no leg bought: there that is bought already, whoever bought it.
  *
  * @param sizeOf Left out, the size that is written in the rule.
  * @param position What counts as already bought on the market.

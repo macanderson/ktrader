@@ -1,4 +1,5 @@
 import { refuse, route } from "../../../../../server/http"
+import { storageOf } from "../../../../../server/storage"
 import { askedStatement } from "../../../../reports/api"
 import { readStatement } from "../../../../reports/load"
 import { statementPdf } from "../../../../reports/pdf"
@@ -16,7 +17,7 @@ export const GET = route(
     const ask = askedStatement(query)
     if ("problem" in ask)
       return refuse(400, { reason: "bad_request", error: ask.problem })
-    const tools = await statementTools(viewer)
+    const tools = await statementTools(storageOf(viewer))
     const answer = await readStatement(tools, ask)
     if (answer.state !== "ready")
       return refuse(503, { reason: answer.state, error: answer.problem })

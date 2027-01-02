@@ -13,11 +13,12 @@ import {
   toFile,
 } from "@ktrader/capabilities/approval"
 import type { DocumentStore, Viewer } from "@ktrader/db"
+import { tenantFolder } from "@ktrader/db/tenant-documents"
 import { jsonDocument, updateDocument } from "@ktrader/db/documents"
 
 import { isNewestFirst, momentOf, newestFirst } from "../newest-first"
 
-const folderOf = ({ userId }: Viewer): string => `agent/${userId}/`
+const folderOf = (viewer: Viewer): string => tenantFolder("agent", viewer)
 const nameOf = (viewer: Viewer): string => `${folderOf(viewer)}approvals.json`
 const documentOf = (viewer: Viewer) =>
   jsonDocument(nameOf(viewer), parseApprovals)

@@ -36,10 +36,11 @@ import { outcomes } from "@ktrader/db/schema"
 import {
   openTestDatabase,
   type TestDatabase,
+  startOver,
 } from "@ktrader/db/testing/database"
 import { fill, outcome, trial } from "@ktrader/db/testing/samples"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { type BotTools, readBot, sendCommand } from "../api/bot/service"
 import type { BotSide } from "../bot/side"
@@ -51,6 +52,7 @@ import {
   type StrategyRow,
 } from "./load"
 import { deleteStrategies, restoreStrategies } from "./deleted"
+import { heldBy, heldOnPage } from "./held"
 import { ruleOf } from "./names"
 
 const HOUR = 3_600_000
@@ -66,15 +68,16 @@ beforeAll(async () => {
   await ensureSchema(test.db)
 })
 afterAll(() => test.close())
+// Every test is the owner's, whose rows the handle of `getDb` reaches.
+beforeEach(() => startOver(test))
 
 const toolsFor = (
-  userId: string,
   store: DocumentStore,
   openDb: () => Promise<Db | null>
 ): Record<BotSide, BotTools> => {
   const tools = (side: BotSide): BotTools => ({
     sample: null,
-    viewer: { userId, role: "owner", side },
+    viewer: { userId: "owner", role: "owner", side },
     caller: "person",
     store,
     openDb,
@@ -139,7 +142,7 @@ const runOf = (id: string, mode: "paper" | "live", rule: Rule, ts = NOW) => ({
 describe("the Strategies page", () => {
   it("lists every version of the catalog, whatever it made", async () => {
     const found = await readStrategiesPage(
-      toolsFor("new", blobStore(), () => Promise.resolve(null))
+      toolsFor(blobStore(), () => Promise.resolve(null))
     )
     expect(found.problems).toEqual([])
     expect(found.own).toEqual([])
@@ -160,7 +163,7 @@ describe("the Strategies page", () => {
   })
 
   it("lists no strategy that the owner deleted, and names the bots that keep it", async () => {
-    const tools = toolsFor("tidy", blobStore(), () => Promise.resolve(null))
+    const tools = toolsFor(blobStore(), () => Promise.resolve(null))
     const refs = ["version:learned-odds@5", "version:learned-odds@2"] as const
     const listed = async () => {
       const read = await readStrategiesPage(tools)
@@ -188,9 +191,9 @@ describe("the Strategies page", () => {
   })
 
   it("says week by week what a strategy made, and whether that gets better", async () => {
-    const who = { userId: "weekly", role: "owner" } as const
+    const who = { userId: "owner", role: "owner" } as const
     const store = blobStore()
-    const tools = toolsFor("weekly", store, () => Promise.resolve(null))
+    const tools = toolsFor(store, () => Promise.resolve(null))
     const [version] = STRATEGY_VERSIONS
     if (!version) throw new Error("The catalog is empty.")
     // 60 days with 20 trades each. In the last four weeks more of them won.
@@ -227,10 +230,10 @@ describe("the Strategies page", () => {
   })
 
   it("puts results, backtests and runs with the strategy they belong to", async () => {
-    const who = { userId: "busy", role: "owner" } as const
+    const who = { userId: "owner", role: "owner" } as const
     const store = blobStore()
     const { db } = test
-    const tools = toolsFor("busy", store, () => Promise.resolve(db))
+    const tools = toolsFor(store, () => Promise.resolve(db))
     const favorite = STRATEGY_VERSIONS.filter(
       ({ id }) => id === "learned-odds@4"
     )
@@ -354,10 +357,10 @@ describe("the Strategies page", () => {
   })
 
   it("counts for each coin how often a bot traded, and what one contract brought it", async () => {
-    const who = { userId: "live", role: "owner" } as const
+    const who = { userId: "owner", role: "owner" } as const
     const { db } = test
     const store = blobStore()
-    const tools = toolsFor("live", store, () => Promise.resolve(db))
+    const tools = toolsFor(store, () => Promise.resolve(db))
     const history = runOf("two-days", "paper", FAVORITES, NOW - 2 * DAY)
     // Four markets of Bitcoin's, two of Ethereum's and one that is no coin's.
     const markets = [
@@ -434,9 +437,9 @@ describe("the Strategies page", () => {
   })
 
   it("counts what every bot on a side traded with a strategy, and keeps the first two apart for Home", async () => {
-    const who = { userId: "many", role: "owner" } as const
+    const who = { userId: "owner", role: "owner" } as const
     const { db } = test
-    const tools = toolsFor("many", blobStore(), () => Promise.resolve(db))
+    const tools = toolsFor(blobStore(), () => Promise.resolve(db))
     const [old, named] = [NOW - 2 * DAY, NOW - DAY].map((ts, n) =>
       newRunId(false, ts, n === 0 ? undefined : "b00001")
     ) as [string, string]
@@ -471,7 +474,7 @@ describe("the Strategies page", () => {
 
   it("tells the bot that trades a strategy from one that is only assigned to it", async () => {
     const store = blobStore()
-    const tools = toolsFor("runs", store, () => Promise.resolve(null))
+    const tools = toolsFor(store, () => Promise.resolve(null))
     const running = (heartbeatTs: number) =>
       writeBotStatus(store, tools.paper.viewer, {
         ...STATUS,
@@ -492,10 +495,10 @@ describe("the Strategies page", () => {
   })
 
   it("finds the strategy of a bot and a tested rule that nobody saved", async () => {
-    const who = { userId: "asks", role: "owner" } as const
+    const who = { userId: "owner", role: "owner" } as const
     const { db } = test
     const store = blobStore()
-    const tools = toolsFor("asks", store, () => Promise.resolve(db))
+    const tools = toolsFor(store, () => Promise.resolve(db))
     await recordTrial(db, who, trial({ id: "asked", ts: NOW, rule: UNNAMED }))
     expect(await readStrategyResults(tools, { bot: "paper" })).toMatchObject([
       {
@@ -529,10 +532,10 @@ describe("the Strategies page", () => {
   })
 
   it("knows from the record of runs what a sum became, and how often the rule traded", async () => {
-    const who = { userId: "money", role: "owner" } as const
+    const who = { userId: "owner", role: "owner" } as const
     const { db } = test
     const store = blobStore()
-    const tools = toolsFor("money", store, () => Promise.resolve(db))
+    const tools = toolsFor(store, () => Promise.resolve(db))
     const { stats, verdict, ...started } = trial({
       id: "money",
       ts: NOW,
@@ -571,9 +574,10 @@ describe("the Strategies page", () => {
     }
     /** What the pages get of a backtest that was scored that way. */
     const accountOf = async (id: string, scoring?: number) => {
-      const who = { userId: id, role: "owner" } as const
+      await startOver(test)
+      const who = { userId: "owner", role: "owner" } as const
       const store = blobStore()
-      const tools = toolsFor(id, store, () => Promise.resolve(db))
+      const tools = toolsFor(store, () => Promise.resolve(db))
       const { stats, verdict, ...started } = trial({
         ...{ id, ts: NOW, rule: EVERY_MINUTE },
       })
@@ -596,9 +600,9 @@ describe("the Strategies page", () => {
   })
 
   it("says whose prices the newest backtest ran with", async () => {
-    const who = { userId: "ether", role: "owner" } as const
+    const who = { userId: "owner", role: "owner" } as const
     const { db } = test
-    const tools = toolsFor("ether", blobStore(), () => Promise.resolve(db))
+    const tools = toolsFor(blobStore(), () => Promise.resolve(db))
     for (const [id, datasetId, ts] of [
       ["on-bitcoin", "btc-15m", NOW - DAY],
       ["on-ether", "eth-15m", NOW],
@@ -616,10 +620,10 @@ describe("the Strategies page", () => {
   })
 
   it("names the part of the hour that a rule on whole hours is tested on", async () => {
-    const who = { userId: "hourly", role: "owner" } as const
+    const who = { userId: "owner", role: "owner" } as const
     const store = blobStore()
     const { db } = test
-    const tools = toolsFor("hourly", store, () => Promise.resolve(db))
+    const tools = toolsFor(store, () => Promise.resolve(db))
     const market = "Bitcoin, hourly levels, last 15 minutes"
     await saveStrategies(store, who, "KXBTCD", {
       through: NOW,
@@ -654,7 +658,7 @@ describe("the Strategies page", () => {
 
   it("says that the paper bot is on the paper run", async () => {
     const store = blobStore()
-    const tools = toolsFor("proof", store, () => Promise.resolve(null))
+    const tools = toolsFor(store, () => Promise.resolve(null))
     await startPaperRun(store, tools.paper.viewer, NOW, true)
     expect((await readStrategiesPage(tools)).paperRunEnds).toContain(
       "This ends the paper run, which cannot be taken up again"
@@ -663,7 +667,7 @@ describe("the Strategies page", () => {
 
   it("shows nothing as assigned while the owner's choice is lost, so that it can be assigned again", async () => {
     const store = blobStore()
-    const tools = toolsFor("lost", store, () => Promise.resolve(null))
+    const tools = toolsFor(store, () => Promise.resolve(null))
     const { viewer } = tools.real
     await store.write(`${botFolder(viewer)}control.json`, "{ not json")
     // The size and the limits are back, the strategy is not.
@@ -694,7 +698,7 @@ describe("the Strategies page", () => {
       remove: away,
     }
     const { strategies, problems, tracks, setupTests } =
-      await readStrategiesPage(toolsFor("away", store, away))
+      await readStrategiesPage(toolsFor(store, away))
     expect(strategies.flatMap((one) => one.rows)).toHaveLength(
       STRATEGY_VERSIONS.length
     )
@@ -756,9 +760,9 @@ describe("a bot that trades several strategies at once", () => {
   }
 
   it("shows each strategy with the trades that its own orders made, coin by coin", async () => {
-    const who = { userId: "set", role: "owner" } as const
+    const who = { userId: "owner", role: "owner" } as const
     const { db } = test
-    const tools = toolsFor("set", blobStore(), () => Promise.resolve(db))
+    const tools = toolsFor(blobStore(), () => Promise.resolve(db))
     const bitcoin = [1, 2, 3, 4].map((n) => `KXBTC15M-SET-${n}`)
     const ether = [5, 6].map((n) => `KXETH15M-SET-${n}`)
     await saveBotHistory(db, who, {
@@ -799,9 +803,9 @@ describe("a bot that trades several strategies at once", () => {
   })
 
   it("counts the sale after a stop to the strategy whose contracts it sold", async () => {
-    const who = { userId: "stopped", role: "owner" } as const
+    const who = { userId: "owner", role: "owner" } as const
     const { db } = test
-    const tools = toolsFor("stopped", blobStore(), () => Promise.resolve(db))
+    const tools = toolsFor(blobStore(), () => Promise.resolve(db))
     const market = "KXETH15M-STOP-1"
     await saveBotHistory(db, who, {
       ...setOf("rstop", LEGS),
@@ -831,9 +835,9 @@ describe("a bot that trades several strategies at once", () => {
   })
 
   it("names a strategy that has no other name by its run and its place in the set", async () => {
-    const who = { userId: "nameless", role: "owner" } as const
+    const who = { userId: "owner", role: "owner" } as const
     const { db } = test
-    const tools = toolsFor("nameless", blobStore(), () => Promise.resolve(db))
+    const tools = toolsFor(blobStore(), () => Promise.resolve(db))
     await saveBotHistory(db, who, {
       ...setOf("rnew", [
         leg("btc", FAVORITES, "KXBTC15M"),
@@ -856,9 +860,9 @@ describe("a bot that trades several strategies at once", () => {
   })
 
   it("counts the time of a run once for a rule that two of its strategies trade", async () => {
-    const who = { userId: "twice", role: "owner" } as const
+    const who = { userId: "owner", role: "owner" } as const
     const { db } = test
-    const tools = toolsFor("twice", blobStore(), () => Promise.resolve(db))
+    const tools = toolsFor(blobStore(), () => Promise.resolve(db))
     const tickers = ["KXBTC15M-TWICE-1", "KXETH15M-TWICE-1"] as const
     await saveBotHistory(db, who, {
       ...setOf("rtwice", [
@@ -880,7 +884,7 @@ describe("a bot that trades several strategies at once", () => {
 
   it("says of each strategy that it is assigned, and that the bot trades it", async () => {
     const store = blobStore()
-    const tools = toolsFor("on-duty", store, () => Promise.resolve(null))
+    const tools = toolsFor(store, () => Promise.resolve(null))
     const { viewer } = tools.paper
     const refsWith = async (key: "assigned" | "trading") =>
       (await readStrategiesPage(tools)).strategies
@@ -909,10 +913,98 @@ describe("a bot that trades several strategies at once", () => {
     expect(await refsWith("trading")).toEqual(both)
   })
 
+  it("lets Assign on an older page undo nothing, and says what the bot trades now", async () => {
+    const store = blobStore()
+    const tools = toolsFor(store, () => Promise.resolve(null))
+    const planOf = async (side: BotSide) => {
+      const read = await readBot(tools[side])
+      if (!read.ok) throw new Error(read.refusal.error)
+      return read.value.control.plan
+    }
+    const pageOf = async () => {
+      const which = { hash: bodyHash(FAVORITES) }
+      const [read] = await readStrategyResults(tools, which)
+      if (!read) throw new Error("The strategy is not listed.")
+      return read
+    }
+    for (const side of ["real", "paper"] as const) {
+      const page = await pageOf()
+      const press = (onPlan: string) =>
+        sendCommand(tools[side], {
+          ...{ kind: "assign", strategy: page.row.ref, onPlan },
+        })
+      const { viewer } = tools[side]
+      await assignSet(store, viewer, NOW, LEGS)
+      const newer = await planOf(side)
+      const refused = await press(page.onPlan[side])
+      expect(refused).toMatchObject({
+        status: 409,
+        refusal: {
+          reason: "plan_changed",
+          botNow: { control: { plan: newer } },
+        },
+      })
+      expect(await planOf(side)).toEqual(newer)
+      // The next question goes by what came with the refusal, which is what a new page reads.
+      const held = heldBy((!refused.ok && refused.refusal.botNow) || null)
+      const now = await pageOf()
+      expect(held).toEqual({
+        paperRunEnds: null,
+        strategiesOn: now.strategiesOn[side],
+        canAdd: now.canAdd[side],
+        onPlan: now.onPlan[side],
+      })
+      expect(held).toMatchObject({ strategiesOn: LEGS.length })
+      // The page as it is read now names the plan of now.
+      expect(await press((await pageOf()).onPlan[side])).toMatchObject({
+        ok: true,
+      })
+      expect(await planOf(side)).toEqual(planFor(FAVORITES))
+    }
+    expect((await readStrategiesPage(tools)).onPlan.real).toBe(
+      (await pageOf()).onPlan.real
+    )
+  })
+
+  it("lets Assign undo nothing either when the backend is too old to name the plan", async () => {
+    const store = blobStore()
+    const tools = toolsFor(store, () => Promise.resolve(null))
+    const { onPlan, ...older } = await readStrategiesPage(tools)
+    const press = (named: string) =>
+      sendCommand(tools.real, {
+        ...{ kind: "assign", strategy: "version:learned-odds@2" },
+        onPlan: named,
+      })
+    expect(heldOnPage("real", { ...older, onPlan }).onPlan).toBe(onPlan.real)
+    const refused = await press(heldOnPage("real", older).onPlan)
+    if (refused.ok) throw new Error("It assigned without the plan's name.")
+    expect(refused.refusal.reason).toBe("plan_changed")
+    // The next press is made for the plan that came with the refusal.
+    const told = heldBy(refused.refusal.botNow ?? null)
+    expect(await press(told.onPlan)).toMatchObject({ ok: true })
+  })
+
+  it("asks about the paper run once it was started behind the page, before a press can end it", async () => {
+    const store = blobStore()
+    const tools = toolsFor(store, () => Promise.resolve(null))
+    const page = await readStrategiesPage(tools)
+    expect(page.paperRunEnds).toBeNull()
+    await startPaperRun(store, tools.paper.viewer, NOW, true)
+    const refused = await sendCommand(tools.paper, {
+      kind: "assign",
+      strategy: "version:learned-odds@2",
+      onPlan: page.onPlan.paper,
+    })
+    if (refused.ok) throw new Error("It ended the paper run.")
+    const held = heldBy(refused.refusal.botNow ?? null)
+    expect(held.paperRunEnds).toContain("This ends the paper run")
+    expect(held.onPlan).toBe((await readStrategiesPage(tools)).onPlan.paper)
+  })
+
   it("proposes a better version of a strategy on duty, and moves the bot only by the press", async () => {
     const store = blobStore()
     const { db } = test
-    const tools = toolsFor("proposals", store, () => Promise.resolve(db))
+    const tools = toolsFor(store, () => Promise.resolve(db))
     const { viewer } = tools.paper
     const better = findVersion("learned-odds@12")
     if (!better) throw new Error("No version 12 in the catalog.")
@@ -973,7 +1065,7 @@ describe("a bot that trades several strategies at once", () => {
 
   it("says which bots can trade one more strategy beside the one that somebody chose", async () => {
     const store = blobStore()
-    const tools = toolsFor("one-more", store, () => Promise.resolve(null))
+    const tools = toolsFor(store, () => Promise.resolve(null))
     const { viewer } = tools.paper
     const canAdd = async () => (await readStrategiesPage(tools)).canAdd
     await assignRule(store, viewer, NOW, FAVORITES)
@@ -987,7 +1079,7 @@ describe("a bot that trades several strategies at once", () => {
 
   it("says where the stake of a part that grows is, by the bot's own reading", async () => {
     const store = blobStore()
-    const tools = toolsFor("growing", store, () => Promise.resolve(null))
+    const tools = toolsFor(store, () => Promise.resolve(null))
     const { viewer } = tools.paper
     const [btc, eth] = LEGS
     const edge = {
@@ -1037,7 +1129,7 @@ describe("a bot that trades several strategies at once", () => {
 
   it("gives the Bot page every strategy of a set, in the order of the set", async () => {
     const store = blobStore()
-    const tools = toolsFor("shown", store, () => Promise.resolve(null))
+    const tools = toolsFor(store, () => Promise.resolve(null))
     const { viewer } = tools.paper
     const shown = async () =>
       (await readStrategyResults(tools, { bot: "paper" })).map(

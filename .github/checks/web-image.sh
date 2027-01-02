@@ -1,5 +1,6 @@
 #!/bin/bash
 # The web app's image: it builds, starts, stays locked, runs no scheduled job, and ends cleanly.
+# The gap scanner (apps/gap-scan) in it starts too.
 # CI runs this as turbo's task "image" of the web app. The servers in AWS have the same
 # processor. It leaves the image behind as ktrader-web, and on main .github/workflows/ci.yml hands
 # that one to the server.
@@ -42,3 +43,13 @@ docker stop --time 60 web
 docker logs web
 # 143 is how Next.js ends after SIGTERM. 137 would mean that it had to be killed.
 test "$(docker inspect --format '{{.State.ExitCode}}' web)" = 143
+
+echo "== The gap scanner in it asks for its key"
+# 78 tells systemd not to start it again and again.
+docker run --rm --entrypoint cat ktrader-web deploy/aws/gap-scan.version | grep -E '^[0-9a-f]{16}$'
+code=0
+said=$(docker run --rm --network none --read-only --tmpfs /tmp --workdir /app/apps/gap-scan \
+  ktrader-web node --import tsx src/main.ts) || code=$?
+echo "$said"
+test "$code" = 78
+grep -q "KALSHI_API_KEY_ID and KALSHI_PRIVATE_KEY are not set" <<<"$said"

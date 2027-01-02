@@ -162,6 +162,6 @@ export async function* linesOf(body: Uint8Array): AsyncGenerator<Line> {
 /** A price from an exchange this project may not use is never handed out. */
 function checkedLine(text: string): Line {
   const line = readLine(text)
-  if (line.t === "spot" || line.t === "halt") checkVenueName(line.venue)
+  if ("venue" in line) checkVenueName(line.venue)
   return line
 }

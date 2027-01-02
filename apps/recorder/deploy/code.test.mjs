@@ -23,7 +23,7 @@ async function code(changes = {}) {
   }
   for (const [name, text] of Object.entries(files))
     writeFileSync(join(dir, name), text)
-  return codeOf({ dir, entry: "main.ts", files: ["unit"] })
+  return codeOf({ dir, entries: ["main.ts"], files: ["unit"] })
 }
 
 describe("the hash of what the recorder runs", () => {
@@ -51,6 +51,10 @@ describe("the hash of what the recorder runs", () => {
       { unit: "# Another comment\nRestart=always\n" },
     ])
       expect(await code(changes)).toBe(before)
+  })
+
+  it("changes with the process of the fast feeds, which the recorder starts", async () => {
+    expect(await codeOf({ entries: ["src/main.ts"] })).not.toBe(await codeOf())
   })
 
   it("can be told for the recorder itself, the same every time", async () => {

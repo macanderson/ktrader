@@ -1,7 +1,7 @@
 /**
- * Reads the whole ledger of the owner's account at Kalshi for a statement: every fill,
+ * Reads the whole ledger of a tenant's account at Kalshi for a statement: every fill,
  * settlement, deposit, withdrawal and credit, today's cash, and who placed each order.
- * It only reads, with the web app's read key, which never leaves this server.
+ * It only reads, with that tenant's read key, which never leaves this server.
  *
  * An order is a bot's when ktrader booked a fill of it, or when it carries a name of its
  * owner's: a program gives every order one, and Kalshi's own pages give none. What was

@@ -427,6 +427,33 @@ describe("what makes a check due", () => {
     )
   })
 
+  it("the tests in Go: every file that one of them opens by its name", () => {
+    let found = 0
+    for (const [task, folder] of [
+      ["//#lake-loader", "apps/lake"],
+      ["//#lake-past", "apps/lake/past"],
+      ["//#lake-reference", "apps/lake/reference"],
+      ["//#tape", "apps/tape"],
+    ]) {
+      const counted = countedFor(task)
+      for (const test of tracked.filter(
+        (file) => dirname(file) === folder && file.endsWith("_test.go")
+      ))
+        for (const [, name = ""] of readFileSync(
+          join(ROOT, test),
+          "utf8"
+        ).matchAll(/os\.ReadFile\("([^"]+)"/g)) {
+          found++
+          assert.equal(
+            count(counted, join(folder, name)),
+            "all",
+            `${test} reads ${name}. Add it to the "inputs" of "${task}" in turbo.json.`
+          )
+        }
+    }
+    assert.ok(found > 5)
+  })
+
   it("the database: its package for the migrations, its server for the restore", () => {
     holds(
       "@ktrader/db#migrations",
@@ -446,6 +473,8 @@ describe("what makes a check due", () => {
   })
 
   it("an image: its program, its packages, and the script that tests it", () => {
+    // The gap scanner runs from the web app's image, which does not name it as a package.
+    assert.equal(count(countedFor("web#image"), "apps/gap-scan/"), "all")
     for (const app of ["bot", "recorder", "engine", "stream", "web"])
       holds(
         `${app}#image`,

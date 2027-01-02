@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -100,7 +101,8 @@ func reference(minute int, series string) map[string][]string {
 		"events":     {one("event", fmt.Sprintf(`{"event_ticker":"%[1]s-30JAN01","series_ticker":%[1]q,"title":"Made up"}`, series))},
 		"markets":    {one("market", fmt.Sprintf(`{"ticker":"%[1]s-30JAN01-T1","event_ticker":"%[1]s-30JAN01","title":"Made up"}`, series)), "", note(minute, 1, "page")},
 		"milestones": {one("milestone", fmt.Sprintf(`{"id":"made-up-%s","title":"Made up","related_event_tickers":["%[1]s-30JAN01"]}`, series))},
-		"live":       {one("live_data", fmt.Sprintf(`{"milestone_id":"made-up-%s","details":{"about":"%[1]s-30JAN01"}}`, series))},
+		// The recorder names the milestone's events beside Kalshi's object, which names none.
+		"live": {strings.Replace(one("live_data", fmt.Sprintf(`{"milestone_id":"made-up-%s","details":{"about":"made up"}}`, strings.ToLower(series[2:]))), `,"msg":`, fmt.Sprintf(`,"event_tickers":["%s-30JAN01"],"msg":`, series), 1)},
 	}
 }
 
@@ -168,7 +170,7 @@ func TestEverySourceIsLoadedWholeAndOnce(t *testing.T) {
 	w.seal = append(slices.Clone(madeUpSeal), sealLine{series: "KXLATER", from: w.set.since.AddDate(1, 0, 0)})
 	files := map[string]rawFile{}
 	add := func(f rawFile, body []string) { files[f.key], lines[f.key] = f, filled(body) }
-	for _, folder := range []string{"under_testdata", "poly_testdata"} {
+	for _, folder := range []string{"under_testdata", "poly_testdata", "bots_testdata"} {
 		found, counted := w.putTestdata(folder)
 		for _, f := range found {
 			files[f.key], lines[f.key] = f, counted[f.key]
@@ -477,14 +479,14 @@ func TestNoMarketOfPolymarketIsLoadedBeforeTheWholeMatchList(t *testing.T) {
 	if err := l.start(context.Background()); err != nil {
 		t.Fatal(explain(err))
 	}
-	if _, failures, err := l.pass(context.Background(), scope{l.today(), -1}); err != nil || failures != 1 {
+	if _, failures, err := l.pass(context.Background(), scope{day: l.today(), hour: -1}); err != nil || failures != 1 {
 		t.Fatalf("one file of the match list cannot be read: %d failures, %v", failures, err)
 	}
 	if got := w.sides(f); len(got) != 0 {
 		t.Errorf("rows of Polymarket are in the lake while a file of the match list is missing: %v", got)
 	}
 	w.s3.put(marketBucket+"/"+old.key, body)
-	if _, failures, err := l.pass(context.Background(), scope{l.today(), -1}); err != nil || failures != 0 {
+	if _, failures, err := l.pass(context.Background(), scope{day: l.today(), hour: -1}); err != nil || failures != 0 {
 		t.Fatalf("the match list can be read again: %d failures, %v", failures, err)
 	}
 	w.sorted(f, "shut poly_quotes")
@@ -495,14 +497,14 @@ func TestNoMarketOfPolymarketIsLoadedBeforeTheWholeMatchList(t *testing.T) {
 	body, _ = w.s3.get(marketBucket + "/" + broken.key)
 	w.s3.put(marketBucket+"/"+broken.key, []byte("this is no zstd stream"))
 	f = today("poly-00", fmt.Sprintf("%d\t%s", ns, quote))
-	if _, failures, err := l.pass(context.Background(), scope{l.today(), -1}); err != nil || failures != 1 {
+	if _, failures, err := l.pass(context.Background(), scope{day: l.today(), hour: -1}); err != nil || failures != 1 {
 		t.Fatalf("the newest file of the match list cannot be read: %d failures, %v", failures, err)
 	}
 	if got := w.sides(f); len(got) != 0 {
 		t.Errorf("rows of Polymarket are in the lake before the newest word of the match list: %v", got)
 	}
 	w.s3.put(marketBucket+"/"+broken.key, body)
-	if _, failures, err := l.pass(context.Background(), scope{l.today(), -1}); err != nil || failures != 0 {
+	if _, failures, err := l.pass(context.Background(), scope{day: l.today(), hour: -1}); err != nil || failures != 0 {
 		t.Fatalf("the newest file can be read again: %d failures, %v", failures, err)
 	}
 	w.sorted(f, "shut poly_quotes")
@@ -519,7 +521,7 @@ func TestASourceThatCannotBeListedStopsNoOther(t *testing.T) {
 		t.Fatal(explain(err))
 	}
 	for range patience {
-		if _, failures, err := l.pass(context.Background(), scope{w.set.since, -1}); err != nil || failures != 1 {
+		if _, failures, err := l.pass(context.Background(), scope{day: w.set.since, hour: -1}); err != nil || failures != 1 {
 			t.Fatalf("one source cannot be listed: %d failures, %v", failures, err)
 		}
 	}
@@ -850,7 +852,7 @@ func TestA64BitNumberIsNeverRounded(t *testing.T) {
 
 // What the loader believes of its sources, without ClickHouse.
 func TestTheSourcesFitTogether(t *testing.T) {
-	all := sources(settings{tapeBucket: "raw", marketBucket: "market", nodes: []string{"a", "b"}})
+	all := sources(settings{tapeBucket: "raw", marketBucket: "market", documentsBucket: "documents", nodes: []string{"a", "b"}})
 	// Every SELECT in ../sql is run by exactly one source, or is no table of a stream.
 	used := map[string]bool{"poly_both": true}
 	for _, s := range all {
@@ -892,6 +894,7 @@ func TestTheSourcesFitTogether(t *testing.T) {
 		"poly/v1/date=2030-01-01/hour=00/stream=x/1.tsv.zst":             "poly",
 		"rest/v1/date=2030-01-01/hour=00/stream=x/1.tsv.zst":             "reference",
 		"rest/v1/date=2030-01-01/hour=00/stream=past-x/1.tsv.zst":        "past",
+		"lake/v1/date=2030-01-01/hour=00/stream=x/1.tsv.zst":             "bots",
 		"live/v1/node=a/date=2030-01-01/hour=00/stream=x/1.tsv.zst":      "",
 		"rest/v1/_lists/past-markets/date=2030-01-01.txt":                "",
 		"rest/v1/_state/date=2030-01-01/hour=00/stream=series/1.tsv.zst": "",
@@ -909,6 +912,66 @@ func TestTheSourcesFitTogether(t *testing.T) {
 		}
 		if strings.Join(found, " ") != want {
 			t.Errorf("%s belongs to %v, wanted %q", key, found, want)
+		}
+	}
+}
+
+// What our own bots wrote down: every record comes back byte for byte, and its columns say the same.
+// KXSHUT is kept shut from 00:07:30 on, also in a fill, whose record names no market.
+func TestWhatTheBotsWroteDown(t *testing.T) {
+	w := newWorld(t)
+	w.only = []string{"bots"}
+	files, _ := w.putTestdata("bots_testdata")
+	w.load()
+	w.sorted(files[0], "open bot_log", "open bot_log", "open bot_log", "open bot_log", "open bot_log", "open bot_log", "open bot_log", "open bot_log", "open bot_log",
+		// A damaged line: nobody can tell its market.
+		"shut bot_log",
+		"open bot_log", "shut bot_log", "shut bot_log", "shut bot_log", "shut bot_log",
+		// A stop names a series in a note and says nothing of it. A line of no known kind could.
+		"open bot_log", "shut notes", "shut notes", "open notes")
+	raw, _ := os.ReadFile("sql/bots_testdata/" + files[0].key[:len(files[0].key)-len(".zst")])
+	var want []string
+	for _, line := range strings.Split(string(raw), "\n") {
+		if _, msg, found := strings.Cut(line, `,"msg":`); found && !strings.Contains(line, `"type":"made_up"`) {
+			want = append(want, base64.StdEncoding.EncodeToString([]byte(strings.TrimSuffix(msg, "}"))))
+		}
+	}
+	got := w.ask("SELECT base64Encode(body) FROM (SELECT src_line, body FROM lake.bot_log UNION ALL SELECT src_line, body FROM lake_sealed.bot_log) ORDER BY src_line")
+	if got != strings.Join(want, "\n") {
+		t.Errorf("the records came back as\n%s\nwanted\n%s", got, strings.Join(want, "\n"))
+	}
+	columns := "kind, seq, signal, client_id, side, book_side, price, qty, fee, maker, status, problem, model, blended, bid, ask, bid_size, ask_size, ts_ms, close_ms"
+	const none = `\N`
+	for line, want := range map[int][]string{
+		2: {"signal", "2", none, "run-1-2", "yes", "bid", "0.22", "1.5", none, none, none, none, "0.1", "0.30000000000000004", "0.22", "0.56", "345", "146.5", "0", "1893456900000"},
+		3: {"fill", "3", "2", "run-1-2", none, none, "0.22", "1", "0.015001", "true", none, none, none, none, none, none, none, none, "1893456007990", none},
+		4: {"order", "4", "2", "run-1-2", none, none, none, "1", none, none, "cancelled", none, none, none, none, none, none, none, "0", none},
+		6: {"signal", "6", none, none, "no", none, none, none, none, none, none, "Too large", "0.1", "0.30000000000000004", "0.22", "0.56", "345", "146.5", "0", "1893456900000"},
+		7: {"turn", none, none, none, none, none, none, none, none, none, "no_edge", none, none, none, none, none, none, none, "0", none},
+	} {
+		if got := w.ask(fmt.Sprintf("SELECT %s FROM lake.bot_log WHERE src_line = %d", columns, line)); got != strings.Join(want, "\t") {
+			t.Errorf("line %d came as\n%s\nwanted\n%s", line, got, strings.Join(want, "\t"))
+		}
+	}
+	// The line of a kind that nobody knows.
+	if n := w.number("SELECT unknown_fields FROM lake.loaded"); n != 1 {
+		t.Errorf("%d things raise the alarm, wanted 1", n)
+	}
+	w.well()
+
+	// The job writes an hour again when a late record came, or when a run was deleted: its rows follow.
+	w.putMarket(files[0].key, strings.Split(string(raw), "\n")[:2])
+	w.load()
+	if n := w.number("SELECT count() FROM lake.bot_log"); n != 2 {
+		t.Errorf("%d rows of an hour that was written again with two records", n)
+	}
+	w.well()
+
+	// A machine whose settings name no such bucket loads everything else.
+	w.set.documentsBucket = ""
+	for _, s := range sources(w.set) {
+		if s.name == "bots" {
+			t.Error("the source is there without a bucket")
 		}
 	}
 }

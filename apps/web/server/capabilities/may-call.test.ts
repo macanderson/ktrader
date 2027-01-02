@@ -27,7 +27,9 @@ it("lists only what the account's features include", () => {
   const open = NAMES.filter((name) => CAPABILITIES[name].needs === "signed_in")
   expect(open.length).toBeGreaterThan(0)
   expect(open.length).toBeLessThan(NAMES.length)
-  expect(namesFor({ userId: "someone", role: "member" })).toEqual(open)
+  expect(
+    namesFor({ userId: "someone", role: "member", accountId: "someones" })
+  ).toEqual(open)
 })
 
 it("declares every capability the way the rule for them wants it", () => {

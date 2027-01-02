@@ -1,0 +1,9 @@
+[Unit]
+Description=One day of the lake counted against its raw files, every hour
+
+[Timer]
+OnCalendar=*:40
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

@@ -10,7 +10,8 @@
 //	           Else the file is not loaded
 //	6 Parquet  one object for each table and kind that has rows
 //	7 fast     the same rows into the fast tables, when the file's day lies on the fast disk
-//	8 loaded   its row as Parquet, then in lake.loaded_fast
+//	8 loaded   its row as Parquet, then in lake.loaded_fast. A file that was hidden until now
+//	           (hidden.go) can be read
 //	9 ended    a row in lake_load.began
 //
 // What holds at every moment, and makes a kill at any point harmless:
@@ -63,6 +64,13 @@ type loader struct {
 	ready  map[string]bool
 	// The same: rows of that stream came or went, and the days that hang on them are not found yet.
 	moved map[string]bool
+	// The last pass left something of its day for the next round.
+	cut bool
+	// The files of lake_load.unsorted, and the lists of lake_load.lists by name: hidden.go.
+	// `grown`: there is another list of what is kept shut, and `hide` has not been through since.
+	grown  bool
+	hidden map[string]bool
+	lists  map[string][]string
 	// By the name of a source of the past: the days that it has files of, and when that was asked.
 	past   map[string][]time.Time
 	pastAt map[string]time.Time
@@ -139,12 +147,15 @@ func (l *loader) fileOf(key string) (rawFile, bool) {
 	return rawFile{}, false
 }
 
+// beganSQL is a SELECT of `src_key`: the files that began and did not end.
+const beganSQL = "SELECT src_key FROM lake_load.began GROUP BY src_key HAVING argMax(state, at) = 'began' ORDER BY src_key"
+
 // recover takes away what files left that began and did not end.
 func (l *loader) recover(ctx context.Context) error {
 	var began []struct {
 		Key string `json:"src_key"`
 	}
-	if err := l.db.rows(ctx, "", "SELECT src_key FROM lake_load.began GROUP BY src_key HAVING argMax(state, at) = 'began' ORDER BY src_key", &began); err != nil {
+	if err := l.db.rows(ctx, "", beganSQL, &began); err != nil {
 		return err
 	}
 	for _, one := range began {
@@ -152,16 +163,32 @@ func (l *loader) recover(ctx context.Context) error {
 		if !ok {
 			return fmt.Errorf("lake_load.began names %q, which is no raw file of any source: somebody has to look", one.Key)
 		}
-		var rows []struct {
-			Rows uint64 `json:"n"`
+		var loaded []struct {
+			Version string `json:"version"`
 		}
-		if err := l.db.rows(ctx, "", fmt.Sprintf("SELECT count() AS n FROM lake.loaded_fast WHERE _partition_id = %s AND src_key = %s", text(f.partition()), text(f.key)), &rows); err != nil {
+		if err := l.db.rows(ctx, "", fmt.Sprintf("SELECT version FROM lake.loaded_fast WHERE _partition_id = %s AND src_key = %s", text(f.partition()), text(f.key)), &loaded); err != nil {
 			return err
 		}
-		// With a row in `loaded` the file is whole: the loader died after step 8, or before step 2.
-		if rows[0].Rows == 0 {
+		// With a row in `loaded` the file is whole: the loader died or was refused after step 8, or before step 2.
+		// Only after step 8 it is sorted as it has to be today. Before step 2 it stays hidden if it was.
+		sorted := true
+		if len(loaded) == 0 {
 			log.Printf("%s began and did not end: its rows are taken away", f.key)
 			if err := l.clean(ctx, workDB(0), f); err != nil {
+				return err
+			}
+		} else {
+			var said map[string]string
+			if f.source.twins() {
+				var err error
+				if said, err = l.twinsOf(ctx, "src_key = "+text(f.key)); err != nil {
+					return err
+				}
+			}
+			sorted = loaded[0].Version == l.version(f, said)
+		}
+		if sorted {
+			if err := l.show(ctx, f); err != nil {
 				return err
 			}
 		}
@@ -212,6 +239,9 @@ func (l *loader) unload(ctx context.Context, work string, f rawFile) error {
 		return err
 	}
 	if err := l.clean(ctx, work, f); err != nil {
+		return err
+	}
+	if err := l.show(ctx, f); err != nil {
 		return err
 	}
 	return l.mark(ctx, f, "ended")
@@ -395,12 +425,18 @@ func (l *loader) loadFile(ctx context.Context, worker int, f rawFile, held bool)
 			return fmt.Errorf("%s: the fast table %s: %w", f.key, c.Table, err)
 		}
 	}
+	if err := l.noteList(ctx, f); err != nil {
+		return err
+	}
 	row := fmt.Sprintf("SELECT %s AS src_key, %s AS etag, toUInt64(%d) AS lines, toUInt64(%d) AS blank, toUInt64(%d) AS rows, toUInt32(%d) AS unknown_fields, toUInt32(%d) AS ms, %s AS version",
 		text(f.key), text(f.etag), count.Lines, count.Blank, rows, len(unknown), min(time.Since(started).Milliseconds(), 1<<32-1), text(l.version(f, said)))
 	if err := l.db.run(ctx, fmt.Sprintf("INSERT INTO FUNCTION s3(%s, 'Parquet') %s", text(l.set.url(l.set.lakeBucket, f.lakeKey(open.folder, "loaded"))), row)); err != nil {
 		return err
 	}
 	if err := l.db.run(ctx, "INSERT INTO lake.loaded_fast "+row); err != nil {
+		return err
+	}
+	if err := l.show(ctx, f); err != nil {
 		return err
 	}
 	return l.mark(ctx, f, "ended")

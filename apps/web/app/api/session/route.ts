@@ -1,8 +1,7 @@
-import { getDocuments } from "@ktrader/db"
-
 import { deploymentLock } from "../../../lib/owner/deployment"
 import { openRoute, route } from "../../../server/http"
 import { sharedLimiter } from "../../../server/limits"
+import { systemDocuments } from "../../../server/storage"
 import { lockState } from "../../owner"
 
 import { createSignIn, WRONG_KEYS_A_MINUTE } from "./session"
@@ -18,7 +17,7 @@ const signIn = createSignIn({
     most: WRONG_KEYS_A_MINUTE,
     withinMs: 60_000,
     now,
-    store: getDocuments,
+    store: systemDocuments,
   }),
 })
 

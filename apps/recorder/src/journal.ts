@@ -371,14 +371,18 @@ interface Scan {
   size: number
   lines: number
   cutBytes: number
+  /** The last one that says how far the stream got. Null when the file is empty. */
   lastLine: string | null
 }
 
 const LINE_BREAK = 0x0a
+/** A line about the clock comes also while a stream is silent, so it does not show that nothing was missed until then. */
+const SAYS_NOTHING = '{"t":"clock"'
+const TAIL = 64 * 1024
 
 /** Counts the whole lines of a file and finds the last one, without holding the file in memory. */
 async function scanFile(path: string): Promise<Scan> {
-  let [offset, lines, lastBreak, breakBefore] = [0, 0, -1, -1]
+  let [offset, lines, lastBreak] = [0, 0, -1]
   for await (const chunk of createReadStream(path) as AsyncIterable<Buffer>) {
     for (
       let at = chunk.indexOf(LINE_BREAK);
@@ -386,23 +390,34 @@ async function scanFile(path: string): Promise<Scan> {
       at = chunk.indexOf(LINE_BREAK, at + 1)
     ) {
       lines += 1
-      breakBefore = lastBreak
       lastBreak = offset + at
     }
     offset += chunk.length
   }
   const size = lastBreak + 1
-  let last: string | null = null
-  if (lines > 0) {
-    const from = breakBefore + 1
-    const handle = await open(path, "r")
-    try {
-      const bytes = Buffer.alloc(lastBreak - from)
-      await handle.read(bytes, 0, bytes.length, from)
-      last = bytes.toString("utf8")
-    } finally {
-      await handle.close()
-    }
+  return {
+    size,
+    lines,
+    cutBytes: offset - size,
+    lastLine: lines === 0 ? null : await lastOf(path, lastBreak),
   }
-  return { size, lines, cutBytes: offset - size, lastLine: last }
+}
+
+/** The last telling line before `end`, where a line break stands. Reads back from there. */
+async function lastOf(path: string, end: number): Promise<string | null> {
+  const handle = await open(path, "r")
+  try {
+    for (let length = TAIL; ; length *= 4) {
+      const from = Math.max(0, end - length)
+      const bytes = Buffer.alloc(end - from)
+      await handle.read(bytes, 0, bytes.length, from)
+      const lines = bytes.toString("utf8").split("\n")
+      // The first one may have begun before this piece.
+      if (from > 0) lines.shift()
+      const last = lines.findLast((line) => !line.startsWith(SAYS_NOTHING))
+      if (last !== undefined || from === 0) return last ?? null
+    }
+  } finally {
+    await handle.close()
+  }
 }

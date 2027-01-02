@@ -6,7 +6,8 @@
 //	lake.<table>          a view: the fast days from the first, every earlier day from the second
 //	lake.trades_heard     a view of every node's row of a trade. `lake.trades` gives one row a trade
 //	lake_sealed.*         the same three for the rows that are kept shut (seal.go)
-//	lake_load.*           the loader's own: what it began, what it counted, how far it is
+//	lake_load.*           the loader's own: what it began, what it counted, how far it is, what nobody else
+//	                      reads until it is sorted again (hidden.go)
 //
 // A row's day is the day of its file's folder, not of its `recv_ns`: a file's rows then lie in
 // one partition and one folder, so a file can be taken out whole and a day moves from the fast
@@ -141,6 +142,9 @@ var ownTables = []string{
 	`CREATE TABLE IF NOT EXISTS lake_load.seen (src_key String, etag String, lines UInt64, blank UInt64, breaks UInt64) ENGINE = MergeTree PARTITION BY ` + dayOfKey + ` ORDER BY src_key`,
 	fastFromTable,
 	marketsTable,
+	marketsShutFrom,
+	unsortedTable,
+	listsTable,
 	// The columns that ../sql gives, by the SQL's hash and ClickHouse's version: asking for
 	// them takes a second, and a start is wanted fast.
 	`CREATE TABLE IF NOT EXISTS lake_load.shape (sql String, server String, name String, columns String) ENGINE = MergeTree ORDER BY (sql, server, name)`,

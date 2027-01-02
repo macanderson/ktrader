@@ -41,7 +41,13 @@ interface Watched {
   exchange: Exchange
   socket: LiveSocket | null
   /** The last prices heard, and when they were last written. */
-  quote: { ts: number; bid: number; ask: number; last: number | null } | null
+  quote: {
+    ts: number
+    tsUs: number
+    bid: number
+    ask: number
+    last: number | null
+  } | null
   writtenTs: number
   seenTs: number | null
   halted: string | null
@@ -163,8 +169,8 @@ export class SpotFeed {
         {
           const before = one.quote
           const last = event.last ?? before?.last ?? null
-          const { ts, bid, ask } = event
-          one.quote = { ts, bid, ask, last }
+          const { ts, tsUs, bid, ask } = event
+          one.quote = { ts, tsUs, bid, ask, last }
           // Bitstamp repeats its book several times a second. Only a change is news.
           const changed =
             before?.bid !== bid || before.ask !== ask || before.last !== last
@@ -175,7 +181,7 @@ export class SpotFeed {
         if (!one.quote) break
         // A trade says nothing about how fresh the best prices are, so their time stays.
         one.quote = { ...one.quote, last: event.price }
-        this.record(one, now, true)
+        this.record(one, now, true, { tradeTs: event.ts, tradeUs: event.tsUs })
         return
       case "status":
         if (event.halted === one.halted && event.halted === one.writtenHalt)
@@ -205,7 +211,12 @@ export class SpotFeed {
     })
   }
 
-  private record(one: Watched, now: number, changed: boolean): void {
+  private record(
+    one: Watched,
+    now: number,
+    changed: boolean,
+    trade?: { tradeTs: number; tradeUs: number }
+  ): void {
     const { quote } = one
     if (!quote || this.paused) return
     if (!changed && now - one.writtenTs < REPEAT_EVERY) return
@@ -216,12 +227,14 @@ export class SpotFeed {
     this.options.write(SPOT_STREAM, {
       t: "spot",
       ts: quote.ts,
+      tsUs: quote.tsUs,
       seenTs: now,
       venue: one.venue,
       coin: one.coin,
       bid: quote.bid,
       ask: quote.ask,
       last: quote.last,
+      ...trade,
     })
   }
 }

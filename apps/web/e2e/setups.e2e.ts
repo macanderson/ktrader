@@ -10,12 +10,14 @@ import type { BotScene } from "./bot-samples"
 import {
   ask,
   askUntil,
+  assignElsewhere,
   looksRight,
   open,
   openReal,
   panel,
   SCREENS,
   show,
+  refusedOnce,
 } from "./bot.support"
 import { expectNoSidewaysScroll } from "./news-flow.support"
 import { accessibilityProblems, explained, seen, test } from "./support"
@@ -85,6 +87,34 @@ async function confirmSetup(page: Page, yes: string): Promise<void> {
 }
 
 test.describe("Setups", () => {
+  test("does not undo a change with real money that came after the page, and shows it", async ({
+    page,
+    context,
+    problems,
+  }) => {
+    const setups = await openSetups(page, context, "choose")
+    await forRealMoney(setups)
+    const alone = await openSetup(setups, ALONE)
+    await alone
+      .getByRole("button", { name: /^Trade this setup with real money/ })
+      .click()
+    await assignElsewhere(page, "real", "version:learned-odds@5")
+    const dialog = page.getByRole("dialog")
+    const yes = dialog.getByRole("button", { name: "Trade this setup" })
+    await yes.click()
+    await expect(dialog.getByRole("alert")).toContainText(
+      "have changed since this was prepared, so nothing was changed"
+    )
+    await expect(
+      dialog.getByRole("region", { name: "What the bot trades now" })
+    ).toContainText("Learned odds 5")
+    await looksRight(page, "setups-plan-changed")
+    await yes.click()
+    await expect(dialog).toBeHidden()
+    await expect(alone).toContainText("The next start trades this.")
+    await refusedOnce(problems)
+  })
+
   test("gives the bot with real money seven strategies with one click, and leaves its settings and its start to the owner", async ({
     page,
     context,

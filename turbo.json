@@ -44,7 +44,7 @@
     "build": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
-      "env": ["BACKEND_URL", "VERCEL_ENV"],
+      "env": ["BACKEND_URL", "CONTENT_POLICY", "VERCEL_ENV"],
       "outputs": [".next/**", "!.next/cache/**", "!.next/dev/**"]
     },
     "transit": {
@@ -76,8 +76,44 @@
       "env": ["SIM_SEEDS"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/tests-stay-here.mjs",
         "$TURBO_ROOT$/terraform/live/data/buckets.tf"
       ]
+    },
+    "@ktrader/live#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
+    },
+    "cli#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
+    },
+    "engine#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
+    },
+    "gap-scan#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
+    },
+    "recorder#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
+    },
+    "stella#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
+    },
+    "stream#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
     },
     "web#test": {
       "dependsOn": ["transit"],
@@ -141,6 +177,7 @@
         "$TURBO_ROOT$/pnpm-lock.yaml",
         "$TURBO_ROOT$/pnpm-workspace.yaml",
         "$TURBO_ROOT$/apps/*/package.json",
+        "$TURBO_ROOT$/apps/gap-scan/**",
         "$TURBO_ROOT$/packages/*/package.json"
       ]
     },
@@ -190,7 +227,7 @@
         "apps/lake/test-seconds.json",
         "apps/lake/go.*",
         "apps/lake/ask/made-up-*.tsv",
-        "apps/lake/door/door.sh",
+        "apps/lake/door/door.*",
         "apps/lake/sql/**",
         "apps/lake/testdata/**",
         "packages/share-out/share-out.mjs"

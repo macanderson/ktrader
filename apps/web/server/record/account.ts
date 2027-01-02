@@ -9,6 +9,7 @@
  */
 import type { ChangeName } from "@ktrader/capabilities/registry"
 import type { DocumentStore, Viewer } from "@ktrader/db"
+import { tenantFolder } from "@ktrader/db/tenant-documents"
 
 import type { Answer } from "../http"
 import { logError } from "../log"
@@ -29,14 +30,15 @@ export const ON_RECORD = [
   "strategy_delete",
   "strategy_restore",
   "bot_run_delete",
+  "gap_scan_switch",
 ] as const satisfies readonly ChangeName[]
 export type OnRecord = (typeof ON_RECORD)[number]
 
 export const isOnRecord = (name: string): name is OnRecord =>
   (ON_RECORD as readonly string[]).includes(name)
 
-export const accountRecord = ({ userId }: Viewer): string =>
-  `bot/${userId}/account-record/`
+export const accountRecord = (viewer: Viewer): string =>
+  `${tenantFolder("bot", viewer)}account-record/`
 
 interface RecordTools {
   viewer: Viewer

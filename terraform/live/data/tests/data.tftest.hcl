@@ -46,6 +46,14 @@ run "nobody_outside_reaches_the_database" {
   }
 }
 
+run "the_database_asks_no_other_database" {
+  command = plan
+  assert {
+    condition     = toset(keys(aws_vpc_security_group_egress_rule.out)) == toset(["80", "443"])
+    error_message = "The database's server needs the web for updates and AWS, and nothing else."
+  }
+}
+
 run "nothing_that_is_kept_can_be_lost_by_an_apply" {
   command = plan
   assert {

@@ -51,6 +51,19 @@ export interface HourStats {
   indexSeconds: Record<string, number>
   /** By "exchange:coin": lines, and the longest time without one. */
   spot: Record<string, { lines: number; longestQuietMs: number }>
+  /** How far the recorder's clock was off at worst. Left out of a file without `clock` lines: then nobody knows. */
+  clock?: ClockStat
+}
+
+/** Over the `clock` lines of an hour. */
+export interface ClockStat {
+  /** The offset that was furthest from zero, with its sign, and the largest error. Null when it was never known. */
+  worstOffsetUs: number | null
+  worstErrorUs: number | null
+  /** Lines that gave no offset. */
+  unknown: number
+  /** How often somebody set the clock. */
+  steps: number
 }
 
 /** Counts an hour line by line. */
@@ -109,6 +122,27 @@ export function hourCounter(hour: string) {
     spotSeen.set(key, seenTs)
   }
 
+  function addClock({
+    offsetUs,
+    errorUs,
+    stepUs,
+  }: Extract<Line, { t: "clock" }>): void {
+    const clock = (stats.clock ??= {
+      worstOffsetUs: null,
+      worstErrorUs: null,
+      unknown: 0,
+      steps: 0,
+    })
+    if (stepUs !== null && stepUs !== 0) clock.steps += 1
+    if (offsetUs === null || errorUs === null) {
+      clock.unknown += 1
+      return
+    }
+    if (Math.abs(offsetUs) >= Math.abs(clock.worstOffsetUs ?? 0))
+      clock.worstOffsetUs = offsetUs
+    clock.worstErrorUs = Math.max(clock.worstErrorUs ?? 0, errorUs)
+  }
+
   return {
     add(text: string): void {
       // Nearly every line is a change to an order book, and those only need counting.
@@ -156,6 +190,7 @@ export function hourCounter(hour: string) {
           return
         }
         case "spot":
+        case "quote":
           addSpot(`${line.venue}:${line.coin}`, line.seenTs)
           return
         case "gap": {
@@ -191,9 +226,13 @@ export function hourCounter(hour: string) {
           for (const gap of gaps.values())
             if (gap.scope === line.ticker) gap.toTs ??= line.seenTs
           return
+        case "clock":
+          addClock(line)
+          return
         case "header":
         case "delta":
         case "halt":
+        case "print":
         case "stop":
       }
     },

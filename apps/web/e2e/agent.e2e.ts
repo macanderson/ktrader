@@ -18,6 +18,7 @@ import type {
   TestShown,
 } from "../lib/agent/provider"
 import { PROVIDER_NAMES } from "../lib/agent/provider"
+import { fakeSessions } from "./agent-sessions"
 import { accessibilityProblems, openPractice, SCHEMES, test } from "./support"
 
 /** The panel of the agent. The server's answers are made up here, so no model is asked. */
@@ -228,11 +229,35 @@ const end = (text: string): TurnSent => ({
   models: ["maker/small"],
 })
 const say = async (page: Page, text: string): Promise<void> => {
-  await page.getByLabel("Message to the agent", { exact: true }).fill(text)
+  await page.getByLabel("Message to K Agent", { exact: true }).fill(text)
   await page.getByRole("button", { name: "Send" }).click()
 }
+/** With `E2E_PICTURES`, a folder, the tests leave pictures there for a pull request. */
+async function takePicture(
+  page: Page,
+  colorScheme: string,
+  name: string
+): Promise<void> {
+  if (!process.env.E2E_PICTURES) return
+  // The panel slides in. A spinner never ends.
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter((one) =>
+          Number.isFinite(one.effect?.getComputedTiming().endTime)
+        )
+        .map((one) => one.finished)
+    )
+  )
+  await page.screenshot({
+    path: `${process.env.E2E_PICTURES}/${test.info().project.name}-${colorScheme}-${name}.png`,
+  })
+}
+// The list of sessions has tests of its own in `agent-sessions.e2e.ts`.
+test.beforeEach(({ page }) => fakeSessions(page))
 const openAgent = (page: Page) =>
-  page.getByRole("button", { name: "Agent" }).click()
+  page.getByRole("button", { name: "K Agent", exact: true }).click()
 
 test("shows what it did, and keeps the conversation", async ({ page }) => {
   const asked = await answers(page, [
@@ -256,6 +281,225 @@ test("shows what it did, and keeps the conversation", async ({ page }) => {
   await openAgent(page)
   await expect(page.getByText("It is on.")).toBeVisible()
   await expect(done).toHaveCount(1)
+})
+
+/** An answer with everything in it, as the page is sent it. */
+const worked = (): TurnSent[] => [
+  {
+    type: "thinking",
+    text: "The owner wants both bots, so I read the status.",
+  },
+  {
+    type: "tool",
+    id: "1",
+    title: "Read the journal",
+    state: "started",
+    input: JSON.stringify({ bot: "paper", days: 3 }),
+  },
+  {
+    type: "tool",
+    id: "1",
+    title: "Read the journal",
+    state: "done",
+    ms: 1_420,
+    output: JSON.stringify({
+      bot: "paper",
+      isOn: true,
+      trades: ["Bitcoin", "Ether", "Solana"].map((coin, index) => ({
+        coin,
+        price: 0.91 + index / 100,
+        result: 1.25 * (index - 1),
+      })),
+      note: "Long words. ".repeat(40),
+    }),
+  },
+  {
+    type: "tool",
+    id: "2",
+    title: "Start the bot",
+    state: "started",
+    input: JSON.stringify({ bot: "real" }),
+    isChange: true,
+  },
+  {
+    type: "tool",
+    id: "2",
+    title: "Start the bot",
+    state: "failed",
+    output: JSON.stringify("The bot has no strategy yet."),
+    ms: 210,
+  },
+  end(
+    [
+      "The **paper bot** made `3` trades. See [the journal](/journal) and <b>this</b>.",
+      "",
+      "- **Won**: 1",
+      "- **Lost**: 1",
+      "",
+      "| Coin | Result |",
+      "| --- | ---: |",
+      "| Bitcoin | -$1.25 |",
+      "| Solana | $1.25 |",
+    ].join("\n")
+  ),
+]
+
+for (const colorScheme of SCHEMES)
+  test(`writes on white, and keeps its steps closed until they are opened, ${colorScheme}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme })
+    await settings(page, credential())
+    await answers(page, worked())
+    await openPractice(page, "/")
+    await openAgent(page)
+    await say(page, "How are the bots?")
+    const panel = page.getByRole("dialog", { name: "K Agent", exact: true })
+    const picture = (name: string) => takePicture(page, colorScheme, name)
+    const answer = panel.locator(".paper").filter({ hasText: "The paper bot" })
+    await expect(answer.getByRole("table")).toBeVisible()
+    await expect(answer.locator("strong").first()).toHaveText("paper bot")
+    await expect(answer).toContainText("<b>this</b>")
+    const input = page.getByLabel("Message to K Agent", { exact: true })
+    for (const box of [answer, panel.locator("form .paper")])
+      expect(
+        await box.evaluate((element) => {
+          const canvas = new OffscreenCanvas(1, 1).getContext("2d")
+          if (!canvas) return null
+          canvas.fillStyle = getComputedStyle(element).backgroundColor
+          canvas.fillRect(0, 0, 1, 1)
+          return [...canvas.getImageData(0, 0, 1, 1).data]
+        })
+      ).toEqual([255, 255, 255, 255])
+    // A change that failed says so without being opened.
+    await expect(panel.getByText("The bot has no strategy yet.")).toBeVisible()
+    const steps = panel.locator("button[aria-expanded]")
+    await expect(steps).toHaveCount(3)
+    for (const step of await steps.all())
+      await expect(step).toHaveAttribute("aria-expanded", "false")
+    await expect(panel.getByText("Long words.")).toHaveCount(0)
+    await input.fill("One line\nand another\nand a third")
+    expect(await accessibilityProblems(page)).toEqual([])
+    await picture("steps-closed")
+    const journal = panel.getByRole("button", { name: /^Read the journal/ })
+    await journal.focus()
+    await page.keyboard.press("Enter")
+    await expect(journal).toHaveAttribute("aria-expanded", "true")
+    const output = panel.getByRole("region", { name: "Output" })
+    await expect(output.getByRole("table")).toContainText("Solana")
+    await output.getByRole("button", { name: "Show all" }).click()
+    await expect(
+      output.getByRole("button", { name: "Show less" })
+    ).toBeVisible()
+    await output.getByRole("button", { name: "Show less" }).click()
+    await journal.scrollIntoViewIfNeeded()
+    expect(await accessibilityProblems(page)).toEqual([])
+    await picture("steps-open")
+    await output.getByRole("button", { name: "Raw JSON" }).click()
+    await expect(output.getByLabel("Output as raw JSON")).toContainText(
+      '"coin": "Solana"'
+    )
+    // Nothing is wider than the panel.
+    expect(
+      await panel
+        .getByRole("log")
+        .evaluate((log) => log.scrollWidth <= log.clientWidth)
+    ).toBe(true)
+  })
+
+test("stays where somebody reads while an answer comes in, and leads to the newest", async ({
+  page,
+}) => {
+  const turn: TurnSent[] = []
+  await answers(page, turn)
+  await page.addInitScript(() =>
+    sessionStorage.setItem(
+      "ktrader-agent",
+      JSON.stringify({
+        id: "long",
+        items: [
+          { kind: "agent", text: "A line of an old answer.\n\n".repeat(60) },
+        ],
+      })
+    )
+  )
+  await openPractice(page, "/")
+  await openAgent(page)
+  const log = page.getByRole("log")
+  const toTheNewest = page.getByRole("button", { name: "Go to the newest" })
+  const isAtEnd = () =>
+    log.evaluate(
+      (box) => box.scrollHeight - box.scrollTop - box.clientHeight < 2
+    )
+  await expect.poll(isAtEnd).toBe(true)
+  await expect(toTheNewest).toHaveCount(0)
+  await log.evaluate((box) => (box.scrollTop = 0))
+  await expect(toTheNewest).toBeVisible()
+  // What the owner writes is always brought into sight.
+  await say(page, "And now?")
+  await expect.poll(isAtEnd).toBe(true)
+  await log.evaluate((box) => (box.scrollTop = 0))
+  await expect(toTheNewest).toBeVisible()
+  turn.push(end("The newest words."))
+  await expect(page.getByText("The newest words.")).toBeAttached()
+  expect(await log.evaluate((box) => box.scrollTop)).toBe(0)
+  await toTheNewest.click()
+  await expect.poll(isAtEnd).toBe(true)
+  await expect(toTheNewest).toHaveCount(0)
+})
+
+test("stays where somebody reads when more comes before the browser tells of the scroll", async ({
+  page,
+}) => {
+  const turn: TurnSent[] = []
+  await answers(page, turn)
+  await openPractice(page, "/")
+  await openAgent(page)
+  const log = page.getByRole("log")
+  await say(page, "A line of a long question. ".repeat(300))
+  await expect
+    .poll(() =>
+      log.evaluate(
+        (box) =>
+          box.scrollTop > 200 &&
+          box.scrollHeight - box.scrollTop - box.clientHeight < 2
+      )
+    )
+    .toBe(true)
+  // A scroll event comes a frame late at best, and later on a slow phone. Here it never comes.
+  await log.evaluate((box) => {
+    window.addEventListener(
+      "scroll",
+      (event) => event.stopImmediatePropagation(),
+      true
+    )
+    box.scrollTop = 0
+  })
+  turn.push(end("The newest words."))
+  await expect(page.getByText("The newest words.")).toBeAttached()
+  expect(await log.evaluate((box) => box.scrollTop)).toBe(0)
+})
+
+test("opens a conversation that was saved before steps had an output", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    sessionStorage.setItem(
+      "ktrader-agent",
+      JSON.stringify({
+        id: "old",
+        items: [
+          { kind: "user", text: "Is it on?" },
+          { kind: "tool", id: "1", title: "Read the status", state: "done" },
+          { kind: "agent", text: "It is on." },
+        ],
+      })
+    )
+  )
+  await openPractice(page, "/")
+  await openAgent(page)
+  await expect(page.getByText("Read the status")).toBeVisible()
+  await expect(page.getByText("It is on.")).toBeVisible()
 })
 
 test("goes on with an answer after the page was left, in a new tab too, and stops only by its button", async ({
@@ -307,17 +551,70 @@ for (const colorScheme of SCHEMES)
     await openAgent(page)
     await say(page, "Draw Bitcoin")
     const figure = page.getByRole("figure").filter({ hasText: "over 6 hours" })
-    await expect(figure.locator("canvas").first()).toBeVisible()
+    await expect(figure.getByRole("slider")).toBeVisible()
     await expect(figure).toContainText("RSI, 14 bars")
     await figure.getByText("Show as a table").click()
     await expect(figure.getByRole("table")).toContainText("Band, top")
     await figure.getByText("Show as a table").click()
     expect(await accessibilityProblems(page)).toEqual([])
-    if (process.env.E2E_PICTURES)
-      await page.screenshot({
-        path: `${process.env.E2E_PICTURES}/${test.info().project.name}-${colorScheme}.png`,
-      })
+    await takePicture(page, colorScheme, "chart")
   })
+
+test("has a chart that can be read, zoomed, thinned out and taken along", async ({
+  page,
+}) => {
+  await answers(page, [
+    { type: "chart", chart: chart() },
+    end("Bitcoin rose, and it is close to its average."),
+  ])
+  await openPractice(page, "/")
+  await openAgent(page)
+  await say(page, "Draw Bitcoin")
+  const figure = page.getByRole("figure").filter({ hasText: "over 6 hours" })
+  const plot = figure.getByRole("slider")
+  await expect(plot).toBeVisible()
+
+  // The newest bar first, and then the one before it.
+  await plot.focus()
+  await page.keyboard.press("ArrowLeft")
+  await expect(plot).toHaveAttribute("aria-valuetext", /Bitcoin.*\$9\d,\d{3}/)
+  const newest = await plot.getAttribute("aria-valuetext")
+  await page.keyboard.press("ArrowLeft")
+  await expect(plot).not.toHaveAttribute("aria-valuetext", newest ?? "")
+  await expect(figure.locator(".kc-tip")).toContainText("RSI, 14 bars")
+
+  // What is switched off is not read any more.
+  const band = figure.getByRole("button", { name: "Band, top" })
+  await band.click()
+  await expect(band).toHaveAttribute("aria-pressed", "false")
+  await plot.focus()
+  await page.keyboard.press("ArrowLeft")
+  await expect(figure.locator(".kc-tip")).toContainText("RSI, 14 bars")
+  await expect(figure.locator(".kc-tip")).not.toContainText("Band, top")
+
+  const reset = figure.getByRole("button", { name: "Show everything" })
+  await expect(reset).toBeDisabled()
+  await figure.getByRole("button", { name: "Zoom in" }).click()
+  await expect(reset).toBeEnabled()
+  await reset.click()
+  await expect(reset).toBeDisabled()
+
+  for (const [name, file] of [
+    ["Download the numbers as CSV", "bitcoin-over-6-hours.csv"],
+    ["Download as a PNG picture", "bitcoin-over-6-hours.png"],
+  ] as const) {
+    const download = page.waitForEvent("download")
+    await figure.getByRole("button", { name }).click()
+    expect((await download).suggestedFilename()).toBe(file)
+  }
+
+  await figure.getByRole("button", { name: "Full screen" }).click()
+  const full = page.getByRole("dialog", { name: "Bitcoin over 6 hours" })
+  await expect(full.getByRole("slider")).toBeVisible()
+  await full.getByRole("button", { name: "Full screen" }).click()
+  await expect(full).toHaveCount(0)
+  await expect(plot).toBeVisible()
+})
 
 test("answers with the model and the effort that were picked below the message", async ({
   page,
@@ -521,23 +818,21 @@ for (const colorScheme of SCHEMES)
     const turn: TurnSent[] = []
     await answers(page, turn)
     const answer = (): void => void turn.push(end("Both are up."))
-    const picture = async (name: string): Promise<void> => {
-      if (process.env.E2E_PICTURES)
-        await page.screenshot({
-          path: `${process.env.E2E_PICTURES}/${test.info().project.name}-${colorScheme}-${name}.png`,
-        })
-    }
+    const picture = (name: string) => takePicture(page, colorScheme, name)
     await openPractice(page, "/")
     const button = page.getByRole("button", {
-      name: "kAI, the agent",
+      name: "K Agent",
       exact: true,
     })
     const mark = await button.locator("svg:visible").boundingBox()
     const isPhone = (page.viewportSize()?.width ?? 0) < 640
     expect(mark?.height).toBeCloseTo(isPhone ? 20 : 16, 0)
-    expect(mark?.width).toBeCloseTo(isPhone ? 20 : 36, 0)
+    expect(mark?.width).toBeCloseTo(isPhone ? 20 : 16, 0)
     await button.click()
-    await expect(page.getByRole("img", { name: "kAI" })).toBeVisible()
+    const panel = page.getByRole("dialog", { name: "K Agent", exact: true })
+    await expect(panel.getByRole("heading", { name: "K Agent" })).toBeVisible()
+    await expect(panel).not.toHaveAttribute("aria-describedby")
+    await expect(panel).not.toContainText("It can look at everything")
     await picture("empty")
     await say(page, "How are both bots doing today?")
     await expect(page.getByText("Thinking")).toBeVisible()

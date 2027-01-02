@@ -69,6 +69,9 @@ their lines hold, and test these files. Never run `notes.sql` over them: it woul
 | `series`, `events`, `markets`, `milestones`, `live` | `ref_frames.sql`                | `ref_series`, `ref_events`, `ref_markets`, `ref_milestones`, `ref_live`, one a stream, `ref_notes` into `notes` |
 | `past-trades`, `past-candles`                       | `frames.sql`, `past_frames.sql` | `past_trades` into `trades`, `past_candles` into `candles_1m`, `past_notes` into `notes`                        |
 
+What our own bots wrote down (`lake/v1`) is made by the job `bot-records`: `packages/live/src/jobs/bot-records.ts`. Run
+`frames.sql` and `bot_frames.sql` first, then `bot_log.sql` into `bot_log` and `bot_notes.sql` into `notes`.
+
 `../sources.go` has the same as code, and its tests fail when a file here belongs to no source.
 
 **Every non-empty line of the tape is one row of one table.** `goes_to` in `frames.sql` decides, by
@@ -131,7 +134,7 @@ Add a field: give it a column in its `.sql` file and name the column in the `map
   with a minus would come back as another value, and a whole number past 64 bits that is
   written with an exponent (`1e20`) as a text. A frame with such a number, outside its
   texts, goes to `notes` as `lake: inexact number` when its table has no `body`
-  (`frames.sql`, part 4). Kalshi sends prices and sizes as text, so none is expected.
+  (`frames.sql`, part 4), and so does such a trade or candle over REST (`past_frames.sql`). Kalshi sends prices and sizes as text, so none is expected.
 - `lake_float` and the number check use `JSONExtractFloat`, which rounds correctly
   whatever `precise_float_parsing` says. The test runs with that setting off.
 - A line with a name twice in one object, or with a field `_frame` in `msg`, goes to

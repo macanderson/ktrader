@@ -41,6 +41,8 @@ type game struct {
 	// When its data last differed, when it was last asked for, and until when it is left alone.
 	changed, asked, leftUntil time.Time
 	sum                       [sha256.Size]byte
+	// The events that the milestone is about.
+	events []string
 }
 
 // pace is how often this milestone is asked for now. 0: not at all. `over`: never again.
@@ -84,6 +86,9 @@ func (v *live) see(kind string, object json.RawMessage) {
 		ID    string     `json:"id"`
 		Start *time.Time `json:"start_date"`
 		End   *time.Time `json:"end_date"`
+		// Each event once, in the order in which Kalshi names them.
+		Related []string `json:"related_event_tickers"`
+		Primary []string `json:"primary_event_tickers"`
 	}
 	if json.Unmarshal(object, &m) != nil || m.ID == "" || m.Start == nil {
 		return
@@ -95,7 +100,12 @@ func (v *live) see(kind string, object json.RawMessage) {
 		g = &game{}
 		v.games[m.ID] = g
 	}
-	g.start, g.end = *m.Start, time.Time{}
+	g.start, g.end, g.events = *m.Start, time.Time{}, nil
+	for _, event := range slices.Concat(m.Related, m.Primary) {
+		if event != "" && !slices.Contains(g.events, event) {
+			g.events = append(g.events, event)
+		}
+	}
 	if m.End != nil {
 		g.end = *m.End
 	}
@@ -154,7 +164,12 @@ func (v *live) round(ctx context.Context) error {
 				continue
 			}
 			fresh = append(fresh, version{data.ID, sum})
-			lines = append(lines, line(liveList.kind, liveList.path, got.sent, object))
+			// A milestone that the memory does not have any more: no event is named, and the lake keeps the row shut.
+			var events []string
+			if g != nil {
+				events = g.events
+			}
+			lines = append(lines, liveLine(liveList.path, got.sent, events, object))
 		}
 		// Fields beside the list are written when they differ from the last time, as the
 		// data is. The names of the batch are left out, or each batch would differ.
