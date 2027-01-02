@@ -155,7 +155,7 @@ test.describe("Journal", () => {
       .locator("tbody tr > :nth-last-child(2)")
       .allInnerTexts()
     expect(calls.length).toBeGreaterThan(0)
-    for (const call of calls) expect(call).toMatch(/^(UP|DOWN|YES|NO)$/)
+    for (const call of calls) expect(call).toMatch(/^Buy (UP|DOWN|YES|NO)$/)
 
     await which.getByRole("button", { name: "All", exact: true }).click()
     await expect(page).toHaveURL(/\/journal\?show=all$/)
