@@ -156,7 +156,7 @@ func record(set settings) error {
 	r.kalshi.onWait = func(path string, status int, why string, wait time.Duration) {
 		log.Printf("kalshi made %s wait %s: %d %s", path, wait.Round(time.Millisecond), status, why)
 	}
-	health := &report{r: r, bucket: bucket, behind: 30 * time.Minute}
+	health := &report{r: r, bucket: bucket, behind: 30 * time.Minute, combosBehind: 6 * time.Hour}
 	if set.live > 0 {
 		health.games = games
 	}
@@ -185,6 +185,13 @@ func record(set settings) error {
 		err := r.changeRound(ctx)
 		if err == nil {
 			health.caughtUp.Store(time.Now().UnixNano())
+		}
+		return err
+	})
+	loop(set.round, "changes of combos", func(ctx context.Context) error {
+		err := r.comboRound(ctx)
+		if err == nil {
+			health.combosCaughtUp.Store(time.Now().UnixNano())
 		}
 		return err
 	})
