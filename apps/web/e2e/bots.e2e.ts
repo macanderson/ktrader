@@ -1,7 +1,8 @@
 /**
  * Many bots at once: the list of them, how those with real money share the capital, a new
  * one, the profit and loss of one run, and the page of a strategy version with every run it
- * took part in. All on the scene "many" of `bot-many.ts`, whose numbers are made up.
+ * took part in. All on the scene "many" of `bot-many.ts`, and the comparison of all bots on
+ * "compared" of `bot-compared.ts`. Their numbers are made up.
  */
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { expect } from "@playwright/test"
@@ -20,9 +21,12 @@ const rowOf = (within: Locator, name: string): Locator =>
 const showOthers = (main: Locator) =>
   main.getByRole("button", { name: /^Other paper bots/ }).click()
 
-/** Opens the settings of a bot in the row of the list with its name. */
+/** Opens the settings of a bot in the row of the list with its name. The comparison below the list has a link of its own. */
 async function openBot(page: Page, main: Locator, name: string) {
-  await rowOf(main, name).getByRole("link", { name, exact: true }).click()
+  await rowOf(main, name)
+    .first()
+    .getByRole("link", { name, exact: true })
+    .click()
   await expect(
     page.getByRole("heading", { level: 1, name, exact: true })
   ).toBeVisible()
@@ -59,6 +63,71 @@ test.describe("Bots", () => {
     await main.getByRole("button", { name: "Put away (1)" }).click()
     const away = await openBot(page, main, "First try")
     await expect(panel(away, "Profit and loss")).toContainText("−$43.50")
+  })
+
+  test("compares every bot in one table, and calls a result by its name only when it is clear of its margin", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "compared")
+    const main = await openAt(page, "/bots")
+    const all = panel(main, "All bots side by side")
+    await expect(all).toContainText(
+      "7 bots have a result, and the margins are for that many"
+    )
+    // The one that was put away counts for the margins, and has no row.
+    await expect(all.getByRole("row")).toHaveCount(1 + 6)
+    await expect(all).not.toContainText("Not known")
+    await expect(rowOf(all, "Given up")).toHaveCount(0)
+    // Real money and the main paper bot first, then those of which something can be said.
+    await expect(all.getByRole("rowheader")).toContainText([
+      ...[/^Real money/, /^Paper/, /^Leaks|^Steady/, /^Leaks|^Steady/],
+      ...[/^Same trades/, /^Just begun/],
+    ])
+    await expect(rowOf(all, "Steady")).toContainText(
+      /Makes money.*\+\d+\.\d%.*\+\d+\.\d¢± \d+\.\d¢/
+    )
+    await expect(rowOf(all, "Leaks")).toContainText(
+      /Loses money.*−\d+\.\d%.*−\d+\.\d¢± \d+\.\d¢/
+    )
+    // Six wins in a row are no proof. It has traded with the main bot for a day.
+    await expect(rowOf(all, "Just begun")).toContainText(
+      /Too early to tell.*Too early\d of 20 days/
+    )
+    // The same markets as the main bot, twice as many contracts: one bet, made twice.
+    await expect(rowOf(all, "Same trades")).toContainText(/1\.00 to 1\.00/)
+    await expect(rowOf(all, "Paper")).toContainText("Main bot")
+
+    const did = panel(main, "What each bot did")
+    for (const head of [
+      ...["Minutes checked", "Minutes cheap enough", "Orders", "Contracts"],
+    ])
+      await expect(
+        did.getByRole("columnheader", { name: head, exact: true })
+      ).toBeVisible()
+    // 24 days of minutes, 192 trades and 2 orders that were not allowed, and 20 contracts each.
+    await expect(rowOf(did, "Steady")).toContainText(/34,562.*194.*195.*3,840/)
+    await expectNoSidewaysScroll(page)
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme })
+      await looksRight(page, `bots-compared-${colorScheme}`)
+    }
+
+    // What the numbers mean is behind the icon.
+    await expect(main).not.toContainText("buys only when the edge is large")
+    await did.getByRole("button").first().click()
+    await expect(
+      page.getByText("buys only when the edge is large enough").first()
+    ).toBeVisible()
+    await page.keyboard.press("Escape")
+
+    // The same four numbers on the page of the bot.
+    await rowOf(all, "Steady").getByRole("link").click()
+    const bot = await settled(page)
+    await expect(panel(bot, "What the bot did")).toContainText(
+      /Minutes checked.*34,562.*Minutes cheap enough.*194.*Orders.*195.*Contracts.*3,840/
+    )
+    await looksRight(page, "bot-did")
   })
 
   test("shares out the capital only when it comes to 100%", async ({

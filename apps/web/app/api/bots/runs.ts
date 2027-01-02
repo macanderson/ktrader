@@ -9,6 +9,7 @@ import type { SignalEntry } from "@ktrader/core"
 import { type ListedBot, OLD_BOTS } from "@ktrader/core/bots/list"
 import { botOfRun } from "@ktrader/core/bots/run-id"
 import { legsOf, seriesOfPlan } from "@ktrader/core/plan-legs"
+import { activityOf } from "@ktrader/core/records/activity"
 import {
   type LedgerTotals,
   ledgerTotals,
@@ -318,15 +319,24 @@ export async function readRunLedger(
       all === rows || asked?.endedTs !== null
         ? all
         : await listEveryRun(db, viewer, { botId: botIdOf(viewer) })
-    const [records, signals] = await Promise.all([
+    const status = readBotStatus(store, viewer)
+    const [records, signals, tally] = await Promise.all([
       recordsOf(tools, db, all, among),
       asked === null
         ? []
-        : readBotStatus(store, viewer)
-            .then((status) =>
-              readRunSignals(store, viewer, asked, status?.signals.seq ?? 0)
+        : status
+            .then((said) =>
+              readRunSignals(store, viewer, asked, said?.signals.seq ?? 0)
             )
             .catch(without("reading the signals of a run", null)),
+      // The bot keeps the counts of its newest run alone.
+      status
+        .then((said) =>
+          said !== null && said.runId === asked?.id
+            ? (said.counts?.run ?? null)
+            : null
+        )
+        .catch(without("reading what a run was counted as", null)),
     ])
     const { tradesOf, partsOf, lineOf, monthsOf } = records
     const chosenTrades = (trades: LedgerTrade[]) =>
@@ -389,6 +399,7 @@ export async function readRunLedger(
           months: isOutside(asked) ? null : monthsOf(asked, trades, tested),
           every: totalsOf(whole),
           knowsEdges: signals !== null,
+          did: isEveryContract(choice) ? activityOf(tally, whole) : null,
         },
       },
     }

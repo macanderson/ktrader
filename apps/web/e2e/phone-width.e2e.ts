@@ -1,6 +1,7 @@
 import { expect } from "@playwright/test"
 import type { Locator, Page } from "@playwright/test"
 
+import { ask, openAt } from "./bot.support"
 import {
   boxOf,
   expectNoSidewaysScroll,
@@ -68,6 +69,22 @@ for (const sample of ["flow", "journal", "bot"])
     expect(await cutWords(main(page))).toEqual([])
     await expectNoSidewaysScroll(page)
   })
+
+test("the comparison of all bots shows its last column", async ({
+  page,
+  context,
+}) => {
+  await ask(context, "compared")
+  const bots = await openAt(page, "/bots")
+  await expect(
+    bots.getByRole("table", { name: "All bots side by side" })
+  ).toBeVisible()
+  await expect(
+    bots.getByRole("table", { name: "What each bot did" })
+  ).toBeVisible()
+  expect(await cutTables(page)).toEqual([])
+  await expectNoSidewaysScroll(page)
+})
 
 test("the footer of the Lab's odds comes after everything else", async ({
   page,

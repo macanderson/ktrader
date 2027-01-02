@@ -5,6 +5,7 @@
  */
 import type { Micros, RunMode, StopReason } from "@ktrader/core"
 import type { BotList, ListedBot } from "@ktrader/core/bots/list"
+import type { Activity } from "@ktrader/core/records/activity"
 import type {
   LedgerTotals,
   LedgerTrade,
@@ -75,6 +76,8 @@ export interface RunLedger {
         knowsEdges: boolean
         /** The sums of every contract of this run, whatever was chosen. Missing from a backend older than the pages, which also narrows nothing. */
         every?: RunTotals
+        /** How often the bot checked in this run, and what came of it. Null where only some contracts were chosen: the bot counts all together. Missing from a backend older than the pages. */
+        did?: Activity | null
       })
     | null
 }

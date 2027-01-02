@@ -431,6 +431,9 @@ describe("an agent", () => {
       expect((await refusal(name, { bot: "b00000" })).reason, name).toBe(
         "no_such_bot"
       )
+    expect((await refusal("bots_compare", { of: "b00000" })).reason).toBe(
+      "no_such_bot"
+    )
   })
 })
 
@@ -475,6 +478,28 @@ it("reads the ledger of a run: what was bought, and that it was held to the clos
       },
     ],
   })
+  expect(read.run).toMatchObject({
+    // The status is about no run, so nobody knows how often the bot checked in this one.
+    whatTheBotDid: { minutesChecked: null, contractsBought: 10 },
+  })
+
+  // Beside the other bots the same result is too early to tell, and comes with how to read it.
+  const compared = await ask("bots_compare", {})
+  expect(compared).toMatchObject({
+    howToReadAVerdict: expect.stringContaining("30 trades on 5 days") as string,
+    ...{ botsThatTheMarginsAreFor: 1, paperBotsLeftOut: 0 },
+    bots: [
+      { bot: "real", verdict: "No trades yet" },
+      {
+        ...{ bot: "paper", verdict: "Too early to tell", tradesOver: 1 },
+        forOneContract: { madeCents: 1.8, marginCents: null },
+        deepestFall: { percentOfTheAccount: null, dollars: 0 },
+        alikeWithTheMainPaperBot: "This is the main paper bot.",
+        ...{ minutesCheapEnough: null, ordersSent: null, contractsBought: 10 },
+      },
+    ],
+  })
+
   const { runs } = await ask("strategy_runs", {
     strategy: "version:above-98@1",
   })

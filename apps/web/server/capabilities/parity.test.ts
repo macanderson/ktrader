@@ -111,6 +111,7 @@ const ROUTES: Record<string, Entry> = {
   "bots POST": Object.values(LIST),
   "bots/run GET": ["bot_ledger"],
   "bots/summary GET": ["bots_summary"],
+  "bots/compare GET": ["bots_compare"],
   "strategies/runs GET": ["strategy_runs"],
   "gap-scan POST": ["gap_scan_switch"],
   "sharing GET": ["strategy_sharing_read"],

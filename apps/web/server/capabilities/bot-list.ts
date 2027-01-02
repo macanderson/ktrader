@@ -13,6 +13,7 @@ import { ownerOfBot, readBotList, readBotStatus } from "@ktrader/db"
 import type { BotTools } from "../../app/api/bot/service"
 import { askedContracts, Refused } from "../../app/api/bot/service"
 import { changeBots, planOfNewBot } from "../../app/api/bots/changes"
+import { readComparedBots } from "../../app/api/bots/compare/compare"
 import { readBots } from "../../app/api/bots/list"
 import { readListChanges } from "../../app/api/bots/list-log"
 import { readRunLedger, readVersionRuns } from "../../app/api/bots/runs"
@@ -35,6 +36,7 @@ import {
   yes,
 } from "./handler"
 import { at, inDollars } from "./plain"
+import { plainComparedBots } from "./plain-compare"
 import { plainBot, plainLedger, plainLine, plainNewest } from "./plain-runs"
 import { plainSummary } from "./plain-summary"
 
@@ -69,7 +71,7 @@ const plainToMake = ({
 
 export const botListReaders: Pick<
   Readers,
-  "bots_list" | "bots_summary" | "bot_ledger" | "strategy_runs"
+  "bots_list" | "bots_summary" | "bots_compare" | "bot_ledger" | "strategy_runs"
 > = {
   async bots_list(_, { tools }) {
     const paper = await tools.bot("paper")
@@ -107,6 +109,13 @@ export const botListReaders: Pick<
       everyPaperBot: true,
     })
     return answer.ok ? yes(plainSummary(answer.value)) : answer
+  },
+
+  async bots_compare({ of }, { tools }) {
+    const named = of === undefined ? null : await tools.listedBot(of)
+    if (named?.ok === false) return named
+    const answer = await readComparedBots(await tools.bot("paper"), of)
+    return answer.ok ? yes(plainComparedBots(answer.value)) : answer
   },
 
   async bot_ledger({ bot, run, most, ...asked }, { tools }) {

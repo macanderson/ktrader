@@ -18,6 +18,7 @@ import type { BotsView as Bots } from "@/app/bots/api"
 import { BOTS_PATH } from "@/app/bots/client"
 import { BotTable } from "@/components/bots/bot-table"
 import { askForChange, type ChangeList } from "@/components/bots/change"
+import { ComparePanel } from "@/components/bots/compare-panel"
 import { EachVersion } from "@/components/bots/each-version"
 import { NewBot } from "@/components/bots/new-bot"
 import { ShareOut } from "@/components/bots/share-out"
@@ -137,6 +138,7 @@ export function BotsView({
             </Folded>
           )}
         </Panel>
+        <ComparePanel />
         {away.length > 0 && <Away away={away} />}
       </div>
     </>
@@ -152,7 +154,7 @@ const Folded = ({
   children: React.ReactNode
 }) => (
   <Collapsible>
-    <CollapsibleTrigger className="group inline-flex min-h-6 items-center gap-1 rounded-md text-ui font-medium text-soft touch-target hover:text-foreground">
+    <CollapsibleTrigger className="group inline-flex min-h-6 touch-target items-center gap-1 rounded-md text-ui font-medium text-soft hover:text-foreground">
       {words}
       <ChevronDownIcon
         aria-hidden="true"
@@ -177,7 +179,7 @@ const Away = ({ away }: Pick<Bots, "away">) => (
             <>
               <Link
                 href={botPath(bot.id)}
-                className="font-medium touch-target hover:underline"
+                className="touch-target font-medium hover:underline"
               >
                 {bot.name}
               </Link>

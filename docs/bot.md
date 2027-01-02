@@ -209,6 +209,20 @@ the same trade, so a sum of them counts one bet many times. `bots_summary` still
 - **Profit against the tests**: what one contract made beside what it made in the tests,
   with the same words as everywhere (`compareWithTest`).
 
+- **All bots side by side** (`compareRuns` in `packages/core/src/records/bot-compare.ts`):
+  `GET /api/bots/compare` and `bots_compare` put the newest run of every bot in use in one table: growth a
+  day, trades, what one contract made after fees with its margin, the deepest fall, and how alike its days are with
+  those of the main paper bot. Of many bots one always looks good by luck, so the margin grows with the number of
+  bots that have a result (`triesBar`), also those that were put away. A bot "makes" or "loses" money only when it
+  is clear of that margin, with `COMPARE_TRADES` trades on `COMPARE_DAYS` days. Before, it is too early to tell.
+  Bots are never ranked by profit (`inTableOrder`), and no two are added up. Growth on paper goes by what the
+  account was worth when the run began, and growth of real money by the signal log, because money comes and goes there.
+  An agent gets the bots with real money and the main paper bot, and another one only when it names it (`of`):
+  some are under a blind test. Those left out still count for the margins, and the answer says how many they are.
+- **What a bot did** (`activityOf` in `packages/core/src/records/activity.ts`): minutes checked, minutes
+  cheap enough, orders, contracts. Each has its own name everywhere (`ACTIVITY_WORDS` in `apps/web/app/bots/compare.ts`),
+  because whoever takes one for another thinks that a healthy bot hardly trades.
+
 - **Month by month against the projection** (`projectedMonths` in
   `packages/core/src/strategy/projected-months.ts`, `months` of the run): what each New York month
   of the run made, split into its three causes. `markets` has how many it found beside how many the
@@ -829,7 +843,8 @@ end of its own. The plan, the money and the limits are in
 `/bots` lists every bot in use, those with real money first: how it is, what it trades, its
 share of the capital or its paper account, and what its newest run made. Beside the profit
 stands how many trades the run found against how many the tests expect (`1.47×`, 44 of 30) and
-whether its profit is better or worse than tested. Here a bot is made ("New bot") and the
+whether its profit is better or worse than tested. Below the lists stand all bots side by side
+("What a run made" above) and what each one did. Here a bot is made ("New bot") and the
 capital is shared out ("Change shares"). The form for a bot with real money offers only
 contract types that no other bot has (`taken` in `GET /api/bots`). Beside "Paper" stands how many
 strategy versions have no paper bot, with a button that makes and starts them (`toMake`). Bots that were put away
@@ -846,7 +861,7 @@ changing the bot keeps the tab.
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Profit and loss | One run, the newest unless another is chosen: what it made, that against the tests, every trade, each strategy of a run with several, and the list of runs                                               |
 | Now             | What is open now, then every contract type that it trades with what it does there                                                                                                                        |
-| History         | What is over in all runs: a report of chosen days, the trade record, the paper runs that ended, profit, looks and buys, how fast it is, orders, the signal log, the live log, commands                   |
+| History         | What is over in all runs: a report of chosen days, the trade record, the paper runs that ended, profit, checks and orders, how fast it is, orders, the signal log, the live log, commands                |
 | Settings        | What the owner decides: its name, the paper run, the account at Kalshi, the trading settings with the next trade they make, the measured edge, which strategies it has, how far each stop is, the limits |
 
 The page is about what the bot does. What a strategy is, how good it is and in which runs it took
@@ -929,8 +944,8 @@ same moment, so both sources name the strategy, and each strategy keeps its last
 whatever the others decide (`withTurn` in `packages/core/src/bot.ts`). A bot from before
 `status.turns` tells only what it buys, and the page then shows the command that updates it.
 
-**Looks and buys** answers why the bot trades or does not, from `status.counts`: how many
-looks it took, how many bought, what became of the orders, and every reason with its
+**Checks and orders** answers why the bot trades or does not, from `status.counts`: how many
+minutes it checked, how many were cheap enough, what became of the orders, and every reason with its
 number. Orders and trades have their own numbers there, because 13 orders in one market are
 one trade. An agent reads the same from `bot_status`, also for each strategy
 (`whyNothingWasBoughtInTheRun`).

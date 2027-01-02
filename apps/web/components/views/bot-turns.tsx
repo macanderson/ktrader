@@ -12,29 +12,23 @@ import * as React from "react"
 
 import { lookWords, orderWords, reasonTitle } from "@/app/bot/turn-words"
 import { momentWords } from "@/app/bot/words"
+import { ACTIVITY_WORDS } from "@/app/bots/compare"
 import { DataTable } from "@/components/data-table"
 
 type Span = "today" | "day" | "run"
 
-const ABOUT = "Why the bot buys or does not: every look, by what came of it."
+const ABOUT =
+  "The bot checks every minute and buys only when the edge is large enough. Here is every check by what came of it."
 
 const count = (n: number): string => n.toLocaleString("en-US")
 
 function Sums({ sums }: { sums: TallySums }) {
-  const { looks, buys, sent, filled, empty, markets } = sums
+  const { looks, cheap, sent, filled, empty, markets } = sums
   return (
     <StatRow>
-      <StatTile
-        label="Looks"
-        value={count(looks)}
-        explain="One look is at one market, once a minute."
-      />
-      <StatTile
-        label="Buys"
-        value={count(buys)}
-        explain="Looks that led to an order."
-      />
-      <StatTile label="Orders sent" value={count(sent)} />
+      <StatTile {...ACTIVITY_WORDS.checked} value={count(looks)} />
+      <StatTile {...ACTIVITY_WORDS.cheap} value={count(cheap)} />
+      <StatTile {...ACTIVITY_WORDS.orders} value={count(sent)} />
       <StatTile label="Orders filled" value={count(filled)} />
       <StatTile label="Orders not filled" value={count(empty)} />
       <StatTile
@@ -56,11 +50,11 @@ export function TurnsPanel({
   const [span, setSpan] = React.useState<Span>("day")
   if (counts === undefined)
     return (
-      <Panel title="Looks and buys" explain={ABOUT}>
+      <Panel title="Checks and orders" explain={ABOUT}>
         <EmptyState
           size="small"
           title="Nothing counted yet"
-          description="The count starts with the first look of a bot that runs the newest version."
+          description="The count starts with the first check of a bot that runs the newest version."
         />
       </Panel>
     )
@@ -86,7 +80,7 @@ export function TurnsPanel({
   }))
   return (
     <Panel
-      title="Looks and buys"
+      title="Checks and orders"
       explain={`${ABOUT} Counted since ${momentWords(counts.sinceTs)}.`}
       action={
         <Segmented
@@ -109,7 +103,7 @@ export function TurnsPanel({
         <Sums sums={sums} />
         {rows.length > 0 && (
           <DataTable
-            caption="Why a look bought nothing"
+            caption="Why a check bought nothing"
             rows={rows}
             keyOf={({ why }) => why}
             columns={[
@@ -147,12 +141,12 @@ export function TurnsPanel({
                 ),
               },
               {
-                head: "Looks",
+                head: "Minutes checked",
                 numeric: true,
                 cell: (one) => count(one.sums.looks),
               },
               {
-                head: "Orders sent",
+                head: "Orders",
                 numeric: true,
                 cell: (one) => count(one.sums.sent),
               },

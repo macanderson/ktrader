@@ -74,7 +74,7 @@ export interface PairFigures {
 }
 
 /** Fisher's range of a correlation. */
-function rangeOf(r: number, count: number): Ranged {
+export function rangeOf(r: number, count: number): Ranged {
   if (count < 4 || !Number.isFinite(r)) return null
   const z = Math.atanh(Math.max(-0.999999, Math.min(0.999999, r)))
   const error = 1.959964 / Math.sqrt(count - 3)

@@ -60,17 +60,17 @@ export function orderWords({
 /** Reasons that the sentence names. The table has them all. */
 const MOST_NAMED = 3
 
-/** "1,248 looks, 37 buys. 1,102 times the price was fair. 61 times the contract's price was too old." */
-export function lookWords({ looks, buys, off, reasons }: TallySums): string {
+/** "1,248 minutes checked, 37 cheap enough. 1,102 times the price was fair. 61 times the contract's price was too old." */
+export function lookWords({ looks, cheap, off, reasons }: TallySums): string {
   const idle =
     off === 0
       ? []
       : [
-          `${counted(off, "look was", "looks were")} left out while the bot was not trading.`,
+          `${counted(off, "minute was", "minutes were")} left out while the bot was not trading.`,
         ]
-  if (looks === 0) return ["The bot has not looked yet.", ...idle].join(" ")
+  if (looks === 0) return ["The bot has not checked yet.", ...idle].join(" ")
   return [
-    `${counted(looks, "look", "looks")}, ${counted(buys, "buy", "buys")}.`,
+    `${counted(looks, "minute", "minutes")} checked, ${count(cheap)} cheap enough.`,
     ...reasons
       .slice(0, MOST_NAMED)
       .map(

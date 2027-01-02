@@ -1,5 +1,6 @@
 /**
- * Many bots at once, for the scene "many": two with real money that share the capital, each
+ * Many bots at once. `writeManyBots` writes any list of them, such as that of `bot-compared.ts`. The one
+ * here is for the scene "many": two with real money that share the capital, each
  * on a contract type of its own, three on paper, and one that was put away. Unlike the other
  * scenes all of them share one file storage and one database, as real ones do. Their trades
  * and tests are such that every verdict comes up: more and fewer trades than the tests
@@ -64,7 +65,7 @@ interface Run {
   /** Every how manyth trade was sold before the close. */
   soldEvery?: number
 }
-interface Sample {
+export interface Sample {
   bot: Omit<ListedBot, "createdTs" | "archivedTs">
   strategy: string
   series: string
@@ -75,7 +76,7 @@ interface Sample {
   isOn: boolean
 }
 
-const bot = (
+export const bot = (
   id: string,
   side: ListedBot["side"],
   name: string,
@@ -163,10 +164,10 @@ const runIdOf = ({ bot: { id, side } }: Sample, run: Run): string =>
   newRunId(side === "real", startedOf(run), id)
 
 /** Whether each market ended with YES. */
-const RESULTS = new Map<string, boolean>()
+type Results = ReadonlyMap<string, boolean>
 
 /** The trades of a run, oldest first, each in a window of its own. */
-function tradesOf(sample: Sample, run: Run) {
+function tradesOf(sample: Sample, run: Run, results: Results) {
   const { series, price, contracts } = sample
   const runId = runIdOf(sample, run)
   const every = Math.floor((run.hours * 4) / run.trades)
@@ -183,7 +184,7 @@ function tradesOf(sample: Sample, run: Run) {
     const paid = Math.min(price + 100 * (n % 5), 9_900)
     const isSold =
       run.soldEvery !== undefined && n % run.soldEvery === run.soldEvery - 1
-    const isWon = RESULTS.get(ticker) ?? run.won(n)
+    const isWon = results.get(ticker) ?? run.won(n)
     const buy: Fill = {
       ...{ id: `${clientId}-buy`, orderId: `${clientId}-1`, clientId, ticker },
       ...{ book: "bid", price: paid, qty, maker: false, fee: FEE * qty, ts },
@@ -200,10 +201,15 @@ function tradesOf(sample: Sample, run: Run) {
 }
 type Trade = ReturnType<typeof tradesOf>[number]
 
-for (const sample of BOTS)
-  for (const run of sample.runs)
-    for (const { ticker, isWon } of tradesOf(sample, run))
-      RESULTS.set(ticker, isWon)
+/** The first bot of the list that traded a market says how it ended. */
+function resultsOf(bots: readonly Sample[]): Results {
+  const results = new Map<string, boolean>()
+  for (const sample of bots)
+    for (const run of sample.runs)
+      for (const { ticker, isWon } of tradesOf(sample, run, results))
+        results.set(ticker, isWon)
+  return results
+}
 
 const orderOf = (
   { clientId, orderId, ticker, book, price, qty, fee, ts }: Fill,
@@ -225,14 +231,19 @@ const madeOf = (trade: Trade): number => {
 const sum = (numbers: readonly number[]): number =>
   numbers.reduce((all, one) => all + one, 0)
 
-async function writeRuns(db: Db, viewer: Viewer): Promise<void> {
+async function writeRuns(
+  db: Db,
+  viewer: Viewer,
+  bots: readonly Sample[],
+  results: Results
+): Promise<void> {
   const ended = new Map<
     string,
     { closeTs: number; series: string; result: "yes" | "no" }
   >()
-  for (const sample of BOTS)
+  for (const sample of bots)
     for (const [at, run] of sample.runs.entries()) {
-      const trades = tradesOf(sample, run)
+      const trades = tradesOf(sample, run, results)
       const endedTs = endedOf(sample, run, at)
       for (const { ticker, closeTs, isWon } of trades)
         ended.set(ticker, {
@@ -274,11 +285,15 @@ async function writeRuns(db: Db, viewer: Viewer): Promise<void> {
 }
 
 /** Eight in ten won at 70 cents on every coin, a trade every two hours. */
-async function writeTests(store: DocumentStore, viewer: Viewer): Promise<void> {
+async function writeTests(
+  store: DocumentStore,
+  viewer: Viewer,
+  bots: readonly Sample[]
+): Promise<void> {
   const through = BOT_SAMPLE_NOW - HOUR
-  for (const series of new Set(BOTS.map((one) => one.series))) {
+  for (const series of new Set(bots.map((one) => one.series))) {
     const versions = new Set(
-      BOTS.flatMap((one) => (one.series === series ? [one.strategy] : []))
+      bots.flatMap((one) => (one.series === series ? [one.strategy] : []))
     )
     await saveStrategies(store, viewer, series, {
       through,
@@ -300,8 +315,12 @@ async function writeTests(store: DocumentStore, viewer: Viewer): Promise<void> {
 }
 
 /** The log of a bot's newest run: what it thought of each contract that it bought. */
-const signalsOf = (sample: Sample, run: Run): SignalEntry[] =>
-  tradesOf(sample, run).reduce<SignalEntry[]>((lines, { buy, closeTs }, n) => {
+const signalsOf = (
+  runId: string,
+  trades: readonly Trade[],
+  worth: number
+): SignalEntry[] =>
+  trades.reduce<SignalEntry[]>((lines, { buy, closeTs }, n) => {
     const { ts, ticker, clientId, price, qty } = buy
     const odds = Math.min((price + 350 + 150 * (n % 4)) / PRICE_ONE, 0.998)
     const before = lines.at(-1)
@@ -310,7 +329,7 @@ const signalsOf = (sample: Sample, run: Run): SignalEntry[] =>
       chainSignal(
         before ? { seq: before.seq, hash: before.hash } : NO_SIGNALS,
         {
-          ...{ kind: "signal", ts: ts - 800, runId: runIdOf(sample, run) },
+          ...{ kind: "signal", ts: ts - 800, runId, leg: "only" },
           ...{ ticker, closeTs, side: "yes", reason: "", book: null },
           ...{ model: odds, blended: odds, index: null, refused: null },
           quote: {
@@ -318,10 +337,26 @@ const signalsOf = (sample: Sample, run: Run): SignalEntry[] =>
             ...{ ask: price, askQty: 9_000 },
           },
           order: { clientId, book: "bid", price, qty, expiresTs: null },
+          worth,
         }
       ),
     ]
   }, [])
+
+/** What the turns of a run came to: an order for each trade, three that nobody filled, and two that a limit held back. */
+const countsOf = (
+  run: Run,
+  trades: number
+): NonNullable<BotStatusDetails["counts"]> => {
+  const tally = {
+    ...{ fair: run.hours * 60 - trades, bought: trades, limit: 2 },
+    ...{ ordered: trades + 3, filled: trades, unfilled: 3, markets: trades },
+  }
+  return {
+    ...{ sinceTs: startedOf(run), windows: [] },
+    ...{ today: {}, day: {}, run: tally },
+  }
+}
 
 type Said = BotStatus & BotStatusDetails
 
@@ -329,7 +364,8 @@ async function writeBot(
   store: DocumentStore,
   viewer: Viewer,
   sample: Sample,
-  said: Said
+  said: Said,
+  results: Results
 ): Promise<void> {
   const { bot, series, strategy, isOn, runs } = sample
   const owner: BotOwner = ownerOfBot(viewer, bot)
@@ -343,16 +379,16 @@ async function writeBot(
   }))
   await assignSet(store, owner, startTs - 1_000, [legOn(sample)])
   const { revision } = (await readBotControl(store, owner)).control
-  const signals = signalsOf(sample, run)
-  await appendSignals(store, owner, signals)
-  const last = signals.at(-1)
-  const trades = tradesOf(sample, run)
+  const trades = tradesOf(sample, run, results)
   const made = sum(trades.map(madeOf))
   const fees = sum(trades.map(feesOf))
   const isReal = bot.side === "real"
   const part = bot.id === "real" ? 6_000 : 4_000
   const all = 640 * DOLLAR
   const money = isReal ? (all * part) / 10_000 : 1_000 * DOLLAR + made
+  const signals = signalsOf(runIdOf(sample, run), trades, money)
+  await appendSignals(store, owner, signals)
+  const last = signals.at(-1)
   await writeBotStatus(store, owner, {
     ...said,
     ...{ revision, listed: true, armedUntil: null },
@@ -364,6 +400,7 @@ async function writeBot(
     ...(isReal && { capital: { all, of: part, whole: 10_000 } }),
     ...{ cash: money, worth: money },
     ...{ pnlToday: madeOf(trades.at(-1) as Trade), pnlTotal: made },
+    ...(isOn && { pnlRun: made, counts: countsOf(run, trades.length) }),
     feesTotal: fees,
     signals: last ? { seq: last.seq, hash: last.hash } : NO_SIGNALS,
     strategy: bodyHash(ruleOf(strategy)),
@@ -385,27 +422,37 @@ async function writeBot(
   })
 }
 
-/** @param said What a bot of each kind says of itself when it is a bot of today. */
+/**
+ * @param said What a bot of each kind says of itself when it is a bot of today.
+ * @param bots What the bots of the list did, and which of them was put away.
+ */
 export async function writeManyBots(
   store: DocumentStore,
   viewer: Viewer,
-  said: Record<ListedBot["side"], Said>
+  said: Record<ListedBot["side"], Said>,
+  { bots, away }: { bots: readonly Sample[]; away: string } = {
+    bots: BOTS,
+    away: PUT_AWAY,
+  }
 ): Promise<Db> {
+  const results = resultsOf(bots)
   const { db } = await openPostgres()
   await changeBotList(store, viewer, (list) =>
     putAway(
-      BOTS.filter(({ bot: { id } }) => id !== "real" && id !== "paper").reduce(
-        (bots, { bot }) =>
-          addBot(bots, { ...bot, createdTs: BOT_SAMPLE_NOW - 9 * DAY }),
-        list
-      ),
-      PUT_AWAY,
+      bots
+        .filter(({ bot: { id } }) => id !== "real" && id !== "paper")
+        .reduce(
+          (all, { bot }) =>
+            addBot(all, { ...bot, createdTs: BOT_SAMPLE_NOW - 9 * DAY }),
+          list
+        ),
+      away,
       BOT_SAMPLE_NOW - 5 * DAY
     )
   )
-  await writeTests(store, viewer)
-  await writeRuns(db, viewer)
-  for (const sample of BOTS)
-    await writeBot(store, viewer, sample, said[sample.bot.side])
+  await writeTests(store, viewer, bots)
+  await writeRuns(db, viewer, bots, results)
+  for (const sample of bots)
+    await writeBot(store, viewer, sample, said[sample.bot.side], results)
   return db
 }
