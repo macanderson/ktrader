@@ -33,6 +33,7 @@ import {
   withTurn,
 } from "./bot"
 import { DEFAULT_MONEY } from "./money"
+import { WAITING_AT_TARGET } from "./orders"
 import { drawdown, openAccount, pnlOnDay, totalPnl } from "./risk/account"
 import { lossStop } from "./risk/limits"
 import type { Rule } from "./rule"
@@ -620,7 +621,10 @@ describe("what a signal cost", () => {
     hash: SIGNAL_GENESIS,
     line,
   })
-  const signal = (side: "yes" | "no", clientId: string | null): SignalLine => ({
+  const signal = (
+    side: "yes" | "no",
+    clientId: string | null
+  ): Extract<SignalLine, { kind: "signal" }> => ({
     kind: "signal",
     ts: NOW,
     runId: "run-1",
@@ -695,6 +699,13 @@ describe("what a signal cost", () => {
       after3m: "both_sides",
       gain3m: 4_800 - ((4_300 * 2 + 4_400) / 3 + 200),
     })
+  })
+
+  it("says nothing of a sale that waits at the target, which costs nothing", () => {
+    const sale = { ...signal("no", "a"), reason: WAITING_AT_TARGET }
+    expect(
+      signalCosts([entry(1, sale), entry(2, fill(1, 4_800, 200, 0))])
+    ).toEqual([])
   })
 
   it("tells what rounding took from what the market charges", () => {

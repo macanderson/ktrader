@@ -42,6 +42,7 @@ const WATCH = [
   /^packages\/live\/src\/candidate-standing\.ts$/,
   /^packages\/live\/src\/candidate-store\.ts$/,
   /^packages\/live\/src\/candidate-tests\.ts$/,
+  /^packages\/live\/src\/fall-signs\.ts$/,
   /^packages\/live\/src\/gap-sign-lean\.ts$/,
   /^packages\/live\/src\/gap-sign-standing\.ts$/,
   /^packages\/live\/src\/gap-signs\.ts$/,
@@ -49,8 +50,12 @@ const WATCH = [
   /^packages\/live\/src\/jobs\/candidates\.ts$/,
   /^packages\/live\/src\/jobs\/watch\.ts$/,
   /^packages\/live\/src\/jobs\/watch-results\.ts$/,
+  /^packages\/live\/src\/jobs\/watch-signals\.ts$/,
   /^packages\/live\/src\/result-sign-standing\.ts$/,
   /^packages\/live\/src\/result-signs\.ts$/,
+  /^packages\/live\/src\/sign-tests\.ts$/,
+  /^packages\/live\/src\/signal-days\.ts$/,
+  /^packages\/live\/src\/trial-sign-standing\.ts$/,
   /^packages\/live\/src\/watch-state\.ts$/,
 ]
 /** A stored document of the watch, named in code. They all lie under "watch/". */
@@ -71,6 +76,7 @@ const USES_THE_WATCH = [
   "apps/web/app/api/settings/service.ts",
   "apps/web/server/capabilities/candidates.ts",
   "apps/web/server/capabilities/records.ts",
+  "apps/web/server/capabilities/watch-judge.ts",
 ]
 
 /** The code that saves and reads the prices of the underlyings. */

@@ -18,6 +18,7 @@
  * The bots go on reading their own logs. Once the seal is lifted, the next measurement has them.
  */
 import type { SignalEntry } from "@ktrader/core"
+import { isSaleSignal } from "@ktrader/core/bot"
 import type { BookOffers } from "@ktrader/core/account"
 import type { Qty } from "@ktrader/core/units"
 import {
@@ -102,7 +103,7 @@ const isOpenLook = (series: string, closeTs = Infinity): boolean => {
 export function looksIn(entries: readonly SignalEntry[]): Looks {
   const seen = new Map<string, Look & { ts: number; series: string }>()
   for (const { line } of entries) {
-    if (line.kind !== "signal") continue
+    if (line.kind !== "signal" || isSaleSignal(line)) continue
     const { runId, ticker, side, quote, closeTs } = line
     const series = seriesOf(ticker)
     if (!isOpenLook(series, closeTs)) continue

@@ -35,7 +35,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from kalshi_15m import CANDLE_COLUMNS, atomic_write_parquet, candle_row, rows_to_frame, to_float, to_utc_ns
+from kalshi_15m import CANDLE_COLUMNS, atomic_write_parquet, candle_row, rows_to_frame, to_float, to_utc_ns, whole_lines
 from kalshi_api import Kalshi
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -197,7 +197,7 @@ def quotes(api: Kalshi, o: argparse.Namespace) -> None:
         folder = o.out_dir / series
         folder.mkdir(parents=True, exist_ok=True)
         ledger = folder / "ledger.jsonl"
-        done = {json.loads(x)["event"] for x in ledger.read_text().splitlines()} if ledger.exists() else set()
+        done = {json.loads(x)["event"] for x in whole_lines(ledger)}
         d = d[(d["source"] == "live") == (o.step == "live")]
         index = Index(o.index_dir / o.coin[series]) if o.step == "archive" else None
         for event, part in d.groupby("event_ticker"):

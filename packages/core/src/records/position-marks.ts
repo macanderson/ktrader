@@ -7,6 +7,7 @@
  * (`bothSides`), and the buy (`entrySeen`).
  */
 import type { SignalEntry } from "../bot"
+import { isSaleSignal } from "../bot"
 import type { Book, BookLevel, MarketSpec, Side } from "../market"
 import { opposite } from "../units"
 import type { Price, Qty } from "../units"
@@ -154,7 +155,8 @@ export function entrySeen(
   for (const { seq, line } of entries) {
     if (line.kind !== "signal" || line.ticker !== ticker || line.side !== side)
       continue
-    if (line.order === null || line.index === null) continue
+    if (line.order === null || line.index === null || isSaleSignal(line))
+      continue
     const told = filled.has(seq) || over.has(seq)
     const weight = told
       ? Math.max(filled.get(seq) ?? 0, over.get(seq) ?? 0)

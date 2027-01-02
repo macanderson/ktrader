@@ -61,6 +61,7 @@ const WITHOUT_LINE: Readonly<Record<string, string>> = {
   rule_delete: A_RULE,
   backtest_look: A_RULE,
   candidate_write: "belongs to the list of candidates, which has its own rules",
+  watch_judge: "judges an alarm, and names no experiment",
   coding_send: "belongs to a session, and names no experiment",
   coding_stop: "belongs to a session, and names no experiment",
   artifact_create: A_REPORT,

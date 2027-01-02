@@ -27,7 +27,7 @@ import {
   ruleOf,
   usesMoney,
 } from "@ktrader/core"
-import { hasDefaultLimits, knowsShares } from "@ktrader/core/bot"
+import { hasDefaultLimits, isSaleSignal, knowsShares } from "@ktrader/core/bot"
 import { sharePercent } from "@ktrader/core/edge-track"
 import type { EndedPaperRun } from "@ktrader/core/go-live/ended-paper-runs"
 import {
@@ -1225,18 +1225,23 @@ export function logWords({ line }: SignalEntry, cost?: SignalCost): LogWords {
         detail: `With ${MODE_MONEY[line.mode]}, on the rule ${line.rule.checksum}. ${line.rule.counted ? "It counts as proof." : "It does not count as proof."}`,
       }
     case "signal": {
-      const what = `buy ${sideWord(line.side)} of ${tickerName(line.ticker)}`
+      const isSale = isSaleSignal(line)
+      // The order of a sale is on the other side than the one it sells.
+      const side = isSale ? (line.side === "yes" ? "no" : "yes") : line.side
+      const what = `${isSale ? "sell" : "buy"} ${sideWord(side)} of ${tickerName(line.ticker)}`
+      // The words for a sale end with a full stop.
+      const reason = line.reason.replace(/\.$/, "")
       if (line.order === null)
         return {
           title: `Signal held back by a limit: ${what}`,
-          detail: `${line.reason}. ${line.refused ?? ""}`.trim(),
+          detail: `${reason}. ${line.refused ?? ""}`.trim(),
         }
-      const { book, price, qty } = line.order
-      // An offer of YES at 63¢ buys NO at 37¢.
-      const paid = book === "bid" ? price : opposite(price)
+      const { price, qty } = line.order
+      // An offer of YES at 63¢ buys NO at 37¢, or sells YES at 63¢.
+      const each = side === "yes" ? price : opposite(price)
       return {
         title: `Signal: ${what}`,
-        detail: `${line.reason}. Order for ${contractWords(qty)} at ${cents(paid)}.${costWords(cost)}`,
+        detail: `${reason}. Order for ${contractWords(qty)} at ${cents(each)}.${costWords(cost)}`,
       }
     }
     case "fill":

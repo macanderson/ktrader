@@ -20,6 +20,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 import coinbase  # noqa: E402
+import exchange_sample  # noqa: E402
 import httpx  # noqa: E402
 import kalshi_15m  # noqa: E402
 import kalshi_api  # noqa: E402
@@ -30,6 +31,7 @@ import near_ladder  # noqa: E402
 import official_index  # noqa: E402
 import quotes  # noqa: E402
 import spot  # noqa: E402
+import tapes  # noqa: E402
 import trade_sample  # noqa: E402
 import window_tapes  # noqa: E402
 import window_quotes  # noqa: E402
@@ -321,6 +323,45 @@ def test_windows_whose_part_was_written_without_the_ledger_are_not_fetched_again
         assert quotes.fetched(tmp_path) == {"A", "B", "EMPTY", "C", "D"}
     lines = [json.loads(line) for line in (tmp_path / "ledger.jsonl").read_text().splitlines()]
     assert lines[-1] == {"ticker": "D", "n": 2} and len(lines) == 5
+
+
+@pytest.mark.parametrize("written", [0, 1, 1.5, 2])
+def test_trades_whose_part_was_written_without_the_ledger_are_not_fetched_again(tmp_path: Path, written: float) -> None:
+    def trade(count: str) -> dict:
+        return {"created_time": "2026-06-01T00:05:00Z", "yes_price_dollars": "0.50", "count_fp": count, "taker_side": "yes"}
+
+    close = pd.Timestamp("2026-06-01T00:15:00Z")
+    jobs = pd.DataFrame({"ticker": ["A", "B", "C"], "group": "random", "close": close, "close_time": close, "volume": [3.0, 9.0, 1.0]})
+    tape = {"A": [trade("1.00"), trade("2.00")], "B": [trade("4.00")]}
+    for program in (tapes, window_tapes):
+        folder = tmp_path / program.__name__
+        folder.mkdir()
+        assert tapes.fetched(folder, jobs, program.entry_of) == set()
+        tapes.pq.write_table(tapes.to_table(list(tape.items())), folder / "part-1.parquet")
+        # The kill came after so many lines of the ledger.
+        lines = [json.dumps(program.entry_of(job, len(tape[job.ticker]), sum(float(t["count_fp"]) for t in tape[job.ticker]))) + "\n" for job in jobs.head(2).itertuples(index=False)]
+        whole = "".join(lines)
+        (folder / "ledger.jsonl").write_text(whole[: int(len(whole) * written / 2)] if written != 1 else lines[0])
+        for _ in range(2):
+            assert tapes.fetched(folder, jobs, program.entry_of) == {"A", "B"}
+        assert (folder / "ledger.jsonl").read_text() == whole
+        assert [json.loads(line)["complete"] for line in lines] == [True, False]
+
+
+def test_slices_whose_part_was_written_without_the_ledger_are_not_fetched_again(tmp_path: Path) -> None:
+    times = pd.to_datetime(["2026-08-01T00:00:03Z", "2026-08-01T00:00:01Z", "2026-08-01T01:00:00Z"])
+    pd.DataFrame({"ticker": ["X", "Y", "X"], "time": times, "at": [10, 10, 20]}).to_parquet(tmp_path / "part-1.parquet")
+    (tmp_path / "ledger.jsonl").write_text('{"at": 5, "prints": 0, "seconds": 0}\n{"at": 20, "prints": 1, "seconds": 0.0}\n{"at": 1')
+    for _ in range(2):
+        assert exchange_sample.slices_on_disk(tmp_path) == {5, 10, 20}
+    assert json.loads((tmp_path / "ledger.jsonl").read_text().splitlines()[-1]) == {"at": 10, "prints": 2, "seconds": 2.0}
+
+
+def test_a_line_that_another_run_is_writing_is_left_alone(tmp_path: Path) -> None:
+    path = tmp_path / "other.jsonl"
+    path.write_text('{"ticker": "A"}\n{"tick')
+    assert exchange_sample.ended_lines(path) == ['{"ticker": "A"}']
+    assert path.read_text().endswith('{"tick')
 
 
 def ladder_options(tmp_path: Path, **more: object) -> argparse.Namespace:
