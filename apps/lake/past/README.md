@@ -6,6 +6,8 @@ that the day's list names, day by day. It stores each object unchanged below `re
 `trades` and `candles_1m`. It needs no key, places no order and holds no market logic.
 `walk.go` maps the files. A module of its own, so that it builds without the rest of `apps/lake`.
 
+It runs on a machine of its own, `terraform/live/past`, which says which days are fetched in which order.
+
 The tape (`apps/tape`) has every trade from 30 December 2026 on. This is what came before.
 Order books of the past are not here: Kalshi does not publish them.
 
@@ -205,18 +207,19 @@ No study may read those rows before the test has run (due 17 January 2027,
 
 ## Settings
 
-| Name                        | Default  | Meaning                                                                                                                                                        |
-| --------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PAST_BUCKET`, `AWS_REGION` | required | Where files go, below `rest/v1/`. Or `PAST_FOLDER`, a folder for a trial                                                                                       |
-| `PAST_DIR`                  | required | Folder for files until the store has them                                                                                                                      |
-| `PAST_NAME`                 | `all`    | Names the walk's document. Two walks with two names can run side by side                                                                                       |
-| `PAST_FROM`, `PAST_TO`      | none     | UTC days like `2026-11-01`. Without `PAST_FROM`: the oldest day with a trade. Without `PAST_TO`: for ever. They count only for a walk that has no document yet |
-| `PAST_TOKENS`               | 100      | Kalshi's tokens a second, of the 200 that the address has                                                                                                      |
-| `PAST_CANDLE_DAYS`          | 730      | Candles for days that are at most this old. 0: no candles                                                                                                      |
-| `KALSHI_API_URL`            | Kalshi's | The host for reads                                                                                                                                             |
+| Name                        | Default  | Meaning                                                                                                                                                                       |
+| --------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PAST_BUCKET`, `AWS_REGION` | required | Where files go, below `rest/v1/`. Or `PAST_FOLDER`, a folder for a trial                                                                                                      |
+| `PAST_DIR`                  | required | Folder for files until the store has them                                                                                                                                     |
+| `PAST_NAME`                 | `all`    | Names the walk's document. Two walks with two names can run side by side                                                                                                      |
+| `PAST_FROM`, `PAST_TO`      | none     | UTC days like `2026-11-01`. Without `PAST_FROM`: the oldest day with a trade. Without `PAST_TO`: for ever. They count only for a walk that has no document yet                |
+| `PAST_TOKENS`               | 100      | Kalshi's tokens a second, of the 200 that the address has                                                                                                                     |
+| `PAST_CANDLE_DAYS`          | 730      | Candles for days that are at most this old. 0: no candles                                                                                                                     |
+| `PAST_ONLY_CANDLES`         | `no`     | `yes`: other walks stored the trades of these days, so only candles are asked. Needs `PAST_FROM` and `PAST_TO`. An hour without its file of trades ends the run with an error |
+| `KALSHI_API_URL`            | Kalshi's | The host for reads                                                                                                                                                            |
 
 `past run` goes on until it is stopped, or until `PAST_TO`. `past status` prints the walk's
-document. Wrong settings end the process with code 78, and systemd leaves it stopped.
+document. `past ended` ends with 0 when the walk has reached `PAST_TO`, and with 1 otherwise. Wrong settings end the process with code 78, and systemd leaves it stopped.
 
 `past markets <UTC day>` reads tickers from its input, one a line, and stores them as the list
 of that day's markets.
