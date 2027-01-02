@@ -262,6 +262,7 @@ describe("a member's session", () => {
     const owners = await makeSession(MADE_UP_KEY, LATER)
     expect(await readSession(MADE_UP_KEY, owners, NOW)).toEqual({
       who: "owner",
+      sinceTs: NOW,
     })
   })
 

@@ -292,10 +292,18 @@ describe("every file that reads the owner's data on the server", () => {
     "app/api/bot/tools.ts": "app/api/bot/service.ts asks can().",
     "server/capabilities/tools.ts":
       "server/capabilities/invoke.ts asks for the feature of each capability.",
+    "server/users/service.ts":
+      "Its routes and capabilities ask for `system`, and it refuses whoever is not the super user.",
     "app/flow/kept.ts":
       "The reading `flow` of server/pages/readings.ts names the feature first.",
     "app/journal/sources.ts":
       "The readings `journal` and `lab` of server/pages/readings.ts ask can().",
+  }
+
+  const TAKES_A_VIEWER: Record<string, RegExp> = {
+    "server/capabilities/tools.ts": /openTools\(viewer: Viewer\)/,
+    "server/users/service.ts":
+      /userTools\(viewer: Viewer\): UserTools \{\s*if \(!isSuperUser\(viewer\)\)\s*throw/,
   }
 
   async function sourcesIn(folder: string): Promise<string[]> {
@@ -308,6 +316,25 @@ describe("every file that reads the owner's data on the server", () => {
     }
     return found
   }
+
+  it("lets nobody but the sign-in and the super user's service see who belongs to an address", async () => {
+    const openers: string[] = []
+    for (const folder of ["app", "components", "lib", "server", "worker"])
+      for (const full of await sourcesIn(path.join(WEB, folder)))
+        for (const [, names = "", from = ""] of (
+          await readFile(full, "utf8")
+        ).matchAll(/import \{([^}]*)\} from "(\.[^"]*)"/g))
+          if (
+            path.join(path.dirname(full), from) ===
+              path.join(WEB, "server/users/store") &&
+            /(?<!type )\basOperator\b/.test(names)
+          )
+            openers.push(path.relative(WEB, full))
+    expect(openers.sort()).toEqual([
+      "server/users/mail-sign-in.ts",
+      "server/users/service.ts",
+    ])
+  })
 
   it("names a reason for every file on the list", () => {
     for (const [file, why] of Object.entries(NO_FEATURE))
@@ -399,11 +426,14 @@ describe("every file that reads the owner's data on the server", () => {
       if (file === "app/owner.ts" || file === "server/storage.ts") continue
       // What it keeps is the same for everybody, and `requestSources` asks before it is shown.
       if (file === "app/journal/cached.ts") continue
+      // Nobody is signed in yet when the sign-in looks for an address. The test below holds who opens it.
+      if (file === "server/users/store.ts") continue
       if (ASKS_FEATURE.test(source)) continue
       expect(NO_FEATURE[file], `${file} names no feature`).toBeDefined()
       // Takes the viewer from a route, and says so in its type.
-      if (file === "server/capabilities/tools.ts") {
-        expect(source).toMatch(/openTools\(viewer: Viewer\)/)
+      const takes = TAKES_A_VIEWER[file]
+      if (takes) {
+        expect(source).toMatch(takes)
         expect(source).not.toMatch(/getViewer/)
         continue
       }
