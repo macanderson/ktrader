@@ -50,7 +50,8 @@ GRANT SELECT, INSERT, ALTER, CREATE, DROP, TRUNCATE, OPTIMIZE, SHOW, SYSTEM, KIL
 GRANT READ, WRITE ON S3 TO loader;
 
 -- The server makes the table of the log when it first writes to it.
-SYSTEM FLUSH LOGS;
+-- This one alone: the others can be minutes behind while much is sorted, and then a flush of all ends with 159.
+SYSTEM FLUSH LOGS query_log;
 -- What was read, by whom and for what. A login gets no right to it but \`loader\`: the numbers of rows
 -- that \`judge\` was given would tell something of the held days.
 CREATE OR REPLACE VIEW lake_log.reads SQL SECURITY INVOKER AS
