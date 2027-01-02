@@ -106,7 +106,7 @@ built from `apps/lake` with `go build .`. The loader's unit `ktrader-lake.servic
 | Name                                     | Is                                                                        |
 | ---------------------------------------- | ------------------------------------------------------------------------- |
 | `LAKE_BUCKET`                            | Where Parquet goes                                                        |
-| `TAPE_BUCKET`, `MARKET_BUCKET`           | The raw files of Kalshi and of the price sources. Read only               |
+| `TAPE_BUCKET`, `MARKET_BUCKET`           | The raw files of Kalshi and of the price sources. `lake load` only reads  |
 | `REGION`, `AWS_REGION`                   | `us-east-2`                                                               |
 | `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` | The login `loader` of ClickHouse                                          |
 | `HOLD_DAYS`                              | For the door only                                                         |

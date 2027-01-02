@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sync/atomic"
 	"time"
 )
@@ -20,9 +21,11 @@ type report struct {
 	// After this long without a finished round of changes, or with a file that waits for the
 	// bucket, `/health` answers 503.
 	behind time.Duration
+	// The same for a round of the combos, of which there are so many that one may take hours.
+	combosBehind time.Duration
 	// When the last round of changes ended without an error, in ns since 1970.
-	caughtUp atomic.Int64
-	started  time.Time
+	caughtUp, combosCaughtUp atomic.Int64
+	started                  time.Time
 }
 
 // problems says what stops the recording. Empty: all is well. A list of changes that fails
@@ -30,12 +33,17 @@ type report struct {
 // it has lines of its own.
 func (h *report) problems(now time.Time) []string {
 	var out []string
-	last := time.Unix(0, h.caughtUp.Load())
-	if h.caughtUp.Load() == 0 {
-		last = h.started
+	late := func(ended int64) time.Duration {
+		if ended == 0 {
+			return now.Sub(h.started)
+		}
+		return now.Sub(time.Unix(0, ended))
 	}
-	if late := now.Sub(last); late > h.behind {
-		out = append(out, fmt.Sprintf("no round of changes has ended for %s", late.Round(time.Second)))
+	if d := late(h.caughtUp.Load()); d > h.behind {
+		out = append(out, fmt.Sprintf("no round of changes has ended for %s", d.Round(time.Second)))
+	}
+	if d := late(h.combosCaughtUp.Load()); h.combosBehind > 0 && d > h.combosBehind {
+		out = append(out, fmt.Sprintf("no round of the combos' changes has ended for %s", d.Round(time.Second)))
 	}
 	if since := h.bucket.waitingSince.Load(); since != 0 && now.Sub(time.Unix(0, since)) > h.behind {
 		out = append(out, fmt.Sprintf("%d files wait for the bucket", h.bucket.waiting.Load()))
@@ -67,7 +75,7 @@ func (h *report) pages(ctx context.Context) http.Handler {
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, _ *http.Request) {
 		problems := h.problems(time.Now())
 		lists := map[string]progress{}
-		for _, l := range append(append([]list{}, wholeLists...), changeLists...) {
+		for _, l := range slices.Concat(wholeLists, changeLists, comboLists) {
 			lists[l.name] = h.r.state.read(l.name)
 		}
 		if h.games != nil {
