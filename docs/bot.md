@@ -71,6 +71,7 @@ start without a store that it shares with the web app or without a Kalshi key.
 | `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | none    | The key for the demo exchange                                       |
 | `BOT_SHIFT_MINUTES`                                   | none    | 1 to 1440. The process hands over after this long                   |
 | `DATABASE_URL`                                        | none    | With it, runs, orders, fills and the equity curve go to the journal |
+| `CONTRACT_PACKAGES`                                   | none    | Packages with odds: see "Strategies that go by a package"           |
 
 `DATABASE_URL` holds the login of the app, `ktrader_runtime`, and not that of the owner of the
 tables: the bot cannot make or change a table (`packages/db/scripts/README.md`).
@@ -662,6 +663,32 @@ the newest night is more than a day and a half old, the bot trades on with it, w
 age into its log once an hour, and the server sends a message (`docs/operations.md`). Each
 signal line names its night, `nightTs`, and until when the trust in its odds had learned,
 `through`. A line of the usual numbers has `through` alone.
+
+**Strategies that go by a package** (`entry.numbers` is `"package"`). Their odds come from a
+package of contract types (`packages/contracts/README.md`), which the setting
+`CONTRACT_PACKAGES` names. `entry.modelVersion` is the version of the model that the strategy
+was made for. It needs engine 11, so an older bot refuses the strategy.
+
+- **Where the package runs.** In one thread for the whole process, whatever the number of bots
+  (`package-odds-main.ts` in `apps/bot/src`). The first question starts it. A process in which no
+  strategy goes by a package starts no thread, loads nothing and asks nobody.
+- **A thread that trades never waits for it.** It asks over a channel at most every 200 ms for each
+  contract and uses the last answer, which may be 2 seconds old at most (`package-odds.ts`). So a
+  model may work for seconds: meanwhile there are no odds for those contracts, and all else goes on.
+- **Without odds** such a strategy buys nothing, takes back the bids that wait, and still sells
+  at its prices. The log says why once an hour, and `problem` does when no strategy of the run can
+  buy. That is so at once when the package is not installed, cannot be loaded, fails or has another
+  version of the model, and after 10 seconds when no answer comes or the model has no odds.
+  The model's own reason is passed on.
+- **It mends itself.** A model that failed is made anew after a minute. A thread that ended, or that
+  was ended because it gave no answer for a minute, is started again a minute after its last start
+  (`package-thread.ts`).
+- **What the package gets**: the contract, its prices and every reading of the index since the
+  last question. It sees the setting with the names of the packages and no key of the bot.
+- **Cost.** With the sample: 50 MB and 0.15 seconds of a processor at the start, then about 0.15 ms
+  from a question to its answer. The heap may grow to 256 MB. The thread has the low priority of
+  paper bots.
+- **No test on past days** has such odds, so a backtest refuses the strategy and says so.
 
 **The count of turns.** `counts` (`packages/core/src/records/turn-counts.ts`) has one
 number for each thing that can come of a turn: bought, or the reason why not. A ladder

@@ -667,6 +667,10 @@ A new store starts learning 45 days back, so it knows less than a rule that was 
 months of prices. `trust/earlier/<series>.json` closes that gap: it holds what the days
 before had taught, worked out by a study, and `advanceTrust` adds it once.
 
+**From the index to a trade by the odds of a package.** The bot's process loads the packages of
+contract types in one thread of their own, and the threads that trade ask it over a channel
+without waiting: `docs/bot.md`, "Strategies that go by a package".
+
 **From the index to a trade by the nightly numbers.** The nights job reads each coin's
 index and keeps the nights (`docs/jobs.md`, "The nights job"). The odds that they give
 have a trust of their own, `trust/nightly/<series>.json`. The history job begins it from
@@ -1028,6 +1032,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | bot      | Practice trading on Kalshi's demo exchange                          |
 | `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | bot      | Another key for real orders, in place of the first                  |
 | `KALSHI_TRADE_SUBACCOUNT`                             | web, bot | The account of real orders until one is picked                      |
+| `CONTRACT_PACKAGES`                                   | bot      | Odds from packages of contract types (`docs/bot.md`)                |
 | `DATABASE_URL`                                        | web, bot | Permanent journal, saved rules, bot history                         |
 | `DATABASE_OWNER_URL`                                  | web      | The login of the deploy step (`packages/db/scripts/README.md`)      |
 | `BLOB_STORE_ID`                                       | web      | What was learned, backtest data, bot control                        |

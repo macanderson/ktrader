@@ -19,7 +19,7 @@ export const PACKAGE_WIRE = "ktrader-package-odds"
 const HEAP_MB = 256
 /** So long a model may work without giving an answer. One that works longer has to do it in parts. */
 export const HANGS_MS = 60_000
-/** Between the end of the thread and the next start. */
+/** At least so long between two starts, so that one that always fails at once does not keep a processor busy. */
 export const START_AGAIN_MS = 60_000
 
 /** A channel that every thread of this process can open by its name. It keeps no thread alive unless that thread lives for it. */

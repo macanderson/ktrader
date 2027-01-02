@@ -13,8 +13,9 @@ sample. ktrader's own models and strategies are in a private package.
 
 ## Who loads packages
 
-The engine, once, when it starts. The bot does not yet. The web app and the stream never
-do. Lint enforces that.
+The engine, once, when it starts. The bot, in a thread of its own, when a strategy first
+asks for the odds of a package (`docs/bot.md`, "Strategies that go by a package"). The web
+app and the stream never do. Lint enforces that.
 
 `CONTRACT_PACKAGES` holds the names of the packages, with commas between them:
 
@@ -22,8 +23,8 @@ do. Lint enforces that.
 - `@macanderson/ktrader-contracts` in production. The images that are built from
   this repository do not have it. The private repository adds it to them.
 
-A process ends with code 78 and names every package that is missing or that it
-cannot use. It does not go on without one.
+The engine ends with code 78 and names every package that is missing or that it
+cannot use. The bot goes on: a strategy that needs such a package buys nothing and says why.
 
 This repository installs, builds and passes its tests without the private
 package. Never add that package to a `package.json` here.
@@ -43,3 +44,7 @@ Export `contracts`, in the shape of `ContractPackage`. Start from `src/sample`.
 - `createModel` throws when it cannot run one of the strategies, for example a
   rule for another market. The registry tries each strategy once at the start.
 - A model gets the time as an argument. It uses nothing dated later.
+- No odds are better than wrong ones: give null, and say why in `ContractView.why`. The bot
+  passes that on to the owner.
+- Do heavy work in parts, for example one underlying at each `read`. All models of a bot's
+  process share one thread. The bot ends it when no answer comes for a minute.
