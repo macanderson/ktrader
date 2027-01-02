@@ -21,6 +21,7 @@
  * for missing storage.
  */
 import type { IgnoredInput, Rule, RuleMarket } from "@ktrader/core"
+import type { BookOffers } from "@ktrader/core/account"
 import { contractKind } from "@ktrader/core/rule"
 import { parseRule, ruleHash } from "@ktrader/core/rules/schema"
 import { backtestHash } from "@ktrader/core/rules/trade-hash"
@@ -407,13 +408,28 @@ const BAD_START = no(
   "The server could not read this request. Load the page again and start the run once more."
 )
 
+/** What order books offered, without the looks of runs that were deleted by now. */
+export const offersFor = ({
+  store,
+  viewer,
+  database,
+}: BacktestTools): Promise<BookOffers> =>
+  readOffers(store, viewer, database).catch((error: unknown) => {
+    // Nobody can say which runs of the bot were deleted, so none of their looks count. The result says so.
+    logError("reading what order books offered", error)
+    return {}
+  })
+
 /**
  * Counts a run and says what it may load. `body` is whatever the page sent: it
  * names a rule and days, and has no say in what is locked.
+ *
+ * @param isOnServer Whether the server runs it and keeps what it came to.
  */
 export async function startRun(
   tools: BacktestTools,
-  body: unknown
+  body: unknown,
+  isOnServer = false
 ): Promise<Answer<RunTicket>> {
   const { store, viewer } = tools
   if (!can(viewer, "backtest")) return NOT_ALLOWED
@@ -536,6 +552,7 @@ export async function startRun(
     }
   }
 
+  if (isOnServer) run = { ...run, onServer: true }
   const started = await recordStart(store, viewer, info.id, run, nameOf)
   if (started === "damaged") return damagedRecord(viewer, info.id)
   if (started === "already_looked") return ALREADY_LOOKED
@@ -557,13 +574,7 @@ export async function startRun(
       to: info.to,
     },
     days: load,
-    offers: await readOffers(store, viewer, tools.database).catch(
-      (error: unknown) => {
-        // Nobody can say which runs of the bot were deleted, so none of their looks count. The result says so.
-        logError("reading what order books offered", error)
-        return {}
-      }
-    ),
+    offers: await offersFor(tools),
   })
 }
 

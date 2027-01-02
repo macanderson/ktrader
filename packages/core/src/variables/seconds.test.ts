@@ -8,6 +8,7 @@ import type { SecondRow } from "./seconds"
 import {
   inOrder,
   madeUpMarket,
+  MORE_SETTINGS,
   neverCloses,
   NOON,
   pastDay,
@@ -15,7 +16,7 @@ import {
   TICKER,
 } from "./testing"
 
-const registry = createRegistry(TEST_SETTINGS)
+const registry = createRegistry(MORE_SETTINGS)
 
 function run(events: readonly MarketEvent[], untilS: number) {
   const seconds = createSeconds({
@@ -40,13 +41,28 @@ describe("the seconds", () => {
 
   it("come once each, in order, and only when a number changed", () => {
     // Nothing happens any more after 120 seconds. The spans run empty, and then there are no rows.
-    const { rows } = run(events, 3_000)
+    const { rows, seconds } = run(events, 3_000)
     const own = rows.filter(({ of }) => of === TICKER)
     own.slice(1).forEach((row, i) => {
       expect(row.ts).toBeGreaterThan(own[i]?.ts ?? 0)
       expect([row.raw, row.value]).not.toEqual([own[i]?.raw, own[i]?.value])
     })
-    expect(own.at(-1)?.ts).toBeLessThan(NOON + 300_000)
+    // The orders themselves are looked back on for as long as `barReachSeconds`, and no longer.
+    const { barReachSeconds } = MORE_SETTINGS
+    expect(own.at(-1)?.ts).toBeLessThan(
+      NOON + (120 + barReachSeconds + 2) * 1_000
+    )
+    // What looks back over spans alone is still long before that.
+    const isSpan = seconds.columns.market.map((column) =>
+      /_\d+s_v1$/.test(column)
+    )
+    const spans = ({ raw }: SecondRow) => raw.filter((_, i) => isSpan[i])
+    const last = own.findLast(
+      (row, i) =>
+        JSON.stringify(spans(row)) !==
+        JSON.stringify(own[i - 1] && spans(own[i - 1] as SecondRow))
+    )
+    expect(last?.ts).toBeLessThan(NOON + 300_000)
   })
 
   it("are the same however the time between two events is cut", () => {

@@ -77,6 +77,7 @@ const isMissing = shape<MissingEvents>({
   uncountedDays: isCount,
 })
 
+const isTrue: Check<true> = (value): value is true => value === true
 const isRecord = shape<RunRecord>({
   runs: listOf(
     shape<RunView>({
@@ -90,6 +91,7 @@ const isRecord = shape<RunRecord>({
       from: isMoment,
       to: isMoment,
       missing: orMissing(isMissing),
+      onServer: orMissing(isTrue),
       end: orNull(isEnd),
     })
   ),

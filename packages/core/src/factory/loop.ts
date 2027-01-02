@@ -6,14 +6,17 @@
  * through a capability, as an act of its own. `packages/live/src/jobs/factory.test.ts` holds it to that.
  *
  * In this order: what it is told (`LoopWish`) and what it sees (`LoopView`), one step of it (`stepOf`: leases that ran
- * out, sleepers, tickets that are missing, readings in doubt), and what a worker does with a ticket (`takeTicket`,
- * `reportTicket`). Which ticket is next, the money, and when it stands still: `loop-pick.ts`.
+ * out, sleepers, the judge's words on ideas, readings in doubt, tickets that are missing), and what a worker does with a
+ * ticket (`takeTicket`, `reportTicket`). Which tickets there should be: `loop-wanted.ts`. Which is next, the money, and when
+ * it stands still: `loop-pick.ts`. What a worker is told: `ticket-work.ts`. What it gives back: `answers.ts` and
+ * `loop-answer.ts`.
  *
  * WORKERS ASK FOR A TICKET, and nobody sends them one: then the loop needs no address of them, and none is lost
  * between the two.
  */
 import { bookOf } from "./book"
 import type { BookSettings } from "./book"
+import { verdictsIn } from "./idea-verdicts"
 import { isKind, linesIn } from "./ledger"
 import type {
   Draft,
@@ -25,10 +28,10 @@ import type {
   TicketJob,
   Wake,
 } from "./ledger"
-import { readingsDue, readingsUnderWay } from "./readings-due"
+import { cut, isVain, repairOf, wantedOf } from "./loop-wanted"
+import { readingsUnderWay } from "./readings-due"
 import { LOOP } from "./settings"
-
-const DAY = 86_400_000
+import type { Present } from "./workers"
 
 /** What a person or an agent sets. Null is no limit: the code has none of its own. */
 export interface LoopWish {
@@ -66,6 +69,8 @@ export interface LoopView {
   dearest: Partial<Record<Spender, RunCost>>
   /** At which place each row that somebody sleeps for last got to a state. */
   got: readonly { id: string; state: string; place: number }[]
+  /** Who wrote each idea: the first row of it, or a later one that says what it is while it is new. */
+  authors: readonly { id: string; by: string }[]
   /** When a test was last done, and when an idea last came in. A later row of the two hides it. Null for never. */
   last: { test: number | null; idea: number | null }
 }
@@ -86,9 +91,6 @@ export const ticketsIn = (rows: readonly LedgerRow[]): Ticket[] =>
 export const ideasIn = (rows: readonly LedgerRow[]): RowOf<"idea">[] =>
   rows.filter((row) => isKind(row, "idea"))
 
-const isOpen = ({ state }: Ticket): boolean =>
-  state === "waiting" || state === "leased" || state === "asleep"
-
 /** The next row of a ticket. */
 const ticketAfter = (
   { id, rev, body }: Ticket,
@@ -101,13 +103,6 @@ const ticketAfter = (
   ...rest,
 })
 
-/** So that a ticket can never be too long to be written, whatever came in with the rows that it is about. */
-const cut = (text: string, most: number): string =>
-  text.length <= most
-    ? text
-    : // Half a letter of two parts is no text, and the database refuses it.
-      `${text.slice(0, most).replace(/[\uD800-\uDBFF]$/, "")} [cut]`
-
 /** The newest row is not all that counts: a state can come and go between two runs of the loop. */
 export const waitsFor = (row: LedgerRow): { row: string } | null => {
   const wake =
@@ -116,8 +111,6 @@ export const waitsFor = (row: LedgerRow): { row: string } | null => {
 }
 
 /* One step */
-
-const MONTH = (now: number): string => new Date(now).toISOString().slice(0, 7)
 
 /** What failed once more: back in the queue, or asleep when that is too often. */
 function failed(
@@ -143,27 +136,18 @@ function failed(
   )
 }
 
-const repairOf = ({ id }: Ticket): string => `repair:${id}`
-
-/** A ticket that should be there. */
-interface Wanted {
-  id: string
-  job: TicketJob
-  about: string | null
-  task: string
-  links?: readonly Link[]
-}
-
 /**
- * What the loop does by itself at `now`, in rows. Asked again on what comes out of it, it answers nothing more, but
+ * What the loop does by itself at `now`, in rows. `there` are the workers that asked lately. Asked again on what comes out of it, it answers nothing more, but
  * for what a row woke: that is the next step.
  */
 export function stepOf(
-  { rows, got }: LoopView,
+  { rows, got, authors }: LoopView,
   judge: BookSettings,
-  now: number
+  now: number,
+  there: readonly Present[] = []
 ): Step[] {
   const byId = new Map(rows.map((row) => [row.id, row]))
+  const around = { there, authors }
   const steps: Step[] = []
   const write = (draft: Draft, links: readonly Link[] = []): void =>
     void steps.push({ draft, links })
@@ -195,6 +179,15 @@ export function stepOf(
         ...{ body: { ...idea.body, sleep: null }, by: LOOP_NAME, ...FREE },
       })
 
+  for (const { idea, state, sleep, links } of verdictsIn(rows, judge))
+    write(
+      {
+        ...{ id: idea.id, rev: idea.rev + 1, kind: "idea", state },
+        ...{ body: { ...idea.body, sleep }, by: LOOP_NAME, ...FREE },
+      },
+      links
+    )
+
   const { doubted } = bookOf(linesIn(rows), judge)
   for (const row of rows) {
     if (!isKind(row, "reading") || row.body.kind !== "reading") continue
@@ -206,7 +199,7 @@ export function stepOf(
       })
   }
 
-  // Nobody has begun, and what it was for is done or dead by now.
+  // What it was for is done or dead by now.
   const needed = new Set(
     wantedOf(
       rows.filter((row) => row.kind !== "ticket"),
@@ -215,21 +208,18 @@ export function stepOf(
     ).map(({ id }) => id)
   )
   for (const ticket of ticketsIn(rows))
-    if (
-      ticket.state === "waiting" &&
-      !ticket.body.hasBegun &&
-      (ticket.body.job === "test" || ticket.body.job === "judge") &&
-      !needed.has(ticket.id)
-    )
+    if (isVain(ticket, rows, needed, around, now))
       write(ticketAfter(ticket, "dropped", {}))
 
-  for (const { id, job, about, task, links } of wantedOf(rows, judge, now)) {
+  for (const one of wantedOf(rows, judge, now, around)) {
+    const { id, job, about, engine, task, links } = one
     const known = byId.get(id)
     write(
       {
         ...{ id, rev: (known?.rev ?? 0) + 1, kind: "ticket", state: "waiting" },
         body: {
-          ...{ job, about, task: cut(task, LOOP.taskLetters), hasBegun: false },
+          ...{ job, about, ...(engine !== undefined && { engine }) },
+          ...{ task: cut(task, LOOP.taskLetters), hasBegun: false },
           runs: known && isKind(known, "ticket") ? known.body.runs : 0,
           ...{ spent: null, failures: 0, error: null },
           ...{ lease: null, sleep: null, made: [] },
@@ -260,139 +250,6 @@ function hasCome(
   )
 }
 
-const DATE = (day: number): string => new Date(day).toISOString().slice(0, 10)
-/** Days, the oldest first, with those that follow each other as one span: a hundred dates would fill a task. */
-function spansOf(days: readonly number[]): string {
-  const spans: [number, number][] = []
-  for (const day of days) {
-    const last = spans.at(-1)
-    if (last && day === last[1] + DAY) last[1] = day
-    else spans.push([day, day])
-  }
-  return spans
-    .map(([from, to]) =>
-      from === to ? DATE(from) : `${DATE(from)} to ${DATE(to)}`
-    )
-    .join(", ")
-}
-
-/** The tickets that there should be and that are neither open nor done. */
-function wantedOf(
-  rows: readonly LedgerRow[],
-  judge: BookSettings,
-  now: number
-): Wanted[] {
-  const tickets = new Map(ticketsIn(rows).map((row) => [row.id, row]))
-  const isThere = (id: string): boolean => {
-    const ticket = tickets.get(id)
-    return ticket !== undefined && isOpen(ticket)
-  }
-  const wanted: Wanted[] = []
-
-  for (const ticket of tickets.values()) {
-    if (ticket.state !== "asleep" || ticket.body.job === "repair") continue
-    const id = repairOf(ticket)
-    const before = tickets.get(id)
-    if (isThere(id) || (before && before.place > ticket.place)) continue
-    wanted.push({
-      ...{ id, job: "repair", about: ticket.id },
-      task: `Find out why this ticket fails and mend the cause. Its last error: ${ticket.body.error ?? "none"}`,
-      links: [{ from: id, to: ticket.id, how: "came_from" }],
-    })
-  }
-
-  for (const { id: candidate, why, reading, waitsFor, readDays } of readingsDue(
-    linesIn(rows),
-    judge
-  )) {
-    if (waitsFor === "another judge") continue
-    const id = `judge:${candidate}:${reading?.toString() ?? "new"}`
-    if (isThere(id)) continue
-    wanted.push({
-      ...{ id, job: "judge", about: candidate },
-      task: `${waitsFor === null ? "Read" : "Freeze again for the judge of today, then read"} the candidate ${candidate} (${why}). ${
-        readDays.length === 0
-          ? "It may read every day that no seal shuts."
-          : `It may not read these days: ${spansOf(readDays)}.`
-      }`,
-    })
-  }
-
-  // Whoever began a reading ends it. This is for one that nobody has: a runner that died, or lines that came in alone.
-  for (const { at, ids } of readingsUnderWay(linesIn(rows), judge)) {
-    const id = `judge:started:${at.toString()}`
-    const isCared = [...tickets.values()].some(
-      (ticket) =>
-        isOpen(ticket) &&
-        ticket.body.hasBegun &&
-        ticket.body.job === "judge" &&
-        ids.includes(ticket.body.about ?? "")
-    )
-    if (at + LOOP.answerMs > now || isCared || isThere(id)) continue
-    wanted.push({
-      ...{ id, job: "judge", about: `started:${at.toString()}` },
-      task: `A reading was started at ${new Date(at).toISOString()} and has no answer. Do the same start again, and write its lines down. It waits for: ${ids.join(", ")}`,
-    })
-  }
-
-  const month = MONTH(now)
-  const plants = `plants:${month}`
-  if (
-    new Date(now).getUTCDate() >= LOOP.plantsFromDay &&
-    !isThere(plants) &&
-    !hadPlants(rows, month)
-  )
-    wanted.push({
-      ...{ id: plants, job: "judge", about: month },
-      task: `No batch of ${month} held fakes and plants yet. Judge one now, made by makeBatch and checked by checkBatch, and write its check down as a row of the kind plant, with the form ${judge.form} and an id such as batch:${month}.`,
-    })
-
-  for (const idea of ideasIn(rows)) {
-    const id = `test:${idea.id}`
-    // One that is being tested still has no result. When its ticket is gone it would wait for one for ever.
-    if (!["new", "testing"].includes(idea.state) || isThere(id)) continue
-    wanted.push({
-      ...{ id, job: "test", about: idea.id },
-      task: `Run the test that can end this idea: ${cut(idea.body.killTest, LOOP.partLetters)} It ends when: ${cut(idea.body.killIf, LOOP.partLetters)}`,
-      links: [{ from: idea.id, to: id, how: "tested_by" }],
-    })
-  }
-
-  const open = [...tickets.values()].filter(isOpen)
-  const tests = [
-    ...open.filter(
-      ({ body, state }) => body.job === "test" && state !== "asleep"
-    ),
-    ...wanted.filter(({ job }) => job === "test"),
-  ]
-  if (
-    tests.length < LOOP.ideasAhead &&
-    !open.some(({ body }) => body.job === "ideas")
-  ) {
-    const before = [...tickets.values()].filter(
-      ({ body }) => body.job === "ideas"
-    )
-    wanted.push({
-      ...{ id: `ideas:${(before.length + 1).toString()}`, job: "ideas" },
-      about: null,
-      task: "Come up with new ideas and write each down as a row of the kind idea. Look first whether its key was tried.",
-    })
-  }
-  return wanted
-}
-
-/** Whether a batch with fakes and plants in it was checked in this month. Every batch of the judge has them. */
-const hadPlants = (rows: readonly LedgerRow[], month: string): boolean =>
-  rows
-    .flatMap(({ kind, body }) =>
-      kind === "plant"
-        ? [body.check]
-        : kind === "reading" && body.kind === "reading"
-          ? [body.check]
-          : []
-    )
-    .some((check) => check && check.fakes > 0 && MONTH(check.at) === month)
-
 /* What a worker does with one */
 
 const NOT_SAID: RunCost = { cost: null, usage: null }
@@ -409,17 +266,22 @@ function withCost(ticket: Ticket, { cost, usage }: RunCost): Ticket {
   return { ...ticket, body: { ...ticket.body, spent } }
 }
 
+/** `limit` is what the run may spend: `limitOf` in `loop-pick.ts`. */
 export const takeTicket = (
   ticket: Ticket,
   holder: string,
-  now: number
+  now: number,
+  limit: RunCost = NOT_SAID
 ): Draft =>
   ticketAfter(
     ticket,
     "leased",
     {
       ...{ hasBegun: true, runs: ticket.body.runs + 1, spent: null },
-      lease: { holder, until: now + LOOP.leaseMs },
+      lease: {
+        ...{ holder, until: now + LOOP.leaseMs },
+        ...((limit.cost !== null || limit.usage !== null) && { limit }),
+      },
     },
     { by: holder, ...FREE }
   )
@@ -436,13 +298,29 @@ export interface Report {
   made?: readonly string[]
 }
 
-/** The next row of a ticket that a worker reports on, or why it is not taken. */
+/** What they come to stands nowhere else, so without an answer nobody would know that there is none. */
+const ONLY_BY_FORM: readonly TicketJob[] = ["critique", "learn"]
+
+/** Why a run has to stop. Null while it stays within what it may spend, or nobody said what it spent. */
+function overLimit({ body: { spent, lease } }: Ticket): string | null {
+  const isOver = (part: keyof RunCost): boolean =>
+    (spent?.[part] ?? 0) > (lease?.limit?.[part] ?? Infinity)
+  return isOver("cost") || isOver("usage")
+    ? "It spent more than what was left of the limits of the factory when it was taken."
+    : null
+}
+
+/**
+ * The next row of a ticket that a worker reports on, or why it is not taken. With an answer: `answerTicket` in
+ * `loop-answer.ts`.
+ */
 export function reportTicket(
   { rows }: LoopView,
   { id, holder }: { id: string; holder: string },
   { how, error, cost, usage, made = [] }: Report,
   judge: BookSettings,
-  now: number
+  now: number,
+  hasAnswer = false
 ): Draft | string {
   const found = ticketsIn(rows).find((row) => row.id === id)
   const ticket = found && withCost(found, { cost, usage })
@@ -452,20 +330,23 @@ export function reportTicket(
     return `${holder} does not have the ticket ${id} any more. Its lease ran out, or it was given back. Take a new one.`
   const rest = { by: holder, cost, usage }
   const all = { made: [...new Set([...ticket.body.made, ...made])] }
-  if (how === "working")
+  const over = how === "working" ? overLimit(ticket) : null
+  if (how === "working" && over === null)
     return ticketAfter(
       ticket,
       "leased",
-      { ...all, lease: { holder, until: now + LOOP.leaseMs } },
+      { ...all, lease: { ...lease, until: now + LOOP.leaseMs } },
       rest
     )
-  if (how === "failed")
+  if (how !== "done")
     return failed(
       { ...ticket, body: { ...ticket.body, ...all } },
-      error ?? "The worker did not say why.",
+      over ?? error ?? "The worker did not say why.",
       now,
       rest
     )
+  if (ONLY_BY_FORM.includes(ticket.body.job) && !hasAnswer)
+    return `What comes out of this ticket is the form of its answer: see work in factory_read {"id":"${id}"}. Give it in answer.`
   // Without this the next step would ask for the very same work again.
   const { job, about } = ticket.body
   const hasNoAnswer =

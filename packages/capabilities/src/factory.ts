@@ -1,7 +1,7 @@
 /**
  * The factory for agents: its ledger of ideas, tests and results, and the tickets of its loop (docs/factory.md).
- * A worker calls `factory_take`, does the work, writes what came of it with `factory_write`, and ends the ticket with
- * `factory_report`. None of them touches a bot.
+ * A worker calls `factory_take`, reads its ticket with `factory_read`, does the work, and gives back the form of the ticket
+ * with `factory_report`: code makes the rows of it. None of them touches a bot.
  */
 import {
   LINK_WORDS,
@@ -9,6 +9,7 @@ import {
   LONGEST_ID,
   TICKET_JOBS,
 } from "@ktrader/core/factory/ledger"
+import { WORKER_KINDS } from "@ktrader/core/factory/workers"
 import { z } from "zod"
 
 import { capability } from "./capability"
@@ -35,7 +36,7 @@ export const factoryCapabilities = {
   factory_read: capability({
     title: "Read the factory",
     description:
-      "The factory that looks for strategies: whether it is on, what is wrong with it, what was spent against its limits, its open tickets, which readings the judge owes, and how many ideas, tests and results there are in each state. With id: every row of that one thing, the oldest first, and its links: what it came from, what tested or killed it and what rests on it. With kind, state or text: the newest row of each thing that fits, the newest first. Look for the key of an idea with text before you write it down. Costs are in millionths of a dollar. docs/factory.md has what each kind holds.",
+      "The factory that looks for strategies: whether it is on, what is wrong with it, what was spent against its limits, its open tickets, which workers asked lately, which readings the judge owes, and how many ideas, tests and results there are in each state. With id: every row of that one thing, the oldest first, and its links: what it came from, what tested or killed it and what rests on it. Of an open ticket also work: your role in it, the task, what you may know, the form of the answer as JSON Schema and what you may spend. Whoever has a ticket for new ideas or a critique reads that one alone until it is reported. With kind, state or text: the newest row of each thing that fits, the newest first. Look for the key of an idea with text before you write it down. Costs are in millionths of a dollar. docs/factory.md has what each kind holds.",
     needs: "system",
     effect: "read",
     input: z.strictObject({
@@ -84,7 +85,7 @@ export const factoryCapabilities = {
   factory_take: capability({
     title: "Take a ticket of the factory",
     description:
-      "Gives you the next piece of work: its id and what to do. It is yours for 15 minutes, and each factory_report with how working gives you 15 more. Otherwise somebody else gets it. Repairs come first, then the judge, a test that was begun, the best new idea, and new ideas last. When nothing may go out it is refused and says why: ask again in a few minutes.",
+      "Gives you the next piece of work: its id and what to do. Read it with factory_read and its id first. It is yours for 15 minutes, and each factory_report with how working gives you 15 more. Otherwise somebody else gets it. Repairs come first, then the judge, a test that was begun, the best new idea, critiques, lessons, and new ideas last. Nobody is the critic of an idea of their own, so each worker needs a name of its own (KTRADER_AGENT). When nothing may go out it is refused and says why: ask again in a few minutes.",
     needs: "system",
     effect: "record",
     input: z.strictObject({
@@ -92,13 +93,19 @@ export const factoryCapabilities = {
         .array(z.enum(TICKET_JOBS))
         .min(1)
         .optional()
-        .describe("What you can do. Left out, everything."),
+        .describe("What you want to do. Left out, all that your kind can."),
+      kind: z
+        .enum(WORKER_KINDS)
+        .default("session")
+        .describe(
+          "What you are: a coding session, the shepherd, a session of Stella, or lab for a program without a model."
+        ),
     }),
   }),
   factory_report: capability({
     title: "Report on a ticket of the factory",
     description:
-      "Says how it goes with a ticket that you took. working keeps it for another 15 minutes. failed gives it back with what went wrong, and after three times in a row it rests until it is repaired. done ends it: write down what came of it with factory_write first, or the ticket is not taken as done. Every call says what was spent since the last one.",
+      "Says how it goes with a ticket that you took. working keeps it for another 15 minutes. failed gives it back with what went wrong, and after three times in a row it rests until it is repaired. done ends it, with answer in the form that factory_read gives for the ticket: code writes the rows, and an answer that does not fit counts as a failure. The judge has no form: write its lines with factory_write first, or the ticket is not taken as done. Every call says what was spent since the last one.",
     needs: "system",
     effect: "record",
     input: z
@@ -114,6 +121,10 @@ export const factoryCapabilities = {
           .describe("For failed: what went wrong, for whoever repairs it."),
         cost,
         usage,
+        answer: z
+          .unknown()
+          .optional()
+          .describe("For done: what came of it, in the form of the ticket."),
         made: ids
           .optional()
           .describe(
@@ -128,7 +139,7 @@ export const factoryCapabilities = {
   factory_write: capability({
     title: "Write into the ledger of the factory",
     description:
-      "Adds rows to the ledger of the factory. All of them or none. rows: ideas, scans, checks with plants and lessons. A change of a thing is one more row with the next rev, and it is refused when somebody else changed it meanwhile. lines: what the judge wrote, as it wrote it. They may come in again, and each is kept once. Nothing that was written is ever changed or removed. docs/factory.md says what each kind holds and its states.",
+      "Adds rows to the ledger of the factory. All of them or none. rows: ideas, scans, checks with plants and lessons. A change of a thing is one more row with the next rev, and it is refused when somebody else changed it meanwhile. lines: what the judge wrote, as it wrote it. They may come in again, and each is kept once. What a line says of its run alone is left in the judge's own ledger. Nothing that was written is ever changed or removed. docs/factory.md says what each kind holds and its states.",
     needs: "system",
     effect: "record",
     input: z

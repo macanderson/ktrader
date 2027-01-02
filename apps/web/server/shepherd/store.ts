@@ -32,6 +32,7 @@ import {
   ended,
   NEVER_AWAKE,
   type ShepherdState,
+  type WaitingTicket,
   type WakeProblem,
   type WatchAlarm,
   type WhyAwake,
@@ -105,6 +106,7 @@ const isWake = shape<ShepherdWake>({
       })
     ),
     research: orMissing(isText),
+    ticket: orMissing(shape<WaitingTicket>({ id: isId, run: isCount })),
   }),
   tries: isCount,
   brief: listOf(shape<BriefPart>({ ...askedTool, text: isText })),

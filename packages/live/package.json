@@ -15,6 +15,7 @@
     "rate": "tsx src/underlying-rate-cli.ts",
     "news-day": "tsx src/news-days-cli.ts",
     "judge": "tsx src/factory/cli.ts",
+    "factory-work": "tsx src/factory-loop/worker-cli.ts",
     "variables": "tsx src/variables/cli.ts",
     "predictions": "tsx src/predictions/cli.ts",
     "test": "vitest run --passWithNoTests --testTimeout 60000"

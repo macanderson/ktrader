@@ -10,6 +10,7 @@ import type { KScores, RunMoney } from "@ktrader/core/account"
 import { describeRule, ruleInWords } from "@ktrader/core/rules/describe"
 import type { TriesBar } from "@ktrader/core/tries"
 import { Badge } from "@ktrader/ui/components/badge"
+import { Button } from "@ktrader/ui/components/button"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
 import { CroppedMark } from "@ktrader/ui/kit/brand"
 import {
@@ -43,6 +44,7 @@ import { cn } from "@ktrader/ui/lib/utils"
 import { BACKTEST_WORDS, sideWord } from "@ktrader/ui/lib/words"
 import { HistoryIcon } from "lucide-react"
 
+import { ResultBasis } from "@/app/backtest/basis"
 import {
   MoneyHero,
   MoneyNotes,
@@ -67,12 +69,7 @@ import {
   missingWords,
 } from "@/lib/backtest/missing"
 import type { StrategyName } from "@/lib/backtest/results"
-import {
-  bidsWords,
-  moneyMeaning,
-  strategyOf,
-  triesWords,
-} from "@/lib/backtest/results"
+import { bidsWords, moneyMeaning, strategyOf } from "@/lib/backtest/results"
 import { tickerName } from "@/lib/records"
 
 export interface BacktestData {
@@ -109,6 +106,8 @@ export interface TriedRun {
   locked: boolean
   /** The events that its days lacked. */
   missing?: MissingEvents
+  /** The server ran it or is at it, so its result can be opened. */
+  onServer?: true
   /** Null while the run is at work, in another tab or on the server, and for one that broke off. Nobody can tell them apart here. */
   outcome:
     | (Pick<TrialRecord, "stats" | "verdict"> & {
@@ -155,6 +154,7 @@ export function BacktestView({
   draft,
   lock,
   runs,
+  onOpen,
   trading,
   checks,
 }: {
@@ -171,6 +171,8 @@ export function BacktestView({
   lock?: React.ReactNode
   /** The runs so far. Without them, `data.trials` are listed. */
   runs?: TriedRuns
+  /** Shows the result of a run on the server. Null while another test is under way. */
+  onOpen?: ((run: string) => void) | null
   /** Who trades the strategy of the result, and the buttons that put it on duty. Right below the answer. */
   trading?: React.ReactNode
   /** Harder tests of the same result. They stand right below the money. */
@@ -200,7 +202,7 @@ export function BacktestView({
         }
         explain="Every run counts, because the more are tried, the easier it is to get lucky."
       >
-        <Trials trials={tried.list.slice(0, LATEST_TRIALS)} />
+        <Trials trials={tried.list.slice(0, LATEST_TRIALS)} onOpen={onOpen} />
       </Panel>
     </>
   )
@@ -220,7 +222,6 @@ export function BacktestView({
     )
   const { dataset, result, missing, bar } = data
   const { account } = result
-  const daysRead = daysReadWords(data.daysRead ?? [], missing)
   const traded = result.all.trades > 0
   const period = `${dataset.title}, ${dataset.days ?? `${fullDate(dataset.from)} to ${fullDate(dataset.to)}`}`
   return (
@@ -232,7 +233,7 @@ export function BacktestView({
           bar={bar}
           strategy={data.strategy ?? strategyOf(result.rule)}
           missing={missing}
-          daysRead={daysRead}
+          daysRead={data.daysRead ?? []}
           noMoney={data.noMoney}
           sizesLeftOut={data.sizesLeftOut}
           fewerDays={data.fewerDays}
@@ -254,7 +255,7 @@ export function BacktestView({
               </Panel>
             )}
             {checks}
-            <OneContract result={result} bar={bar} />
+            <OneContract result={result} hasBar={bar !== undefined} />
             <Breakdown result={result} />
           </div>
         ) : (
@@ -262,7 +263,7 @@ export function BacktestView({
             unfilled={result.unfilled}
             missed={result.missed}
             missing={missing}
-            daysRead={daysRead}
+            daysRead={daysReadWords(data.daysRead ?? [], missing)}
             fewerDays={data.fewerDays}
           />
         )}
@@ -381,8 +382,8 @@ function Verdict({
   fewerDays?: string
   hasLocked?: boolean
   missing?: MissingEvents
-  /** `daysReadWords`. */
-  daysRead: string | null
+  /** `BacktestData.daysRead`. */
+  daysRead: readonly string[]
 }) {
   const { all, account, verdict, locked } = result
   const isSure = verdict === "promising" || verdict === "loses"
@@ -396,7 +397,7 @@ function Verdict({
   return (
     <section
       aria-label="Result"
-      className="relative isolate grid gap-x-12 gap-y-7 overflow-hidden rounded-xl border bg-card p-5 md:p-7 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]"
+      className="relative isolate grid grid-cols-[minmax(0,1fr)] gap-x-12 gap-y-7 overflow-hidden rounded-xl border bg-card p-5 md:p-7 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]"
     >
       <CroppedMark className="-top-[42%] -right-[8%] h-[180%] text-muted" />
       <StrategyHeading strategy={strategy} />
@@ -418,7 +419,6 @@ function Verdict({
           <p className="mt-1 max-w-[60ch]">{moneyMeaning(result, bar)}</p>
           {[
             ...(locked ? ["This was the one look at the locked weeks."] : []),
-            ...(daysRead ? [daysRead] : []),
             ...(fewerDays ? [fewerDays] : []),
             ...(noMoney ? [noMoney] : []),
             ...(account && sizesLeftOut ? [sizesLeftOut] : []),
@@ -440,6 +440,17 @@ function Verdict({
         </div>
         {account && account.trades > 0 && <MoneyTiles account={account} />}
       </div>
+      {(bar !== undefined || daysRead.length > 0) && (
+        <div className="border-t pt-5 lg:col-span-full">
+          <ResultBasis
+            daysRead={daysRead}
+            missing={missing}
+            all={all}
+            bar={bar}
+            verdict={verdict}
+          />
+        </div>
+      )}
       {account && (
         <div className="border-t pt-5 lg:col-span-full">
           <MoneyNotes account={account} />
@@ -485,12 +496,13 @@ function ContractHero({
 /** The rule on one contract at a time: the numbers that do not depend on the money. */
 function OneContract({
   result,
-  bar,
+  hasBar,
 }: {
   result: BacktestResult
-  bar?: TriesBar
+  /** Whether `ResultBasis` says what the tries ask of it. */
+  hasBar: boolean
 }) {
-  const { all, reaction, tried, neededT, unfilled, verdict } = result
+  const { all, reaction, tried, neededT, unfilled } = result
   const bids = bidsWords(result)
   return (
     <Panel
@@ -500,11 +512,13 @@ function OneContract({
           <p>
             The same whatever you start with, so rules can be compared by it.
           </p>
-          <p>
-            {bar
-              ? triesWords(all, bar, verdict)
-              : `Evidence score ${decimal(all.t, 1)}. After trying ${counted(tried, "rule", "rules")}, anything under ${decimal(neededT, 1)} can be luck.`}
-          </p>
+          {!hasBar && (
+            <p>
+              Evidence score {decimal(all.t, 1)}. After trying{" "}
+              {counted(tried, "rule", "rules")}, anything under{" "}
+              {decimal(neededT, 1)} can be luck.
+            </p>
+          )}
           {bids !== null && <p>{bids}</p>}
         </>
       }
@@ -725,7 +739,13 @@ export function RuleSummary({ rule }: { rule: BacktestResult["rule"] }) {
   )
 }
 
-function Trials({ trials }: { trials: readonly TriedRun[] }) {
+function Trials({
+  trials,
+  onOpen,
+}: {
+  trials: readonly TriedRun[]
+  onOpen?: ((run: string) => void) | null
+}) {
   if (trials.length === 0)
     return (
       <EmptyState
@@ -736,7 +756,7 @@ function Trials({ trials }: { trials: readonly TriedRun[] }) {
     )
   return (
     <ol className="divide-y border-y">
-      {trials.map(({ id, ts, rule, outcome, locked, missing }) => (
+      {trials.map(({ id, ts, rule, outcome, locked, missing, onServer }) => (
         <li key={id} className="grid grid-cols-1 gap-1 py-3">
           <div className="flex items-baseline gap-4">
             <div className="min-w-0 flex-1">
@@ -778,6 +798,18 @@ function Trials({ trials }: { trials: readonly TriedRun[] }) {
           </div>
           {outcome?.account && outcome.stats.trades > 0 && (
             <TriedRange scores={outcome.account.kScores ?? null} />
+          )}
+          {onServer && onOpen !== undefined && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="mt-1 justify-self-start touch-target"
+              disabled={onOpen === null}
+              aria-label={`Open the result of ${dayOfYear(ts)}, ${timeOfDay(ts)}`}
+              onClick={() => onOpen?.(id)}
+            >
+              Open
+            </Button>
           )}
         </li>
       ))}

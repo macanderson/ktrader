@@ -156,6 +156,15 @@ Then do steps 2, 5 and 6 with them. When both have worked for a day, give the ol
 password with `\password`, so that no old copy of its address works any more. Until then the old
 address goes back into the parameters.
 
+**A database that was moved with `pg_dump`** arrives without the roles of the tenants given to the two
+logins: `permission denied to set role "ktrader_operator"`. The deploy step says so as well. In
+`sudo -u postgres psql ktrader`, this line alone mends it. It locks no table, and nothing has to start
+again. All of `logins.sql` mends it too, but locks every table while it runs:
+
+```
+GRANT ktrader_app, ktrader_operator TO ktrader_runtime, ktrader_migrator WITH INHERIT FALSE, SET TRUE;
+```
+
 **A new password for one of them:** `\password` in `psql` on the machine of the database, then the
 parameters that hold the address, then restart what reads them.
 
