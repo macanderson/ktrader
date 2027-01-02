@@ -50,3 +50,28 @@ export const PROGRAM_BATCH = {
  * 95% and 5%. 56 days were too few: 93.6% of the true ones.
  */
 export const AGREEMENT = { days: 70, bar: 2.2 } as const
+
+/**
+ * Start values of the loop (`loop.ts`), from the spec of the factory in the private repository. None is a limit that
+ * anybody set: what may be spent and how many work at once is in `LoopWish`. Each gives way to one that solves more
+ * planted tests for a dollar.
+ */
+export const LOOP = {
+  /** A worker that says nothing for this long is taken for dead. One that works longer says so in between. */
+  leaseMs: 15 * 60_000,
+  /** In a row. Then the ticket sleeps, and a repair of it is asked for. */
+  failures: 3,
+  /** How long a repair sleeps that failed so often itself. */
+  repairSleepMs: 7 * 86_400_000,
+  /** Without a finished test, and without a new idea, this long is a fault. */
+  idleTestMs: 48 * 3_600_000,
+  idleIdeaMs: 7 * 86_400_000,
+  /** New ideas are asked for while fewer wait for their test. */
+  ideasAhead: 5,
+  /** From this day of a month on, a batch with fakes and plants is asked for when the month has had none. */
+  plantsFromDay: 20,
+  /** What a ticket counts when nobody says what it cost and nothing is known yet: 2 dollars, a million tokens. */
+  assumed: { cost: 2_000_000, usage: 1_000_000 },
+  /** The record that an engine or a kind of payer without one starts from: one of its ideas in twenty passes. */
+  prior: { passed: 1, tried: 20 },
+} as const

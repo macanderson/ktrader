@@ -183,6 +183,8 @@ export interface Standing {
 
 export interface Book {
   firstReading: Review["firstReading"]
+  /** Every reading that counts no more, by its `at`, whether its candidates have a later one or not. */
+  doubted: Map<number, Doubt["why"]>
   candidates: Map<string, Standing>
 }
 
@@ -347,6 +349,12 @@ export function bookOf(
   const review = reviews.get(settings.form)
   return {
     firstReading: review?.firstReading ?? "on",
+    doubted: new Map(
+      readingsIn(lines).flatMap((line) => {
+        const why = doubtOf(line)
+        return why === null ? [] : [[line.at, why] as const]
+      })
+    ),
     candidates,
   }
 }
