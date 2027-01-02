@@ -135,19 +135,22 @@ export function openLink({
       signal,
     })
     if (!answer.body) return "ended"
+    let isMissing = false
     for await (const { id: at, data } of readEvents(answer.body)) {
       if (signal.aborted) break
       heardMs = Date.now()
       const sent = JSON.parse(data) as ChatSent
       if (sent.type === "none") {
         if (seen.isCutOff) show({ isCutOff: false })
-        return "no chat"
+        // Read to the end: leaving now cancels the answer, which the browser logs as a failed request.
+        isMissing = true
+        continue
       }
       const thread = arrive(seen.thread, sent, parsePlace(at))
       if (thread !== seen.thread || seen.isCutOff)
         show({ thread, isCutOff: false })
     }
-    return "ended"
+    return isMissing ? "no chat" : "ended"
   }
 
   async function follow(over: AbortSignal): Promise<void> {
