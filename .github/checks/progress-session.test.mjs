@@ -22,6 +22,7 @@ const { KEY, SESSION, ask, clone, commit, git, home, program } = world
 const { queued, say, settings, top, use, write } = world
 const { list, open } = await import("../../scripts/progress/list.mjs")
 const { giveBack, take } = await import("../../scripts/progress/take.mjs")
+const { lookAt } = await import("../../scripts/progress/folder.mjs")
 const { withoutKeys } = await import("../../scripts/progress/keys.mjs")
 const { Store } = await import("../../scripts/progress/store.mjs")
 const { Session, Transcript } = await import("../../scripts/progress/words.mjs")
@@ -378,6 +379,47 @@ describe("the program", () => {
     rmSync(join(folder, "BRIEF.md"))
     await take(store, "broken", "s6", now, nothing)
     assert.ok(existsSync(join(`${folder}-2`, "BRIEF.md")))
+  })
+
+  it("hides the gigabytes of ktrader-data, and never work that lies in them", async () => {
+    const notes = world.cloneOf("ktrader-data")
+    git(notes, "switch", "-q", "-c", "claude/notes")
+    write(notes, { "notes/a.md": "changed\n" })
+    const data = world.cloneOf("ktrader-data")
+    git(data, "switch", "-q", "-c", "claude/data")
+    write(data, { "data/large.txt": "changed\n", "data/new.txt": "new\n" })
+    session(ask("Work", { cwd: notes }) + ask("More", { cwd: data }))
+    program(["start"])
+    await world.endSaver()
+    const store = await reader("reader-data")
+    const text = await take(
+      store,
+      SESSION,
+      "s7",
+      Date.now() + 9 * LATER,
+      nothing
+    )
+    assert.match(text, /`data\/` of ktrader-data is hidden/)
+    const places = [...text.matchAll(/^- (\S+): branch (claude\/\w+),/gm)]
+    const placeOf = (branch) => places.find(([, , name]) => name === branch)[1]
+
+    const slim = placeOf("claude/notes")
+    assert.ok(!existsSync(join(slim, "data")))
+    assert.equal(git(slim, "status", "--porcelain"), "M notes/a.md")
+    // Hidden is not deleted: a save of this folder says nothing of it.
+    assert.deepEqual(
+      (await lookAt({ path: slim, repo: "ktrader-data" })).files,
+      ["M\tnotes/a.md"]
+    )
+    const whole = placeOf("claude/data")
+    assert.equal(
+      git(whole, "status", "--porcelain"),
+      "M data/large.txt\n?? data/new.txt"
+    )
+    assert.equal(
+      readFileSync(join(whole, "data", "large.txt"), "utf8"),
+      "changed\n"
+    )
   })
 
   it("starts again with a commit in the cloud, and works in no repository but the right one", async () => {
