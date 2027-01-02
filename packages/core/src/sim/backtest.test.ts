@@ -11,6 +11,12 @@ import type { KnownEvent } from "../news"
 import { STANDARD_FEES } from "../risk/account"
 import { BOT_REACTION, HAND_REACTION } from "../rule"
 import type { Reaction, Rule } from "../rule"
+import {
+  ENTRIES_BY_CHANGE,
+  ENTRIES_BY_TURN,
+  EXITS_BY_CHANGE,
+  EXITS_BY_TURN,
+} from "../rules/pace-test"
 import { findVersion, STRATEGY_VERSIONS } from "../strategy/catalog"
 import { SAMPLE_RULES } from "../testing/sample-rules"
 import { createRandom } from "../testing/random"
@@ -19,6 +25,7 @@ import { CONTRACT } from "../units"
 import {
   backtestProblem,
   barsProblem,
+  savedDaysProblem,
   replayRun,
   runBacktest,
   runSettings,
@@ -798,8 +805,10 @@ describe("a rule that goes by the numbers of each night", () => {
 describe("the strategies that buy in turns", () => {
   // Those that buy at the price and the edge of these markets. `rules/above-98.test.ts` has the one that wants another price, and the test of `learned-odds@13` below the one that wants a smaller edge.
   const inTurns = STRATEGY_VERSIONS.filter(
-    ({ rule: { every, filters, entry } }) =>
+    ({ rule: { every, filters, entry, pace } }) =>
       every &&
+      // Those with a pace buy once in a window, and have a test of their own below.
+      pace === undefined &&
       filters.price.min <= 80 &&
       !(entry.kind === "edge" && entry.maxEdge !== undefined)
   )
@@ -838,6 +847,21 @@ describe("the strategies that buy in turns", () => {
       expect(all.net).toBeGreaterThan(0)
     }
   )
+
+  it("tests the pace of a minute on such bars, and refuses a pace that they cannot show", () => {
+    for (const rule of [ENTRIES_BY_TURN, EXITS_BY_TURN]) {
+      const { all, trades } = test(rule, markets)
+      expect(all.trades).toBe(markets.length - 56)
+      expect(trades.every(({ qty }) => qty === CONTRACT)).toBe(true)
+    }
+    for (const rule of [ENTRIES_BY_CHANGE, EXITS_BY_CHANGE]) {
+      const words = /at every change of the market/
+      expect(() => test(rule, markets)).toThrow(words)
+      expect(savedDaysProblem(rule)).toMatch(words)
+      // One price a second is as near to it as saved data gets.
+      expect(barsProblem(rule, 1)).toBeNull()
+    }
+  })
 
   it("share the turns between learned-odds@12 and learned-odds@13: what a rule without a highest edge buys, one of them buys", () => {
     const [main, small] = ["learned-odds@12", "learned-odds@13"].map(

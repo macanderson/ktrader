@@ -3,7 +3,7 @@
  * saved file or a link. What passes makes sense as a whole, not just field by field.
  */
 import { z } from "zod"
-import { BID_FIRST_LEAD, leavesOnlyAtLine } from "../rule"
+import { BID_FIRST_LEAD, FEWEST_A_MINUTE, leavesOnlyAtLine } from "../rule"
 import type { Entry, Rule, RuleMarket } from "../rule"
 import { MOST_DOLLARS, priceFromCents } from "../units"
 import { hashOf, onceForEach } from "./hash"
@@ -170,6 +170,14 @@ const fields = z.strictObject({
   maxEntries: count(Number.MAX_SAFE_INTEGER),
   cooldown: whole(0, 3_600),
   every: whole(30, 900).optional(),
+  pace: z
+    .strictObject({
+      entries: z.enum(["turn", "change"]),
+      exits: z.enum(["turn", "change"]),
+      perMinute: whole(FEWEST_A_MINUTE, 600),
+      moveBy: between(0.1, 50).optional(),
+    })
+    .optional(),
 }) satisfies z.ZodType<Rule>
 
 /** A rule that was saved before a Kelly size had a bankroll and a cap. */
@@ -197,6 +205,7 @@ function* contradictions({
   exit,
   size,
   every,
+  pace,
 }: Rule): Generator<[field: string, message: string]> {
   const { secondsLeft, price, hours } = filters
   if (secondsLeft.min >= secondsLeft.max)
@@ -335,6 +344,28 @@ function* contradictions({
       "entry.waitsForMinute",
       "Only a rule that buys in turns can wait for the minute. Say how often it buys, or leave this out.",
     ]
+
+  if (pace !== undefined) {
+    // Kalshi's whole book comes for the up-or-down contracts alone, and no change is decided without one.
+    if (market !== "updown")
+      yield [
+        "pace",
+        "Only a rule for up-or-down contracts can have a pace of its own: the bot hears the whole order book of no others.",
+      ]
+    if (
+      every === undefined &&
+      (pace.entries === "turn" || pace.exits === "turn")
+    )
+      yield [
+        "pace",
+        'A rule without turns has no turn to decide in. Set both to "change", or say how often it buys.',
+      ]
+    if (pace.moveBy !== undefined && order.kind !== "wait")
+      yield [
+        "pace.moveBy",
+        "Only an order that waits can move. Choose such an order, or leave this out.",
+      ]
+  }
 
   if (every === undefined) return
   if (order.kind !== "take")
