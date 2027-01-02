@@ -129,7 +129,11 @@ const COLUMNS: Column<ProjectedMonth>[] = [
           {projectedWords(projected)}
           {/* In a column of its own where there is room for one. */}
           <span className="font-sans tracking-normal @min-[34rem]/table:hidden">
-            <Small>{marketsWords({ markets })} markets</Small>
+            <Small>
+              <span className="whitespace-nowrap">
+                {marketsWords({ markets })} markets
+              </span>
+            </Small>
           </span>
         </span>
       ),
