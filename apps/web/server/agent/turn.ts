@@ -37,14 +37,40 @@ export interface Parts {
   signal: AbortSignal
 }
 
-const TOOLS: readonly Tool[] = listAll().map(
-  ({ name, description, input, effect }) => ({
+/**
+ * The one way in which a conversation gets to wait for the owner (`session-status.ts`). Only the
+ * agent in the app has it: nobody reads the question of a program.
+ */
+const ASK_OWNER = "ask_owner"
+const LONGEST_QUESTION = 2_000
+
+const TOOLS: readonly Tool[] = [
+  ...listAll().map(({ name, description, input, effect }) => ({
     name,
     description,
     input,
     readOnly: effect === "read",
-  })
-)
+  })),
+  {
+    name: ASK_OWNER,
+    description:
+      "Shows the owner a question and marks this conversation as waiting for the answer. Only for what you cannot go on without. Call it last, and end your answer after it without asking again.",
+    input: {
+      type: "object",
+      properties: {
+        question: {
+          type: "string",
+          minLength: 1,
+          maxLength: LONGEST_QUESTION,
+          description: "The whole question, with the choices there are.",
+        },
+      },
+      required: ["question"],
+      additionalProperties: false,
+    },
+    readOnly: true,
+  },
+]
 
 const reported = (text: string): string => `[ktrader: ${text}]`
 
@@ -86,6 +112,17 @@ export async function answerMessage(
     input: unknown,
     over: AbortSignal
   ): Promise<ToolAnswer> {
+    if (name === ASK_OWNER) {
+      const { question } = (input ?? {}) as { question?: unknown }
+      const text =
+        typeof question === "string"
+          ? question.trim().slice(0, LONGEST_QUESTION)
+          : ""
+      if (text === "")
+        return { ok: false, text: "question: Write the question." }
+      send({ type: "question", text })
+      return { ok: true, text: "The owner sees it. End your answer now." }
+    }
     try {
       const answer = await invoke(name, input, { ...asker, over })
       if (!answer.ok) return { ok: false, text: answer.refusal.error }
@@ -121,6 +158,8 @@ export async function answerMessage(
       emit(event) {
         if (event.type === "tool") {
           const { id, name, state } = event
+          // The question itself is shown.
+          if (name === ASK_OWNER) return
           send({ type: "tool", id, title: titles(name), state })
         } else send(event)
       },

@@ -9,7 +9,7 @@ import { beforeEach, expect, it, vi } from "vitest"
 
 import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
-import { codingServer } from "./coding"
+import { codingServer } from "./coding-server"
 import { type Asker, invoke } from "./invoke"
 import { readApprovals } from "./store"
 
@@ -50,6 +50,7 @@ beforeEach(() => {
     ),
     send: vi.fn(() => Promise.resolve(SESSION)),
     stop: vi.fn(() => Promise.resolve({ ...SESSION, state: "stopped" })),
+    remove: vi.fn(() => Promise.resolve({})),
   }
   tools = testTools()
   tools.coding = server as unknown as CodingServer

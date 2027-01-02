@@ -47,6 +47,10 @@ const CHANGES = [
   "coding_start",
   "coding_send",
   "coding_stop",
+  "session_archive",
+  "session_topic_set",
+  "session_delete",
+  "conversation_branch",
 ]
 
 it("knows what changes something", () => {
@@ -81,6 +85,10 @@ const WITHOUT_WHY: Readonly<Record<string, string>> = {
   coding_start: "has a task of its own",
   coding_send: "belongs to a task",
   coding_stop: "belongs to a task",
+  session_archive: "hides a row of a list",
+  session_topic_set: "moves a row of a list",
+  session_delete: "tidies a list, and the log of changes stays",
+  conversation_branch: "copies what was said",
 }
 
 it("asks for the reason and the expected result of every change to a bot, a strategy or a setting", () => {

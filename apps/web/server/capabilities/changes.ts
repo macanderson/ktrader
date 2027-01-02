@@ -53,7 +53,10 @@ export const changes: Omit<
   | Extract<keyof Changes, `experiment_${string}`>
   | keyof typeof strategyRecordChanges
   | keyof typeof botListChanges
-  | Extract<keyof Changes, `coding_${string}`>
+  | Extract<
+      keyof Changes,
+      `coding_${string}` | `session_${string}` | `conversation_${string}`
+    >
 > = {
   ...botChanges,
 

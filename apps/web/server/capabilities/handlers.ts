@@ -20,6 +20,7 @@ import { marketReaders } from "./market"
 import { readRecord } from "./record-read"
 import { recordReaders } from "./records"
 import { readShepherd } from "./shepherd"
+import { sessionChanges, sessionReaders } from "./sessions"
 import { strategyReaders } from "./strategies"
 import { strategyHistoryReaders } from "./strategy-history"
 import { strategyRecordChanges } from "./strategy-records"
@@ -37,6 +38,7 @@ export const READERS: Readers = {
   lab_overview: readOverview,
   ...changeReaders,
   ...codingReaders,
+  ...sessionReaders,
   ...botListReaders,
   arxiv_search: searchArxiv,
   ...webReaders,
@@ -56,5 +58,6 @@ export const CHANGES: Changes = {
   ...runChanges,
   ...strategyRecordChanges,
   ...codingChanges,
+  ...sessionChanges,
   ...botListChanges,
 }

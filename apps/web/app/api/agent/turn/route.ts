@@ -5,6 +5,7 @@ import { senderOf } from "../../../../lib/owner/sender"
 import { isTurnAsked } from "../../../../lib/agent/conversation"
 import { askersOf, connectAgent } from "../../../../server/agent/provider"
 import { agentSettings } from "../../../../server/agent/settings"
+import { keepingAnswer } from "../../../../server/agent/kept-answer"
 import { turnStream } from "../../../../server/agent/stream"
 import { answerMessage } from "../../../../server/agent/turn"
 import { no } from "../../../../server/capabilities/handler"
@@ -51,20 +52,22 @@ export const POST = route(
     const tools = openTools(viewer)
     const connected = await connectAgent({ ...tools, viewer }, body)
     if (!connected.ok) return connected
-    const { stream, work } = turnStream((send, signal) =>
-      answerMessage(
-        body,
-        { viewer, tools },
-        {
-          stella: connectStella({
-            url: settings.stellaUrl,
-            token: settings.stellaToken,
-          }),
-          askers: askersOf(connected.value, { ...tools, viewer }),
-          limitUsd: settings.limitUsd,
-          send,
-          signal,
-        }
+    const { stream, work } = turnStream((show, signal) =>
+      keepingAnswer(body, { viewer, tools }, { show, signal }, (send) =>
+        answerMessage(
+          body,
+          { viewer, tools },
+          {
+            stella: connectStella({
+              url: settings.stellaUrl,
+              token: settings.stellaToken,
+            }),
+            askers: askersOf(connected.value, { ...tools, viewer }),
+            limitUsd: settings.limitUsd,
+            send,
+            signal,
+          }
+        )
       )
     )
     // A change that began is carried out to its end, also when the page is closed.

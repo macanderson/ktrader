@@ -24,7 +24,7 @@ import type { BacktestTools } from "../../lib/backtest/server/service"
 import type { Answer } from "../http"
 import { getDeadline, waitUntil } from "../running"
 
-import { codingServer } from "./coding"
+import { codingServer } from "./coding-server"
 import { startJob } from "./job"
 import { type Studies, studiesOf } from "./study-runs"
 

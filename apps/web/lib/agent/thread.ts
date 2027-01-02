@@ -1,6 +1,6 @@
 /**
- * The conversation as the panel shows it, and the steps it takes. Pure: `panel.tsx` keeps
- * it in the tab's own storage, so it survives a reload and is gone with the tab.
+ * The conversation as the panel shows it, and the steps it takes. Pure. `panel.tsx` keeps the
+ * open one in the tab's own storage, and `threadOf` makes one out of what the server kept.
  */
 import type { ApprovalCard } from "@ktrader/capabilities/approval"
 import type { Chart } from "@ktrader/capabilities/chart"
@@ -9,12 +9,16 @@ import {
   LONGEST_SAID,
   MOST_SAID,
   type Said,
+  type Transcript,
   type TurnSent,
 } from "./conversation"
 import type { Picked } from "./provider"
+import type { BranchPoint } from "./sessions"
 
 export type Item =
-  | { kind: "user" | "agent" | "event" | "problem"; text: string }
+  /** `turn` is the id of the message. One from before the server kept conversations has none. */
+  | { kind: "user"; text: string; turn?: string }
+  | { kind: "agent" | "event" | "problem" | "question"; text: string }
   | {
       kind: "tool"
       id: string
@@ -31,6 +35,10 @@ export interface Thread {
   items: Item[]
   /** The model and the effort that were picked for it. Without them the settings count. */
   picked?: Picked
+  /** The conversation that it was branched from. */
+  from?: NonNullable<Transcript["from"]>
+  /** How many older messages the server has that are not here. */
+  earlier?: number
 }
 
 const add = (thread: Thread, ...items: Item[]): Thread => ({
@@ -89,11 +97,16 @@ export function receive(thread: Thread, sent: TurnSent): Thread {
       return add(thread, { kind: "chart", chart: sent.chart })
     case "approval":
       return withCard(thread, sent.approval)
+    case "question":
+      return add(thread, { kind: "question", text: sent.text })
     case "end": {
-      const { ok, text, costUsd, models } = sent
+      const { ok, text, costUsd, models, isStopped } = sent
       const kept = finished(thread)
+      if (isStopped) return kept
       const last = kept.items.at(-1)
-      const isSaid = last?.kind === "agent" && last.text.trim() === text.trim()
+      const isSaid =
+        (last?.kind === "agent" || last?.kind === "question") &&
+        last.text.trim() === text.trim()
       return add(
         kept,
         ...(ok
@@ -120,8 +133,8 @@ export const finished = (thread: Thread): Thread => ({
   }),
 })
 
-export const ask = (thread: Thread, text: string): Thread =>
-  add(finished(thread), { kind: "user", text })
+export const ask = (thread: Thread, text: string, turn?: string): Thread =>
+  add(finished(thread), { kind: "user", text, ...(turn && { turn }) })
 
 export const say = (thread: Thread, kind: "problem", text: string) =>
   add(thread, { kind, text })
@@ -131,6 +144,8 @@ export const historyOf = ({ items }: Thread): Said[] =>
   items
     .flatMap((item): Said[] => {
       switch (item.kind) {
+        case "question":
+          return [{ role: "agent", text: item.text }]
         case "user":
         case "agent":
         case "event":
@@ -150,13 +165,64 @@ export const historyOf = ({ items }: Thread): Said[] =>
     })
     .slice(-MOST_SAID)
 
+/** A conversation as the server kept it. What a model or a tool said is shown again, and nothing runs again. */
+export function threadOf({
+  id,
+  before,
+  turns,
+  from,
+  earlier,
+  isWorking,
+}: Transcript): Thread {
+  let thread: Thread = {
+    id,
+    items: before.map(({ role, text }) => ({ kind: role, text })),
+    ...(from && { from }),
+    ...(earlier > 0 && { earlier }),
+  }
+  for (const turn of turns) {
+    thread = ask(thread, turn.message, turn.id)
+    for (const sent of turn.events) thread = receive(thread, sent)
+  }
+  return isWorking ? thread : finished(thread)
+}
+
+/**
+ * Where a branch from the answer at `at` ends. Null where none can begin: no answer is there, or it
+ * is not the last word of its message yet.
+ */
+export function branchPointOf(
+  { items }: Thread,
+  at: number
+): BranchPoint | null {
+  const item = items[at]
+  if (item?.kind !== "agent" && item?.kind !== "question") return null
+  const after = items.slice(at + 1)
+  const next = after.findIndex(({ kind }) => kind === "user")
+  const rest = next === -1 ? after : after.slice(0, next)
+  if (rest.some(({ kind }) => kind === "agent" || kind === "question"))
+    return null
+  const asked = items.slice(0, at).findLast(({ kind }) => kind === "user")
+  return asked?.kind === "user" && asked.turn !== undefined
+    ? { turn: asked.turn }
+    : { said: historyOf({ id: "", items: items.slice(0, at + 1) }).length }
+}
+
 /** What was stored, or null when it is not a conversation of this version. */
 export function parseThread(text: string | null): Thread | null {
   if (text === null) return null
   try {
-    const { id, items, picked } = JSON.parse(text) as Partial<Thread>
+    const { id, items, picked, from, earlier } = JSON.parse(
+      text
+    ) as Partial<Thread>
     return typeof id === "string" && id !== "" && Array.isArray(items)
-      ? finished({ id, items, ...(picked && { picked }) })
+      ? finished({
+          id,
+          items,
+          ...(picked && { picked }),
+          ...(from && { from }),
+          ...(earlier && { earlier }),
+        })
       : null
   } catch {
     return null
