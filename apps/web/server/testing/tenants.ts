@@ -70,6 +70,8 @@ const member = (mark: string, bot: string): Person => ({
 export const ANNA = member("zzanna", "banna1")
 export const BERT = member("zzbert", "bbert1")
 export const PEOPLE = [THE_OWNER, ANNA, BERT] as const
+/** Ids of the same shape as everybody's, which nobody has. */
+export const NOBODY = member("zznemo", "bnemo1")
 
 /** The dataset of everybody's backtest. */
 export const DATASET = "sample-dataset"

@@ -46,6 +46,7 @@ import {
   fillTenants,
   type Ids,
   idsOf,
+  NOBODY,
   PEOPLE,
   type Person,
   THE_OWNER,
@@ -758,6 +759,58 @@ describe("every capability", () => {
         open.filter((name) => offered(THE_OWNER, via).includes(name))
       )
       expect(offered(THE_OWNER, via)).toEqual(expect.arrayContaining(closed))
+    }
+  })
+})
+
+describe("an id of somebody else's", () => {
+  /** What an answer says about an id: whether it went well, and if not, why. */
+  const gist = async (answer: Response): Promise<string> => {
+    const text = await textOf(answer)
+    const reason = /"reason":"(\w+)","error":"([^"]*)"/.exec(text)
+    return [answer.status, reason?.[1], reason?.[2]].join(" ")
+  }
+
+  it("is answered like one that nobody has, by every route", async () => {
+    await signIn(ANNA)
+    for (const [path, asks] of Object.entries(ROUTES)) {
+      if (!asks) continue
+      const handlers = await load(path)
+      const gists = async (ids: Ids): Promise<string[]> => {
+        const all: string[] = []
+        for (const one of asks(ids)) {
+          const handler = handlers[one.method ?? "GET"]
+          if (handler) all.push(await gist(await send(handler, one)))
+        }
+        return all
+      }
+      const unknown = await gists(idsOf(NOBODY))
+      for (const person of [BERT, THE_OWNER])
+        expect(await gists(idsOf(person)), path).toEqual(unknown)
+    }
+  })
+
+  it("is answered like one that nobody has, by every capability", async () => {
+    await signIn(ANNA)
+    const { POST } = await load("capabilities/[name]")
+    if (!POST) throw new Error("The door is gone.")
+    for (const [name, inputs] of Object.entries(INPUTS)) {
+      const gists = async (ids: Ids): Promise<string[]> => {
+        const all: string[] = []
+        for (const input of inputs(ids))
+          all.push(
+            await gist(
+              await send(POST, {
+                ...{ method: "POST", params: { name } },
+                body: withWhy(name, input),
+              })
+            )
+          )
+        return all
+      }
+      const unknown = await gists(idsOf(NOBODY))
+      for (const person of [BERT, THE_OWNER])
+        expect(await gists(idsOf(person)), name).toEqual(unknown)
     }
   })
 })
