@@ -40,6 +40,7 @@ import {
 
 import { recordEnd, recordStart } from "../../lib/backtest/server/record"
 import { type Answer, chatsOf } from "../agent/chats"
+import { saveVersion } from "../artifacts/store"
 import { saveAnswer } from "../capabilities/backtest-answers"
 import { changeApprovals } from "../capabilities/store"
 import { saveWake } from "../shepherd/store"
@@ -90,8 +91,31 @@ export const idsOf = ({ mark, bot }: Person) => ({
   /** A conversation with the agent, and its one message, which is answered. */
   chat: `chat-${mark}`,
   turn: `turn-${mark}`,
+  /** A report in the library, with two versions. */
+  artifact: `report-${mark}`,
 })
 export type Ids = ReturnType<typeof idsOf>
+
+/** Their report in the library. Also for a test that runs after the ones that delete it. */
+export async function fillLibrary(
+  store: DocumentStore,
+  { viewer, mark, bot }: Person
+): Promise<void> {
+  const ids = idsOf({ viewer, mark, bot })
+  for (const number of [1, 2])
+    await saveVersion(
+      { store, viewer },
+      {
+        ...{ id: ids.artifact, number, conversation: ids.chat },
+        begins: `Wrote ${mark}`,
+        artifact: {
+          ...{ title: `Report ${mark}`, kind: "performance", period: null },
+          ...{ account: mark, cover: null, madeTs: NOW + number },
+          blocks: [{ id: "b1", type: "text", text: `Wrote ${mark} ${number}` }],
+        },
+      }
+    )
+}
 
 /** Everything of a person that `read` of the tests can come across. */
 async function fillDocuments(
@@ -160,6 +184,7 @@ async function fillDocuments(
   } satisfies Answer
   await chats.replaceAnswer(key, answer, null)
   await chats.over(key, answer)
+  await fillLibrary(store, { viewer, mark, bot })
   const started = {
     ...{ id: ids.trial, ts: NOW, datasetVersion: mark, ruleHash: mark },
     ...{ rule: plan.rule, reaction: BOT_REACTION },

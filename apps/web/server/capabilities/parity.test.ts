@@ -70,6 +70,15 @@ const ROUTES: Record<string, Entry> = {
   "agent/stop POST": "It ends an answer of the agent itself.",
   "capabilities GET": "It is the list itself.",
   "capabilities/openapi GET": "It is the list itself, as an OpenAPI document.",
+  "artifacts GET": ["artifact_list"],
+  "artifacts POST": ["artifact_rename", "artifact_delete"],
+  "artifacts/[id] GET": ["artifact_read"],
+  "artifacts/[id]/paper GET":
+    "The pages of a report before a person prints them. artifact_read has what is on them.",
+  "artifacts/[id]/pdf GET":
+    "The same report laid out as a PDF for a person to print or keep. artifact_read has what is in it.",
+  "artifacts/[id]/picture GET":
+    "The first page of a report as a small picture for its card. artifact_read has what is on it.",
   "pages/[name] GET":
     "What a page shows, for a frontend. `pages-parity.test.ts` has each of them.",
   "capabilities/[name] POST": "It is the way in to all of them.",

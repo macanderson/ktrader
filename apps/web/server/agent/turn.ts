@@ -12,6 +12,7 @@ import {
   type ToolAnswer,
 } from "@ktrader/agent/turn"
 import type { Message } from "@ktrader/agent/wire"
+import type { ArtifactCard } from "@ktrader/capabilities/artifact"
 import type { Chart } from "@ktrader/capabilities/chart"
 import { chartSummary } from "@ktrader/capabilities/chart-summary"
 import {
@@ -157,6 +158,7 @@ export async function answerMessage(
     ]),
     via: "app",
     conversation: asked.conversation,
+    onReport: (report: ArtifactCard) => send({ type: "report", report }),
   } as const
 
   let question: string | null = null

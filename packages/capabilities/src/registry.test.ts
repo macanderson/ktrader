@@ -55,6 +55,10 @@ const CHANGES = [
   "issue_create",
   "issue_update",
   "issue_comment",
+  "artifact_create",
+  "artifact_revise",
+  "artifact_rename",
+  "artifact_delete",
 ]
 
 it("knows what changes something", () => {
@@ -97,6 +101,10 @@ const WITHOUT_WHY: Readonly<Record<string, string>> = {
     "is a text for people and agents, and changes nothing that trades",
   issue_update: "changes a text, and nothing that trades",
   issue_comment: "is a text, and changes nothing that trades",
+  artifact_create: "is a text to keep, and changes nothing that trades",
+  artifact_revise: "adds a version of a text, and the older ones stay",
+  artifact_rename: "a name changes nothing else",
+  artifact_delete: "tidies a list, and the log of changes stays",
 }
 
 it("asks for the reason and the expected result of every change to a bot, a strategy or a setting", () => {

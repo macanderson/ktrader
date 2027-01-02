@@ -4,6 +4,7 @@
  * caller of `run` is `carry.ts`.
  */
 import type { Approval, WayIn } from "@ktrader/capabilities/approval"
+import type { ArtifactCard } from "@ktrader/capabilities/artifact"
 import type {
   CapabilityName,
   InputOf,
@@ -32,6 +33,10 @@ export interface ChangeContext extends Context {
   agentId?: string
   /** The entry of this change in the log of changes. `carry.ts` adds it before it calls `run`. */
   change?: string
+  /** The conversation in the app, or the wake of the shepherd. Null or left out for the other ways. */
+  conversation?: string | null
+  /** Hears of a report that was made, so that the chat can show it. */
+  onReport?(card: ArtifactCard): void
 }
 
 /** The agent that makes a change, as the record of commands and changes keeps it. */
