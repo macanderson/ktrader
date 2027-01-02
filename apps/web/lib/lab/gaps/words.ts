@@ -25,8 +25,8 @@ export const CERTAINTY_WORDS: Readonly<Record<Certainty, string>> = {
 }
 
 export const PACE_WORDS: Readonly<Record<Pace, string>> = {
-  bot: "As fast as the bot",
-  slow: "Much slower",
+  bot: "The bot's",
+  slow: "Slower",
 }
 
 export const END_WORDS: Readonly<Record<TryEnd, string>> = {

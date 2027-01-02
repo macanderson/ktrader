@@ -205,7 +205,10 @@ const tryColumns = (isAll: boolean): Column<TryRow>[] => [
   { head: "How sure", cell: ({ certainty }) => CERTAINTY_WORDS[certainty] },
   { head: "Account", cell: ({ purse }) => `$${countWords(purse)}` },
   { head: "Speed", cell: ({ pace }) => PACE_WORDS[pace] },
-  { head: "Tries", numeric: true, cell: ({ tries }) => countWords(tries) },
+  {
+    ...{ head: "Tries", numeric: true, wideOnly: true },
+    cell: ({ tries }) => countWords(tries),
+  },
   { head: END_WORDS.full, numeric: true, cell: ({ full }) => countWords(full) },
   {
     ...{ head: END_WORDS.part, numeric: true, wideOnly: true },
