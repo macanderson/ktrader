@@ -26,16 +26,19 @@ export const SCHEMES = ["light", "dark"] as const
  * to be refused something (`e2e/content-policy-everywhere.test.ts`). It fails when the content
  * policy (`server/headers.ts`) stopped something. `blocked` holds the browser's reports, of every
  * page of the test, of their workers, and also when a library caught the error by itself.
+ * `mustBlock` turns it around: for a hostile script, the test fails when nothing was stopped.
  */
-export const watched = base.extend<{ blocked: string[] }>({
+export const watched = base.extend<{ blocked: string[]; mustBlock: boolean }>({
+  mustBlock: [false, { option: true }],
   blocked: [
-    async ({ context }, use) => {
+    async ({ context, mustBlock }, use) => {
       const blocked: string[] = []
       context.on("request", (request) => {
         if (new URL(request.url()).pathname === "/api/session/csp")
           blocked.push(request.postData() ?? "")
       })
       await use(blocked)
+      if (mustBlock) return expect(blocked).not.toEqual([])
       expect(blocked, "stopped by the content policy").toEqual([])
     },
     { auto: true },

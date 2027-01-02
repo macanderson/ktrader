@@ -27,7 +27,8 @@ const policyOf = (script: string): string =>
 
 const face = (weight: number, font: string): string =>
   `@font-face{font-family:"Ktrader Sans";font-weight:${weight};src:url(data:font/woff2;base64,${font}) format("woff2")}`
-const FONTS = `${face(400, REGULAR_WOFF2)}${face(600, STRONG_WOFF2)}`
+/** Both weights as bytes: nothing that is isolated may load one. */
+export const FONTS = `${face(400, REGULAR_WOFF2)}${face(600, STRONG_WOFF2)}`
 
 export const frameHtml = ({
   title,

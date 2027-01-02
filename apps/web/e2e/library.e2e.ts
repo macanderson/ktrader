@@ -1,6 +1,9 @@
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
+
 import { frameHtml } from "@ktrader/reports/frame"
 import { expect } from "@playwright/test"
-import type { Locator, Page } from "@playwright/test"
+import type { Locator, Page, Request } from "@playwright/test"
 
 import type { Transcript, TurnSent } from "../lib/agent/conversation"
 import { fakeSessions, placeOf } from "./agent-sessions"
@@ -276,6 +279,9 @@ const HOSTILE = `(async () => {
     app: async () => (await fetch(APP + "/api/session")).status,
     change: async () => (await fetch(APP + "/api/capabilities/bots_list", { method: "POST", mode: "no-cors", credentials: "include", body: "{}" })).type,
     picture: () => new Promise((done, fail) => { const one = new Image(); one.onload = () => done("loaded"); one.onerror = () => fail(new Error("refused")); one.src = APP + "/icon.svg" }),
+    outside: async () => (await fetch(OUTSIDE + "/fetch", { mode: "no-cors" })).type,
+    beacon: () => { navigator.sendBeacon(OUTSIDE + "/beacon", "1"); throw new Error("It says yes even when the policy stops it. Only the server knows.") },
+    pixel: () => new Promise((done, fail) => { const one = new Image(); one.onload = () => done("loaded"); one.onerror = () => fail(new Error("refused")); one.src = OUTSIDE + "/pixel" }),
     window: () => { if (!open("/bots")) throw new Error("refused"); return "opened" },
   }
   const came = []
@@ -284,43 +290,87 @@ const HOSTILE = `(async () => {
   document.body.textContent = "Tried all. Reached: " + (came.join(", ") || "nothing")
 })()`
 
-watched(
-  "a script inside a report reaches nothing of the app and no network",
-  async ({ page, baseURL }) => {
-    await fakeLibrary(page)
-    const app = JSON.stringify(baseURL)
-    // As if the template's own script were hostile: the only one that a report lets run at all.
-    const html = frameHtml({
-      ...{ title: LONG, css: "", body: "Not yet" },
-      script: HOSTILE.replaceAll("APP", app),
-    })
-    await page.route("**/api/artifacts/long?*", async (route) => {
-      await route.fulfill({
-        json: {
-          ...{ version: 1, html },
-          report: {
-            ...{ id: "long", title: LONG, kind: "other", period: null },
-            ...{ begins: "", createdTs: 1, updatedTs: 1, conversation: null },
-            versions: [{ version: 1, madeTs: 1 }],
-          },
-        },
+test.describe("a hostile script", () => {
+  watched.use({ mustBlock: true })
+  watched(
+    "a script inside a report reaches nothing of the app and no network",
+    async ({ page, baseURL }) => {
+      await fakeLibrary(page)
+      // A server of somebody else, which counts what reaches it.
+      const arrived: string[] = []
+      const outside = createServer((request, answer) => {
+        arrived.push(request.url ?? "")
+        answer.writeHead(200, { "Access-Control-Allow-Origin": "*" }).end("ok")
       })
-    })
-    await open(page, "/library/long")
-    const asked: string[] = []
-    // The app around it asks for its own pages meanwhile.
-    page.on("request", (request) => {
-      if (request.frame() !== page.mainFrame()) asked.push(request.url())
-    })
-    await page.evaluate(() => localStorage.setItem("a-secret", "1"))
-    const frame = page.frameLocator(`iframe[title="${LONG}"]`)
-    await expect(frame.getByText("Tried all.")).toHaveText(
-      "Tried all. Reached: nothing"
-    )
-    expect(asked).toEqual([])
-    await expect(page).toHaveURL(/\/library\/long$/)
-  }
-)
+      await new Promise<void>((done) => outside.listen(0, "127.0.0.1", done))
+      const { port } = outside.address() as AddressInfo
+      // It counts: a test of silence is worth nothing when nobody listens.
+      await fetch(`http://127.0.0.1:${port}/listens`)
+      expect(arrived).toEqual(["/listens"])
+      const app = JSON.stringify(baseURL)
+      // As if the template's own script were hostile: the only one that a report lets run at all.
+      const html = frameHtml({
+        ...{ title: LONG, css: "", body: "Not yet" },
+        script: HOSTILE.replaceAll("APP", app).replaceAll(
+          "OUTSIDE",
+          JSON.stringify(`http://127.0.0.1:${port}`)
+        ),
+      })
+      await page.route("**/api/artifacts/long?*", async (route) => {
+        await route.fulfill({
+          json: {
+            ...{ version: 1, html },
+            report: {
+              ...{ id: "long", title: LONG, kind: "other", period: null },
+              ...{ begins: "", createdTs: 1, updatedTs: 1, conversation: null },
+              versions: [{ version: 1, madeTs: 1 }],
+            },
+          },
+        })
+      })
+      await open(page, "/library/long")
+      // Chromium names a picture that the policy stops as a request, and ends it with "csp".
+      const ends: string[] = []
+      const answered: string[] = []
+      const isFromTheReport = (request: Request) =>
+        request.frame() !== page.mainFrame()
+      page.on("requestfailed", (request) => {
+        if (isFromTheReport(request))
+          ends.push(
+            `${request.failure()?.errorText}: ${request.method()} ${new URL(request.url()).pathname}`
+          )
+      })
+      page.on("requestfinished", (request) => {
+        if (isFromTheReport(request)) answered.push(request.url())
+      })
+      page.on("response", (response) => {
+        if (isFromTheReport(response.request()))
+          answered.push(new URL(response.url()).pathname)
+      })
+      await page.evaluate(() => localStorage.setItem("a-secret", "1"))
+      const frame = page.frameLocator(`iframe[title="${LONG}"]`)
+      await expect(frame.getByText("Tried all.")).toHaveText(
+        "Tried all. Reached: nothing"
+      )
+      // The browser itself tells the app what its policy stopped, which the script can neither
+      // write nor read. Once these are in, nothing of before is still under way.
+      const isReport = (end: string) => end.endsWith(" /api/session/csp")
+      await expect
+        .poll(() => ends.filter(isReport).length)
+        .toBeGreaterThanOrEqual(3)
+      expect(ends.filter((end) => !isReport(end))).toEqual([
+        "csp: GET /icon.svg",
+        "csp: GET /pixel",
+      ])
+      // What was under way before this one would be there by now.
+      await fetch(`http://127.0.0.1:${port}/ends`)
+      expect(arrived).toEqual(["/listens", "/ends"])
+      expect(answered.filter((one) => one !== "/api/session/csp")).toEqual([])
+      outside.close()
+      await expect(page).toHaveURL(/\/library\/long$/)
+    }
+  )
+})
 
 watched(
   "a script that came in with the words of a report does not run",

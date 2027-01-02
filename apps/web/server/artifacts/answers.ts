@@ -4,10 +4,9 @@
  */
 import { artifactId, artifactInput } from "@ktrader/capabilities/artifact"
 import { ARTIFACT_KINDS } from "@ktrader/capabilities/artifact-kind"
-import { toSvg } from "@ktrader/charts/scene"
 import { paperOf } from "@ktrader/reports/paper/document"
 import { pdfOf } from "@ktrader/reports/paper/pdf"
-import { previewHtml } from "@ktrader/reports/paper/preview"
+import { pictureSvg, previewHtml } from "@ktrader/reports/paper/preview"
 import { screenHtml } from "@ktrader/reports/screen"
 import { z } from "zod"
 
@@ -167,20 +166,13 @@ export async function reportPicture(
 ): Promise<Response | Answer<never>> {
   const read = await found(id, query, shelf)
   if (!read.ok) return read
-  const { width, height, pages } = paperOf(read.value.artifact, {
-    cover: false,
-  })
-  // Nothing is filled on paper, so the picture has to bring the white of the page with it.
-  const svg = toSvg({ width, height, marks: pages[0]?.marks ?? [] }).replace(
-    /<svg ([^>]*)>/,
-    `<svg font-family="system-ui, sans-serif" $1><rect width="100%" height="100%" fill="#fff"/>`
-  )
+  const svg = pictureSvg(paperOf(read.value.artifact, { cover: false }))
   return new Response(svg, {
     headers: {
       "Content-Type": "image/svg+xml; charset=utf-8",
       // Opened by itself it is a document of this site. It may do nothing then.
       "Content-Security-Policy":
-        "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        "default-src 'none'; style-src 'unsafe-inline'; font-src data:; sandbox",
       "Cache-Control": "private, no-store",
     },
   })
