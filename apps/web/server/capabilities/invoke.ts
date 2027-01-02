@@ -4,7 +4,8 @@
  * once: nothing waits for a yes.
  */
 import { type ApprovalCard, ask, cardOf } from "@ktrader/capabilities/approval"
-import { type Chart, chartSummary } from "@ktrader/capabilities/chart"
+import type { Chart } from "@ktrader/capabilities/chart"
+import { chartSummary } from "@ktrader/capabilities/chart-summary"
 import { botOf, inputProblems } from "@ktrader/capabilities/capability"
 import {
   CAPABILITIES,

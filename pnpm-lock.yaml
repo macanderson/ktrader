@@ -537,6 +537,46 @@ importers:
         specifier: 'catalog:'
         version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.6(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))
 
+  packages/charts:
+    dependencies:
+      '@ktrader/capabilities':
+        specifier: workspace:*
+        version: link:../capabilities
+      '@ktrader/core':
+        specifier: workspace:*
+        version: link:../core
+      '@ktrader/ui':
+        specifier: workspace:*
+        version: link:../ui
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+    devDependencies:
+      '@ktrader/eslint-config':
+        specifier: workspace:*
+        version: link:../eslint-config
+      '@ktrader/typescript-config':
+        specifier: workspace:*
+        version: link:../typescript-config
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.8
+      '@types/react':
+        specifier: ^19
+        version: 19.3.4
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
+      eslint:
+        specifier: 'catalog:'
+        version: 10.17.0(jiti@2.7.0)
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.6(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))
+
   packages/contracts:
     dependencies:
       '@ktrader/core':
