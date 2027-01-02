@@ -236,7 +236,7 @@ describe("the recorder's health", () => {
     expect(health.recording).toBe(false)
     expect(health.secondCopy).toBe(false)
     expect(health.missing).toEqual([
-      "The Blob store is not connected, so nothing can be recorded. Connect a private Blob store to the project on Vercel and deploy again.",
+      "The document store is not connected, so nothing can be recorded. Set DOCUMENTS_BUCKET on the server and restart it.",
       "There is no API key. Set KALSHI_API_KEY_ID and KALSHI_PRIVATE_KEY to a read-only key and deploy again. Nothing is recorded without it.",
       "CRON_SECRET is not set, so no shift is started and nothing is packed. Add it to the project's settings on Vercel and deploy again.",
       NO_SECOND_COPY,

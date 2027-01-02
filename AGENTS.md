@@ -73,7 +73,7 @@ customers' bots.
 | `packages/kalshi`               | Kalshi wire types and parsers, tickers, deep links, signing, REST and socket clients, order gateway                                                                              |
 | `packages/feeds`                | Exchange adapters, the index estimate, news and calendar sources                                                                                                                 |
 | `packages/live`                 | The hub that joins Kalshi and the exchanges into one stream of `LiveEvent`s                                                                                                      |
-| `packages/db`                   | Neon tables, row-level security, the private Blob store, `getViewer()`                                                                                                           |
+| `packages/db`                   | Postgres tables, row-level security, the store of documents, `getViewer()`                                                                                                       |
 | `packages/billing`              | Stripe: checkout, subscriptions, invoices and payment events                                                                                                                     |
 | `packages/vault`                | Customers' Kalshi keys: encrypting for the web app, decrypting for the bot only                                                                                                  |
 | `packages/ui`                   | `src/components`: shadcn/ui primitives written by the CLI. `src/kit`: components built for this project                                                                          |

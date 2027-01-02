@@ -17,7 +17,7 @@ flowchart LR
   live["@ktrader/live<br/>one normalized stream"] --> sse["/api/stream"]
   live --> bot["apps/bot<br/>always on, optional"]
   sse --> worker["Browser worker<br/>runs the engine"] --> ui["Pages"]
-  cron["/api/cron/*"] --> store[("Blob + Neon")]
+  cron["/api/cron/*"] --> store[("S3 + Postgres")]
   store --> ui
   bot --> store
   bot -->|orders| K
@@ -30,7 +30,7 @@ flowchart LR
 | `packages/kalshi`       | Kalshi's wire format, tickers, links, REST and socket clients, signing, order gateway | core                                            |
 | `packages/feeds`        | Exchange prices, the Bitcoin index estimate, news and calendar sources                | core                                            |
 | `packages/live`         | The hub: one `LiveEvent` stream from Kalshi and the exchanges. Finished markets       | core, kalshi, feeds, db                         |
-| `packages/db`           | Storage: Neon tables, the private store of documents, who is looking                  | core                                            |
+| `packages/db`           | Storage: Postgres tables, the private store of documents, who is looking              | core                                            |
 | `packages/ui`           | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)                     |
 | `packages/capabilities` | What the backend can do, as contracts. The log of what agents changed                 | core                                            |
 | `packages/agent`        | The agent's turn: Stella, and the model of one provider                               | nothing                                         |
@@ -637,15 +637,16 @@ Every minute a scheduled job writes a `Prediction` for each contract being
 followed, before the result is known. When a contract settles it writes the
 `Outcome` and a `TierResult` for each order size. Predictions are never edited.
 
-- **Private Blob store**: what was learned, the strategies' results and the last hours of
+- **Private document store**, which these docs also call the Blob store. It is an S3 bucket
+  (`DOCUMENTS_BUCKET`): what was learned, the strategies' results and the last hours of
   the journal. Checked every minute.
 - **Private Blob store, `journal-archive/`**: every prediction since the archive began, one
   file an hour.
 - **Private Blob store, `underlyings/`**: the prices that Kalshi settles its currency, index,
   yield, metal and oil contracts on. For studies: no page and no bot reads them (`docs/jobs.md`,
   "The underlying-values job").
-- **Neon Postgres**: the predictions that pages read, all results and everything
-  personal. Written in batches every 15 minutes, so the database can sleep in between.
+- **Our own Postgres** (`terraform/live/data`): the predictions that pages read, all results and
+  everything personal. The journal is written in batches every 15 minutes.
   Old days of the predictions, size classes and big orders can move to `journal-packed/` in
   the Blob store: `packages/db/src/journal-packed.ts`.
 

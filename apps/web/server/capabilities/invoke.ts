@@ -114,7 +114,7 @@ async function answerTo(
     return no(
       503,
       "no_file_storage",
-      "There is no file storage, so no change can be written down. Connect a Blob store and deploy again."
+      "There is no file storage, so no change can be written down. Set DOCUMENTS_BUCKET on the server and restart it."
     )
   if (asker.over?.aborted) return TOO_LATE
   const askedTs = asker.tools.now()

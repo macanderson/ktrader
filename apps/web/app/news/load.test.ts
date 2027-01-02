@@ -87,7 +87,7 @@ describe("the words in place of the news", () => {
 
   it("names the first thing to do, in the order it has to be done", () => {
     expect(said({})).toBe(
-      "Headlines and scheduled releases are kept in file storage, and this deployment has none. Connect a Blob store, then deploy again."
+      "Headlines and scheduled releases are kept in file storage, and this server has none. Set DOCUMENTS_BUCKET on the server and restart it."
     )
     expect(said({ CRON_SECRET: "x" })).toBe(said({}))
     expect(said({ BLOB_STORE_ID: "store" })).toBe(

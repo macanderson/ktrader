@@ -136,7 +136,7 @@ test("says what is missing when there is no storage", async ({
   await page.goto(`${bare.origin}/backtest`)
   await expect(main(page).getByText("No data to test on")).toBeVisible()
   await expect(
-    main(page).getByText(/Connect a Blob store to the project on Vercel/)
+    main(page).getByText(/Set DOCUMENTS_BUCKET on the server and restart it/)
   ).toBeVisible()
   const setup = main(page).getByRole("region", { name: "Setup" })
   await expect(setup.getByText("File storage")).toBeVisible()
