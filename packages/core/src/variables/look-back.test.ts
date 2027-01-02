@@ -22,6 +22,7 @@ import {
   pastDay,
   TICKER,
   timeOf,
+  withLargeSizes,
 } from "./testing"
 import { trade } from "./testing.by-hand"
 
@@ -47,7 +48,7 @@ const FACTS: MarketFacts = facts.facts
 const worldOf = (seed: number, from = NOON): MarketEvent[] =>
   inOrder([
     ...madeUpMinutes(7, from),
-    ...madeUpMarket({ seed, seconds: 430, from }),
+    ...withLargeSizes(madeUpMarket({ seed, seconds: 430, from })),
   ])
 /** It rises, so the first reading of a span is mostly its lowest, and not so fast that the last is always the highest. */
 const random = createRandom(4)
@@ -56,7 +57,7 @@ const index = Array.from({ length: 731 }, (_, i): MarketEvent => {
   const value = 50_000 + i + 60 * random.uniform()
   return { type: "index", index: "TESTI", ts, value, seenTs: ts + 100 }
 })
-const world = inOrder([
+const ordinary = inOrder([
   facts,
   // No market trades before its open. After it somebody does five times a second.
   ...worldOf(1).filter(
@@ -104,7 +105,7 @@ function at(
     })
   )
 }
-const truth = new Map(MOMENTS.map((t) => [t, at(world, t)]))
+const truth = new Map(MOMENTS.map((t) => [t, at(ordinary, t)]))
 
 /** When an event of a stream happened. Null for one of another stream. */
 function timeIn(stream: Stream, event: MarketEvent): number | null {
@@ -151,7 +152,11 @@ function loud(stream: Stream, ts: number): MarketEvent[] {
  * The world with another past up to `edge`: every event of the stream up to then, that one too, is another one. A book and
  * the facts only came about in another way: as they stood at `edge` they are the same.
  */
-function withOtherPast(stream: Stream, edge: number): MarketEvent[] {
+function withOtherPast(
+  stream: Stream,
+  edge: number,
+  world = ordinary
+): MarketEvent[] {
   const isOld = (event: MarketEvent) =>
     (timeIn(stream, event) ?? Infinity) <= edge
   const old = world.filter(isOld)
@@ -191,7 +196,7 @@ function withOtherPast(stream: Stream, edge: number): MarketEvent[] {
 }
 
 const without = (stream: Stream, isGone: (ts: number) => boolean) =>
-  world.filter((event) => {
+  ordinary.filter((event) => {
     const ts = timeIn(stream, event)
     return ts === null || !isGone(ts)
   })
@@ -285,6 +290,20 @@ describe("a column that reads", () => {
           return differing(one ?? new Map<string, null>(), none)
         })
         for (const column of [...shorter, ...alone]) found.add(column)
+        if (stream !== "book") continue
+        // What asks for the book at an order reads it as far back as it can only when no order came since.
+        const quiet = inOrder([
+          ...without("trades", () => true),
+          ...loud("trades", edge + 500),
+        ])
+        const [then, older, other] = [
+          quiet,
+          withOtherPast(stream, edge, quiet),
+          withOtherPast(stream, edge + SECOND, quiet),
+        ].map((some) => at(some, t))
+        expect(differing(older ?? new Map<string, null>(), then)).toEqual([])
+        for (const column of differing(other ?? new Map<string, null>(), then))
+          found.add(column)
       }
       expect(of.filter((column) => !found.has(column))).toEqual([])
     }

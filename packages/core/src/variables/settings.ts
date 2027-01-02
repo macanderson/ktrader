@@ -75,6 +75,8 @@ export const BOOK_CHOICES = {
   nearCents: 10,
   /** How many contracts are bought or sold at once: an order of the account as it is, and of one ten and a hundred times as big. */
   orderContracts: [10, 100, 1_000],
+  /** From how many times the usual size at the best price on a change of the book is large. */
+  largeTimes: 5,
 } as const
 
 /**

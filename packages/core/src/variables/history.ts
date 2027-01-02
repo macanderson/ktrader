@@ -13,7 +13,7 @@ import { createOrderGrouper } from "../flow/parents"
 import type { OrderChange } from "../flow/parents"
 import { COLD_START } from "../flow/tiers"
 import type { ParentOrder } from "../flow"
-import type { BookLevel, Print } from "../market"
+import type { BookLevel, Print, Side } from "../market"
 import type { BookSide } from "../orders"
 import type { Price, Qty } from "../units"
 
@@ -52,6 +52,10 @@ interface TopAt extends Top {
   bidGone: Qty
   askCame: Qty
   askGone: Qty
+  /** How often each best price became another one, and when one of them did so last. */
+  bidMoves: number
+  askMoves: number
+  movedAt: number | null
 }
 
 /** What waits at each price of one side, in no order. A price that is empty again can be there with 0. */
@@ -62,6 +66,23 @@ interface ChangeAt {
   side: BookSide
   price: Price
   delta: Qty
+  /** How far behind the best price of its side: the best after something came, and before something went. */
+  behind: Price
+}
+
+/** What was found of the large changes of a side so far, so that no second looks at a change again. */
+interface LargeSoFar extends Omit<LargeChange, "side"> {
+  /** How many of all changes since the book came whole were looked at. */
+  seen: number
+  came: number | null
+  went: number | null
+}
+
+/** Which changes of a size are looked for. */
+export interface LargeChange {
+  side: BookSide
+  least: Qty
+  within: Price
 }
 
 export class BookHistory {
@@ -73,6 +94,9 @@ export class BookHistory {
   private tops: TopAt[] = []
   /** Every change since then, at any price. With them the whole book is taken back to how it stood. */
   private changes: ChangeAt[] = []
+  /** How many of them were forgotten. */
+  private forgotten = 0
+  private large: Partial<Record<BookSide, LargeSoFar>> = {}
 
   constructor(private readonly keepMs: number) {}
 
@@ -83,9 +107,8 @@ export class BookHistory {
     const next = new LiveBook(ticker, event.bids, event.asks, at)
     // Asked for again, as every full hour. When it differs, changes were missed on the way.
     if (this.book && isSame(this.book, next)) return false
+    this.forget()
     this.book = next
-    this.tops = []
-    this.changes = []
     this.note(at)
     return true
   }
@@ -104,19 +127,27 @@ export class BookHistory {
     }
     // The best price before or after it. Taking away the best makes the next one the best,
     // and what waits there did not come just now.
-    const isBest = price === before || price === book.top(side)?.price
+    const after = book.top(side)?.price ?? null
+    const isBest = price === before || price === after
     const notedAt = this.note(at, isBest ? { side, delta } : undefined)
-    this.changes.push({ at: notedAt, side, price, delta })
+    const behind = Math.abs(price - ((delta > 0 ? after : before) ?? price))
+    this.changes.push({ at: notedAt, side, price, delta, behind })
     return true
   }
 
   /** The book is not known until it comes whole again. False when it was not known before. */
   lose(): boolean {
     if (!this.book) return false
+    this.forget()
+    return true
+  }
+
+  private forget(): void {
     this.book = null
     this.tops = []
     this.changes = []
-    return true
+    this.forgotten = 0
+    this.large = {}
   }
 
   /** Null while the book is crossed, too. */
@@ -133,7 +164,7 @@ export class BookHistory {
 
   /** When the newest change after `from`, up to and including `to`, was. Null without one since the book came whole. */
   lastChange(from: number, to: number): number | null {
-    const at = this.changes[lastWhere(this.changes, (one) => one.at <= to)]?.at
+    const at = this.changes[this.changesUntil(to) - 1]?.at
     return at !== undefined && at > from ? at : null
   }
 
@@ -173,8 +204,88 @@ export class BookHistory {
     }
   }
 
+  /** How many changes there were after `from`, up to and including `to`, at any price. Null when one may be missing. */
+  changeCount(from: number, to: number): number | null {
+    return this.find(from)
+      ? this.changesUntil(to) - this.changesUntil(from)
+      : null
+  }
+
+  /** How often each best price became another one in that time, as it stood at the end of each millisecond. */
+  bestChanges(from: number, to: number): Record<BookSide, number> | null {
+    const [start, end] = [this.find(from), this.find(to)]
+    return start && end
+      ? {
+          bid: end.bidMoves - start.bidMoves,
+          ask: end.askMoves - start.askMoves,
+        }
+      : null
+  }
+
+  /** When one of the two did so last after `from`, up to and including `to`. Null without that. */
+  lastBestChange(from: number, to: number): number | null {
+    const at = this.find(to)?.movedAt ?? null
+    return at !== null && at > from ? at : null
+  }
+
+  /**
+   * When in that time the newest change of `least` contracts or more came to one side, and when one went, each at most
+   * `within` behind the best price of its side.
+   */
+  lastLarge(
+    from: number,
+    to: number,
+    { side, least, within }: LargeChange
+  ): Record<"came" | "went", number | null> {
+    const end = this.forgotten + this.changesUntil(to)
+    let found = this.large[side]
+    if (found?.least !== least || found.within !== within || found.seen > end)
+      found = { least, within, seen: 0, came: null, went: null }
+    this.large[side] = found
+    for (let i = Math.max(found.seen, this.forgotten); i < end; i++) {
+      const one = this.changes[i - this.forgotten]
+      if (one?.side !== side || one.behind > within) continue
+      if (one.delta >= least) found.came = one.at
+      if (one.delta <= -least) found.went = one.at
+    }
+    found.seen = end
+    const since = (at: number | null) => (at !== null && at > from ? at : null)
+    return { came: since(found.came), went: since(found.went) }
+  }
+
+  /**
+   * What became of the best level of a side that an order took at the moment `ts`: when as many contracts waited there
+   * again as before it, up to and including `to`. Null when the level is not known or did not get smaller.
+   */
+  refill(
+    side: BookSide,
+    ts: number,
+    to: number
+  ): { fullAt: number | null } | null {
+    const before = this.find(ts - 1)?.[side]
+    if (!before) return null
+    let [qty, isLess] = [before.qty, false]
+    const end = this.changesUntil(to)
+    for (let i = this.changesUntil(ts - 1); i < end; i++) {
+      const one = this.changes[i]
+      if (one?.side !== side || one.price !== before.price) continue
+      qty += one.delta
+      if (isLess && qty >= before.qty) return { fullAt: one.at }
+      isLess ||= qty < before.qty
+    }
+    return isLess ? { fullAt: null } : null
+  }
+
+  private changesUntil(at: number): number {
+    return lastWhere(this.changes, (one) => one.at <= at) + 1
+  }
+
+  private placeOf(at: number): number {
+    return lastWhere(this.tops, (one) => one.at <= at)
+  }
+
   private find(at: number): TopAt | undefined {
-    return this.tops[lastWhere(this.tops, (one) => one.at <= at)]
+    return this.tops[this.placeOf(at)]
   }
 
   /** Notes the best prices as they are now, and returns the time it gave them. */
@@ -190,11 +301,21 @@ export class BookHistory {
       bidGone: last?.bidGone ?? 0,
       askCame: last?.askCame ?? 0,
       askGone: last?.askGone ?? 0,
+      ...{ bidMoves: 0, askMoves: 0, movedAt: null },
     }
     if (came)
       next[`${came.side}${came.delta > 0 ? "Came" : "Gone"}`] += Math.abs(
         came.delta
       )
+    // Against the millisecond before: what comes and goes within one is no move. The first one came with the book.
+    const before = last?.at === at ? this.tops.at(-2) : last
+    if (before) {
+      const isMoved = (side: BookSide) =>
+        before[side]?.price !== next[side]?.price
+      next.bidMoves = before.bidMoves + (isMoved("bid") ? 1 : 0)
+      next.askMoves = before.askMoves + (isMoved("ask") ? 1 : 0)
+      next.movedAt = isMoved("bid") || isMoved("ask") ? at : before.movedAt
+    }
     if (last?.at === at) this.tops[this.tops.length - 1] = next
     else this.tops.push(next)
     this.trim(at - this.keepMs)
@@ -207,10 +328,7 @@ export class BookHistory {
     // In one go now and then, so that a change costs little.
     if (first > 1_000 && first > this.tops.length / 2) {
       this.tops.splice(0, first)
-      this.changes.splice(
-        0,
-        lastWhere(this.changes, (one) => one.at <= from) + 1
-      )
+      this.forgotten += this.changes.splice(0, this.changesUntil(from)).length
     }
   }
 }
@@ -238,6 +356,8 @@ export class TradeHistory {
   private blocks: Pick<Print, "id" | "ts" | "qty">[] = []
   /** The contracts of every order there ever was, also of those that are forgotten. */
   private allQty: Qty = 0
+  /** The trades of each order that has more than one price. Of the others the order itself says all. */
+  private readonly parts = new WeakMap<ParentOrder, readonly Print[]>()
   private readonly grouper: ReturnType<typeof createOrderGrouper>
 
   constructor(
@@ -254,6 +374,7 @@ export class TradeHistory {
     if (!change) return null
     const { now, before } = change
     this.allQty += now.qty - (before?.qty ?? 0)
+    if (now.levels > 1) this.parts.set(now, change.prints)
     const known = before ? this.orders.lastIndexOf(before) : -1
     if (known >= 0) this.orders[known] = now
     // One that grows after it was forgotten is too old to look at.
@@ -269,6 +390,19 @@ export class TradeHistory {
     if (first > 1_000 && first > this.orders.length / 2)
       this.orders = this.orders.slice(first)
     return change
+  }
+
+  /** The contracts that one side took at this price after `from`, up to and including `to`. */
+  qtyAt(price: Price, taker: Side, from: number, to: number): Qty {
+    let sum = 0
+    for (const order of this.back(from, to)) {
+      if (order.taker !== taker) continue
+      const parts = this.parts.get(order)
+      if (parts)
+        for (const part of parts) sum += part.price === price ? part.qty : 0
+      else if (order.worstPrice === price) sum += order.qty
+    }
+    return sum
   }
 
   /** The contracts of every order up to and including `to`. */

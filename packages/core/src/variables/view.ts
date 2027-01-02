@@ -12,6 +12,7 @@ import type { MarketFacts, MinuteBar, Stream } from "./events"
 import type {
   BookHistory,
   IndexHistory,
+  LargeChange,
   SideLevels,
   Top,
   TopFlow,
@@ -82,6 +83,28 @@ export interface View {
    * `reach` seconds before `to` or longer, and without one since the book came whole.
    */
   bookChangeAge(to: number, reach: number): number | null
+  /** How many changes of the book there were after `from` seconds ago, up to and including `to` seconds ago. */
+  bookChanges(from: number, to: number): number | null
+  /** How often each of the best prices became another one in that time. */
+  bestChanges(from: number, to: number): Record<BookSide, number> | null
+  /** How many seconds ago one of them did so last. Null when that is `reach` seconds before `to` or longer. */
+  bestChangeAge(to: number, reach: number): number | null
+  /** How many seconds ago a large size came to a side last, and went from it. Null like the one before. */
+  largeChangeAges(
+    to: number,
+    which: LargeChange & { reach: number }
+  ): Record<"came" | "went", number | null>
+  /**
+   * The best level of the book that the newest sweep of this side took, and after how many seconds as many waited there
+   * again. Null without a sweep since `reach` seconds before `to`, or when that level is not known.
+   */
+  refill(
+    taker: Side,
+    to: number,
+    reach: number
+  ): { seconds: number | null } | null
+  /** The contracts that one side took at exactly this price in that time. */
+  qtyAtPrice(price: Price, taker: Side, from: number, to: number): Qty | null
   orders(from: number, to: number): OrderSums | null
   /** The last orders up to `to` seconds ago that hold `qty` contracts, none older than `reach` seconds before that. */
   lastTrades(qty: Qty, to: number, reach: number): LastTrades | null
@@ -225,6 +248,8 @@ export function viewsOf(seen: Seen): (name: string, inputs: Inputs) => View {
     return levels
   }
   const ladders = new Map<number, Ladder | null>()
+  const refills = new Map<string, ReturnType<View["refill"]>>()
+  const ageOf = (ts: number | null) => (ts === null ? null : (t - ts) / 1_000)
   const orderSums = new Map<string, OrderSums | null>()
   const lastTrades = new Map<string, LastTrades | null>()
   const orderLists = new Map<string, readonly SeenOrder[] | null>()
@@ -288,8 +313,54 @@ export function viewsOf(seen: Seen): (name: string, inputs: Inputs) => View {
       },
       bookChangeAge(to, reach) {
         check("book", to)
-        const ts = book.lastChange(at(to + reach), at(to))
-        return ts === null ? null : (t - ts) / 1_000
+        return ageOf(book.lastChange(at(to + reach), at(to)))
+      },
+      bookChanges(from, to) {
+        check("book", to)
+        return book.changeCount(at(from), at(to))
+      },
+      bestChanges(from, to) {
+        check("book", to)
+        return book.bestChanges(at(from), at(to))
+      },
+      bestChangeAge(to, reach) {
+        check("book", to)
+        return ageOf(book.lastBestChange(at(to + reach), at(to)))
+      },
+      largeChangeAges(to, { reach, ...which }) {
+        check("book", to)
+        const last = book.lastLarge(at(to + reach), at(to), which)
+        return { came: ageOf(last.came), went: ageOf(last.went) }
+      },
+      refill(taker, to, reach) {
+        check("trades", to)
+        check("book", to)
+        const key = `${taker} ${to} ${reach}`
+        let refill = refills.get(key)
+        if (refill === undefined) {
+          const from = Math.max(at(to + reach), tradesSince)
+          let sweep: ParentOrder | null = null
+          for (const order of trades.back(from, at(to)))
+            if (order.sweep && order.taker === taker) {
+              sweep = order
+              break
+            }
+          const side = taker === "yes" ? "ask" : "bid"
+          const level = sweep ? book.refill(side, sweep.ts, at(to)) : null
+          const { fullAt = null } = level ?? {}
+          refill = level && {
+            seconds:
+              sweep && fullAt !== null ? (fullAt - sweep.ts) / 1_000 : null,
+          }
+          refills.set(key, refill)
+        }
+        return refill
+      },
+      qtyAtPrice(price, taker, from, to) {
+        check("trades", to)
+        return tradesSince <= at(from)
+          ? trades.qtyAt(price, taker, at(from), at(to))
+          : null
       },
       orders(from, to) {
         check("trades", to)
