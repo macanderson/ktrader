@@ -2,7 +2,7 @@ import { expect, it } from "vitest"
 
 import { STRATEGIES } from "../strategy/catalog"
 import { ABOVE_98, ABOVE_98_BID_FIRST, ABOVE_98_STOP_65 } from "./above-98"
-import { ruleChanges } from "./changes"
+import { ruleChanges } from "./rule-changes"
 import { FAVORITES } from "./favorites"
 import { EVERY_MINUTE } from "./learned-odds"
 

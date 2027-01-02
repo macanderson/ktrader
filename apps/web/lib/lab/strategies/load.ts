@@ -9,7 +9,7 @@
  * The page does not need the store. Without it, it shows the catalog.
  */
 import type { Rule } from "@ktrader/core"
-import { type RuleChange, ruleChanges } from "@ktrader/core/rules/changes"
+import { type RuleChange, ruleChanges } from "@ktrader/core/rules/rule-changes"
 import { ruleInWords } from "@ktrader/core/rules/describe"
 import { type StrategyBody, toRule } from "@ktrader/core/strategy/body"
 import {

@@ -5,7 +5,7 @@
  * of the code catalog that trade the same show the same results.
  */
 import { OVER_AFTER_MS } from "@ktrader/capabilities/approval"
-import { ruleChanges } from "@ktrader/core/rules/changes"
+import { ruleChanges } from "@ktrader/core/rules/rule-changes"
 import { type StrategyBody, toRule } from "@ktrader/core/strategy/body"
 import { bodyHash } from "@ktrader/core/strategy/catalog"
 import type {
