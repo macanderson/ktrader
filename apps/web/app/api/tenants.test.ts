@@ -10,6 +10,7 @@
  *
  * A new route, reading or capability fails here until it has a line below.
  */
+import type { WayIn } from "@ktrader/capabilities/approval"
 import { CAPABILITIES, NAMES } from "@ktrader/capabilities/registry"
 import type { CapabilityName } from "@ktrader/capabilities/registry"
 import { defaultPlan } from "@ktrader/core"
@@ -22,6 +23,7 @@ import {
   signInAsOwner,
   type TestDatabase,
 } from "@ktrader/db/testing/database"
+import { environmentVault } from "@ktrader/db/viewer"
 import type * as ViewerModule from "@ktrader/db/viewer"
 import { type SQL, sql } from "drizzle-orm"
 import {
@@ -35,6 +37,7 @@ import {
 } from "vitest"
 
 import { makeMemberSession, makeSession } from "../../lib/owner/session"
+import { listFor } from "../../server/capabilities/may-call"
 import { withWhy } from "../../server/testing/invoke"
 import {
   ANNA,
@@ -312,7 +315,7 @@ const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
   ],
   "bot/commands": (ids) =>
     ["paper", "real", ids.bot].flatMap((bot) =>
-      [{ kind: "stop" }, { kind: "start", minutes: null }].map((body) => ({
+      [{ kind: "stop" }, { kind: "arm", forMs: null }].map((body) => ({
         ...{ method: "POST" as const, query: `?bot=${bot}`, body },
       }))
     ),
@@ -448,6 +451,21 @@ async function expectKeptApart(
 /** In this order, so that somebody's own request comes last: it may take away what is theirs. */
 const everybodysIds = (person: Person): Ids[] =>
   [...PEOPLE.filter((one) => one !== person), person].map(idsOf)
+
+it("leaves the owner's documents under the names that they had before there were tenants", async () => {
+  const names = Object.keys(await watched.everything())
+  for (const name of [
+    "bot/owner/bots.json",
+    "bot/owner/control.json",
+    "bot/owner/status.json",
+    "bot/owner/own-trades.json",
+    "bot/owner/real/control.json",
+    `bot/owner/bots/${THE_OWNER.bot}/control.json`,
+    "agent/owner/approvals.json",
+    `backtest/owner/${DATASET}.json`,
+  ])
+    expect(names).toContain(name)
+})
 
 describe("every route", () => {
   it("has a line here, or is one of the super user's or of a job's", () => {
@@ -731,5 +749,49 @@ describe("every capability", () => {
     expect(
       [...watched.touched].filter((one) => !one.startsWith(LIMITS))
     ).toEqual([])
+  })
+  it("is offered to the agent of a member, over every way in, without the super user's", () => {
+    const offered = (one: Person, via: WayIn) =>
+      listFor({ viewer: one.viewer, via }).map(({ name }) => name)
+    for (const via of ["app", "mcp", "cli", "http"] as const) {
+      expect(offered(ANNA, via)).toEqual(
+        open.filter((name) => offered(THE_OWNER, via).includes(name))
+      )
+      expect(offered(THE_OWNER, via)).toEqual(expect.arrayContaining(closed))
+    }
+  })
+})
+
+describe("real money", () => {
+  it("is traded for no member: the server of the bots has no key of theirs", async () => {
+    const { POST } = await load("bot/commands")
+    for (const person of MEMBERS) {
+      await signIn(person)
+      for (const bot of ["real", person.bot]) {
+        const answer =
+          POST &&
+          (await send(POST, {
+            ...{ method: "POST", query: `?bot=${bot}` },
+            body: { kind: "arm", forMs: null },
+          }))
+        expect(answer?.status).toBe(409)
+        expect(await answer?.json()).toMatchObject({ reason: "no_server" })
+      }
+      const tenant = tenantOf(person.viewer)
+      const commands = Object.entries(await watched.everything()).filter(
+        ([name]) => name.startsWith(`bot/${tenant}/`) && /control/.test(name)
+      )
+      expect(commands.length).toBeGreaterThan(0)
+      for (const [name, text] of commands)
+        expect(JSON.parse(text), name).toMatchObject({ enabled: false })
+    }
+  })
+
+  it("has a key in the environment for the owner alone", async () => {
+    const vault = environmentVault()
+    expect(await vault.find(THE_OWNER.viewer, "trade")).not.toBeNull()
+    for (const { viewer } of MEMBERS)
+      for (const purpose of ["read", "demo", "trade"] as const)
+        expect(await vault.find(viewer, purpose)).toBeNull()
   })
 })

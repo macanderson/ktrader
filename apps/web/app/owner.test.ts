@@ -2,7 +2,12 @@ import type * as Db from "@ktrader/db"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { noKey, SIGNED_OUT, VERCEL_SIGNS } from "../lib/owner/lock"
-import { makeSession, SESSION_COOKIE, SESSION_MS } from "../lib/owner/session"
+import {
+  makeMemberSession,
+  makeSession,
+  SESSION_COOKIE,
+  SESSION_MS,
+} from "../lib/owner/session"
 import {
   MADE_UP_JOB_SECRET,
   MADE_UP_KEY,
@@ -347,5 +352,71 @@ describe("what an account includes", () => {
     await expect(owner.requireViewerPage("live")).rejects.toThrow(
       "redirect to /sign-in"
     )
+  })
+})
+
+describe("a member who is signed in", () => {
+  const WHO = { accountId: "tenant-a", userId: "user-a" }
+  const MEMBER = { ...WHO, role: "member" } as const
+  const lookUp = vi.fn<() => Promise<typeof MEMBER | null>>()
+  const started = async (settings: Record<string, string> = {}) => {
+    vi.doMock("../server/storage", () => ({ memberNow: lookUp }))
+    const owner = await startedWith({
+      OWNER_ACCESS_KEY: MADE_UP_KEY,
+      CRON_SECRET: MADE_UP_JOB_SECRET,
+      ...settings,
+    })
+    carry(await makeMemberSession(MADE_UP_KEY, WHO, NOW + SESSION_MS))
+    return owner
+  }
+  beforeEach(() => {
+    lookUp.mockReset().mockResolvedValue(MEMBER)
+  })
+  afterEach(() => {
+    vi.doUnmock("../server/storage")
+  })
+
+  it("works for the tenant of the session", async () => {
+    const owner = await started()
+    expect(await owner.requireUser()).toEqual(MEMBER)
+    expect(await owner.requireUserPage()).toEqual(MEMBER)
+    expect(await owner.isSignedIn()).toBe(true)
+    expect(await owner.requireViewerPage("signed_in")).toEqual(MEMBER)
+    expect(await owner.requireViewerPage("system")).toBeNull()
+  })
+
+  it("is not the owner: 403 wherever only the owner may be", async () => {
+    const owner = await started()
+    expect((await owner.requireOwner())?.status).toBe(403)
+    expect((await owner.requireOwnerOrJob())?.status).toBe(403)
+    expect(await owner.ownerRefusal()).toMatchObject({ reason: "not_allowed" })
+    expect(lookUp).not.toHaveBeenCalled()
+  })
+
+  it("is signed out once they have no account any more", async () => {
+    const owner = await started()
+    lookUp.mockResolvedValue(null)
+    const answer = await owner.requireUser()
+    expect(answer).toBeInstanceOf(Response)
+    expect((answer as Response).status).toBe(401)
+    await expect(owner.requireUserPage()).rejects.toThrow("/sign-in")
+    expect(await owner.isSignedIn()).toBe(false)
+  })
+
+  it("is let in nowhere while the database cannot say who they are", async () => {
+    const quiet = vi.spyOn(console, "error").mockReturnValue()
+    const owner = await started()
+    lookUp.mockRejectedValue(new Error("no answer"))
+    const answer = await owner.requireUser()
+    expect((answer as Response).status).toBe(503)
+    expect(quiet).toHaveBeenCalled()
+    quiet.mockRestore()
+  })
+
+  it("is looked up by the backend, not by a frontend", async () => {
+    const owner = await started({ BACKEND_URL: "https://backend.test" })
+    expect(await owner.requireSessionPage()).toEqual({ who: "member", ...WHO })
+    expect(await owner.isSignedIn()).toBe(true)
+    expect(lookUp).not.toHaveBeenCalled()
   })
 })
