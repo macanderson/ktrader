@@ -15,6 +15,7 @@ import { decideInLedger, NO_FACTORY_LEDGER } from "@ktrader/db/factory-ledger"
 
 import { copyLedger } from "../factory-loop/copies"
 import { factoryStatus, readFactorySettings } from "../factory-loop/settings"
+import { workersThere } from "../factory-loop/workers"
 import { reportOf } from "./report"
 import type { JobReport, JobTools } from "./report"
 
@@ -24,6 +25,8 @@ export interface FactoryDid {
   changed: string[]
   /** The days of which a copy was made. */
   copied: string[]
+  /** The workers that asked for a ticket lately, and so can have one. */
+  there: string[]
   /** What is wrong with the factory as a whole. The health check says it too. */
   problems: string[]
 }
@@ -34,7 +37,7 @@ export async function runFactory(
   const { store, clock, openDb } = tools
   const startedTs = clock.now()
   const did: FactoryDid = {
-    ...{ state: "ran", changed: [], copied: [], problems: [] },
+    ...{ state: "ran", changed: [], copied: [], there: [], problems: [] },
   }
   const end = (
     changes: Partial<FactoryDid>,
@@ -64,11 +67,13 @@ export async function runFactory(
   if (copies.problem !== null)
     return end({ problems: [copies.problem] }, { failed: copies.problem })
 
+  const there = await workersThere(store, settings, startedTs)
+  did.there = there.map(({ name }) => name)
   const step = await decideInLedger(
     db,
     () => clock.now(),
     (view, now) => ({
-      additions: stepOf(view, BOOK, now),
+      additions: stepOf(view, BOOK, now, there),
       problems: idleOf(
         view,
         { onSince: settings.sinceTs, budget: settings.budget },

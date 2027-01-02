@@ -28,12 +28,14 @@ export interface Context {
   web?: WebVisit
   /** What the owner wrote in the chat, for the changes that only their own words may cause. */
   words?: AskedWords
+  /** The way in, and which agent it is, as `agent-name.ts` reads it from a request. */
+  via?: WayIn
+  agentId?: string
 }
 /** Whoever makes a change says how it was asked for, so that it is told later. */
 export interface ChangeContext extends Context {
+  /** Without `agentId` it is the name of the agent too. */
   via: WayIn
-  /** Which agent it is, as `agent-name.ts` reads it from a request. Left out, the way in is its name. */
-  agentId?: string
   /** The entry of this change in the log of changes. `carry.ts` adds it before it calls `run`. */
   change?: string
   /** The conversation in the app, or the wake of the shepherd. Null or left out for the other ways. */
