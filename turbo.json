@@ -221,7 +221,9 @@
       "inputs": [
         ".github/checks/lake.sh",
         ".github/checks/go.sh",
-        "apps/lake/*.go",
+        "apps/lake/**/*.go",
+        "!apps/lake/past/**",
+        "!apps/lake/reference/**",
         "apps/lake/README.md",
         ".github/checks/loader-part.mjs",
         "apps/lake/test-seconds.json",

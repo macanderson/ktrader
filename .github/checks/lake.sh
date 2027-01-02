@@ -35,6 +35,15 @@ sql)
   node --test "terraform/live/lake/tests/*.test.mjs"
   ;;
 loader)
+  # A test that no part has is never run. So Go says which there are, and not only the names in the files.
+  known=$(node .github/checks/loader-part.mjs 1/1 --list)
+  there=$(cd apps/lake && go test -race -list '^(Test|Fuzz|Example)' ./...)
+  forgotten=$(grep -E '^(Test|Fuzz|Example)' <<<"$there" | grep -vxF -f <(echo "$known") || true)
+  if [[ -n $forgotten ]]; then
+    echo "No part runs these. Have loaderTests in .github/checks/loader-part.mjs find them:" >&2
+    echo "$forgotten" >&2
+    exit 1
+  fi
   run=$(node .github/checks/loader-part.mjs "${2:-1/1}")
   # With the time of each test, by which they are shared out.
   bash .github/checks/go.sh apps/lake . -timeout 40m -v -run "$run" | grep -v '^=== '

@@ -276,6 +276,37 @@ describe("the parts of the long tests", () => {
     )
   })
 
+  it("take a test of the loader wherever Go finds one", () => {
+    const folder = mkdtempSync(join(tmpdir(), "loader-"))
+    try {
+      /** @param {string} path @param {string} text */
+      const write = (path, text) => {
+        mkdirSync(dirname(join(folder, path)), { recursive: true })
+        writeFileSync(join(folder, path), text)
+      }
+      write(
+        "a_test.go",
+        "func TestMain(m *testing.M) {}\nfunc TestA(t *testing.T) {}\nfunc FuzzB(f *testing.F) {}\nfunc ExampleC() {}\nfunc helper(t *testing.T) {}\n"
+      )
+      write("a.go", "func TestNot(t *testing.T) {}\n")
+      // The same name in another package: one pattern runs both.
+      write(
+        "extra/deep/b_test.go",
+        "func TestA(t *testing.T) {}\nfunc TestD(t *testing.T) {}\n"
+      )
+      write("own/go.mod", "module own\n")
+      write("own/c_test.go", "func TestOwn(t *testing.T) {}\n")
+      assert.deepEqual(loaderTests(folder).toSorted(), [
+        "ExampleC",
+        "FuzzB",
+        "TestA",
+        "TestD",
+      ])
+    } finally {
+      rmSync(folder, { recursive: true, force: true })
+    }
+  })
+
   it("have every test file of the bot once", async () => {
     const VITEST = "node_modules/vitest/vitest.mjs"
     /** @param {string[]} args */
@@ -323,6 +354,21 @@ const count = (counted, folder) => {
   assert.ok(files.length > 0, `There is nothing in ${folder}.`)
   const found = files.filter((file) => counted.has(file)).length
   return found === files.length ? "all" : found === 0 ? "none" : found
+}
+
+/** The folders of Go modules, and the task of turbo that tests each. */
+const GO_TASKS = {
+  "apps/lake": "//#lake-loader",
+  "apps/lake/past": "//#lake-past",
+  "apps/lake/reference": "//#lake-reference",
+  "apps/tape": "//#tape",
+}
+/** The folder of the module that a file in Go belongs to. @param {string} file @returns {string} */
+const moduleOf = (file) => {
+  const folder = dirname(file)
+  return folder === "." || tracked.includes(`${folder}/go.mod`)
+    ? folder
+    : moduleOf(folder)
 }
 
 /** The files that say what the jobs do. */
@@ -437,29 +483,30 @@ describe("what makes a check due", () => {
     )
   })
 
-  it("the tests in Go: every file that one of them opens by its name", () => {
+  it("the tests in Go: all code of their module, and every file that one opens by its name", () => {
     let found = 0
-    for (const [task, folder] of [
-      ["//#lake-loader", "apps/lake"],
-      ["//#lake-past", "apps/lake/past"],
-      ["//#lake-reference", "apps/lake/reference"],
-      ["//#tape", "apps/tape"],
-    ]) {
+    for (const [folder, task] of Object.entries(GO_TASKS)) {
       const counted = countedFor(task)
-      for (const test of tracked.filter(
-        (file) => dirname(file) === folder && file.endsWith("_test.go")
-      ))
+      for (const file of tracked.filter(
+        (file) => file.endsWith(".go") && moduleOf(file) === folder
+      )) {
+        assert.ok(
+          counted.has(file),
+          `Add ${file} to the "inputs" of "${task}" in turbo.json.`
+        )
+        if (!file.endsWith("_test.go")) continue
         for (const [, name = ""] of readFileSync(
-          join(ROOT, test),
+          join(ROOT, file),
           "utf8"
         ).matchAll(/os\.ReadFile\("([^"]+)"/g)) {
           found++
           assert.equal(
-            count(counted, join(folder, name)),
+            count(counted, join(dirname(file), name)),
             "all",
-            `${test} reads ${name}. Add it to the "inputs" of "${task}" in turbo.json.`
+            `${file} reads ${name}. Add it to the "inputs" of "${task}" in turbo.json.`
           )
         }
+      }
     }
     assert.ok(found > 5)
   })
@@ -809,6 +856,16 @@ describe("no test file", () => {
       [],
       "Nothing runs these. Name them in a script of .github/checks, such as tape.sh."
     )
+  })
+
+  it("in Go is in a module that no script tests", () => {
+    const modules = tracked.filter((file) => basename(file) === "go.mod")
+    assert.deepEqual(modules.map(dirname).sort(), Object.keys(GO_TASKS).sort())
+    for (const folder of Object.keys(GO_TASKS))
+      assert.ok(
+        SCRIPTS.includes(`bash .github/checks/go.sh ${folder} `),
+        `Nothing tests ${folder}. Give a script of .github/checks that a task of turbo runs the line: bash .github/checks/go.sh ${folder} <package of its main>`
+      )
   })
 
   it("of the research programs has a name that pytest does not find", () => {
