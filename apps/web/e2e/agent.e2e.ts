@@ -192,6 +192,28 @@ const say = async (page: Page, text: string): Promise<void> => {
   await page.getByLabel("Message to K Agent", { exact: true }).fill(text)
   await page.getByRole("button", { name: "Send" }).click()
 }
+/** With `E2E_PICTURES`, a folder, the tests leave pictures there for a pull request. */
+async function takePicture(
+  page: Page,
+  colorScheme: string,
+  name: string
+): Promise<void> {
+  if (!process.env.E2E_PICTURES) return
+  // The panel slides in. A spinner never ends.
+  await page.evaluate(() =>
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter((one) =>
+          Number.isFinite(one.effect?.getComputedTiming().endTime)
+        )
+        .map((one) => one.finished)
+    )
+  )
+  await page.screenshot({
+    path: `${process.env.E2E_PICTURES}/${test.info().project.name}-${colorScheme}-${name}.png`,
+  })
+}
 const openAgent = (page: Page) =>
   page.getByRole("button", { name: "K Agent", exact: true }).click()
 
@@ -291,12 +313,7 @@ for (const colorScheme of SCHEMES)
     await openAgent(page)
     await say(page, "How are the bots?")
     const panel = page.getByRole("dialog", { name: "K Agent", exact: true })
-    const picture = async (name: string): Promise<void> => {
-      if (process.env.E2E_PICTURES)
-        await page.screenshot({
-          path: `${process.env.E2E_PICTURES}/${test.info().project.name}-${colorScheme}-${name}.png`,
-        })
-    }
+    const picture = (name: string) => takePicture(page, colorScheme, name)
     const answer = panel.locator(".paper").filter({ hasText: "The paper bot" })
     await expect(answer.getByRole("table")).toBeVisible()
     await expect(answer.locator("strong").first()).toHaveText("paper bot")
@@ -348,6 +365,54 @@ for (const colorScheme of SCHEMES)
     ).toBe(true)
   })
 
+test("stays where somebody reads while an answer comes in, and leads to the newest", async ({
+  page,
+}) => {
+  let answer = (): void => undefined
+  const looked = new Promise<void>((resolve) => (answer = resolve))
+  await page.route("**/api/agent/turn", async (route) => {
+    await looked
+    await route.fulfill({
+      contentType: "text/event-stream",
+      body: `data: ${JSON.stringify(end("The newest words."))}\n\n`,
+    })
+  })
+  await page.addInitScript(() =>
+    sessionStorage.setItem(
+      "ktrader-agent",
+      JSON.stringify({
+        id: "long",
+        items: [
+          { kind: "agent", text: "A line of an old answer.\n\n".repeat(60) },
+        ],
+      })
+    )
+  )
+  await openPractice(page, "/")
+  await openAgent(page)
+  const log = page.getByRole("log")
+  const toTheNewest = page.getByRole("button", { name: "Go to the newest" })
+  const isAtEnd = () =>
+    log.evaluate(
+      (box) => box.scrollHeight - box.scrollTop - box.clientHeight < 2
+    )
+  await expect.poll(isAtEnd).toBe(true)
+  await expect(toTheNewest).toHaveCount(0)
+  await log.evaluate((box) => (box.scrollTop = 0))
+  await expect(toTheNewest).toBeVisible()
+  // What the owner writes is always brought into sight.
+  await say(page, "And now?")
+  await expect.poll(isAtEnd).toBe(true)
+  await log.evaluate((box) => (box.scrollTop = 0))
+  await expect(toTheNewest).toBeVisible()
+  answer()
+  await expect(page.getByText("The newest words.")).toBeAttached()
+  expect(await log.evaluate((box) => box.scrollTop)).toBe(0)
+  await toTheNewest.click()
+  await expect.poll(isAtEnd).toBe(true)
+  await expect(toTheNewest).toHaveCount(0)
+})
+
 test("opens a conversation that was saved before steps had an output", async ({
   page,
 }) => {
@@ -390,10 +455,7 @@ for (const colorScheme of SCHEMES)
     await expect(figure.getByRole("table")).toContainText("Band, top")
     await figure.getByText("Show as a table").click()
     expect(await accessibilityProblems(page)).toEqual([])
-    if (process.env.E2E_PICTURES)
-      await page.screenshot({
-        path: `${process.env.E2E_PICTURES}/${test.info().project.name}-${colorScheme}.png`,
-      })
+    await takePicture(page, colorScheme, "chart")
   })
 
 test("answers with the model and the effort that were picked below the message", async ({
@@ -593,12 +655,7 @@ for (const colorScheme of SCHEMES)
         body: `data: ${JSON.stringify(end("Both are up."))}\n\n`,
       })
     })
-    const picture = async (name: string): Promise<void> => {
-      if (process.env.E2E_PICTURES)
-        await page.screenshot({
-          path: `${process.env.E2E_PICTURES}/${test.info().project.name}-${colorScheme}-${name}.png`,
-        })
-    }
+    const picture = (name: string) => takePicture(page, colorScheme, name)
     await openPractice(page, "/")
     const button = page.getByRole("button", {
       name: "K Agent",

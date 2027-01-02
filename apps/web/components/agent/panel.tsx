@@ -17,6 +17,7 @@ import * as React from "react"
 import { Approval } from "@/components/agent/approval"
 import { AgentChart } from "@/components/agent/chart"
 import { Composer } from "@/components/agent/composer"
+import { Log } from "@/components/agent/log"
 import { Markdown } from "@/components/agent/markdown"
 import { ThinkingStep, ToolCall } from "@/components/agent/step"
 import { readAgentSettings, sendMessage, wordsOf } from "@/lib/agent/client"
@@ -85,7 +86,6 @@ function Conversation() {
   )
   const [isBusy, setBusy] = React.useState(false)
   const turn = React.useRef<AbortController | null>(null)
-  const end = React.useRef<HTMLDivElement>(null)
 
   React.useEffect(() => {
     try {
@@ -98,9 +98,6 @@ function Conversation() {
   const items = thread.items.length
   const last = thread.items.at(-1)
   const length = last && "text" in last ? last.text.length : 0
-  React.useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" })
-  }, [items, length])
 
   React.useEffect(() => () => turn.current?.abort(), [])
 
@@ -169,18 +166,13 @@ function Conversation() {
           <XIcon aria-hidden="true" />
         </SheetClose>
       </SheetHeader>
-      <div
-        role="log"
-        aria-label="Conversation"
-        aria-busy={isBusy}
-        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-4"
+      <Log
+        isBusy={isBusy}
+        asked={thread.items.filter(({ kind }) => kind === "user").length}
+        grown={`${items} ${length}`}
       >
         {items === 0 && (
           <div className="my-auto flex flex-col gap-2">
-            <p className="text-muted-foreground">
-              Ask about prices, results, strategies, or the bots, or tell it
-              what to change.
-            </p>
             {IDEAS.map((idea) => (
               <Button
                 key={idea}
@@ -209,8 +201,7 @@ function Conversation() {
               Thinking
             </p>
           )}
-        <div ref={end} />
-      </div>
+      </Log>
       {settings && <Missing settings={settings} />}
       <Composer
         settings={settings}
