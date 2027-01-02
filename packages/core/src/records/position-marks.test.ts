@@ -3,7 +3,24 @@ import { describe, expect, it } from "vitest"
 import { SIGNAL_GENESIS, type SignalEntry, type SignalLine } from "../bot"
 import type { Side } from "../market"
 import { CENT, CONTRACT } from "../units"
-import { bothSides, entrySeen, strikeGap } from "./position-marks"
+import { bothSides, edgesOf, entrySeen, strikeGap } from "./position-marks"
+
+describe("edgesOf", () => {
+  const spec = { floorStrike: 94_000, capStrike: null, floorInclusive: true }
+
+  it("is the strike of a market, with the rule of a level that pays only above it", () => {
+    expect(edgesOf(spec)).toEqual({ floor: 94_000, cap: null })
+    expect(edgesOf({ ...spec, floorInclusive: false })).toEqual({
+      floor: 94_000,
+      cap: null,
+      floorInclusive: false,
+    })
+  })
+
+  it("is nothing for a market without a strike", () => {
+    expect(edgesOf({ ...spec, floorStrike: null })).toBeNull()
+  })
+})
 
 describe("strikeGap", () => {
   it("is above the price to beat by the dollars and the part of it", () => {
@@ -22,12 +39,15 @@ describe("strikeGap", () => {
     })
   })
 
-  it("counts a price on the level for YES, at a distance of zero", () => {
+  it("counts a price on the price to beat for YES, and one on an hourly level for NO", () => {
     expect(strikeGap(94_000, { floor: 94_000, cap: null })).toMatchObject({
       dollars: 0,
       share: 0,
       side: "yes",
     })
+    const level = { floor: 94_000, cap: null, floorInclusive: false }
+    expect(strikeGap(94_000, level)).toMatchObject({ dollars: 0, side: "no" })
+    expect(strikeGap(94_000.01, level)?.side).toBe("yes")
   })
 
   it("goes by the nearer edge of a range, and is YES's inside it", () => {

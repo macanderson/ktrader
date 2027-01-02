@@ -13,6 +13,7 @@ const trade = (over: Partial<LedgerTrade>): LedgerTrade => ({
   ...{ bought: lot(1_000, 5_400), sold: null, held: 1_000, end: "held" },
   ...{ closeTs: CLOSE, result: "yes", payout: 10_000_000, fees: 0 },
   ...{ pnl: 4_600_000, odds: null, edge: null, gain3m: null },
+  ...{ spot: null, strike: null, gap: null },
   ...over,
 })
 const later = CLOSE + 60_000

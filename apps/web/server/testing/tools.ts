@@ -76,6 +76,8 @@ export function testTools(
         })),
         statuses: [],
       }),
+    coinPrices: (coins) =>
+      Promise.resolve(new Map(coins.map((coin) => [coin, 90_000]))),
     arxiv: () => Promise.reject(new Error("A test reached for the network.")),
     askProvider: () =>
       Promise.reject(new Error("A test reached for the network.")),

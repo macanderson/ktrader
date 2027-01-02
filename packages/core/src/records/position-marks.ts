@@ -3,21 +3,36 @@
  * seller of each sees it, how much waits in the book, what the coin cost when the bot
  * bought, and how far its price is from the strike.
  *
- * Its parts, in this order: the strike (`StrikeEdges`, `strikeGap`), the book
+ * Its parts, in this order: the strike (`StrikeEdges`, `edgesOf`, `strikeGap`), the book
  * (`bothSides`), and the buy (`entrySeen`).
  */
 import type { SignalEntry } from "../bot"
-import type { Book, BookLevel, Side } from "../market"
+import type { Book, BookLevel, MarketSpec, Side } from "../market"
 import { opposite } from "../units"
 import type { Price, Qty } from "../units"
 
 /** Between which prices of the coin YES wins, in dollars. Null is no edge on that end. */
 export interface StrikeEdges {
-  /** YES wins at or above it. */
+  /** YES wins above it, and on it unless `floorInclusive` is false. */
   floor: number | null
   /** YES wins at or below it. */
   cap: number | null
+  /** False for an hourly level, which pays only above it (`MarketSpec.floorInclusive`). Left out, the floor itself is YES's. */
+  floorInclusive?: boolean
 }
+
+/** The strike of a market as Kalshi describes it. Null when it names no price of the coin. */
+export const edgesOf = ({
+  floorStrike: floor,
+  capStrike: cap,
+  floorInclusive,
+}: Pick<
+  MarketSpec,
+  "floorStrike" | "capStrike" | "floorInclusive"
+>): StrikeEdges | null =>
+  floor === null && cap === null
+    ? null
+    : { floor, cap, ...(!floorInclusive && { floorInclusive }) }
 
 /** How far a price of the coin is from the strike of a market. */
 export interface StrikeGap {
@@ -32,14 +47,12 @@ export interface StrikeGap {
 }
 
 /**
- * Where `spot` stands against the strike. A price exactly on an edge counts for YES:
- * whether it does is the market's own rule (`MarketSpec.floorInclusive`), and at a
- * distance of zero the page says that nothing is decided. Null without a price or an
- * edge, and for an edge that is not above zero.
+ * Where `spot` stands against the strike. Null without a price or an edge, and for an
+ * edge that is not above zero.
  */
 export function strikeGap(
   spot: number | null,
-  { floor, cap }: StrikeEdges
+  { floor, cap, floorInclusive = true }: StrikeEdges
 ): StrikeGap | null {
   if (spot === null || !Number.isFinite(spot)) return null
   const edges = [floor, cap].filter(
@@ -49,8 +62,9 @@ export function strikeGap(
   if (first === undefined || second === undefined) return null
   const level =
     Math.abs(spot - first) <= Math.abs(spot - second) ? first : second
-  const isInside =
-    (floor === null || spot >= floor) && (cap === null || spot <= cap)
+  const isOverFloor =
+    floor === null || spot > floor || (floorInclusive && spot === floor)
+  const isInside = isOverFloor && (cap === null || spot <= cap)
   return {
     level,
     dollars: spot - level,

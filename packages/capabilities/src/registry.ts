@@ -1208,6 +1208,14 @@ export const CAPABILITIES = {
       ...contracts,
     }),
   }),
+  bot_positions: capability({
+    title: "Read what a bot holds, as a trading desk shows it",
+    description:
+      "Every contract that a bot holds of its own orders, each with: the side and the contracts, what they cost; both sides of the market right now, YES and NO, each with its best bid and ask and how many prices and contracts wait on its bids and its asks in Kalshi's order book; what the coin costs now (Kraken's last trade) and what it cost when the bot bought (the index that the bot saw, averaged by the contracts of each buy); the strike, which is the price to beat of an up-or-down contract or the level of an hourly one; how far the coin is from the strike now and was at the buy, in dollars and percent, above zero when it is over the strike, with the side that wins if it stays there; the profit after fees if it were sold now, if it wins and if it loses; and when it closes. A bid for NO is an offer of YES at 100 minus its price, so each side is the same orders seen from the other end. problems says what could not be read. bot_status has the orders that wait, market_read the whole book of one contract.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({ bot }),
+  }),
   bot_delays: capability({
     title: "Read how fast a bot's orders were",
     description:
