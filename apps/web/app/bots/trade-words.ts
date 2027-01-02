@@ -61,13 +61,17 @@ export interface BuySpot {
 /** A coin that costs less than this is priced to four decimals, as Kalshi settles it. */
 const CHEAP_COIN = 10
 
-/** Where the coin stood when the bot bought. Null where the signal log does not tell. */
+/** The three are left out by a backend that is some minutes older than the page: `docs/web-on-aws.md`, "New versions". */
+type Bought = Pick<LedgerTrade, "ticker"> &
+  Partial<Pick<LedgerTrade, "spot" | "strike" | "gap">>
+
+/** Where the coin stood when the bot bought. Null where the signal log or the backend does not tell. */
 export function buySpot({
   ticker,
-  spot,
-  strike,
-  gap,
-}: LedgerTrade): BuySpot | null {
+  spot = null,
+  strike = null,
+  gap = null,
+}: Bought): BuySpot | null {
   if (spot === null) return null
   const decimals = spot < CHEAP_COIN ? 4 : 2
   const level = strike && strikeLevel(strike)
