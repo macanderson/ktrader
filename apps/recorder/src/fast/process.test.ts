@@ -113,6 +113,33 @@ describe("the process of the fast feeds, seen from the recorder", () => {
     expect(broken.logs[0]).toContain("no more processes")
   })
 
+  it("says that it is down while it ends after every start, before it can speak", () => {
+    const { clock, children, fast } = run()
+    for (const wait of [5, 10, 20, 40]) {
+      clock.advance(SECOND)
+      children.at(-1)?.tell("exit", 1)
+      clock.advance(wait * SECOND)
+    }
+    expect(children).toHaveLength(5)
+    expect(fast.report()).toMatchObject({
+      notes: ["The fast feeds are not recorded: their process is down."],
+      fast: { running: false },
+    })
+  })
+
+  it("tries again when a later start fails, which brings no exit", () => {
+    const { clock, children, fast } = run()
+    children[0]?.tell("message", status())
+    children[0]?.tell("exit", 1)
+    clock.advance(5 * SECOND)
+    children[1]?.tell("error", new Error("no more processes"))
+    expect(fast.report().fast.running).toBe(false)
+    clock.advance(10 * SECOND)
+    expect(children).toHaveLength(3)
+    children[2]?.tell("message", status())
+    expect(fast.report()).toMatchObject({ notes: [], fast: { running: true } })
+  })
+
   it("does not wait for ever when it stops", async () => {
     const { clock, children, fast } = run()
     const stopped = fast.stop()

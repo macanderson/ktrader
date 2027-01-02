@@ -62,6 +62,8 @@ export class FastProcess {
   private status: FastStatus | null = null
   private startedTs = 0
   private heardTs = 0
+  /** Since when nothing was heard of a process that works. Null while the one that runs now has spoken. */
+  private downTs: number | null
   private starts = 0
   private failures = 0
   private stopping = false
@@ -72,6 +74,7 @@ export class FastProcess {
   constructor(
     private readonly options: { start: () => Child; clock: Clock; log: Log }
   ) {
+    this.downTs = options.clock.now()
     this.cancelWatch = options.clock.every(5 * SECOND, () => {
       if (this.child && options.clock.now() - this.heardTs > SILENT) {
         options.log("warn", "The process of the fast feeds hangs. It is ended.")
@@ -85,17 +88,18 @@ export class FastProcess {
   /** For the recorder's health. Trouble here is a note and never makes the recorder unhealthy. */
   report(): FastReport {
     const now = this.options.clock.now()
-    const { status } = this
-    const running = this.child !== null && status !== null
+    const { status, downTs } = this
+    const running = downTs === null
     const notes: string[] = []
-    if (!running && now - this.startedTs > LATE)
+    // Not since the last start: one that ends soon after each start would look fine.
+    if (downTs !== null && (this.child === null || now - downTs > LATE))
       notes.push("The fast feeds are not recorded: their process is down.")
-    if (running && status.paused !== null)
+    if (running && status && status.paused !== null)
       notes.push(`The fast feeds have stopped for a while: ${status.paused}.`)
     const late = Object.entries(status?.feeds ?? {})
       .filter(([, lastTs]) => now - (lastTs ?? this.startedTs) > LATE)
       .map(([key]) => key.replace(":", " "))
-    if (running && status.paused === null && late.length > 0)
+    if (running && status?.paused === null && late.length > 0)
       notes.push(`No prices are arriving from ${late.join(", ")}.`)
     notes.push(
       ...(status?.copies.problems ?? []).map((text) => `Fast feeds: ${text}`)
@@ -142,12 +146,13 @@ export class FastProcess {
     child.on("message", (message) => {
       if (this.child !== child || !isStatus(message)) return
       this.heardTs = clock.now()
+      this.downTs = null
       this.status = message
     })
     child.on("error", (error) => {
       log("warn", `The process of the fast feeds: ${sentence(reasonOf(error))}`)
       // One that could not be started never exits.
-      if (this.status === null) this.gone(child, reasonOf(error))
+      if (this.downTs !== null) this.gone(child, reasonOf(error))
     })
     child.on("exit", (code) => {
       this.gone(child, `it ended with ${code ?? "a signal"}`)
@@ -157,6 +162,7 @@ export class FastProcess {
   private gone(child: Child | null, why: string): void {
     if (this.child !== child) return
     this.child = null
+    this.downTs ??= this.options.clock.now()
     // When each source last spoke stays known. Only the process is gone.
     this.onGone()
     if (this.stopping) return
