@@ -30,14 +30,14 @@ const twoAgo = pastDay(registry, eventsOf(3, NOON - 2 * DAY))
 const saved = [...twoAgo, ...pastDay(registry, eventsOf(2, NOON - DAY), twoAgo)]
 const END = NOON + 1_000_000
 
-function run(own: Partial<SecondsOptions> = {}) {
+function run(own: Partial<SecondsOptions> = {}, heard = events) {
   const seconds = createSeconds({
     registry,
     tallies: (asset) => saved.filter((one) => one.asset === asset),
     closeOf: neverCloses,
     ...own,
   })
-  const rows = events.flatMap((event) => seconds.hear(event))
+  const rows = heard.flatMap((event) => seconds.hear(event))
   rows.push(...seconds.advance(END))
   return { seconds, rows }
 }
@@ -91,6 +91,28 @@ describe("only the columns that are named", () => {
         expect([column, known]).toEqual([column, true])
       })
   })
+
+  it.each([
+    ["facts", madeUpFacts(NOON)],
+    ["a minute", madeUpMinutes(1, NOON - 60_000)[0]],
+  ])(
+    "know a market from its first event on, also when that is %s and no named column reads it",
+    (_, first) => {
+      if (!first) throw new Error("There is no first event.")
+      const later: MarketEvent[] = [
+        { type: "complete", tickers: null, seenTs: NOON - 1_000 },
+        first,
+        ...madeUpMarket({ seed: 4, seconds: 30, from: NOON + 20_000 }),
+      ]
+      const only = ["buy_orders_per_s_1s_v1"]
+      const [all, part] = [run({}, later), run({ only }, later)]
+      expect(part.rows).toEqual(partOf(all, only))
+      expect(part.seconds.arrivals()).toEqual(all.seconds.arrivals())
+      // Its trades are complete, so there were none: that is known long before its first book.
+      expect(part.rows[0]).toMatchObject({ of: TICKER, raw: [0] })
+      expect(part.rows[0]?.ts).toBeLessThan(NOON + 20_000)
+    }
+  )
 
   it("come in the order of the registry, whatever order they are named in", () => {
     const only = ["trade_lean_60s_v1", "spread_v1"]

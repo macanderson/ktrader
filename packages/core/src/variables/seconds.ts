@@ -197,9 +197,13 @@ export function createSeconds({
     facts: { all: 0, late: 0 },
     minutes: { all: 0, late: 0 },
   }
-  /** Without a variable that reads them they are not taken in, so a registry from before them counts what it counted. */
+  /**
+   * Without a variable that reads them they are not taken in, so a registry from before them counts what it counted. Asked
+   * of the whole registry and not of `only`: a market is known from its first event on, and a column of its trades has a
+   * number from then on, whatever the event was.
+   */
   const reads = (stream: Stream): boolean =>
-    variables.some(({ inputs }) => inputs[stream] !== undefined)
+    registry.variables.some(({ inputs }) => inputs[stream] !== undefined)
   const readsFacts = reads("facts")
   const readsMinutes = reads("minutes")
   let allSince = Infinity
