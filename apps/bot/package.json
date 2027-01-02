@@ -8,6 +8,7 @@
     "bundle": "node deploy/bundle.mjs",
     "dev": "tsx watch src/main.ts",
     "start": "tsx src/main.ts",
+    "member": "tsx src/member.ts",
     "paper-bid": "tsx src/paper-bid/main.ts",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",

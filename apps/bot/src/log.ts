@@ -68,6 +68,7 @@ export type LogEvent =
   | "inputs_read"
   | "self_learning"
   | "settings"
+  | "shared_strategies"
   | "books_copied"
   | "books_not_copied"
   | "books_recovered"

@@ -512,10 +512,11 @@ export interface TraderOptions {
   learnedThrough?: (series: string, numbers?: Numbers) => number | undefined
   /**
    * Why nothing may be opened on the contracts of a series right now, as one
-   * sentence: nobody vouches for the price of its coin. What is held there can
-   * still be sold. Null when nothing is in the way. Left out, nothing ever is.
+   * sentence: nobody vouches for the price of its coin, or a member's bot may not open
+   * anything with this rule (`shared-only.ts`). What is held there can still be sold.
+   * Null when nothing is in the way. Left out, nothing ever is.
    */
-  seriesProblem?: (series: string, now: number) => string | null
+  seriesProblem?: (series: string, now: number, rule: Rule) => string | null
   /**
    * The series that a plan trades when it names none, for each kind of market.
    * Left out, a plan with one rule trades every market of its kind that it is shown.
@@ -4048,8 +4049,8 @@ export class Trader {
       // No order can go to that market, or nobody vouches for the price of its coin right now. What is held there can still be sold.
       const hindrance = this.isOutOfReach(draft, spec)
         ? "exchange"
-        : (this.options.seriesProblem?.(spec.seriesTicker, now) ?? null) !==
-            null
+        : (this.options.seriesProblem?.(spec.seriesTicker, now, rule) ??
+              null) !== null
           ? "no_odds"
           : isBlind
             ? "no_strike"
