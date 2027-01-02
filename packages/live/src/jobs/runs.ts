@@ -12,11 +12,11 @@ import {
   listOf,
   orMissing,
   orNull,
+  recordOf,
   shape,
 } from "@ktrader/db/check"
 
 import type { KalshiAnswers } from "./kalshi"
-import { knowJobs } from "./known-jobs"
 import { addToDay, hoursOf } from "./last-day"
 import type { HourCounts } from "./last-day"
 
@@ -66,6 +66,12 @@ export interface JobRun {
   kalshi?: HourCounts<KalshiCounts>[]
   /** What no run has read since then. Not there when the last one that looked read everything. */
   unread?: JobUnread[]
+  /**
+   * When a run of this job first ended in a version with each job, by its name (`knownSince`).
+   * In this document and not in one of its own: a second write can fail alone, and a job that
+   * never runs would then look new for ever. Names that this version does not have stay.
+   */
+  known?: Record<string, number>
 }
 
 const isRun = shape<JobRun>({
@@ -76,6 +82,7 @@ const isRun = shape<JobRun>({
   unread: orMissing(
     listOf(shape<JobUnread>({ what: isText, sinceTs: isMoment }))
   ),
+  known: orMissing(recordOf(isMoment)),
 })
 
 /** "jobs/runs/minute.json" */
@@ -127,11 +134,14 @@ export const saveRun = async (
       failed,
       ...(kalshi.length > 0 && { kalshi }),
       ...(still.length > 0 && { unread: still }),
+      known: {
+        ...Object.fromEntries(JOBS.map((name) => [name, ts])),
+        ...saved?.known,
+      },
     }
     written = JSON.stringify(next)
     return next
   })
-  await knowJobs(store, JOBS, ts)
 }
 
 /** How every job last did. Null for one that has not ended a run yet. */
@@ -145,3 +155,20 @@ export async function readRuns(
   )
   return Object.fromEntries(found) as Record<JobName, JobRun | null>
 }
+
+/**
+ * Since when a job is known: the end of the first run of any job, in the first version that has
+ * it. Null when no run has ended since. A job that is new has no run until its first turn, and
+ * `jobsHealth` would call it late at once after every deploy that brings one. With this it has as
+ * long for its first good run as between two of them (`LATE_AFTER_MS`), and is late after that
+ * like any other. The minute job ends a run within a minute of the deploy, and is late itself
+ * when it does not.
+ */
+export const knownSince = (
+  runs: Readonly<Record<JobName, JobRun | null>>,
+  job: JobName
+): number | null =>
+  JOBS.reduce<number | null>((first, from) => {
+    const ts = runs[from]?.known?.[job] ?? null
+    return first === null || (ts !== null && ts < first) ? ts : first
+  }, null)

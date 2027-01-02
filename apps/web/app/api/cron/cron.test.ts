@@ -2,7 +2,7 @@ import type { DocumentStore } from "@ktrader/db"
 import { memoryStore } from "@ktrader/db"
 import { bulkRest } from "@ktrader/live/jobs/kalshi"
 import type { JobReport, JobTools } from "@ktrader/live/jobs/report"
-import { readRuns } from "@ktrader/live/jobs/runs"
+import { JOBS, readRuns } from "@ktrader/live/jobs/runs"
 import {
   afterEach,
   beforeEach,
@@ -239,6 +239,8 @@ describe("cronJob", () => {
 })
 
 describe("what a run leaves behind", () => {
+  /** Every job is known from the first run on. */
+  const EVERY_JOB = Object.fromEntries(JOBS.map((job) => [job, NOW]))
   const failing = (why: string) =>
     cronJob("news", 60, (tools) =>
       Promise.resolve({ ...report(tools), failed: why })
@@ -322,6 +324,7 @@ describe("what a run leaves behind", () => {
     expect((await readRuns(store))["bench-moves"]).toEqual({
       ...{ lastTs: NOW, goodTs: NOW, failed: null },
       unread: [{ what: "the bots", sinceTs: NOW }],
+      known: EVERY_JOB,
     })
   })
 
@@ -354,7 +357,10 @@ describe("what a run leaves behind", () => {
       cronJob("news", 60, (tools) => Promise.resolve(report(tools))),
       `Bearer ${SECRET}`
     )
-    const good = { lastTs: NOW, goodTs: NOW, failed: null }
+    const good = {
+      ...{ lastTs: NOW, goodTs: NOW, failed: null },
+      known: EVERY_JOB,
+    }
     expect((await readRuns(store)).news).toEqual(good)
 
     vi.setSystemTime(NOW + 60_000)
@@ -363,6 +369,7 @@ describe("what a run leaves behind", () => {
       lastTs: NOW + 60_000,
       goodTs: NOW,
       failed: "Refused with [hidden].",
+      known: EVERY_JOB,
     })
   })
 

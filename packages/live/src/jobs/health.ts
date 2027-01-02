@@ -3,7 +3,7 @@
  * `/api/jobs/health`, which somebody outside Vercel can ask every few minutes.
  *
  * A job is late in two ways. No run of it ended well for too long (a new one has that
- * long for its first: `known-jobs.ts`), or its runs end well and what they are there for
+ * long for its first: `knownSince`), or its runs end well and what they are there for
  * falls behind all the same. What the bot's server
  * learned in place of a job counts as behind (`standInFrom` of `Freshness`), and so
  * does learning that goes on and takes in no finished market (`isUntaught`).
@@ -58,9 +58,8 @@ import type { Freshness } from "./readers"
 import type { Missing } from "./report"
 import { sumOfDay } from "./last-day"
 import { NONE_GIVEN_UP, readResultsState } from "./results"
-import { readKnownJobs } from "./known-jobs"
 import type { GivenUp } from "./results"
-import { JOBS, NO_REQUESTS, readRuns } from "./runs"
+import { JOBS, knownSince, NO_REQUESTS, readRuns } from "./runs"
 import type { JobName, JobRun, KalshiCounts } from "./runs"
 import { gapDaysLeft } from "./watch"
 
@@ -138,7 +137,7 @@ const UNREAD_LATE_MS = DAY
 /** A day of hourly contracts takes a run of its own, and the bulk readers take turns. */
 const DAYS_LATE_MS = 12 * HOUR
 
-export interface JobHealth extends Omit<JobRun, "kalshi"> {
+export interface JobHealth extends Omit<JobRun, "kalshi" | "known"> {
   /** Its requests to Kalshi in the last day. */
   kalshi: KalshiCounts
   lateAfterMs: number
@@ -352,15 +351,13 @@ export async function jobsHealth({
       news: [],
     }
 
-  const [runs, known, journal, freshness, results, manifests] =
-    await Promise.all([
-      readRuns(store),
-      readKnownJobs(store),
-      readJournalState(store),
-      loadFreshness(store),
-      readResultsState(store),
-      listDatasets(store),
-    ])
+  const [runs, journal, freshness, results, manifests] = await Promise.all([
+    readRuns(store),
+    readJournalState(store),
+    loadFreshness(store),
+    readResultsState(store),
+    listDatasets(store),
+  ])
   const incomplete = incompleteDays(manifests)
   const late = new Set<JobName>()
   const problems: string[] = []
@@ -376,7 +373,7 @@ export async function jobsHealth({
     JOBS.map((job) => {
       const run = runs[job]
       const lateAfterMs = LATE_AFTER_MS[job]
-      const sinceTs = run?.goodTs ?? known[job] ?? newTs
+      const sinceTs = run?.goodTs ?? knownSince(runs, job) ?? newTs
       const isOld = !elsewhere.includes(job) && now - sinceTs > lateAfterMs
       if (isOld)
         markLate(
@@ -396,10 +393,9 @@ export async function jobsHealth({
             `The ${job} job could not read all of ${what} since ${when(sinceTs)}, so what it writes down has gaps.`
           )
       const kalshi = sumOfDay(run?.kalshi ?? [], now, NO_REQUESTS)
-      return [
-        job,
-        run && { ...run, kalshi, lateAfterMs, isLate: isOld },
-      ] as const
+      if (run === null) return [job, null] as const
+      const { known: _, ...itself } = run
+      return [job, { ...itself, kalshi, lateAfterMs, isLate: isOld }] as const
     })
   ) as Record<JobName, JobHealth | null>
 

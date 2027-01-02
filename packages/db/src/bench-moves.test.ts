@@ -1,15 +1,23 @@
 /** The log of moves of the bench in Postgres: what comes back, two jobs at once, whose rows they are, and that none is changed. */
 import type { BenchMove } from "@ktrader/core/bench/moves"
 import { sql } from "drizzle-orm"
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+} from "vitest"
 
 import {
   addBenchMoves,
   type BenchMovesAsked,
   listBenchMoves,
+  logBenchMoves,
   newestBenchMoves,
   NO_BENCH_LOG,
-  tryBenchLog,
 } from "./bench-moves"
 import { ensureSchema, sqlState } from "./client"
 import { MIGRATIONS } from "./migrations"
@@ -147,16 +155,70 @@ describe("the log", () => {
     expect(await list({ kept, series: "TESTS" })).toEqual([mine[0]])
   })
 
-  it("says whether it takes rows, and has none of it afterwards", async () => {
-    expect(await tryBenchLog(test.db, owner)).toBe("ready")
-    const nobody: Viewer = { ...customer(1), accountId: "nobody" }
-    await expect(tryBenchLog(test.db, nobody)).rejects.toThrow("Failed query")
-    const tries = [tryBenchLog(test.db, owner), tryBenchLog(test.db, owner)]
-    expect(await Promise.all(tries)).toEqual(["ready", "ready"])
-    const { rows } = await test.postgres.query(
-      "select 1 from ktrader.bench_moves"
+  describe("written by a job", () => {
+    const legs = async () =>
+      (await list({ most: 100 })).map(({ series }) => series).sort()
+    /** Refuses the rows of this series, as a rule of the table would. */
+    const refuse = async (series: string): Promise<void> => {
+      await test.postgres.exec(
+        `alter table ktrader.bench_moves add constraint made_up check (series <> '${series}')`
+      )
+    }
+    afterEach(() =>
+      test.postgres.exec(
+        "alter table ktrader.bench_moves drop constraint if exists made_up"
+      )
     )
-    expect(rows).toEqual([])
+    const moves = ["A", "B", "C"].map((series) => benchMove({ series }))
+
+    it("has the rows, and nothing of the one that is tried first", async () => {
+      expect(await logBenchMoves(test.db, owner, [])).toBe("logged")
+      expect(await legs()).toEqual([])
+      // Two at once, and each of them tries the same row first.
+      const two = [1, 2].map(() => logBenchMoves(test.db, owner, moves))
+      expect(await Promise.all(two)).toEqual(["logged", "logged"])
+      expect(await legs()).toEqual(["A", "B", "C"])
+    })
+
+    it("leaves out a row that is refused, says nothing of it, and has the others", async () => {
+      await refuse("B")
+      expect(await logBenchMoves(test.db, owner, moves)).toBe("logged")
+      expect(await legs()).toEqual(["A", "C"])
+    })
+
+    it("fails with rows and without when the log takes none", async () => {
+      const nobody: Viewer = { ...customer(1), accountId: "nobody" }
+      for (const some of [[], moves])
+        await expect(logBenchMoves(test.db, nobody, some)).rejects.toThrow(
+          "Failed query"
+        )
+      expect(await legs()).toEqual([])
+    })
+
+    it("has none of the rows when the connection is lost between two of them", async () => {
+      await refuse("B")
+      let parts = 0
+      const losing = new Proxy(test.db, {
+        get: (db, name) =>
+          name !== "transaction"
+            ? (Reflect.get(db, name) as unknown)
+            : (work: (tx: unknown) => Promise<unknown>) =>
+                db.transaction((tx) => {
+                  const part = tx.transaction.bind(tx)
+                  // The try, all rows, A, and then it is gone.
+                  tx.transaction = (...asked) =>
+                    ++parts > 3
+                      ? Promise.reject(new Error("The connection is gone."))
+                      : part(...asked)
+                  return work(tx)
+                }),
+      })
+      await expect(logBenchMoves(losing, owner, moves)).rejects.toThrow(
+        "The connection is gone."
+      )
+      expect(parts).toBe(4)
+      expect(await legs()).toEqual([])
+    })
   })
 
   it("takes many rows at once", async () => {
@@ -195,8 +257,7 @@ describe.each(SETUP_NAMES)("for %s", (setup) => {
     await deployAndSignIn(test, setup)
     const owner = await getViewer()
     const row = benchMove()
-    expect(await tryBenchLog(test.db, owner)).toBe("ready")
-    expect(await addBenchMoves(test.db, owner, [row])).toBe(1)
+    expect(await logBenchMoves(test.db, owner, [row])).toBe("logged")
 
     const as = { accountId: "owner", userId: "owner", role: "owner" } as const
     const logins = [
@@ -258,5 +319,6 @@ it("says that there is none in a database from before migration 0025", async () 
   expect(await newestBenchMoves(test.db, owner)).toBe(NO_BENCH_LOG)
   expect(await listBenchMoves(test.db, owner, ALL)).toBe(NO_BENCH_LOG)
   expect(await addBenchMoves(test.db, owner, [benchMove()])).toBe(NO_BENCH_LOG)
-  expect(await tryBenchLog(test.db, owner)).toBe(NO_BENCH_LOG)
+  for (const moves of [[], [benchMove()]])
+    expect(await logBenchMoves(test.db, owner, moves)).toBe(NO_BENCH_LOG)
 })

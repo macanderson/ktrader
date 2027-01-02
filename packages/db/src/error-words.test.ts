@@ -52,6 +52,11 @@ it("leaves out the value that Postgres could not use", () => {
   expect(errorWords(error)).toBe('bad integer: "[value]"')
 })
 
+it("has no words for an error whose message is no text", () => {
+  for (const message of [undefined, null, 7])
+    expect(errorWords(Object.assign(new Error("x"), { message }))).toBe("")
+})
+
 it("leaves every other message alone", () => {
   for (const said of ["No answer.", 'relation "x" is missing', "params: 3"])
     expect(errorWords(new Error(said))).toBe(said)

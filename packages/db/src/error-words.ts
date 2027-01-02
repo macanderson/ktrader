@@ -12,9 +12,10 @@ const IS_ABOUT_A_VALUE = /^22/
 /** Places for values in a row, of one row or of many. Their number tells how many rows a query was about. */
 const PLACES = /\$\d+(?:[(),\s]|default|\$\d+)*\$\d+/g
 
+/** Empty for an error whose message is no text, which anything that is thrown can have. */
 export function errorWords(error: Error): string {
-  const { message } = error
-  const { code } = error as { code?: unknown }
+  const { message, code } = error as { message: unknown; code?: unknown }
+  if (typeof message !== "string") return ""
   // Drizzle adds the values of a query to its message. They can be somebody's data.
   const known = message.startsWith("Failed query:")
     ? (message.split("\nparams:", 1)[0] ?? "").replace(PLACES, () => "$…")

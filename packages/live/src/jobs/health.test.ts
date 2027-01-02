@@ -46,10 +46,9 @@ import { ARCHIVE_SERIES } from "./archive"
 import { type JobsHealth, jobsHealth, LATE_AFTER_MS } from "./health"
 import { DATASETS } from "./history"
 import { noAnswers } from "./kalshi"
-import { knowJobs, readKnownJobs } from "./known-jobs"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import { collectResults, followPredictions } from "./results"
-import { JOBS, readRuns, saveRun } from "./runs"
+import { JOBS, knownSince, readRuns, saveRun } from "./runs"
 import {
   ALWAYS,
   BY_NIGHTLY,
@@ -256,8 +255,23 @@ describe("jobsHealth", () => {
   describe("of a job that is new", () => {
     /** As before a deploy: a version without the pack job has run here. */
     beforeEach(async () => {
-      await store.remove(["jobs/runs/pack.json", "jobs/known.json"])
+      await store.remove(["jobs/runs/pack.json"])
+      for (const job of JOBS) await change(job, { pack: undefined })
     })
+    /** Changes what the runs of a job say of when each job was first known. */
+    const change = async (
+      job: string,
+      known: Record<string, number | undefined>
+    ): Promise<void> => {
+      const name = `jobs/runs/${job}.json`
+      const saved = await store.read(name)
+      if (!saved) return
+      const run = JSON.parse(new TextDecoder().decode(saved.body)) as {
+        known: object
+      }
+      run.known = { ...run.known, ...known }
+      await store.write(name, JSON.stringify(run))
+    }
     const LIMIT = LATE_AFTER_MS.pack
     const ofPack = ({ problems }: JobsHealth): string[] =>
       problems.filter((problem) => problem.includes("The pack job"))
@@ -292,14 +306,25 @@ describe("jobsHealth", () => {
       expect(late).not.toContain("pack")
     })
 
-    it("begins again when the document that says so is damaged, and keeps names that it does not have", async () => {
-      await store.write("jobs/known.json", new TextEncoder().encode("{"))
+    it("keeps the first time through every later run, a damaged document and a job that this version lacks", async () => {
       await saveRun(store, "minute", { ts: NOW, failed: null })
-      expect(await readKnownJobs(store)).toMatchObject({ pack: NOW })
-      await knowJobs(store, ["a-later-one"], NOW + 1)
-      await saveRun(store, "minute", { ts: NOW + 2, failed: null })
-      const known = await readKnownJobs(store)
-      expect(known).toMatchObject({ "a-later-one": NOW + 1, pack: NOW })
+      await saveRun(store, "news", { ts: NOW + HOUR, failed: "It broke." })
+      await change("minute", { "a-later-one": NOW + 1 })
+      await saveRun(store, "minute", { ts: NOW + 2 * HOUR, failed: null })
+      const runs = await readRuns(store)
+      expect(knownSince(runs, "pack")).toBe(NOW)
+      expect(runs.minute?.known).toMatchObject({ "a-later-one": NOW + 1 })
+      await store.write("jobs/runs/minute.json", "{")
+      expect(knownSince(await readRuns(store), "pack")).toBe(NOW + HOUR)
+    })
+
+    it("is written with the run, in one document, and is no part of the answer", async () => {
+      const write = vi.spyOn(store, "compareAndSwap")
+      await saveRun(store, "minute", { ts: NOW, failed: null })
+      expect(write.mock.calls.map(([name]) => name)).toEqual([
+        "jobs/runs/minute.json",
+      ])
+      expect((await look()).jobs.minute).not.toHaveProperty("known")
     })
   })
 
@@ -1173,6 +1198,7 @@ describe("saveRun", () => {
       lastTs: NOW,
       goodTs: NOW - MINUTE,
       failed: "It broke.",
+      known: Object.fromEntries(JOBS.map((job) => [job, NOW - MINUTE])),
     })
     await store.remove(["jobs/runs/pack.json"])
     await saveRun(store, "pack", { ts: NOW, failed: "It broke." })

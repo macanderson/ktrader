@@ -10,12 +10,10 @@ import {
 } from "@ktrader/core/bench/moves"
 import type { BenchSource } from "@ktrader/core/bench/states"
 import {
-  addBenchMoves,
   type Db,
+  logBenchMoves,
   newestBenchMoves,
   NO_BENCH_LOG,
-  tryBenchLog,
-  type Viewer,
 } from "@ktrader/db"
 import {
   type JobReport,
@@ -64,27 +62,6 @@ const SOME_UNREAD =
 const NOT_WRITTEN =
   "The database did not take the log of moves of the bench. The next run writes what this one could not."
 
-/**
- * Writes the rows, and tells nobody when one is refused. The run has shown before that the log
- * takes rows (`tryBenchLog`), so what is left is the fault of a row. Only a run with moves has
- * rows: one that failed by them, or a line in the log of the server, would tell an agent that
- * something moved (`@ktrader/live/bench-moves-sealed`). The next run tries them again, and until
- * then the owner's page says of that leg that the log has no row for its state.
- */
-async function writeDown(
-  db: Db,
-  viewer: Viewer,
-  moves: readonly BenchMove[]
-): Promise<void> {
-  const add = (some: readonly BenchMove[]): Promise<boolean> =>
-    addBenchMoves(db, viewer, some).then(
-      () => true,
-      () => false
-    )
-  // One by one then: legs on open markets that lack their row would tell of the one that is refused.
-  if (!(await add(moves))) for (const move of moves) await add([move])
-}
-
 export async function runBenchMoves(
   tools: BenchMovesTools
 ): Promise<JobReport<BenchMovesDid>> {
@@ -120,16 +97,13 @@ export async function runBenchMoves(
     at: clock.now(),
     by: BENCH_MOVES,
   }
-  // With moves and without, so that a run that fails says nothing of either.
-  const canWrite = await tryBenchLog(db, viewer).then(
-    () => true,
-    () => false
-  )
-  if (!canWrite) return ends("not_written", unread, { failed: NOT_WRITTEN })
-  await writeDown(
-    db,
-    viewer,
-    benchMovesSince(newestMoves(logged), { legs, unread }, look)
-  )
+  const moves = benchMovesSince(newestMoves(logged), { legs, unread }, look)
+  // With moves and without, and it fails for neither. A row that the database refuses is named
+  // nowhere, and the next run tries it again. Until then the page says of its leg that nobody
+  // knows since when it stands there.
+  const wrote = await logBenchMoves(db, viewer, moves).catch(() => null)
+  if (wrote === null)
+    return ends("not_written", unread, { failed: NOT_WRITTEN })
+  if (wrote === NO_BENCH_LOG) return ends("no_log")
   return ends("looked", unread)
 }

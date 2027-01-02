@@ -252,9 +252,9 @@ export {
   addBenchMoves,
   type BenchMovesAsked,
   listBenchMoves,
+  logBenchMoves,
   newestBenchMoves,
   NO_BENCH_LOG,
-  tryBenchLog,
   type NoBenchLog,
 } from "./bench-moves"
 export { isSameTenant, isSuperUser, NoTenantError, tenantOf } from "./tenant"

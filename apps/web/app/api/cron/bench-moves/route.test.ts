@@ -3,7 +3,7 @@
  * owner learn of a run afterwards. The seal is on. In this order:
  *
  * 1. whose eyes it looks with
- * 2. rows that the database refuses, in two worlds: in one the judge said yes to a candidate on
+ * 2. rows that the database refuses, and one that is gone when they are written, in two worlds: in one the judge said yes to a candidate on
  *    sealed markets since the last run, in the other it did not. Whatever an agent can ask for
  *    after the run has to be the same in both, letter for letter.
  * 3. a part of the bench that stays unread, and the alarm for it
@@ -75,7 +75,7 @@ const takeRows = (): Promise<unknown> =>
     sql.raw("drop trigger if exists refuse on ktrader.bench_moves")
   )
 /** @param when Of which new rows, as SQL. */
-async function refuse(when = "true"): Promise<void> {
+async function refuse(when: string): Promise<void> {
   const { db } = world.test
   await db.execute(
     sql.raw(
@@ -135,17 +135,48 @@ async function began(): Promise<{ heron: string }> {
   return { heron }
 }
 
-/** One world from its beginning to the run that is refused, and all that an agent can learn after it. */
+interface Trouble {
+  /** Whether a leg on open markets moves too, in both worlds. Without it one of them has no row to write. */
+  isOpenMoved: boolean
+  /** Of which new rows the database refuses each, as SQL. */
+  refused?: string
+  /** The connection is gone once the log has shown that it takes rows. */
+  isLost?: boolean
+}
+
+/** Every wait for a connection that does not come takes this long (`connectionTimeoutMillis`). */
+const WAIT_MS = 15_000
+function loseConnection(): void {
+  const { db } = world.test
+  const gone = (): Promise<never> => {
+    world.tools.clock.now += WAIT_MS
+    return Promise.reject(new Error("The connection of the test is gone."))
+  }
+  const begin = db.transaction.bind(db)
+  vi.spyOn(db, "transaction").mockImplementationOnce((work, config) =>
+    begin((tx) => {
+      const part = tx.transaction.bind(tx)
+      vi.spyOn(tx, "transaction")
+        .mockImplementation(gone)
+        .mockImplementationOnce(part)
+      return work(tx)
+    }, config).finally(() => {
+      vi.spyOn(db, "transaction").mockImplementation(gone)
+    })
+  )
+}
+
+/** One world from its beginning to the run in trouble, and all that an agent can learn after it. */
 async function told(
   wealth: number,
-  refused: string | undefined
+  { isOpenMoved, refused, isLost = false }: Trouble
 ): Promise<{ agent: string[]; status: number; log: unknown[] }> {
   const { heron } = await began()
-  // A leg on open markets moves in both worlds.
-  await ask("bot_stop", { bot: heron })
+  if (isOpenMoved) await ask("bot_stop", { bot: heron })
   await judge(wealth)
-  await refuse(refused)
+  if (refused !== undefined) await refuse(refused)
   later()
+  if (isLost) loseConnection()
   lines.length = 0
   const answer = await call()
   const agent = [answer.status.toString(), await answer.text(), ...lines]
@@ -163,6 +194,7 @@ async function told(
         String(error)
       )
     )
+  if (isLost) vi.mocked(world.test.db.transaction).mockRestore()
   return { agent, status: answer.status, log: await log() }
 }
 
@@ -181,27 +213,42 @@ it("looks as the owner's own job, so the log has what no agent may hear", async 
 
 describe("tells an agent nothing of what moved", () => {
   /** The same as `beforeEach` of `benchWorld`, for the second world of a test. */
-  const both = async (refused?: string) => {
-    const moved = await told(barAt(1), refused)
+  const both = async (trouble: Trouble) => {
+    const moved = await told(barAt(1), trouble)
     await takeRows()
     await world.startAgain()
-    const still = await told(1, refused)
+    const still = await told(1, trouble)
     expect(moved.agent).toEqual(still.agent)
     expect(moved.agent.join("\n")).not.toMatch(/Failed query|params|is refused/)
     return { moved, still }
   }
 
-  it("when the database takes no row", async () => {
-    const { moved } = await both()
+  // In the world where nothing moved, no row is there that could be refused.
+  it.each([
+    ["takes no row", { isOpenMoved: true, refused: "true" }],
+    [
+      "takes no row, and only the sealed one moved",
+      { isOpenMoved: false, refused: "true" },
+    ],
+    [
+      "is gone before the rows, and only the sealed one moved",
+      { isOpenMoved: false, isLost: true },
+    ],
+    ["is gone before the rows", { isOpenMoved: true, isLost: true }],
+  ])("when the database %s", async (_, trouble) => {
+    const { moved, still } = await both(trouble)
     expect(moved.status).toBe(500)
     expect(moved.log).toEqual(LEFT)
+    expect(still.log).toEqual(LEFT)
     expect(moved.agent.join("\n")).toContain(
       "The database did not take the log of moves of the bench."
     )
   })
 
   it("when it refuses one row for what is in it, and writes the others", async () => {
-    const { moved, still } = await both("new.to_state = 'ready'")
+    const { moved, still } = await both({
+      ...{ isOpenMoved: true, refused: "new.to_state = 'ready'" },
+    })
     expect(moved.status).toBe(200)
     const open = [ETHER, "live", "idle"]
     expect(moved.log).toEqual([open, ...LEFT])

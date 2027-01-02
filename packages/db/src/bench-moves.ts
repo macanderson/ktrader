@@ -20,7 +20,7 @@ import {
   sql,
 } from "drizzle-orm"
 
-import type { Db } from "./client"
+import { type Db, sqlState } from "./client"
 import { unlessMissing } from "./refusals"
 import { accountOf } from "./row-owner"
 import { omit } from "./rows"
@@ -98,66 +98,91 @@ export const listBenchMoves = (
       .then((rows) => rows)
   )
 
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0]
+
+/** Rows in one statement: Postgres takes 65,535 values in one, and a row has 16. */
+const AT_ONCE = 1_000
+
+/** One that somebody else added first is left as it is: it says the same of the same leg (`BenchMove.n`). */
+async function insertInto(
+  tx: Tx,
+  viewer: Viewer,
+  moves: readonly BenchMove[]
+): Promise<number> {
+  const accountId = accountOf(viewer)
+  let added = 0
+  for (let at = 0; at < moves.length; at += AT_ONCE)
+    added += (
+      await tx
+        .insert(benchMoves)
+        .values(
+          moves.slice(at, at + AT_ONCE).map((move) => ({ ...move, accountId }))
+        )
+        .onConflictDoNothing()
+        .returning({ n: benchMoves.n })
+    ).length
+  return added
+}
+
+/** Adds rows, all or none, and says how many. */
+export const addBenchMoves = (
+  db: Db,
+  viewer: Viewer,
+  moves: readonly BenchMove[]
+): Promise<number | NoBenchLog> =>
+  orNoLog(db.transaction((tx) => insertInto(tx, viewer, moves)))
+
 /** It fits every rule that a row has to keep, and no leg has its name. */
 const MADE_UP: BenchMove = {
   ...{ hash: "made-up", series: "made-up", version: null, name: "Made up" },
-  ...{ n: 1, from: null, to: "idle", at: 0, by: "tryBenchLog" },
+  ...{ n: 1, from: null, to: "idle", at: 0, by: "logBenchMoves" },
   ...{ condition: "no_bot_trades_it", numbers: {}, why: "Nobody reads it." },
   ...{ candidate: null, experiment: null, bots: [] },
 }
 
 class TakenBack extends Error {}
 
-/**
- * Whether the log takes rows now: writes one that is made up and takes it back. It fails as
- * `addBenchMoves` would, also when there is nothing to add. Nobody ever reads the row.
- */
-export const tryBenchLog = (
-  db: Db,
-  viewer: Viewer
-): Promise<"ready" | NoBenchLog> =>
-  orNoLog(
-    db
-      .transaction(async (tx) => {
-        await tx
-          .insert(benchMoves)
-          .values({ ...MADE_UP, accountId: accountOf(viewer) })
-        throw new TakenBack()
-      })
-      .catch((error: unknown) => {
-        if (!(error instanceof TakenBack)) throw error
-        return "ready" as const
-      })
+/** Whether `work` was written. What Postgres refused is undone, and the transaction goes on. */
+const isWritten = (
+  tx: Tx,
+  work: (part: Tx) => Promise<unknown>
+): Promise<boolean> =>
+  tx.transaction(work).then(
+    () => true,
+    (error: unknown) => {
+      // No word of Postgres: the connection is gone, and with it the transaction.
+      if (sqlState(error) === null) throw error
+      return false
+    }
   )
 
-/** Rows in one statement: Postgres takes 65,535 values in one, and a row has 16. */
-const AT_ONCE = 1_000
-
 /**
- * Adds rows, and says how many. One that somebody else added first is left as it is: it says the
- * same of the same leg (`BenchMove.n`).
+ * Adds rows, and fails only for what has nothing to do with them, so that whoever hears of a
+ * failure learns nothing of what moved (`@ktrader/live/bench-moves-sealed`).
+ *
+ * All of it is one transaction, whatever there is to add. First a row that is made up, which is
+ * taken back: where the log takes none, that fails, with moves and without. Then the rows. One
+ * that Postgres refuses is left out and named nowhere, and the others are written one by one. An
+ * outage after the first row ends the transaction once, and one without rows just the same.
  */
-export const addBenchMoves = (
+export const logBenchMoves = (
   db: Db,
   viewer: Viewer,
   moves: readonly BenchMove[]
-): Promise<number | NoBenchLog> =>
+): Promise<"logged" | NoBenchLog> =>
   orNoLog(
     db.transaction(async (tx) => {
-      const account = accountOf(viewer)
-      let added = 0
-      for (let at = 0; at < moves.length; at += AT_ONCE)
-        added += (
-          await tx
-            .insert(benchMoves)
-            .values(
-              moves
-                .slice(at, at + AT_ONCE)
-                .map((move) => ({ ...move, accountId: account }))
-            )
-            .onConflictDoNothing()
-            .returning({ n: benchMoves.n })
-        ).length
-      return added
+      await tx
+        .transaction(async (part) => {
+          await insertInto(part, viewer, [MADE_UP])
+          throw new TakenBack()
+        })
+        .catch((error: unknown) => {
+          if (!(error instanceof TakenBack)) throw error
+        })
+      const add = (some: readonly BenchMove[]): Promise<boolean> =>
+        isWritten(tx, (part) => insertInto(part, viewer, some))
+      if (!(await add(moves))) for (const move of moves) await add([move])
+      return "logged" as const
     })
   )
