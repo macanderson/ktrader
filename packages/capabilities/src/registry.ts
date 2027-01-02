@@ -699,7 +699,7 @@ export const CAPABILITIES = {
   strategies_record: capability({
     title: "Compare strategies with their tests",
     description:
-      "What every bot with real money and the main paper bot made with each strategy on each series, each bot by itself, beside what the strategy's test had promised for the same contracts. Under against stands ahead, in_line or behind, or that there are too few trades to tell. Promised is by what the test had shown before each day began, so a later test changes nothing. Written down once an hour: bot_status has what happened since. Another paper bot is here only when bot names it, because one of them can be in a blind test. strategy_runs has the runs of every bot.",
+      "What every bot with real money and the main paper bot made with each strategy on each series, each bot by itself, beside what the strategy's test had promised for the same contracts. Under against stands ahead, in_line or behind, or that there are too few trades to tell. Promised is by what the test had shown before each day began, so a later test changes nothing. Written down once an hour: bot_status has what happened since. Another paper bot is here only when of names it, because one of them can be in a blind test. strategy_runs has the runs of every bot.",
     needs: "system",
     effect: "read",
     input: z.strictObject({
@@ -707,7 +707,7 @@ export const CAPABILITIES = {
         .enum(["paper", "real"])
         .optional()
         .describe("Paper or real money alone. Left out: both."),
-      bot: bot
+      of: bot
         .optional()
         .describe(
           "One bot alone, by its id in bots_list. Left out: every bot with real money and the main paper bot."

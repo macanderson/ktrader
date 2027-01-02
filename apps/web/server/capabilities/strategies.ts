@@ -24,6 +24,7 @@ import {
 } from "@ktrader/core/strategy/recent"
 import type { Trend, TrendWeek } from "@ktrader/core/strategy/trend"
 
+import { botIdOf } from "@ktrader/db"
 import { upDownOf } from "@ktrader/kalshi/coins"
 import { sealedNote } from "@ktrader/live/jobs/seal"
 
@@ -418,10 +419,12 @@ export const strategyReaders: Pick<
     })
   },
 
-  async strategies_record({ money, bot }, { tools }) {
+  async strategies_record({ money, of }, { tools }) {
+    const named = of === undefined ? null : await tools.listedBot(of)
+    if (named?.ok === false) return named
     const { tracks, problem } = await readTracks(
       await tools.bot("paper"),
-      bot === undefined ? null : [bot]
+      named && [botIdOf(named.value.viewer)]
     )
     return yes({
       ...sealedNote(),

@@ -300,13 +300,13 @@ const heldBy = (bots: readonly EachBot[]): string[] =>
  * @param accountOf What its account is worth.
  */
 export function tradingOf(
-  sources: Sources & { problems: readonly string[] },
+  sources: Sources & Pick<Everything, "problems" | "listProblem">,
   stateOf: (
     reading: BotReading | null
   ) => Pick<BotTrading, "word" | "dot" | "isTrading">,
   accountOf: (reading: BotReading | null) => AccountTotal
 ): Trading {
-  const { bots, byHash, gone, now, problems } = sources
+  const { bots, byHash, gone, now, problems, listProblem } = sources
   const lines = bots.flatMap((bot) => linesOf(bot, byHash))
   const linesOn = groupBy(lines, ({ facts }) => facts.series)
   const states = new Map(
@@ -404,7 +404,7 @@ export function tradingOf(
       )
     ),
     gone,
-    problems: [...problems],
+    problems: listProblem === null ? [...problems] : [...problems, listProblem],
   }
 }
 

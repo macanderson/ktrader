@@ -784,8 +784,8 @@ describe("the Strategies page", () => {
       STRATEGY_VERSIONS.length
     )
     expect(strategies.flatMap((one) => one.rows)[0]?.assigned).toEqual([])
-    // Of the results, the bots, the nightly tests and the stored record.
-    expect(problems).toHaveLength(4)
+    // Of the results, the bots, the nightly tests, the list of bots and the stored record.
+    expect(problems).toHaveLength(5)
     expect({ tracks, setupTests }).toEqual({ tracks: null, setupTests: null })
   })
 })

@@ -748,6 +748,8 @@ export interface Everything extends StrategiesRead {
    * first on each side. An agent gets those of `isShownTo` alone.
    */
   bots: EachBot[]
+  /** Why the others of `bots` have no names and say nothing. Null when the list could be read. Apart from `problems`, because not every reader shows the bots. */
+  listProblem: string | null
   /** The `bodyHash` of each strategy that the owner deleted. */
   gone: string[]
   /** What each of the two bots from before the list says. Null when it may not be read. */
@@ -797,6 +799,7 @@ export async function readStrategiesPage(
     proposals,
     noProposals,
     problems,
+    listProblem,
     readings,
     gone,
   } = everything
@@ -811,7 +814,7 @@ export async function readStrategiesPage(
     testedTs,
     proposals,
     noProposals,
-    problems: problem === null ? problems : [...problems, problem],
+    problems: [...problems, listProblem, problem].filter((one) => one !== null),
     // Only the sum of those that count is drawn. The days of each other bot would be most of the page.
     tracks:
       tracks?.map((track) =>
@@ -986,7 +989,6 @@ export async function readEverything(
     id === "paper" || id === "real" ? readings[id] : (others.get(id) ?? null)
   )
   const proposedTo = eachBot.filter(({ id }) => hasProposals(onList, id))
-  if (listProblem !== null) problems.push(listProblem)
   if (assigned.paper === null || assigned.real === null)
     problems.push(COMMANDS_PROBLEM)
   if (found.lacksPayouts) problems.push(PAYOUTS_PROBLEM)
@@ -1157,7 +1159,7 @@ export async function readEverything(
     problems: [...new Set(problems)],
     byHash,
     assigned,
-    bots: eachBot,
+    ...{ bots: eachBot, listProblem },
     gone: [...goneHashes],
     readings,
     now,
