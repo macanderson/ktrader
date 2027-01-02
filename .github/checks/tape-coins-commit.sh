@@ -7,12 +7,16 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 # In a repository of its own: a fetch with --depth cuts the history of the checkout that it runs in, for every worktree.
-own=$(mktemp -d)
-trap 'rm -rf "$own"' EXIT
-git init -q "$own"
+# One for each fetch: what git tidies up behind a fetch can meet the next one ("shallow file has changed since we read it").
+all=$(mktemp -d)
+trap 'rm -rf "$all"' EXIT
 
 try() { # <file with `commit = `> <file with the unit> <the unit> <a setting that it has> <commit to try, or nothing>
-  local commit=$5 settings name
+  local commit=$5 settings name own
+  own=$(mktemp -d -p "$all")
+  git init -q "$own"
+  # Nothing may write there while the folder is taken away.
+  git -C "$own" config maintenance.auto false
   [[ -n $commit ]] || commit=$(sed -n 's/^  commit = "\([0-9a-f]*\)"$/\1/p' "$1")
   [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "No commit found in $1" >&2; exit 1; }
   settings=$(sed -n "/$3\\.service <</,/^X\$/p" "$2" | grep -o 'TAPE_[A-Z_]*' | sort -u)
