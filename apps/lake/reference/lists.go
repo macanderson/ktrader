@@ -3,7 +3,8 @@
 // A line is `{"type":<kind>,"from":<path>,"sent_ms":<Kalshi's Date header>,"msg":<object>}`.
 // `msg` is one object of Kalshi's answer, byte for byte: nothing is parsed, renamed or left
 // out, so a field that Kalshi adds tomorrow is kept. `type` is "series", "event", "market",
-// "milestone" or "live_data", and names the table `ref_*` that `../sql` makes of it.
+// "milestone" or "live_data", and names the table `ref_*` that `../sql` makes of it. One of live data has
+// `event_tickers` before `msg` as well (`liveLine`).
 // What an answer holds beside its list and its cursor is kept too, in a note (`besideLine`).
 //
 // Sources, all of them documented at docs.kalshi.com/api-reference: `market/get-series-list`,
@@ -183,14 +184,29 @@ func tight(object json.RawMessage) json.RawMessage {
 
 // line wraps one object, without its line breaks (`tight`).
 func line(kind, from string, sent int64, object json.RawMessage) []byte {
+	return lineWith(kind, from, sent, nil, object)
+}
+
+// liveLine is `line` for live data, which names no event of Kalshi. The milestone's are written before `msg`, as
+// `event_tickers`: the lake keeps a row shut by the market that it is about, and has to be told (../sources.go).
+func liveLine(from string, sent int64, events []string, object json.RawMessage) []byte {
+	if events == nil {
+		events = []string{}
+	}
+	named, _ := json.Marshal(events)
+	return lineWith("live_data", from, sent, append([]byte(`,"event_tickers":`), named...), object)
+}
+
+func lineWith(kind, from string, sent int64, beside []byte, object json.RawMessage) []byte {
 	object = tight(object)
-	out := make([]byte, 0, len(object)+len(kind)+len(from)+48)
+	out := make([]byte, 0, len(object)+len(kind)+len(from)+len(beside)+48)
 	out = append(out, `{"type":`...)
 	out = strconv.AppendQuote(out, kind)
 	out = append(out, `,"from":`...)
 	out = strconv.AppendQuote(out, from)
 	out = append(out, `,"sent_ms":`...)
 	out = strconv.AppendInt(out, sent, 10)
+	out = append(out, beside...)
 	out = append(out, `,"msg":`...)
 	out = append(out, object...)
 	return append(out, '}')
