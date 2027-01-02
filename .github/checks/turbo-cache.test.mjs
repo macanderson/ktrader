@@ -262,7 +262,12 @@ describe("a test that reads outside its package", () => {
 
   it("may read what counts for every task", () => {
     // The lint rule "turbo/no-undeclared-env-vars" reads turbo.json, and tsx the root tsconfig.json.
-    assert.deepEqual(forAll.toSorted(), ["tsconfig.json", "turbo.json"])
+    // .nvmrc is the Node that all of it runs on: what passed on another one has to run again.
+    assert.deepEqual(forAll.toSorted(), [
+      ".nvmrc",
+      "tsconfig.json",
+      "turbo.json",
+    ])
   })
 
   it("keeps what every test has: what it waits for, and its settings", () => {

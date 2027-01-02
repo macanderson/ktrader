@@ -27,7 +27,8 @@ export const BUNDLE = {
   splitting: true,
   chunkNames: "part-[name]-[hash]",
   platform: "node",
-  target: "node22",
+  // The image builds the bundle with the Node that runs it.
+  target: `node${process.versions.node.split(".")[0]}`,
   format: "esm",
   // Some packages are still CommonJS and ask for Node's own modules with `require`. The
   // name of the import is one that no source has: a file that had it twice would not start.
