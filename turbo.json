@@ -77,8 +77,39 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/apps/web/vercel.json",
+        "$TURBO_ROOT$/scripts/tests-stay-here.mjs",
         "$TURBO_ROOT$/terraform/live/data/buckets.tf"
       ]
+    },
+    "@ktrader/live#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
+    },
+    "cli#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
+    },
+    "engine#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
+    },
+    "recorder#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
+    },
+    "stella#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
+    },
+    "stream#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
     },
     "web#test": {
       "dependsOn": ["transit"],
