@@ -14,6 +14,7 @@ import { runChanges } from "./experiment-runs"
 import { experimentChanges } from "./experiments"
 import { experimentImport } from "./experiments-import"
 import { experimentReaders } from "./experiments-read"
+import { gapScanChanges, readGapScan } from "./gap-scan"
 import type { Changes, Readers } from "./handler"
 import { readOverview } from "./lab-overview"
 import { marketReaders } from "./market"
@@ -35,6 +36,7 @@ export const READERS: Readers = {
   ...candidateReaders,
   ...experimentReaders,
   lab_overview: readOverview,
+  gap_scan_read: readGapScan,
   ...changeReaders,
   ...codingReaders,
   ...botListReaders,
@@ -57,4 +59,5 @@ export const CHANGES: Changes = {
   ...strategyRecordChanges,
   ...codingChanges,
   ...botListChanges,
+  ...gapScanChanges,
 }

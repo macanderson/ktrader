@@ -16,10 +16,12 @@
  *     What the check of the books found is `news` and no problem of a job (`books-news.ts`).
  *  4. `jobsHealth` puts them together, one sentence for each thing that is wrong.
  */
+import { type ScanHealth, scanHealth } from "@ktrader/core/gap-scan/report"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { WATCH_UNREAD_DAYS } from "@ktrader/core/watch/gap-day"
 import type { DatasetManifest, DocumentStore, Viewer } from "@ktrader/db"
 import { listDatasets } from "@ktrader/db"
+import { scanStatus, scanSwitch } from "@ktrader/db/gap-scan"
 import {
   isNearlyFull,
   readJournalState,
@@ -153,6 +155,8 @@ export interface JobsHealth {
   jobs: Record<JobName, JobHealth | null>
   journal: { copiedTs: number | null; space: JournalSpace | null } | null
   freshness: Freshness | null
+  /** The gap scanner (`apps/gap-scan`), which is no job. Null when its state could not be looked at. */
+  gapScan: ScanHealth | null
   /** What the minute job gave up in the last day. A contract without its trades never gets order sizes, and the repair job does not ask again. */
   givenUp: GivenUp
   /**
@@ -326,6 +330,7 @@ export async function jobsHealth({
       >,
       journal: null,
       freshness: null,
+      gapScan: null,
       givenUp: NONE_GIVEN_UP,
       news: [],
     }
@@ -510,6 +515,13 @@ export async function jobsHealth({
       `The newest saved prices are too old while the market is open: ${tooOld.join(", ")}.`
     )
 
+  const gapScan = scanHealth(
+    (await scanSwitch.load(store)).value,
+    (await scanStatus.load(store)).value,
+    now
+  )
+  if (gapScan.why !== null) problems.push(`The gap scanner: ${gapScan.why}`)
+
   if (hasDatabase && now - (journal.copiedTs ?? 0) > COPY_LATE_MS)
     markLate(
       "minute",
@@ -530,6 +542,7 @@ export async function jobsHealth({
     jobs,
     journal,
     freshness,
+    gapScan,
     givenUp: sumOfDay(results.givenUp ?? [], now, NONE_GIVEN_UP),
     news: [
       ...booksNews(await readBooksFound(store, viewer), now),

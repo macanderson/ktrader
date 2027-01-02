@@ -84,13 +84,14 @@ describe("the gap scanner", () => {
     expect(
       names.filter((name) => /gateway|orders?\.ts|risk|\/vault\//.test(name))
     ).toEqual([])
-    for (const [file, code] of files) {
-      const where = relative(ROOT, file)
-      expect(code, where).not.toMatch(/\/portfolio\/(?:events\/)?orders/)
-      // Kalshi's addresses for writing are named in one list, and nothing here takes one from it.
-      if (!where.endsWith("kalshi/src/hosts.ts"))
-        expect(code, where).not.toMatch(/hosts\.write\b/)
-    }
+    // One client reads and writes. Without `allowLive` it refuses every request but a GET.
+    const main = files.get(START) ?? ""
+    expect(main).toContain("new KalshiRest({")
+    for (const [file, code] of files)
+      if (file.includes("apps/gap-scan/")) {
+        expect(code, file).not.toMatch(/allowLive|KALSHI_(TRADE|DEMO)_/)
+        expect(code, file).not.toMatch(/["'`](POST|PUT|PATCH|DELETE)["'`]/)
+      }
   })
 
   it("asks Kalshi for lists only", () => {

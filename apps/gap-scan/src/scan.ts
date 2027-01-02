@@ -132,6 +132,7 @@ export class Scan {
         url: socketUrl,
         credentials: config.credentials,
         now: () => clock.now(),
+        timers: clock,
         ...(agent && { agent }),
         ...(dial && { dial }),
       },

@@ -84,6 +84,7 @@ const ROUTES: Record<string, Entry> = {
   "bots/run GET": ["bot_ledger"],
   "bots/summary GET": ["bots_summary"],
   "strategies/runs GET": ["strategy_runs"],
+  "gap-scan POST": ["gap_scan_switch"],
   "jobs/health GET": ["system_health"],
   "kalshi/check GET": ["kalshi_check"],
   "recorder/health GET": ["system_health"],
