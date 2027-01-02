@@ -9,6 +9,7 @@ import {
   inOrder,
   laterReads,
   madeUpMarket,
+  neverCloses,
   NOON,
   pastDay,
   TEST_SETTINGS,
@@ -45,6 +46,7 @@ describe("no variable reads what a bot does not have yet", () => {
       registry,
       tallies: (asset) =>
         talliesOf(registry).filter((one) => one.asset === asset),
+      closeOf: neverCloses,
     })
     const seen = new Set<string>()
     for (const event of events)
@@ -105,6 +107,7 @@ describe("no variable reads what a bot does not have yet", () => {
       const seconds = createSeconds({
         registry: registryOf(TEST_SETTINGS, [honest]),
         tallies: () => [],
+        closeOf: neverCloses,
       })
       for (const event of some) seconds.hear(event)
       seconds.advance(t + 1)
@@ -117,7 +120,11 @@ describe("no variable reads what a bot does not have yet", () => {
 
 /** What the variables say at `NOON` plus `at` seconds, by column. */
 function valuesAt(some: readonly MarketEvent[], at: number, given = registry) {
-  const seconds = createSeconds({ registry: given, tallies: () => [] })
+  const seconds = createSeconds({
+    registry: given,
+    tallies: () => [],
+    closeOf: neverCloses,
+  })
   for (const event of inOrder(some)) seconds.hear(event)
   seconds.advance(NOON + at * 1_000 + 1)
   const row = (of: string, kind: "market" | "index") =>
@@ -285,6 +292,7 @@ describe("the first variables, counted by hand", () => {
     const seconds = createSeconds({
       registry,
       tallies: (asset) => tallies.filter((one) => one.asset === asset),
+      closeOf: neverCloses,
     })
     const today = [
       complete,
@@ -325,6 +333,7 @@ describe("the first variables, counted by hand", () => {
     const seconds = createSeconds({
       registry,
       tallies: (asset) => tallies.filter((one) => one.asset === asset),
+      closeOf: neverCloses,
     })
     const perBar = Math.round((58 / (usual?.seconds ?? 0)) * 15 * 100)
     for (const event of [

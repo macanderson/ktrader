@@ -23,6 +23,9 @@ export const TEST_SETTINGS: VariableSettings = {
 export const NOON = Date.UTC(2030, 0, 2, 12)
 export const TICKER = "KXTEST15M-30JAN021215-15"
 
+/** For tests that end no market. */
+export const neverCloses = (): null => null
+
 /** A busy market and its index, in the order of arrival. Some trades are of one order, and some arrive too late. */
 export function madeUpMarket({
   seed,
@@ -143,6 +146,7 @@ export function pastDay(
   const seconds = createSeconds({
     registry,
     tallies: (asset) => earlier.filter((one) => one.asset === asset),
+    closeOf: neverCloses,
   })
   for (const event of events) seconds.hear(event)
   seconds.advance((events.at(-1)?.seenTs ?? 0) + 1)
@@ -194,6 +198,7 @@ export function laterReads(
       const seconds = createSeconds({
         registry,
         tallies: (asset) => known.filter((one) => one.asset === asset),
+        closeOf: neverCloses,
       })
       for (const event of some) seconds.hear(event)
       seconds.advance(t + 1)

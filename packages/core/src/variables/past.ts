@@ -20,17 +20,20 @@ export const hourOf = (ts: number): number =>
  * gap and a `complete` are about the connection and not about the market: a new connection begins
  * and ends nothing, and a busy market goes on counting with its next change.
  *
- * Limits, because nothing here knows when a market opens or closes:
+ * After its close a market counts nothing: its orders are cleared away then, and that is no second in which somebody
+ * could trade it. A trade that arrives after the close is missing from the sizes, too.
+ *
+ * Limits, because nothing here knows when a market opens:
  * - Silence just before the close is left out like the silence after it. A book with one side empty
  *   counts as long as the other side changes or trades. Once both are still, the rest is left out.
- * - Orders that are cleared away after the close count the silence before them, as far as it was looked at.
+ * - A market whose ticker does not say when it closes counts the silence before its orders are cleared away.
  * - What still waits at midnight (UTC) is left out: that day is finished.
  * - A market that a reader joins in the middle counts from its first change or trade on.
  *
  * It is a part of `Registry.id`, so that no past mixes days counted in two ways. Another rule needs
  * other words here.
  */
-export const COUNTING = "from the first change or trade to the last"
+export const COUNTING = "from the first change or trade to the last before the close"
 
 interface Mean {
   /** The sizes added up, without their signs. */
