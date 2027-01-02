@@ -10,6 +10,7 @@ import { changeReaders } from "./change-log"
 import { changes } from "./changes"
 import { buildChart } from "./charts"
 import { codingChanges, codingReaders } from "./coding"
+import { readAges } from "./event-ages"
 import { planChanges } from "./experiment-plan"
 import { readingChanges } from "./experiment-readings"
 import { runChanges } from "./experiment-runs"
@@ -70,6 +71,7 @@ export const READERS: Readers = {
   shepherd_read: readShepherd,
   record_read: readRecord,
   ...variableModelReaders,
+  event_ages_read: readAges,
 }
 
 export const CHANGES: Changes = {

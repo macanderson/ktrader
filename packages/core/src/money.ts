@@ -42,6 +42,7 @@ import {
   entrySize,
   kellyShare,
   wholeEntrySize,
+  stakeLimit,
 } from "./rules/signal"
 import { WHOLE_CENTS } from "./ticks"
 import {
@@ -664,6 +665,11 @@ export interface StakeCase {
   held: Micros | null
   /** What the strategy that asks bought of that. Null when it bought nothing. Left out, all of it. */
   own?: Micros | null
+  /**
+   * The Kelly share is by a model of the stake (`Rule.stakeModelVersion`). Then a Kelly
+   * stake that is nothing stays nothing, and one that is reached is not added to.
+   */
+  isByModel?: true
 }
 
 /**
@@ -705,7 +711,7 @@ export interface StakeCase {
 export function stakeQty(
   money: BotMoney,
   worth: Micros,
-  { each, eachAtMost = each, kelly, held, own = held }: StakeCase,
+  { each, eachAtMost = each, kelly, held, own = held, isByModel }: StakeCase,
   { edge = 1, share = 1 }: StakeShares = {},
   sizes: SizeChoices = NEW_RUN_SIZES
 ): Qty {
@@ -739,9 +745,13 @@ export function stakeQty(
       const byOdds = kelly * sizing.fraction * worth
       const stake = byOdds * arrived
       const whole = Math.max(1, part)
-      wanted = buys(
-        Math.min(stake * part - (own ?? 0), stake * whole - (held ?? 0))
+      const left = Math.min(
+        stake * part - (own ?? 0),
+        stake * whole - (held ?? 0)
       )
+      // The smallest trade would raise either one.
+      if (isByModel && (!asks || (held !== null && !(left > 0)))) return 0
+      wanted = buys(left)
       isFirst &&= held === null || buys(byOdds * whole - held) >= 1
       break
     }
@@ -764,12 +774,16 @@ export function stakeQty(
  * rule saw, or what the rule lets an order that buys at once pay above it. The
  * rule engine gives the order this limit (`entryOrder`), and a test holds the two
  * together.
+ *
+ * @param isKelly A Kelly stake by a model, where the rule names one, pays no price much dearer
+ * than `price` (`stakeLimit`).
  */
 export function mostPaid(
   rule: Rule,
   side: Side,
   price: Price,
-  view: MarketView
+  view: MarketView,
+  isKelly = false
 ): Price {
   const { order, filters } = rule
   if (order.kind !== "take") return price
@@ -780,21 +794,32 @@ export function mostPaid(
           price + priceFromCents(order.maxSlippage),
           priceFromCents(filters.price.max)
         )
-  return Math.max(price, most)
+  const held =
+    isKelly && rule.stakeModelVersion !== undefined
+      ? stakeLimit(rule, side, price, view)
+      : null
+  return Math.max(price, held === null ? most : Math.min(most, held))
 }
 
 /** A trade that a rule asks for, as `stakeQty` sees it, whatever is held already. */
 export type AskedTrade = Required<
   Pick<StakeCase, "each" | "eachAtMost" | "kelly">
->
+> &
+  Pick<StakeCase, "isByModel">
 
 export const askedTrade = (
+  sizing: MoneySizing["kind"],
   ...[rule, side, price, view]: Parameters<EntrySizer>
 ): AskedTrade => ({
   each: entryCost(rule, price, view) * CONTRACT,
   eachAtMost:
-    entryCost(rule, mostPaid(rule, side, price, view), view) * CONTRACT,
+    entryCost(
+      rule,
+      mostPaid(rule, side, price, view, sizing === "kelly"),
+      view
+    ) * CONTRACT,
   kelly: kellyShare(rule, side, price, view),
+  ...(rule.stakeModelVersion !== undefined && { isByModel: true as const }),
 })
 
 /**
@@ -806,7 +831,7 @@ export const askedTrade = (
 export const stakeBeside = (
   money: BotMoney,
   worth: Micros,
-  { each, eachAtMost, kelly }: AskedTrade,
+  { each, eachAtMost, kelly, isByModel }: AskedTrade,
   { held, own }: { held: Micros | null; own: Micros | null },
   shares: StakeShares = {},
   sizes: SizeChoices = NEW_RUN_SIZES
@@ -818,6 +843,7 @@ export const stakeBeside = (
       each,
       eachAtMost,
       kelly,
+      isByModel,
       // The account can be flat where the strategy is not: someone else holds the other side.
       held: held ?? (own === null ? null : 0),
       own,
@@ -843,16 +869,10 @@ export const moneySizer =
   ): EntrySizer =>
   (...asked) => {
     const [, side, , view] = asked
+    const trade = askedTrade(money.sizing.kind, ...asked)
     const own = shares.own ? shares.own[side] : stakeOn(side, view.position, [])
     const held = shares.held === undefined ? own : shares.held[side]
-    return stakeBeside(
-      money,
-      worth,
-      askedTrade(...asked),
-      { held, own },
-      shares,
-      sizes
-    )
+    return stakeBeside(money, worth, trade, { held, own }, shares, sizes)
   }
 
 export type FittedTrade =

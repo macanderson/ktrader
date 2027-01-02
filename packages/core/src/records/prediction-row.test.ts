@@ -175,6 +175,28 @@ describe("the record of a prediction", () => {
       ODDS_INPUTS.length + 1
     )
   })
+
+  it("of a model over variables are its one number, and say nothing of the engine's", () => {
+    const entry = { ...edge.entry, numbers: "variables", modelVersion: "abc" }
+    const rule = { ...edge, entry } as unknown as Rule
+    const view = { ...viewOf(50_060, 5_500, 5_700), blended: 0.61 }
+    expect(view.basis).not.toBeNull()
+    const row = predictionRow(seen({ rule, view: { ...view, model: 0.7 } }))
+    expect(row).toMatchObject({
+      ...{ raw: 0.7, blended: 0.7, state: "ok", shareError: null },
+      inputs: { package_blended: null, own_odds_share: null },
+    })
+    expect(row.ages).not.toHaveProperty("package_odds")
+    // A variable is missing: the engine's own odds are there and do not explain it.
+    const lacking = predictionRow(
+      seen({ rule, view: { ...view, model: null } })
+    )
+    expect(lacking).toMatchObject({
+      ...{ raw: null, state: "fallback", why: "no_own_odds" },
+      blended: lacking.kalshi.implied,
+    })
+    expect(rebuildProblem(saved(lacking))).toBeNull()
+  })
 })
 
 describe("odds that are not ktrader's own", () => {
@@ -223,24 +245,28 @@ describe("odds that are not ktrader's own", () => {
     expect(rebuildProblem(saved(row))).toBeNull()
   })
 
-  it("of a package carry its version and cannot be made again here", () => {
-    const rule = {
-      ...edge,
-      entry: {
-        ...{ kind: "edge", odds: "model", numbers: "package" },
-        modelVersion: "3.1",
-      },
-    } as unknown as Rule
-    const view = {
-      ...viewOf(50_060, 5_500, 5_700),
-      ...{ model: 0.7, blended: null, basis: null },
+  it.each(["package", "variables"])(
+    "of a %s carry its version and cannot be made again here",
+    (numbers) => {
+      const rule = {
+        ...edge,
+        entry: {
+          ...{ kind: "edge", odds: "model", numbers },
+          modelVersion: "3.1",
+        },
+      } as unknown as Rule
+      const view = {
+        ...viewOf(50_060, 5_500, 5_700),
+        ...{ model: 0.7, blended: null, basis: null },
+      }
+      const row = predictionRow(seen({ rule, view }))
+      expect(row).toMatchObject({
+        ...{ modelId: numbers, modelVersion: "3.1", state: "ok" },
+        ...{ raw: 0.7, blended: 0.7, goesBy: "model" },
+        inputs: { package_odds: 0.7 },
+      })
+      expect(rebuiltOdds(row)).toBeNull()
+      expect(rebuildProblem(saved(row))).toBe("unknown")
     }
-    const row = predictionRow(seen({ rule, view }))
-    expect(row).toMatchObject({
-      ...{ modelId: "package", modelVersion: "3.1", state: "ok" },
-      ...{ raw: 0.7, blended: 0.7, goesBy: "model" },
-    })
-    expect(rebuiltOdds(row)).toBeNull()
-    expect(rebuildProblem(saved(row))).toBe("unknown")
-  })
+  )
 })

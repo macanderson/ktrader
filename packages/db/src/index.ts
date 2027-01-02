@@ -75,6 +75,7 @@ export {
   turnHourOf,
   turnsKeptSince,
 } from "./bot-turns"
+export { eventAgesFileOf, readEventAges } from "./bot-event-ages"
 export { predictionFileOf, readPredictions } from "./bot-predictions"
 export type { PredictionsRead, SavedPrediction } from "./bot-predictions"
 export { readStudyLog, readStudyTurns, studyFileOf } from "./bot-study-log"

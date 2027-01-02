@@ -83,6 +83,11 @@ export function showBar(
   view.ask = isBarEnd ? priceIn(bars.ask, bar) : null
   view.newsWindow = isQuiet(ts)
   view.model = oddsIn(bars.odds, bar)
+  if (bars.stakeOdds) {
+    const { modelVersion, odds } = bars.stakeOdds
+    const staked = oddsIn(odds, bar)
+    view.stakeOdds = staked === null ? null : { modelVersion, odds: staked }
+  }
   const market = impliedOdds(view)
   view.blended =
     view.model === null || market === null

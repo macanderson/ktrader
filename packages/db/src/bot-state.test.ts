@@ -372,7 +372,19 @@ describe("the bot's saved state", () => {
     const turn = { side: "yes" as const, ts: NOW, index: 50_000 }
     const bidding = { ...turn, from: 0, goal: CONTRACT, limit: 6_000 }
     // After the bid the limit is used up. An older bot saved none of the three.
-    const moments = [bidding, { ...turn, from: 0, goal: CONTRACT }, turn]
+    // `byModel`: a Kelly stake by a model sizes it, and `offer` is what it was sized at.
+    const byModel = {
+      ...bidding,
+      byModel: true as const,
+      offer: 5_900,
+      sizedOdds: 0.9,
+    }
+    const moments = [
+      bidding,
+      byModel,
+      { ...turn, from: 0, goal: CONTRACT },
+      turn,
+    ]
     for (const attempt of moments) {
       const rules = { [TICKER]: { ...NEW_RULE_STATE, sent: 1, attempt } }
       await write({ ...busy(), lease, rules })
@@ -386,6 +398,8 @@ describe("the bot's saved state", () => {
       { limit: 60.5 },
       { goal: 0.5 },
       { from: "0" },
+      { byModel: false },
+      { offer: 10_001 },
     ]
     for (const wrong of damaged) {
       const attempt = { ...bidding, ...wrong }

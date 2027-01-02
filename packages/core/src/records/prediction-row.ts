@@ -46,7 +46,7 @@ export const ODDS_INPUTS = [
   /** Kalshi's best prices, while they are fresh enough for odds. */
   { name: "kalshi_bid", version: 1 },
   { name: "kalshi_ask", version: 1 },
-  /** What a package of contract types answered. Its own inputs are not known here. */
+  /** What a package of contract types or a model over variables answered. Its own inputs are not known here. */
   { name: "package_odds", version: 1 },
   { name: "package_blended", version: 1 },
 ] as const satisfies readonly { name: string; version: number }[]
@@ -56,7 +56,7 @@ export type OddsInputs = Record<OddsInput, number | null>
 
 /** Why the odds are Kalshi's price and no more. */
 export type FallbackReason =
-  /** No forecast, no strike, or no answer of the package. */
+  /** No forecast, no strike, no answer of the package, or a variable that the model lacks. */
   | "no_own_odds"
   /** There are some, but they rest on an old price of the coin or on that of one exchange, or not on the numbers that the rule asks for. */
   | "own_odds_not_trusted"
@@ -144,12 +144,14 @@ export const hashOf = (inputs: OddsInputs): string =>
   )
 
 const DAY = 86_400_000
-const PACKAGE = "package"
+/** Odds that are not made by this engine: by a package, or by a model over variables (`models/`). A row names them by these. */
+const isForeign = (numbers: string | undefined): boolean =>
+  numbers === "package" || numbers === "variables"
 
 interface Model {
   id: string
   version: string
-  isOfPackage: boolean
+  isForeign: boolean
   /** Whether `blended` is a number of its own. */
   blends: boolean
 }
@@ -160,12 +162,14 @@ function modelFor(
   { nightTs }: { nightTs?: number | null }
 ): Model {
   const { entry } = rule
-  if (numbersOf(rule) === PACKAGE)
+  const numbers = numbersOf(rule)
+  if (numbers !== undefined && isForeign(numbers))
     return {
-      id: PACKAGE,
+      id: numbers,
       version: (entry.kind === "edge" && entry.modelVersion) || "unknown",
-      isOfPackage: true,
-      blends: true,
+      isForeign: true,
+      // A model over variables says one number. `view.blended` is then not its own.
+      blends: numbers === "package",
     }
   const tails = tailsOf(rule)
   const parts = [
@@ -176,7 +180,7 @@ function modelFor(
   return {
     id: parts.join("-"),
     version: ENGINE_VERSION,
-    isOfPackage: false,
+    isForeign: false,
     blends: tails === undefined,
   }
 }
@@ -197,14 +201,15 @@ function inputsOf({ rule, view }: PredictionSeen, model: Model): OddsInputs {
     own_odds_share: basis && model.blends ? basis.share : null,
     kalshi_bid: isPriced ? view.bid : null,
     kalshi_ask: isPriced ? view.ask : null,
-    package_odds: model.isOfPackage ? view.model : null,
-    package_blended: model.isOfPackage ? view.blended : null,
+    package_odds: model.isForeign ? view.model : null,
+    package_blended: model.isForeign && model.blends ? view.blended : null,
   }
 }
 
 function agesOf(
   { ts, quoteAgeMs, indexTs, minuteTs, nightTs }: SeenView,
-  inputs: OddsInputs
+  inputs: OddsInputs,
+  model: Model
 ): PredictionRow["ages"] {
   const since = (then: number | null | undefined): number | null =>
     then == null ? null : Math.round(ts - then)
@@ -217,7 +222,8 @@ function agesOf(
     own_odds_share: since(nightTs ?? Math.floor(ts / DAY) * DAY),
     kalshi_bid: price,
     kalshi_ask: price,
-    package_odds: since(minuteTs),
+    // A package answers every minute. No view says of which second the variables of a model are.
+    package_odds: model.id === "package" ? since(minuteTs) : null,
     package_blended: since(minuteTs),
   }
   return Object.fromEntries(
@@ -240,14 +246,14 @@ export function predictionRow(seen: PredictionSeen): PredictionRow {
     bid: inputs.kalshi_bid,
     ask: inputs.kalshi_ask,
   })
-  // A package need not blend its odds.
+  // Those of others need not be blended.
   const own =
-    model.blends && !(model.isOfPackage && view.blended === null)
+    model.blends && !(model.isForeign && view.blended === null)
       ? view.blended
       : raw
   const why: FallbackReason | null =
     raw === null
-      ? basis
+      ? basis && !model.isForeign
         ? "own_odds_not_trusted"
         : "no_own_odds"
       : own === null
@@ -268,7 +274,7 @@ export function predictionRow(seen: PredictionSeen): PredictionRow {
     role: "champion",
     inputs,
     inputsHash: hashOf(inputs),
-    ages: agesOf(view, inputs),
+    ages: agesOf(view, inputs, model),
     kalshi: { bid, ask, implied },
     raw,
     blended: why === null ? own : implied,
@@ -289,7 +295,7 @@ export interface Rebuilt {
 
 /**
  * Makes the odds of a row again from its inputs, with the code of today. Null for odds that this code cannot make: those of
- * a package, and those of another version of the engine.
+ * a package or of a model over variables, and those of another version of the engine.
  *
  * The inputs say what the odds were made from and not whether they were trusted. So where the row has none of our own, only
  * Kalshi's price is made again.
@@ -306,7 +312,7 @@ export function rebuiltOdds({
   const inputsHash = hashOf(inputs)
   const market = impliedOdds({ bid: inputs.kalshi_bid, ask: inputs.kalshi_ask })
   if (saved === null) return { inputsHash, raw: null, blended: market }
-  if (modelId === PACKAGE || modelVersion !== ENGINE_VERSION) return null
+  if (isForeign(modelId) || modelVersion !== ENGINE_VERSION) return null
   const { average_mean: mean, average_sd: sd } = inputs
   if (mean === null || sd === null) return null
   const fair = fairValue(

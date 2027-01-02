@@ -33,6 +33,8 @@ const move = between(0.1, 500)
 
 /** What a contract type calls its model: `modelVersion` in `platform/contract-type.ts`. Letters and signs, without a space. */
 const MODEL_VERSION = /^[\x21-\x7e]{1,80}$/
+/** What names a model over variables: `modelHash` in `models/model.ts`. */
+const MODEL_HASH = /^[0-9a-f]{64}$/
 
 const entry = z.discriminatedUnion("kind", [
   z.strictObject({
@@ -42,8 +44,8 @@ const entry = z.discriminatedUnion("kind", [
     odds: z.enum(["blended", "model"]),
     numbers: z
       .enum(
-        ["nightly", "package"],
-        'Has to be "nightly" or "package", or left out.'
+        ["nightly", "package", "variables"],
+        'Has to be "nightly", "package" or "variables", or left out.'
       )
       .optional(),
     modelVersion: z
@@ -191,6 +193,13 @@ const fields = z.strictObject({
       moveBy: between(0.1, 50).optional(),
     })
     .optional(),
+  stakeModelVersion: z
+    .string()
+    .regex(
+      MODEL_HASH,
+      "The stake goes by one model. Give the hash of its document: 64 digits from 0 to 9 and a to f, or leave this out. A fixed stake does not look at it."
+    )
+    .optional(),
 }) satisfies z.ZodType<Rule>
 
 /** A rule that was saved before a Kelly size had a bankroll and a cap. */
@@ -219,6 +228,7 @@ function* contradictions({
   size,
   every,
   pace,
+  stakeModelVersion,
 }: Rule): Generator<[field: string, message: string]> {
   const { secondsLeft, price, hours } = filters
   if (secondsLeft.min >= secondsLeft.max)
@@ -265,23 +275,47 @@ function* contradictions({
     ]
   if (entry.kind === "edge") {
     const isOfPackage = entry.numbers === "package"
+    const isOfVariables = entry.numbers === "variables"
     // Another model gives other odds, and that is another strategy. So a rule names the one it was made for.
     if (isOfPackage && entry.modelVersion === undefined)
       yield [
         "entry.modelVersion",
         "Odds from a package of contract types come from one version of its model. Name the version that this rule was made for.",
       ]
-    if (!isOfPackage && entry.modelVersion !== undefined)
+    if (!isOfPackage && !isOfVariables && entry.modelVersion !== undefined)
       yield [
         "entry.modelVersion",
-        'Only odds from a package have the version of a model. Set the numbers to "package", or leave this out.',
+        'Only odds from a package or from a model over variables name a model. Set the numbers to "package" or "variables", or leave this out.',
       ]
+    if (isOfVariables) {
+      if (!MODEL_HASH.test(entry.modelVersion ?? ""))
+        yield [
+          "entry.modelVersion",
+          "Odds from a model over variables come from one model. Give the hash of its document: 64 digits from 0 to 9 and a to f.",
+        ]
+      // The blend is learned from our own pricing model's trust, which says nothing of this model.
+      if (entry.odds !== "model")
+        yield [
+          "entry.odds",
+          'The odds of a model over variables are not mixed with the price. Set this to "model".',
+        ]
+      if (market !== "updown")
+        yield [
+          "entry.numbers",
+          "A model over variables reads the whole order book, which the bot hears of up-or-down contracts alone. Choose that market, or leave this out.",
+        ]
+    }
     if (isOfPackage && market === "ladder")
       yield [
         "entry.numbers",
         "A rule for all levels of an hour goes by ktrader's own odds with tails that no package has. Choose another market, or leave this out.",
       ]
   }
+  if (stakeModelVersion !== undefined && market !== "updown")
+    yield [
+      "stakeModelVersion",
+      "A model over variables reads the whole order book, which the bot hears of up-or-down contracts alone. Choose that market, or leave this out.",
+    ]
   if (entry.kind === "last_window" && market !== "updown")
     yield [
       "entry.kind",
