@@ -395,6 +395,18 @@ describe("the registry", () => {
     expect(createRegistry(ALL_SETTINGS).id).toBe(registry.id)
   })
 
+  it("has one id for the same trading hours, in whatever order a file names them", () => {
+    const { week, days } = ALL_SETTINGS.stockHours ?? { week: [], days: {} }
+    const turned = Object.fromEntries(Object.entries(days).reverse())
+    expect(Object.keys(turned)).not.toEqual(Object.keys(days))
+    const idOf = (stockHours: typeof ALL_SETTINGS.stockHours) =>
+      createRegistry({ ...ALL_SETTINGS, stockHours }).id
+    expect(idOf({ days: turned, week })).toBe(registry.id)
+    expect(idOf({ week, days: { ...days, "2030-01-03": [] } })).not.toBe(
+      registry.id
+    )
+  })
+
   it("refuses two of one name and version, and one that does not say what it reads", () => {
     expect(() => registryOf(TEST_SETTINGS, [honest, honest])).toThrow(
       columnOf(honest)

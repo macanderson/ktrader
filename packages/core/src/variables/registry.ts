@@ -19,6 +19,7 @@ import { COUNTING } from "./past"
 import { checkSettings } from "./settings"
 import type { VariableSettings } from "./settings"
 import type { Inputs, LastTrades, OrderSum, View } from "./view"
+import type { Timetable } from "../trading-hours"
 import { CONTRACT } from "../units"
 
 export interface Variable {
@@ -376,12 +377,21 @@ function idOf(settings: VariableSettings, columns: string[]): string {
       ? [`minute spans ${settings.minuteSpans.join(",")}`]
       : []),
     ...(settings.stockHours
-      ? [`stock hours ${checksum([JSON.stringify(settings.stockHours)])}`]
+      ? [`stock hours ${checksum([hoursText(settings.stockHours)])}`]
       : []),
   ]
   return [...parts, `variables ${columns.length} ${checksum(columns)}`].join(
     "; "
   )
+}
+
+/** The same hours give the same text, in whatever order a file names them. */
+function hoursText({ week, days }: Timetable): string {
+  const dates = Object.keys(days).sort()
+  return JSON.stringify({
+    week,
+    days: Object.fromEntries(dates.map((date) => [date, days[date]])),
+  })
 }
 
 /** FNV-1a. It only has to tell two sets of names apart. */
