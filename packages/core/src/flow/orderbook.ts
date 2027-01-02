@@ -14,6 +14,8 @@ export class LiveBook {
   private readonly levels: Record<BookSide, Map<Price, Qty>>
   /** Kept up to date with every change, because it is asked for far more often than it moves. */
   private readonly best: Record<BookSide, Price | null>
+  /** `Book.seq`. Set by who reads the exchange's messages. */
+  seq: number | null = null
 
   constructor(
     readonly ticker: string,
@@ -69,7 +71,10 @@ export class LiveBook {
       Array.from(this.levels[name], ([price, qty]) => ({ price, qty })).sort(
         (a, b) => (isBetter(name, a.price, b.price) ? -1 : 1)
       )
-    return { ticker: this.ticker, ts, bids: side("bid"), asks: side("ask") }
+    return {
+      ...{ ticker: this.ticker, ts, bids: side("bid"), asks: side("ask") },
+      ...(this.seq !== null && { seq: this.seq }),
+    }
   }
 }
 
