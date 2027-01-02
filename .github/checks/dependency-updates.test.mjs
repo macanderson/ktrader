@@ -108,7 +108,10 @@ describe("the scan of the images", () => {
   it("looks at the images of the bot, the recorder and the web app every night", () => {
     const text = read(WORKFLOW)
     assert.match(text, /^ {4}- cron: /m)
-    assert.match(text, /image-holes\.sh ktrader-bot ktrader-recorder ktrader-web$/m)
+    assert.match(
+      text,
+      /image-holes\.sh ktrader-bot ktrader-recorder ktrader-web$/m
+    )
   })
 
   it("names no hole in a log that everybody can read", () => {
