@@ -19,6 +19,7 @@ import { AgentChart } from "@/components/agent/chart"
 import { Composer } from "@/components/agent/composer"
 import { Log } from "@/components/agent/log"
 import { Markdown } from "@/components/agent/markdown"
+import { Queue } from "@/components/agent/queue"
 import { AnswerActions } from "@/components/agent/sessions/answer-actions"
 import { useSessionDrawer } from "@/components/agent/sessions/drawer"
 import { ThinkingStep, ToolCall } from "@/components/agent/step"
@@ -108,10 +109,21 @@ function useChat(): ChatLink {
 /** The agent, one button away on every page. */
 export function AgentPanel() {
   const [isOpen, setOpen] = React.useState(false)
+  /** Stops the answer that runs. Null while none does. */
+  const stop = React.useRef<(() => void) | null>(null)
   // A page that was left stays in the document, hidden. The panel must not be open when it comes back.
   React.useLayoutEffect(() => () => setOpen(false), [])
   return (
-    <Sheet open={isOpen} onOpenChange={setOpen}>
+    <Sheet
+      open={isOpen}
+      onOpenChange={(isNext, details) => {
+        // Escape ends the answer first, and then the panel.
+        if (details.reason === "escape-key" && stop.current) {
+          details.cancel()
+          stop.current()
+        } else setOpen(isNext)
+      }}
+    >
       <SheetTrigger
         render={
           <Button
@@ -130,19 +142,23 @@ export function AgentPanel() {
         showCloseButton={false}
         className="gap-0 bg-background text-foreground data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
       >
-        <Conversation />
+        <Conversation stopRef={stop} />
       </SheetContent>
     </Sheet>
   )
 }
 
 /** Mounted only while the panel is open. */
-function Conversation() {
+function Conversation({
+  stopRef,
+}: {
+  /** What the Escape key does while an answer runs. */
+  stopRef: React.RefObject<(() => void) | null>
+}) {
   const chat = useChat()
-  const { thread, isCutOff, stopProblem } = React.useSyncExternalStore(
-    chat.subscribe,
-    chat.get
-  )
+  const { thread, isCutOff, stopProblem, queueProblem } =
+    React.useSyncExternalStore(chat.subscribe, chat.get)
+  const [draft, setDraft] = React.useState("")
   const { pending } = thread
   const isBusy = isAnswering(thread)
   const [settings, setSettings] = React.useState<AgentSettingsShown | null>(
@@ -169,9 +185,24 @@ function Conversation() {
     show: chat.enter,
     startNew: chat.startNew,
   })
+  // Escape in the list of sessions is not about the answer below it.
+  const isStoppable = isBusy && !drawer.isCovered
+  React.useEffect(() => {
+    stopRef.current = isStoppable ? () => void chat.stop() : null
+    return () => {
+      stopRef.current = null
+    }
+  }, [chat, stopRef, isStoppable])
+
   const send = (text: string): void => {
     drawer.leave()
     void chat.send(text)
+  }
+  const sendNow = (text: string): void => {
+    drawer.leave()
+    const first = thread.queue?.items.find(({ isNow }) => !isNow)
+    if (text.trim() !== "") void chat.send(text, true)
+    else if (first) void chat.arrange({ kind: "now", id: first.id })
   }
 
   return (
@@ -299,12 +330,25 @@ function Conversation() {
             )}
         </Log>
         {settings && <Missing settings={settings} />}
+        <Queue
+          key={thread.id}
+          thread={thread}
+          problem={queueProblem}
+          chat={chat}
+          isBusy={isBusy}
+          onLost={(text) =>
+            setDraft((draft) => (draft === "" ? text : `${draft}\n${text}`))
+          }
+        />
         <Composer
           settings={settings}
           picked={thread.picked ?? {}}
           onPick={chat.pick}
           isBusy={isBusy}
+          draft={draft}
+          onDraft={setDraft}
           onSend={send}
+          onSendNow={sendNow}
           onStop={() => void chat.stop()}
         />
       </div>

@@ -34,6 +34,7 @@ import {
 } from "./agent/settings/route"
 import { GET as getChat } from "./agent/chat/route"
 import { POST as postMessage } from "./agent/message/route"
+import { POST as postQueue } from "./agent/queue/route"
 import { POST as postStop } from "./agent/stop/route"
 import { GET as getBacktest } from "./backtest/route"
 import { POST as postRule } from "./backtest/rules/route"
@@ -256,6 +257,10 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
   [
     "POST /api/agent/message",
     () => postMessage(post("/api/agent/message", {}, SAME_SITE)),
+  ],
+  [
+    "POST /api/agent/queue",
+    () => postQueue(post("/api/agent/queue", {}, SAME_SITE)),
   ],
   [
     "POST /api/agent/stop",

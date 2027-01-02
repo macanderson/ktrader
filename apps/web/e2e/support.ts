@@ -58,7 +58,8 @@ export const test = watched.extend<{ problems: string[] }>({
       page.on("requestfailed", (request) => {
         const error = request.failure()?.errorText ?? ""
         // Ended by the page itself. Next.js cancels the rest of a page answer that it no longer needs,
-        // and the chat ends its connection when it is closed (`close` in `lib/agent/link.ts`).
+        // and the chat ends its connection when it is closed or connects anew (`close` and
+        // `connectAgain` in `lib/agent/link.ts`).
         const { pathname, searchParams } = new URL(request.url())
         if (
           error === "net::ERR_ABORTED" &&

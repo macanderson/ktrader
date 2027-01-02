@@ -80,6 +80,7 @@ const ADDRESSES: Record<RouteClass, string[]> = {
     "/api/kalshi/check",
     "/api/agent/chat",
     "/api/agent/message",
+    "/api/agent/queue",
     "/api/agent/stop",
     "/api/capabilities/bot_start/more",
     "/api/mcp/more",

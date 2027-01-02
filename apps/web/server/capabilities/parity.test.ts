@@ -70,6 +70,7 @@ const ROUTES: Record<string, Entry> = {
   "agent/sessions/[id] GET": ["conversation_read", "coding_read"],
   "agent/chat GET": "It is the agent, as it answers.",
   "agent/message POST": "It is the agent.",
+  "agent/queue POST": "It is the messages that wait for the agent.",
   "agent/stop POST": "It ends an answer of the agent itself.",
   "capabilities GET": "It is the list itself.",
   "capabilities/openapi GET": "It is the list itself, as an OpenAPI document.",

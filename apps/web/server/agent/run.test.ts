@@ -1,214 +1,40 @@
 /** An answer does not depend on who reads it, and no change is made twice. */
 import { askModel } from "@ktrader/agent/ask"
 import { connectStella } from "@ktrader/agent/stella"
-import { type FakeEngine, fakeEngine } from "@ktrader/agent/testing/engine"
-import { fakeOpenAi, type Said } from "@ktrader/agent/testing/openai"
 import { AT_OPENROUTER } from "@ktrader/agent/testing/provider"
 import { listAll } from "@ktrader/capabilities/registry"
-import { readBotControl, readOwnTrades, writeBotStatus } from "@ktrader/db"
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest"
+import { readBotControl, readOwnTrades } from "@ktrader/db"
+import { beforeEach, expect, it, vi } from "vitest"
 
-import { parsePlace, type Place } from "../../lib/agent/conversation"
 import { AgentProblem } from "../../lib/agent/client"
-import { type Link, openLink } from "../../lib/agent/link"
+import { parsePlace, type Place } from "../../lib/agent/conversation"
 import { isAnswering, type Thread, threadOf } from "../../lib/agent/thread"
 import { type Context, yes } from "../capabilities/handler"
-import { saveTalk } from "../testing/chats"
-import { withWhy } from "../testing/invoke"
-import { botStatus, OWNER, type TestTools, testTools } from "../testing/tools"
-
-import { type Answer, type AnswerKey, chatsOf } from "./chats"
-import { followChat } from "./follow"
-import { sessionBookOf } from "./session-book"
-import { eventLine } from "./turn"
 import {
-  FROM_OUTSIDE,
-  LEASE_MS,
-  MOST_RUNS,
-  RESUME_WITHIN_MS,
-  runAnswer,
-  type Runner,
-} from "./run"
+  agentWorld,
+  gate,
+  KEY,
+  LOOK,
+  NOTE,
+  REAL,
+  START,
+  words,
+} from "../testing/agent"
+import { saveTalk } from "../testing/chats"
+import { OWNER, type TestTools } from "../testing/tools"
 
-const REAL = { ...OWNER, side: "real" } as const
-const KEY: AnswerKey = { chat: "talk", turn: "one" }
-let engine: FakeEngine
+import { type Answer, chatsOf } from "./chats"
+import { RESUME_WITHIN_MS } from "./queue"
+import { FROM_OUTSIDE, LEASE_MS, MOST_RUNS, runAnswer } from "./run"
+import { sessionBookOf } from "./session-book"
+
+const world = agentWorld()
+const { server, chats, begin, saved, api, page } = world
 let tools: TestTools
-let stopping: AbortController
-beforeAll(async () => {
-  engine = await fakeEngine()
-  vi.spyOn(console, "log").mockImplementation(() => undefined)
-})
-afterAll(() => engine.close())
 beforeEach(async () => {
-  tools = testTools()
-  stopping = new AbortController()
-  await writeBotStatus(tools.store, REAL, botStatus("live"))
+  tools = await world.fresh()
 })
 
-/** Something that a test opens. */
-function gate() {
-  let open = (): void => undefined
-  const opened = new Promise<void>((resolve) => (open = resolve))
-  return { open, opened }
-}
-
-/** A server whose model answers as told, each answer once its gate is open. */
-function server(
-  answers: { say: Said; after?: Promise<void> }[],
-  over: Partial<Runner> = {}
-) {
-  const router = fakeOpenAi(
-    (_, count) => answers[count - 1]?.say ?? { text: "" }
-  )
-  let count = 0
-  const fetch: typeof globalThis.fetch = async (input, init) => {
-    const wait = answers[count++]?.after
-    if (wait)
-      await Promise.race([
-        wait,
-        new Promise((_, reject) =>
-          init?.signal?.addEventListener("abort", () =>
-            reject(init.signal?.reason as Error)
-          )
-        ),
-      ])
-    return router.fetch(input, init)
-  }
-  const runner: Runner = {
-    tools,
-    viewer: OWNER,
-    stopping: stopping.signal,
-    connect: () =>
-      Promise.resolve(
-        yes({
-          stella: connectStella(engine),
-          askers: [
-            {
-              provider: AT_OPENROUTER,
-              ask: askModel({ provider: AT_OPENROUTER, key: "key", fetch }),
-            },
-          ] as const,
-          limitUsd: 1,
-        })
-      ),
-    ...over,
-  }
-  return { runner, asked: router.asked }
-}
-
-const chats = () => chatsOf(tools.store, OWNER)
-const begin = (id = "one", message = "Hello", conversation = "talk") =>
-  chats().begin({ id, conversation, message, history: [] }, tools.now())
-const saved = async (key = KEY): Promise<Answer> => {
-  const { value } = await chats().loadAnswer(key)
-  if (!value) throw new Error("There is no answer.")
-  return value
-}
-
-/** The API of ktrader for a page, with the handlers that the routes use. */
-function api(runner: Runner) {
-  const open = new Set<AbortController>()
-  const lists: (string | null)[] = []
-  let isDown = false
-  const ask = async (path: string, init: RequestInit): Promise<Response> => {
-    if (isDown) throw new AgentProblem("No network.")
-    const url = new URL(path, "https://ktrader.test")
-    const body = JSON.parse(
-      (init.body as string | undefined) ?? "null"
-    ) as never
-    if (url.pathname === "/api/agent/message") {
-      const begun = await chats().begin(body, tools.now())
-      if (!begun.ok) throw new AgentProblem("Busy.", 409, "busy")
-      const { conversation: chat, id: turn } = body as {
-        conversation: string
-        id: string
-      }
-      void runAnswer({ chat, turn }, runner)
-      return Response.json({})
-    }
-    if (url.pathname === "/api/agent/stop") {
-      const { conversation: chat, turn } = body as {
-        conversation: string
-        turn: string
-      }
-      await chats().askToStop({ chat, turn }, tools.now())
-      return Response.json({})
-    }
-    const id =
-      url.searchParams.get("conversation") ?? (await chats().latestChat())
-    lists.push(url.searchParams.get("after"))
-    const chat = id === null ? null : await chats().loadChat(id)
-    if (!chat) return new Response(eventLine({ type: "none" }))
-    const cut = new AbortController()
-    open.add(cut)
-    init.signal?.addEventListener("abort", () => cut.abort())
-    return new Response(
-      followChat({
-        chats: chats(),
-        chat,
-        from: parsePlace(url.searchParams.get("after")),
-        signal: cut.signal,
-        lifetimeMs: 60_000,
-        now: tools.now,
-        revive: (key) => void runAnswer(key, runner),
-      })
-    )
-  }
-  return {
-    ask,
-    lists,
-    /** The network goes away in the middle. */
-    cut(): void {
-      isDown = true
-      for (const one of open) one.abort()
-      open.clear()
-    },
-    back: (): void => void (isDown = false),
-  }
-}
-
-const links: Link[] = []
-function page(
-  ask: ReturnType<typeof api>["ask"],
-  thread: Thread = { id: "fresh", items: [], isFresh: true }
-) {
-  const kept = { thread }
-  let ids = 0
-  const link = openLink({
-    ask,
-    thread,
-    keep: (next) => void (kept.thread = next),
-    newId: () => `page-${links.length}-${++ids}`,
-    pauseMs: 5,
-  })
-  link.open()
-  links.push(link)
-  return { link, kept, items: () => link.get().thread.items }
-}
-const words = (link: Link): string =>
-  link
-    .get()
-    .thread.items.flatMap((item) => ("text" in item ? [item.text] : []))
-    .join("|")
-
-const NOTE: Said = {
-  calls: [
-    {
-      name: "own_price_save",
-      input: { ticker: "KXBTC15M-26DEC281430-30", contract: "yes", cents: 40 },
-    },
-  ],
-}
-const LOOK: Said = { calls: [{ name: "bot_status", input: { bot: "real" } }] }
-const START: Said = {
-  calls: [
-    {
-      name: "bot_start",
-      input: withWhy("bot_start", { bot: "real", minutes: null }),
-    },
-  ],
-}
 const notes = async (): Promise<number> =>
   (await readOwnTrades(tools.store, REAL))?.length ?? 0
 const isOn = async (): Promise<boolean> =>
@@ -388,11 +214,6 @@ it("keeps a message that was written before the newest conversation had come", a
   await vi.waitFor(() => expect(words(link)).toBe("New|Two."))
 })
 
-it("takes one message at a time", async () => {
-  await begin()
-  expect(await begin("two")).toEqual({ ok: false, why: "busy" })
-})
-
 it("stops from a page that came back or another device, and keeps what was there", async () => {
   const { runner } = server([
     { say: { ...LOOK, text: "I look." } },
@@ -508,7 +329,7 @@ async function died(over: Partial<Answer>): Promise<void> {
 const startCall = {
   id: "call",
   name: "bot_start",
-  input: START.calls?.[0]?.input,
+  input: START.calls[0]?.input,
   isChange: true,
   run: 1,
 }
@@ -657,7 +478,7 @@ it("does not take a look that began before a change broke off for one after it",
   }
   const { runner, asked } = server(
     [
-      { say: { calls: [...(NOTE.calls ?? []), ...(LOOK.calls ?? [])] } },
+      { say: { calls: [...NOTE.calls, ...LOOK.calls] } },
       { say: NOTE },
       { say: LOOK },
       { say: NOTE },
@@ -775,11 +596,11 @@ it("hands an answer on when its server is stopped", async () => {
   })
   const work = runAnswer(KEY, runner)
   await vi.waitFor(async () => expect((await saved()).runs).toBe(1))
-  stopping.abort()
+  world.stopServer()
   await work
   expect(await saved()).toMatchObject({ state: "running", run: null })
   expect(await chats().listRunning()).toEqual([KEY])
-  stopping = new AbortController()
+  world.startServer()
   await runAnswer(KEY, server([{ say: { text: "Hi." } }]).runner)
   expect(await saved()).toMatchObject({ state: "done", runs: 2 })
 })

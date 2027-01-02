@@ -292,6 +292,13 @@ const DECEMBER = "?from=2026-12-01&to=2026-12-31&manual=1&balances=1"
 const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
   "agent/chat": (ids) => [{}, { query: `?conversation=${ids.chat}` }],
   "agent/message": (ids) => [{ method: "POST", body: aMessage(ids) }],
+  "agent/queue": (ids) => [
+    { method: "POST", body: { conversation: ids.chat, kind: "resume" } },
+    ...(["edit", "now", "remove"] as const).map((kind) => ({
+      method: "POST" as const,
+      body: { conversation: ids.chat, kind, id: ids.turn },
+    })),
+  ],
   "agent/sessions": (ids) => [
     {},
     { query: "?kind=coding&archived=1" },
