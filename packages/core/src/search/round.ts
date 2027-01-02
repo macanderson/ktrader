@@ -113,6 +113,8 @@ export interface RoundState {
   bar: Bar | null
   passed: number
   stands: Stands[]
+  /** Groups in which every order waits. Bars do not say what those get, so they wait for a replay of recorded books. */
+  needBooks: number
   replays: ReplayResult[]
   /** Those whose place in the check was given, in order. */
   toCheck: { hash: string; adds: number }[]
@@ -175,6 +177,7 @@ export const newRound = (
   bar: null,
   passed: 0,
   stands: [],
+  needBooks: 0,
   replays: [],
   toCheck: [],
   checks: [],
@@ -301,13 +304,20 @@ export function roundSteps(input: RoundInput, started: RoundState): RoundSteps {
         bought: boughtBits(looks, scorer.trades(one.rule, span)),
       }
     })
-    const groups = groupsOf(ranked.toSorted((a, b) => b.smooth - a.smooth))
-    const standing = groups.flatMap((group) => {
+    // A rule whose orders wait stands for nobody while one is there that can be replayed.
+    const waits = ({ rule }: { rule: SearchRule }): number =>
+      rule.order.kind === "wait" ? 1 : 0
+    const groups = groupsOf(
+      ranked.toSorted((a, b) => waits(a) - waits(b) || b.smooth - a.smooth)
+    )
+    const broad = groups.flatMap((group) => {
       const [first] = group
       return first && first.broad >= BROAD
         ? [{ first, size: group.length }]
         : []
     })
+    const standing = broad.filter(({ first }) => waits(first) === 0)
+    state.needBooks = broad.length - standing.length
     const byHash = new Map(standing.map((one) => [one.first.hash, one]))
     // Those with a place are the ones that add most to what the bots trade.
     const taken = chosen(
@@ -338,15 +348,6 @@ export function roundSteps(input: RoundInput, started: RoundState): RoundSteps {
     if (!one) {
       givePlaces()
       state.stage = "check"
-      return
-    }
-    if (one.rule.order.kind === "wait") {
-      state.replays.push({
-        hash: one.hash,
-        result: NOTHING,
-        problem:
-          "Its orders wait, and bars do not say what they would get. It needs a replay of recorded books.",
-      })
       return
     }
     const result = confirmed(looks, scorer, one.rule, span)
@@ -448,14 +449,6 @@ export function roundSteps(input: RoundInput, started: RoundState): RoundSteps {
       return scored
     },
   }
-}
-
-const NOTHING: Confirmed = {
-  plain: summarize([]),
-  late: summarize([]),
-  stepWorse: summarize([]),
-  centWorse: summarize([]),
-  halves: [summarize([]), summarize([])],
 }
 
 /** The rules of a round that passed everything, the one that adds most first. */

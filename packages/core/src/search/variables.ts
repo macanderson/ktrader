@@ -242,9 +242,7 @@ export const SEARCH_VARIABLES: readonly SearchVariable[] = [
     knownAfterMs: 0,
     isMirrored: true,
     read: (bars, bar, side) =>
-      bars.floorStrike === null
-        ? NaN
-        : sign(side) * (indexAt(bars, bar) / bars.floorStrike - 1) * 10_000,
+      sign(side) * (indexAt(bars, bar) / bars.floorStrike - 1) * 10_000,
   },
   {
     id: "safety@1",
@@ -254,7 +252,7 @@ export const SEARCH_VARIABLES: readonly SearchVariable[] = [
     isMirrored: true,
     read: (bars, bar, side) => {
       const move = bars.nightly?.expectedMove ?? bars.expectedMove
-      if (bars.floorStrike === null || move === null) return NaN
+      if (move === null) return NaN
       const left =
         (bars.closeTs - endOfLook(bars, bar)) / (bars.closeTs - bars.openTs)
       const away = indexAt(bars, bar) / bars.floorStrike - 1

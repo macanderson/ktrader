@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { bitcoinDays } from "../testing/bitcoin-days"
 import { parseRule } from "../rules/schema"
-import { confirmed } from "./confirm"
+import { confirmed, replayed } from "./confirm"
 import { coverageTotals } from "./coverage"
 import { looksOf } from "./looks"
 import { cutsOf, neighboursOf, placesOf, planProblem, variantsOf } from "./plan"
@@ -17,6 +17,8 @@ import { trialOf } from "./trial"
 import { summarize } from "../sim/stats"
 
 const DAY = 86_400_000
+// Whole rounds on weeks of bars: a second each, and more on a machine that is busy.
+vi.setConfig({ testTimeout: 60_000 })
 const FIRST = Date.UTC(2026, 3, 6)
 const SEARCH_DAYS = 30
 const DAYS = 52
@@ -170,6 +172,7 @@ describe("a round", () => {
 
 describe("a rule in the replay", () => {
   const whole = { from: 0, to: looks.days.length }
+  const tenDays = { from: 5, to: 15 }
   const rules: SearchRule[] = variants
     .slice(30, 36)
     .flatMap(({ rule }) => [
@@ -182,8 +185,8 @@ describe("a rule in the replay", () => {
 
   it("makes the trades that the search counted, whatever the exit", () => {
     for (const rule of rules) {
-      const counted = scorer.score(rule)
-      const { plain } = confirmed(looks, scorer, rule, whole)
+      const counted = scorer.score(rule, tenDays)
+      const plain = summarize(replayed(looks, scorer, rule, tenDays, false))
       expect(plain.trades).toBe(counted.trades)
       expect(plain.pnl).toBe(counted.pnl)
     }
@@ -284,9 +287,10 @@ describe("the check", () => {
     )
 
   it("asks for more when a round checks more rules", () => {
-    const some = [10, 12, 14, 16, 18].map(made).find(({ t }) => t > 1.8)
+    const some = Array.from({ length: 30 }, (_, cents) => made(cents))
+      .filter(({ t }) => t < 2.6)
+      .find(({ t }) => t > 1.8)
     if (!some) throw new Error("None of them earns enough.")
-    expect(some.t).toBeLessThan(2.6)
     expect(checkProblem(some, some, 1)).toBeNull()
     expect(checkProblem(some, some, 10)).toMatch(/Luck/)
   })

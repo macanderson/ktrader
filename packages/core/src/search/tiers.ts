@@ -12,7 +12,8 @@
  *    made money, when it still earns with one order in four late (`withLate`), and when it
  *    still earns with every fill one step of the price worse. What is left with every order
  *    late, and with every fill a whole cent worse, is shown and is no bar: the first is the
- *    far end of what bars allow, and near 99 cents a cent is ten steps.
+ *    far end of what bars allow, and near 99 cents a cent is ten steps. A rule whose orders
+ *    wait never gets here: it is scored and counted, and needs recorded books to go on.
  * 3. CHECKED, 10 a round and 200 in all at most, each idea once, on days that chose
  *    nothing. It passes when luck alone does as well in one of twenty rounds: the 5% are
  *    shared out over the rules that the round checks. Older research has seen these days, and
