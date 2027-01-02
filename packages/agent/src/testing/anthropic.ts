@@ -6,6 +6,9 @@ export type ClaudeSaid =
       text?: string
       thinking?: string
       calls?: { name: string; input: object }[]
+      /** What a tool of Anthropic's own brought, as whole blocks. They come before the text. */
+      brought?: ({ type: string } & Record<string, unknown>)[]
+      searches?: number
       stop?: string
       usage?: {
         read?: number
@@ -83,6 +86,7 @@ export function fakeAnthropic(
             { type: "signature_delta", signature: `signed ${asked.length}` },
           ],
         })
+      for (const start of said.brought ?? []) blocks.push({ start, deltas: [] })
       if (text !== undefined)
         blocks.push({
           start: { type: "text", text: "", citations: null },
@@ -136,7 +140,15 @@ export function fakeAnthropic(
               said.stop ?? (made.length > 0 ? "tool_use" : "end_turn"),
             stop_sequence: null,
           },
-          usage: { output_tokens: usage.written ?? 10 },
+          usage: {
+            output_tokens: usage.written ?? 10,
+            ...(said.searches !== undefined && {
+              server_tool_use: {
+                web_search_requests: said.searches,
+                web_fetch_requests: 0,
+              },
+            }),
+          },
         },
         { type: "message_stop" },
       ]

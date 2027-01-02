@@ -33,8 +33,6 @@ import { changeApprovals, fileOld } from "./store"
 export interface Asker extends ChangeContext {
   /** The conversation in the app, or the wake of the shepherd. Null for the other ways. */
   conversation: string | null
-  /** Fires once nobody waits for the answer any more. A change that has not begun by then does not begin. */
-  over?: AbortSignal
 }
 
 const TOO_LATE = no(

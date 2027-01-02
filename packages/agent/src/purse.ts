@@ -21,6 +21,8 @@ export interface Purse {
     model: string
     costUsd: number | null
     used: TokensUsed
+    /** What came on top of the tokens, such as the price of a search on the web. */
+    feesUsd?: number
   }): number
 }
 
@@ -39,11 +41,11 @@ export function openPurse(limitUsd: number): Purse {
     get costUsd() {
       return costUsd
     },
-    pay({ model, costUsd: cost, used }) {
-      const counts = cost ?? assumedCost(model, used)
+    pay({ model, costUsd: cost, used, feesUsd = 0 }) {
+      const counts = (cost ?? assumedCost(model, used)) + feesUsd
       spentUsd += counts
       dearestUsd = Math.max(dearestUsd, counts)
-      costUsd = costUsd === null || cost === null ? null : costUsd + cost
+      costUsd = costUsd === null || cost === null ? null : costUsd + counts
       return counts
     },
   }

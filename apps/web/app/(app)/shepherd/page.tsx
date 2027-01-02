@@ -44,7 +44,7 @@ async function ShepherdBody({
   await connection()
   const from = beforeOf((await searchParams).before)
   const read = await pageReading("wakes", from)
-  if (!read.ok) return <NoAnswer />
+  if (!read.ok) return <NoAnswer why={read.why} />
   if (!read.value)
     return (
       <EmptyState
