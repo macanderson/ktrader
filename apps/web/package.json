@@ -18,6 +18,7 @@
     "@ktrader/billing": "workspace:*",
     "@ktrader/capabilities": "workspace:*",
     "@ktrader/charts": "workspace:*",
+    "@ktrader/reports": "workspace:*",
     "@ktrader/core": "workspace:*",
     "@ktrader/db": "workspace:*",
     "@ktrader/feeds": "workspace:*",

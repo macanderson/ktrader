@@ -404,6 +404,9 @@ importers:
       '@ktrader/live':
         specifier: workspace:*
         version: link:../../packages/live
+      '@ktrader/reports':
+        specifier: workspace:*
+        version: link:../../packages/reports
       '@ktrader/ui':
         specifier: workspace:*
         version: link:../../packages/ui
@@ -919,6 +922,43 @@ importers:
       stripe:
         specifier: 'catalog:'
         version: 23.4.0(@types/node@22.20.8)
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+      vitest:
+        specifier: 'catalog:'
+        version: 5.1.2(@opentelemetry/api@1.10.0)(@types/node@22.20.8)(vite@8.4.6(@types/node@22.20.8)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.16)(yaml@2.9.1))
+
+  packages/reports:
+    dependencies:
+      '@ktrader/capabilities':
+        specifier: workspace:*
+        version: link:../capabilities
+      '@ktrader/charts':
+        specifier: workspace:*
+        version: link:../charts
+      '@ktrader/ui':
+        specifier: workspace:*
+        version: link:../ui
+      '@pdf-lib/fontkit':
+        specifier: 1.1.1
+        version: 1.1.1
+      pdf-lib:
+        specifier: 1.17.1
+        version: 1.17.1
+    devDependencies:
+      '@ktrader/eslint-config':
+        specifier: workspace:*
+        version: link:../eslint-config
+      '@ktrader/typescript-config':
+        specifier: workspace:*
+        version: link:../typescript-config
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.8
+      eslint:
+        specifier: 'catalog:'
+        version: 10.17.0(jiti@2.7.0)
       typescript:
         specifier: 'catalog:'
         version: 6.0.3
@@ -2448,6 +2488,9 @@ packages:
 
   '@oxc-project/types@0.164.0':
     resolution: {integrity: sha512-1JjEcP70HexWwqyVcprAljkmeuPuX455ayiUrqnbXEt3NeN/N0+qxCkln3Gywccyd625TfmrqY3nwoLyKO6r6g==}
+
+  '@pdf-lib/fontkit@1.1.1':
+    resolution: {integrity: sha512-KjMd7grNapIWS/Dm0gvfHEilSyAmeLvrEGVcqLGi0VYebuqqzTbgF29efCx7tvx+IEbG3zQciRSWl3GkUSvjZg==}
 
   '@pdf-lib/standard-fonts@1.0.0':
     resolution: {integrity: sha512-hU30BK9IUN/su0Mn9VdlVKsWBS6GyhVfqjwl1FjZN4TxP6cCw0jP2w7V3Hf5uX7M0AZJ16vey9yE0ny7Sa59ZA==}
@@ -6421,6 +6464,10 @@ snapshots:
   '@opentelemetry/semantic-conventions@1.45.0': {}
 
   '@oxc-project/types@0.164.0': {}
+
+  '@pdf-lib/fontkit@1.1.1':
+    dependencies:
+      pako: 1.0.11
 
   '@pdf-lib/standard-fonts@1.0.0':
     dependencies:
