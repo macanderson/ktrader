@@ -13,6 +13,7 @@ import {
 import type { Micros } from "@ktrader/core/units"
 import {
   contracts,
+  decimal,
   dollars,
   fullDate,
   percent,
@@ -104,7 +105,7 @@ export function tradingRows({
 }: Pick<ReadyStatement, "statement" | "orders">): NumberRow[] {
   const { fall, heldMs, spanDays } = performance
   const ratio = (value: number | null) =>
-    value === null ? null : value.toFixed(2)
+    value === null ? null : decimal(value, 2)
   return [
     ["Profit before fees", signedDollars(performance.gross)],
     ["Fees", dollars(performance.fees)],

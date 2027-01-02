@@ -109,7 +109,7 @@ function account(now: number): AccountLedger {
       const sidePrice = pick(32, 68) * 100
       const price = buysYes ? sidePrice : 10_000 - sidePrice
       const qty = pick(4, 28) * CONTRACT
-      const ts = closeTs - pick(3, 12) * MINUTE
+      const ts = Math.min(closeTs - pick(3, 12) * MINUTE, now - MINUTE)
       // Made-up names: no rule of ktrader's is called like this.
       const placed =
         by === "bot"

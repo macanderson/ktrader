@@ -18,6 +18,7 @@ import {
   fullDate,
   percent,
   signedDollars,
+  timeOfDay,
 } from "@ktrader/ui/lib/format"
 
 import { sideOn, tickerName } from "@/lib/records"
@@ -98,7 +99,7 @@ export function scopeLines({
   return [
     hand,
     balances
-      ? "The balance holds everything that happened in the account, also what the trades above leave out."
+      ? "The balance holds everything that happened in the account."
       : "It shows profit alone: deposits, withdrawals and balances are left out on purpose.",
     ...unread.map(
       ({ list, problem }) => `Not in this statement: ${list}. ${problem}.`
@@ -365,7 +366,9 @@ export function statementReport(
         "Bought, ended",
         "words",
         ({ entryTs, exitTs }) =>
-          `${momentOf(entryTs)}, ${exitTs === null ? "open" : momentOf(exitTs)}`,
+          exitTs === null
+            ? `${momentOf(entryTs)}, still open`
+            : `${momentOf(entryTs)} to ${fullDate(entryTs) === fullDate(exitTs) ? timeOfDay(exitTs) : momentOf(exitTs)}`,
       ],
       ["Market", "words", ({ ticker }) => tickerName(ticker)],
       ["Side", "words", sideWords],

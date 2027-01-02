@@ -1,13 +1,14 @@
 import { generateKeyPairSync } from "node:crypto"
 
 import type { Viewer } from "@ktrader/db"
+import { memoryStore } from "@ktrader/db/blob"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { sampleLedger } from "../../e2e/reports-samples"
+import { sampleLedger, samplePaperLedger } from "../../e2e/reports-samples"
 import { readKeyOf } from "../../server/read-key"
 import { storageOf } from "../../server/storage"
 
-import { askedStatement, statementQuery } from "./api"
+import { askedStatement, type StatementAsk, statementQuery } from "./api"
 import { forgetLedger, readStatement, type StatementTools } from "./load"
 import { statementTools } from "./tools"
 
@@ -17,14 +18,22 @@ const viewer: Viewer = { userId: "owner", role: "owner" }
 
 const tools = (more: Partial<StatementTools> = {}): StatementTools => ({
   viewer,
+  store: memoryStore(),
+  caller: "person",
   openDb: () => Promise.resolve(null),
   now: () => NOW,
   key: () => Promise.resolve({ credentials: null }),
-  sample: sampleLedger("reports-account", NOW),
+  sample: {
+    real: sampleLedger("reports-account", NOW),
+    paper: samplePaperLedger("reports-account", NOW),
+  },
   ...more,
 })
 
-const DEFAULT = { from: null, to: null, manual: false, balances: false }
+const DEFAULT: StatementAsk = {
+  ...{ money: "real", bots: null, from: null, to: null },
+  ...{ manual: false, balances: false },
+}
 
 beforeEach(forgetLedger)
 
@@ -70,6 +79,27 @@ describe("the statement as the page and the agent read it", () => {
     expect(answer.statement.period).toEqual({
       ...{ from: "2027-01-01", to: "2027-01-01" },
     })
+  })
+
+  it("is of play money when asked, with the main paper bot alone unless others are chosen", async () => {
+    const answer = await readStatement(tools(), {
+      ...{ ...DEFAULT, money: "paper", balances: true },
+    })
+    if (answer.state !== "ready") throw new Error(answer.state)
+    expect(answer.money).toBe("paper")
+    expect(answer.chosen.map(({ id }) => id)).toEqual(["paper"])
+    expect(answer.bots.map(({ id }) => id)).toEqual(["paper"])
+    const { statement } = answer
+    expect(statement.cash).toMatchObject({
+      ...{ started: 1_000_000_000, deposits: 0, unexplained: 0 },
+    })
+    expect(statement.trades.every(({ bot }) => bot === "paper")).toBe(true)
+    // The bot is called by its name in the groups, and no trade of it is among the real ones.
+    const name = answer.chosen[0]?.name
+    expect(statement.performance.groups.bot).toMatchObject([{ name }])
+    const real = await readStatement(tools(), DEFAULT)
+    if (real.state !== "ready") throw new Error(real.state)
+    expect(real.statement.trades.some(({ bot }) => bot === "paper")).toBe(false)
   })
 
   it("says that the key is missing, and asks again the next time", async () => {
@@ -149,8 +179,8 @@ describe("the statement of a member", () => {
 
 describe("the address of a statement", () => {
   it("carries a choice there and back", () => {
-    const ask = {
-      ...{ from: "2026-12-01", to: "2026-12-31" },
+    const ask: StatementAsk = {
+      ...{ money: "real", bots: null, from: "2026-12-01", to: "2026-12-31" },
       ...{ manual: true, balances: false },
     }
     expect(statementQuery(ask)).toBe("?from=2026-12-01&to=2026-12-31&manual=1")
@@ -162,6 +192,25 @@ describe("the address of a statement", () => {
   it("is the owner's default when it says nothing", () => {
     expect(statementQuery(DEFAULT)).toBe("")
     expect(askedStatement(new URLSearchParams())).toEqual(DEFAULT)
+  })
+
+  it("names the money and the bots, each once", () => {
+    const ask: StatementAsk = {
+      ...DEFAULT,
+      ...{ money: "paper", bots: ["paper", "b00001"] },
+    }
+    expect(statementQuery(ask)).toBe("?money=paper&bot=paper&bot=b00001")
+    expect(
+      askedStatement(
+        new URLSearchParams("money=paper&bot=paper&bot=b00001&bot=paper")
+      )
+    ).toEqual(ask)
+    expect(askedStatement(new URLSearchParams("money=play"))).toHaveProperty(
+      "problem"
+    )
+    expect(askedStatement(new URLSearchParams("bot=../x"))).toHaveProperty(
+      "problem"
+    )
   })
 
   it("refuses a day that is none and days the wrong way round", () => {
