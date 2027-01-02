@@ -361,17 +361,23 @@ test("has one model and nothing to pick with another provider", async ({
 })
 
 test("leads to its settings while it has no key", async ({ page }) => {
-  // This server has none, so nothing is made up here.
-  const conversation = page.waitForResponse(
-    (answer) => new URL(answer.url()).pathname === "/api/agent/chat"
+  // This server has none, so nothing is made up here. The server's answer only goes through the
+  // test: it is so short that Chrome often calls the request cancelled after the page has read it
+  // to its end, above all the first one of a server.
+  const CHAT = "/api/agent/chat"
+  await page.route(`**${CHAT}?*`, async (route) =>
+    route.fulfill({ response: await route.fetch() })
+  )
+  // Leaving the page before it is there would cancel it too.
+  const answered = page.waitForEvent("requestfinished", (request) =>
+    request.url().includes(CHAT)
   )
   await openPractice(page, "/")
   await openAgent(page)
   await expect(
     page.getByText("needs the key of a model provider")
   ).toBeVisible()
-  // Leaving before it is there cancels it, which counts as a failed request.
-  await (await conversation).finished()
+  await answered
   await page.getByRole("link", { name: "Open its settings" }).click()
   await page.waitForURL("**/settings/agent")
   await expect(page.getByLabel("API key", { exact: true })).toBeVisible()
