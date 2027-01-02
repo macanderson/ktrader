@@ -908,6 +908,9 @@ describe("message by message", () => {
   /** Ether's contract that is trading, and the next one. */
   const E1 = "KXETH15M-27JAN051215-15"
   const E2 = "KXETH15M-27JAN051230-30"
+  /** The same two of a currency. All of its tickers end in "-30". */
+  const J1 = "KXUSDJPY15M-27JAN051215-30"
+  const J2 = "KXUSDJPY15M-27JAN051230-30"
   const names = new Map([
     [A, "A"],
     [B, "B"],
@@ -916,6 +919,8 @@ describe("message by message", () => {
     [CLOSED, "CLOSED"],
     [E1, "E1"],
     [E2, "E2"],
+    [J1, "J1"],
+    [J2, "J2"],
   ])
 
   /** `aheadMs` is how far our clock is ahead of Kalshi's, which is `clock`. */
@@ -1489,6 +1494,11 @@ describe("message by message", () => {
     // It opens in a quarter of an hour. Until then Kalshi may not know it.
     expect(followUnknown(E2)).toEqual([true, true])
     expect(followUnknown(E1)).toEqual([true, false])
+  })
+
+  it("does not wait for Kalshi's word on a currency's contract before it opens", () => {
+    expect(followUnknown(J2)).toEqual([true, true])
+    expect(followUnknown(J1)).toEqual([true, false])
   })
 
   describe("the connection of another coin", () => {
