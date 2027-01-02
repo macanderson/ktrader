@@ -21,6 +21,7 @@ import {
   NOON,
   TICKER,
 } from "@ktrader/core/variables/testing"
+import { closeOf } from "@ktrader/kalshi/tickers"
 import { memoryStore } from "@ktrader/db/blob"
 import type { DocumentStore } from "@ktrader/db/blob"
 import { saveModelFile } from "@ktrader/db/model-files"
@@ -295,4 +296,88 @@ export function tableRows(
     market: newest(ticker, "market", t),
     index: newest("TESTI", "index", t),
   })
+}
+
+export const SECOND = 1_000
+export const ASIDE = "KXASIDE15M-30JAN021215-15"
+export const PAST = [dayBefore(2), dayBefore(1)]
+export const ALL_ASSETS = [SERIES, "KXASIDE15M", "TESTI", "TESTJ"]
+
+/** A market and its index, and a second market that opens after 90 s. */
+export const events = (from = NOON, ticker = TICKER): MarketEvent[] =>
+  inOrder([
+    ...madeUpMarket({ seed: 3, from, seconds: 900, ticker }),
+    ...madeUpMarket({
+      seed: 4,
+      from: from + 90 * SECOND,
+      seconds: 600,
+      ticker: OTHER,
+      index: null,
+    }),
+  ])
+
+/** Made-up time runs through the events, with the timer of `LiveVariables` on it. */
+export function feeder(
+  one: ReturnType<typeof rig>,
+  all: readonly MarketEvent[] = events()
+) {
+  let next = 0
+  return (until: number): void => {
+    for (; next < all.length; next++) {
+      const event = all[next]
+      if (!event || event.seenTs > until) break
+      one.clock.runUntil(event.seenTs)
+      one.variables.hear(event)
+    }
+    one.clock.runUntil(until)
+  }
+}
+
+export async function wanting(
+  {
+    store,
+    start = NOON,
+    create,
+  }: {
+    store?: DocumentStore
+    start?: number
+    create?: typeof createSeconds
+  } = {},
+  model = STREAMS_MODEL
+) {
+  const kept = store ?? (await keptStore(emptyTallies(PAST)))
+  const hash = await save(kept, model)
+  const one = rig(kept, start - SECOND, create)
+  one.variables.want(hash, SERIES, "TESTI")
+  await one.settle(1)
+  const at = (ticker = TICKER) =>
+    one.variables.oddsOf(hash, ticker, one.clock.now(), 0.5)
+  return { ...one, hash, store: kept, at }
+}
+
+export const missingColumn = (answer: { missing: unknown }): string | null =>
+  (answer.missing as { column?: string } | null)?.column ?? null
+
+/** A whole book that the runner cannot read: it throws. */
+export const broken = (ticker: string, seenTs: number): MarketEvent =>
+  ({ type: "book", ticker, ts: seenTs, seenTs }) as unknown as MarketEvent
+
+/** What the table has of `column` for this market or index at `now`, by the events that had arrived. */
+export function tableHas(
+  all: readonly MarketEvent[],
+  now: number,
+  column: string,
+  of: "market" | "index" = "market",
+  name = TICKER,
+  made: Registry = registry
+): number | null {
+  const seconds = createSeconds({
+    registry: made,
+    closeOf,
+    tallies: () => emptyTallies(PAST, ALL_ASSETS, made),
+  })
+  for (const event of all) if (event.seenTs <= now) seconds.hear(event)
+  seconds.advance(now)
+  const row = seconds.latest(name)
+  return row?.raw[seconds.columns[of].indexOf(column)] ?? null
 }

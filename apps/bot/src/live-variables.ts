@@ -41,8 +41,10 @@ export const SET_BACK_MS = 2_000
 export interface Reading {
   /** The hash of the model. */
   model: string
-  /** The end of the newest second of the market, or of the index without one. Null before the first. */
-  second: number | null
+  /** The end of the newest second of the market that was read. Null without one. */
+  marketSecond: number | null
+  /** The same of the index. */
+  indexSecond: number | null
   /** For a column as the base, its log-odds. Else our own odds as they were given. */
   base: number | null
   /** The numbers read, before centre and scale, in the order of the model's inputs. */
@@ -97,7 +99,14 @@ export class LiveVariables {
     this.tellStore = inputNews(options.log, "What the variables read")
   }
 
-  want(hash: string, series: string, index: string | null): void {
+  /**
+   * Null when it is wanted now. Else why not, in words: then nothing changed, and there is nothing
+   * to drop. One model and series read one index.
+   */
+  want(hash: string, series: string, index: string | null): string | null {
+    const known = this.models.get(hash)?.uses.get(series)
+    if (known && known.index !== index)
+      return `Model ${hash} is wanted for ${series} with the index ${known.index ?? "none"} already: drop that before ${index ?? "none"}.`
     let entry = this.models.get(hash)
     if (!entry) {
       entry = {
@@ -117,6 +126,7 @@ export class LiveVariables {
     })
     this.read(hash, entry, this.options.now())
     this.share()
+    return null
   }
 
   drop(hash: string, series: string): void {
@@ -199,6 +209,8 @@ export class LiveVariables {
       .then((found) => {
         if (!found.ok) {
           entry.problem = found.message
+          // One that is not there may be saved, and a damaged one brought back.
+          if (found.problem !== "unreadable") entry.retryTs = now + RETRY_MS
           return
         }
         entry.model = found.model
@@ -229,8 +241,9 @@ export class LiveVariables {
 
   private follow(now: number): void {
     if (now < this.latestTs - SET_BACK_MS) {
-      for (const runner of this.runners.values())
-        runner.fail("The clock was set back.", now)
+      for (const runner of this.runners.values()) runner.setBack(now)
+      for (const entry of this.models.values())
+        if (entry.retryTs !== Infinity) entry.retryTs = -Infinity
       this.latestTs = now
     }
     this.latestTs = Math.max(this.latestTs, now)
@@ -252,7 +265,10 @@ export class LiveVariables {
       missing: null,
       reading: null,
     })
-    this.advance(now)
+    // A look is no news of the clock: only `advance` and `hear` may tell that it was set back.
+    if (now >= this.latestTs) this.advance(now)
+    else if (now < this.latestTs - SET_BACK_MS)
+      return none("The look is older than what was heard since.")
     const entry = this.models.get(hash)
     const series = seriesOfTicker(ticker)
     const use = entry?.uses.get(series)
@@ -271,13 +287,23 @@ export class LiveVariables {
     const before = (row: SecondRow | null): SecondRow | null =>
       row && row.ts < now ? row : null
     try {
-      return answer(hash, model, pricing, {
+      const rows = {
         ticker,
         registry: model.registry.id,
         columns,
         market: before(runner.latest(ticker)),
         index: use.index === null ? null : before(runner.latest(use.index)),
-      })
+      }
+      const read = [
+        ...("column" in model.base
+          ? [{ column: model.base.column, of: "market" as const }]
+          : []),
+        ...model.form.inputs,
+      ]
+      const unheard = runner.unheard(read, ticker, use.index, rows)
+      return unheard === null
+        ? answer(hash, model, pricing, rows)
+        : none(unheard)
     } catch (error) {
       runner.fail(reasonOf(error), now)
       return none(sentence(reasonOf(error)))
@@ -302,7 +328,8 @@ function answer(
   const scored = score(model, pricing, rows)
   const reading: Reading = {
     model: hash,
-    second: (rows.market ?? rows.index)?.ts ?? null,
+    marketSecond: rows.market?.ts ?? null,
+    indexSecond: rows.index?.ts ?? null,
     // Once the book has a price of its own it is a column like any other, and nothing here changes.
     base:
       "column" in model.base

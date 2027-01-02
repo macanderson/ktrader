@@ -43,6 +43,9 @@ const HOLES: Holes = {
   down: [NOON + 40 * MINUTE, NOON + 40 * MINUTE + 3_000],
 }
 
+/** The runner has heard the index for long enough for every column, and for `MOVING_MODEL`. */
+const WARM = { every: NOON + 130_000, moving: NOON + 10_000 }
+
 /** What one look at `ticker` gave, by the second that had just ended. */
 interface Look {
   t: number
@@ -105,7 +108,7 @@ describe("a made-up hour through LiveVariables and into the table", () => {
             seen.push({
               t,
               ticker,
-              second: all.reading?.second,
+              second: all.reading?.marketSecond,
               inputs: all.reading?.inputs ?? [],
               every: all.odds,
               moving: small.odds,
@@ -137,6 +140,7 @@ describe("a made-up hour through LiveVariables and into the table", () => {
     expect(after).toHaveLength(2 * (HOUR + 1))
     const differing = after.find(
       ({ t, ticker, inputs }) =>
+        (inputs.length > 0 || t > WARM.every) &&
         JSON.stringify(inputs) !== JSON.stringify(inTable(ticker, t))
     )
     expect(
@@ -160,7 +164,8 @@ describe("a made-up hour through LiveVariables and into the table", () => {
     const expected = (ticker: string, t: number) =>
       score(MOVING_MODEL, 0.5, rows(ticker, t)).odds
     const differing = after.filter(
-      ({ t, ticker, moving }) => moving !== expected(ticker, t)
+      ({ t, ticker, moving }) =>
+        (moving !== null || t > WARM.moving) && moving !== expected(ticker, t)
     )
     expect(differing.slice(0, 3)).toEqual([])
     expect(new Set(after.map(({ moving }) => moving)).size).toBeGreaterThan(500)
@@ -171,12 +176,14 @@ describe("a made-up hour through LiveVariables and into the table", () => {
   it("reads the row of the second before at the very end of a second, as a study does", () => {
     const differing = exact.find(
       ({ t, ticker, inputs }) =>
+        (inputs.length > 0 || t > WARM.every) &&
         t > NOON &&
         JSON.stringify(inputs) !== JSON.stringify(inTable(ticker, t - 1_000))
     )
     expect(differing?.t).toBeUndefined()
-    expect(exact.find(({ t }) => t === NOON + 5_000)?.second).toBe(NOON + 4_000)
-    expect(after.find(({ t }) => t === NOON + 5_000)?.second).toBe(NOON + 5_000)
+    const at = WARM.every
+    expect(exact.find(({ t }) => t === at)?.second).toBe(at - 1_000)
+    expect(after.find(({ t }) => t === at)?.second).toBe(at)
   })
 
   /** What a rule does over the hour with these odds at each second, each order filled whole. */
@@ -215,8 +222,10 @@ describe("a made-up hour through LiveVariables and into the table", () => {
 
   it("makes an edge rule buy the same from both paths, and nothing on a second without odds", () => {
     const mine = after.filter(({ ticker }) => ticker === TICKER)
-    const theirs = mine.map(
-      ({ t }) => score(MOVING_MODEL, 0.5, rows(TICKER, t)).odds
+    const theirs = mine.map(({ t, moving }) =>
+      moving !== null || t > WARM.moving
+        ? score(MOVING_MODEL, 0.5, rows(TICKER, t)).odds
+        : null
     )
     const bought = buys(mine.map(({ moving }) => moving))
     expect(bought).toEqual(buys(theirs))

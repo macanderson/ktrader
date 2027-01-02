@@ -26,71 +26,16 @@ import {
   save,
   SERIES,
   STREAMS_MODEL,
+  ALL_ASSETS,
+  ASIDE,
+  broken,
+  events,
+  feeder,
+  missingColumn,
+  PAST,
+  SECOND,
+  wanting,
 } from "./testing/variables-hour"
-
-const SECOND = 1_000
-const ASIDE = "KXASIDE15M-30JAN021215-15"
-const PAST = [dayBefore(2), dayBefore(1)]
-const ALL_ASSETS = [SERIES, "KXASIDE15M", "TESTI", "TESTJ"]
-
-/** A market and its index, and a second market that opens after 90 s. */
-const events = (from = NOON, ticker = TICKER): MarketEvent[] =>
-  inOrder([
-    ...madeUpMarket({ seed: 3, from, seconds: 900, ticker }),
-    ...madeUpMarket({
-      seed: 4,
-      from: from + 90 * SECOND,
-      seconds: 600,
-      ticker: OTHER,
-      index: null,
-    }),
-  ])
-
-/** Made-up time runs through the events, with the timer of `LiveVariables` on it. */
-function feeder(
-  one: ReturnType<typeof rig>,
-  all: readonly MarketEvent[] = events()
-) {
-  let next = 0
-  return (until: number): void => {
-    for (; next < all.length; next++) {
-      const event = all[next]
-      if (!event || event.seenTs > until) break
-      one.clock.runUntil(event.seenTs)
-      one.variables.hear(event)
-    }
-    one.clock.runUntil(until)
-  }
-}
-
-async function wanting(
-  {
-    store,
-    start = NOON,
-    create,
-  }: {
-    store?: DocumentStore
-    start?: number
-    create?: typeof createSeconds
-  } = {},
-  model = STREAMS_MODEL
-) {
-  const kept = store ?? (await keptStore(emptyTallies(PAST)))
-  const hash = await save(kept, model)
-  const one = rig(kept, start - SECOND, create)
-  one.variables.want(hash, SERIES, "TESTI")
-  await one.settle(1)
-  const at = (ticker = TICKER) =>
-    one.variables.oddsOf(hash, ticker, one.clock.now(), 0.5)
-  return { ...one, hash, store: kept, at }
-}
-
-const missingColumn = (answer: { missing: unknown }): string | null =>
-  (answer.missing as { column?: string } | null)?.column ?? null
-
-/** A whole book that the runner cannot read: it throws. */
-const broken = (ticker: string, seenTs: number): MarketEvent =>
-  ({ type: "book", ticker, ts: seenTs, seenTs }) as unknown as MarketEvent
 
 describe("started late", () => {
   it("has no number of a market whose whole book it missed, and numbers of the next one", async () => {
@@ -174,7 +119,7 @@ describe("a day of tallies missing", () => {
     expect(one.runners).toHaveLength(1)
   })
 
-  it("gives none from the day on that lacks one, and makes the runner anew when it comes", async () => {
+  it("gives none from the day on that lacks one, and takes it in again when it comes", async () => {
     const one = await wanting({ start: EARLY })
     const feed = feeder(one, events(EARLY, NIGHT))
     feed(BOUNDARY - 5 * SECOND)
@@ -187,7 +132,8 @@ describe("a day of tallies missing", () => {
     await keptStore(emptyTallies([dayBefore(0)]), { store: one.store })
     feed(BOUNDARY + 70 * SECOND)
     await one.settle()
-    expect(one.runners).toHaveLength(2)
+    expect(one.at(NIGHT).problem).not.toMatch(/tallies/)
+    expect(one.runners).toHaveLength(1)
   })
 
   it("says what is in the way when no tallies are made at all", async () => {
@@ -247,7 +193,11 @@ describe("a look", () => {
     feeder(one)(NOON + 100 * SECOND + 1)
     const look = one.clock.now() - 1_500
     const answer = one.variables.oddsOf(one.hash, TICKER, look, 0.5)
-    expect([answer.odds, answer.reading?.second]).toEqual([null, null])
+    expect(answer.odds).toBeNull()
+    expect(answer.reading).toMatchObject({
+      marketSecond: null,
+      indexSecond: null,
+    })
   })
 
   it("does not throw when the runner cannot be asked", async () => {
@@ -386,7 +336,7 @@ describe("what reaches the runner", () => {
     const other = await save(store, { ...model, asset: "KXASIDE15M" })
     const one = await wanting({ store })
     one.variables.want(other, "KXASIDE15M", "TESTJ")
-    await one.settle(1)
+    await one.settle(2)
     const aside = () => one.variables.oddsOf(other, ASIDE, one.clock.now(), 0.5)
     return { ...one, other, aside }
   }
@@ -443,7 +393,7 @@ describe("what reaches the runner", () => {
     expect(one.heard).toEqual([{ type: "end", ticker: "TESTJ", seenTs: 0 }])
   })
 
-  it("has the leading index of the registry too, and starts anew when it is wanted itself", async () => {
+  it("has the leading index of the registry from the start, for whoever wants it later", async () => {
     const leading = modelWith([input("move_of_testi_5s_v1", "index")], {
       asset: "KXASIDE15M",
     })
@@ -467,6 +417,9 @@ describe("what reaches the runner", () => {
     expect(answer.odds).toBeGreaterThan(0)
     one.variables.want(own, SERIES, "TESTI")
     await one.settle()
-    expect(one.runners).toHaveLength(2)
+    expect(
+      one.variables.oddsOf(own, TICKER, one.clock.now(), 0.5).problem
+    ).not.toMatch(/tallies/)
+    expect(one.runners).toHaveLength(1)
   })
 })

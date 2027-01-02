@@ -4,16 +4,18 @@
  *
  * It holds a `createSeconds` and what that needs: the saved tallies of each series and index, which
  * are read before an asset is let in and again before the next day needs them. Only events of assets
- * that are let in reach it. It throws nothing: a runner that fails is dropped and made anew with the
- * next market, and `why` says what is in the way.
+ * that are let in reach it. The leading indexes are let in like any other, wanted or not. An asset
+ * whose day lacks a tally is left out before the runner asks for its past, so that it comes back
+ * without a new runner: a runner keeps the past that it asked for all day. It throws nothing: a runner that fails is dropped and made anew with the next
+ * market, and `why` says what is in the way.
  *
  * The parts, in this order: `RunnerOptions` and the times, then `VariablesRunner` with `want`,
- * `hear`, `advance` (reads, admission, days), `why` and `latest`, and what fails.
+ * `hear`, `advance` (reads, admission, days), `why`, `unheard` and `latest`, and what fails.
  */
 import type { DocumentStore } from "@ktrader/db"
 import { DAY_MS, dayOf } from "@ktrader/core/variables/past"
 import type { DayTally } from "@ktrader/core/variables/past"
-import type { MarketEvent } from "@ktrader/core/variables/events"
+import type { MarketEvent, MarketFacts } from "@ktrader/core/variables/events"
 import type { Registry } from "@ktrader/core/variables/registry"
 import type {
   createSeconds,
@@ -27,6 +29,8 @@ import {
   readTallySettings,
 } from "@ktrader/live/variables/tallies"
 
+import { unheardProblem } from "./live-variables-warmup"
+import type { Heard } from "./live-variables-warmup"
 import { reasonOf, sentence } from "./log"
 
 const SECOND = 1_000
@@ -34,6 +38,8 @@ const SECOND = 1_000
 export const RETRY_MS = 60_000
 /** How long before a day is needed its tallies are read. */
 export const LEAD_MS = 10 * 60_000
+/** So many tickers of failed runners are remembered, the oldest dropped first. */
+const MOST_FAILED = 1_000
 
 export interface RunnerOptions {
   registry: Registry
@@ -67,15 +73,19 @@ interface Read {
 export class VariablesRunner {
   private series = new Set<string>()
   private indexes = new Set<string>()
-  /** Those whose events go in: wanted, and the tallies that today needs were all there. */
-  private readonly live = new Set<string>()
+  /** Those whose events go in, each since when: the tallies that today needs were all there. */
+  private readonly live = new Map<string, number>()
   private seconds: Seconds | null = null
-  /** Assets whose past the runner asked for before it was read, as of a leading index that nobody wanted. */
-  private readonly blind = new Set<string>()
-  /** Markets that the runner has heard of and not forgotten. */
-  private readonly markets = new Set<string>()
-  /** After a failure: the markets of before. The next other one starts a new runner. */
-  private failed: { old: Set<string>; why: string } | null = null
+  /** Markets that the runner has heard of and not forgotten, each with its newest facts. */
+  private readonly markets = new Map<string, MarketFacts | null>()
+  /** Since when it was told that the trades of all markets are complete. */
+  private allSince = Infinity
+  /** Why it failed. The next market that no failed runner had starts a new one. */
+  private failed: string | null = null
+  /** The markets of failed runners, over all their failures. */
+  private readonly old = new Set<string>()
+  /** Markets with an event that the runner threw at: none of theirs goes in again. */
+  private readonly bad = new Set<string>()
 
   private readonly reads = new Map<string, Read>()
   private readonly tallies = new Map<string, Map<number, DayTally>>()
@@ -84,11 +94,9 @@ export class VariablesRunner {
   /** Why the newest read of an asset failed. */
   private readonly trouble = new Map<string, string>()
 
-  /** The second and the day that the runner was at when it was last looked after. */
+  /** The second that the runner was at when it was last looked after, and the day of its past. */
   private second = -Infinity
   private day = -Infinity
-  /** A day that began without all its tallies. The runner keeps that past for the day, so it is made anew. */
-  private short: number | null = null
 
   constructor(private readonly options: RunnerOptions) {}
 
@@ -103,68 +111,97 @@ export class VariablesRunner {
 
   /** Which series and indexes the wanted models read. What is no longer wanted is forgotten. */
   want(series: ReadonlySet<string>, indexes: ReadonlySet<string>): void {
-    const { seconds } = this
-    // A market that is not fed goes stale. Forgotten, it starts again as a new one if wanted again.
-    // Seen at 0: nothing is worked out by it, whenever this is called.
-    const end = (ticker: string): void => {
-      seconds?.hear({ type: "end", ticker, seenTs: 0 })
-    }
-    for (const ticker of this.markets) {
-      if (series.has(seriesOfTicker(ticker))) continue
-      end(ticker)
-      this.markets.delete(ticker)
-    }
-    for (const index of this.indexes)
-      if (!indexes.has(index) && !this.leading.includes(index)) end(index)
-    for (const asset of this.live)
-      if (!series.has(asset) && !indexes.has(asset)) this.live.delete(asset)
+    for (const asset of [...this.live.keys()])
+      if (![series, indexes, new Set(this.leading)].some((s) => s.has(asset)))
+        this.leaveOut(asset)
     this.series = new Set(series)
     this.indexes = new Set(indexes)
     // The next look lets the new ones in.
     this.second = -Infinity
   }
 
+  /**
+   * Takes none of an asset's events any more, and forgets its markets and its index: one that is not
+   * fed goes stale, and starts again as a new one if it comes back. Without a leading index the
+   * others only lack the numbers that are read against it.
+   */
+  private leaveOut(asset: string): void {
+    // Seen at 0: nothing is worked out by it, whenever this is called.
+    const end = (ticker: string): void => {
+      this.seconds?.hear({ type: "end", ticker, seenTs: 0 })
+    }
+    for (const ticker of this.markets.keys()) {
+      if (seriesOfTicker(ticker) !== asset) continue
+      end(ticker)
+      this.markets.delete(ticker)
+    }
+    if (this.indexes.has(asset) || this.leading.includes(asset)) end(asset)
+    this.live.delete(asset)
+  }
+
   hear(event: MarketEvent): void {
+    const tickers = tickersOf(event)
     try {
-      const tickers = tickersOf(event)
-      if (this.failed && !this.startsAnew(tickers)) return
+      if (this.failed !== null && !this.startsAnew(tickers)) return
       this.advance(event.seenTs)
       const { seconds } = this
       if (!seconds) return
       if (event.type === "index") {
-        const { index } = event
-        if (this.live.has(index) || this.leading.includes(index))
-          seconds.hear(event)
+        if (this.live.has(event.index)) seconds.hear(event)
         return
       }
       // A gap of the facts will come here as every other gap does, once `gap` takes that stream.
-      const ours = tickers?.filter((one) => this.live.has(seriesOfTicker(one)))
+      const ours = tickers?.filter(
+        (one) => this.live.has(seriesOfTicker(one)) && !this.bad.has(one)
+      )
       if (ours?.length === 0) return
+      // Noted before the runner hears it: one that it throws at is among those of the failed runner.
+      for (const ticker of ours ?? [])
+        if (!this.markets.has(ticker)) this.add(ticker, event.seenTs)
       seconds.hear(
         (event.type === "gap" || event.type === "complete") && ours
           ? { ...event, tickers: ours }
           : event
       )
-      for (const ticker of ours ?? []) {
-        if (event.type === "end") this.markets.delete(ticker)
-        else if (!this.markets.has(ticker)) this.add(ticker, event.seenTs)
-      }
+      this.note(event, ours ?? null)
     } catch (error) {
+      const [only, ...more] = tickers ?? []
+      if (only !== undefined && more.length === 0) this.bad.add(only)
       this.fail(reasonOf(error), event.seenTs)
     }
   }
 
-  private add(ticker: string, now: number): void {
-    for (const old of this.markets)
-      if ((closeOf(old) ?? Infinity) < now) this.markets.delete(old)
-    this.markets.add(ticker)
+  /** What the runner has to remember of an event that went in. */
+  private note(event: MarketEvent, ours: readonly string[] | null): void {
+    if (ours === null) {
+      if (event.type === "complete")
+        this.allSince = Math.min(this.allSince, event.seenTs)
+      if (event.type === "gap" && event.stream !== "book")
+        this.allSince = Infinity
+    } else if (event.type === "end") this.markets.delete(event.ticker)
+    else if (event.type === "facts") this.markets.set(event.ticker, event.facts)
   }
 
-  /** A failed runner waits for a market that it had not heard of. */
+  private add(ticker: string, now: number): void {
+    for (const old of this.markets.keys())
+      if ((closeOf(old) ?? Infinity) < now) this.markets.delete(old)
+    this.markets.set(ticker, null)
+    const since = this.live.get(seriesOfTicker(ticker)) ?? -Infinity
+    if (this.allSince >= since) return
+    // The runner would take the trades of this market for complete since the connection was, but
+    // those of its series went in only from `since` on.
+    const tickers = [ticker]
+    this.seconds?.hear({ type: "gap", stream: "trades", tickers, seenTs: now })
+    this.seconds?.hear({ type: "complete", tickers, seenTs: since })
+  }
+
+  /** A failed runner waits for a market that no failed one had. */
   private startsAnew(tickers: readonly string[] | null): boolean {
     const isNew = tickers?.some(
       (one) =>
-        this.series.has(seriesOfTicker(one)) && !this.failed?.old.has(one)
+        this.series.has(seriesOfTicker(one)) &&
+        !this.old.has(one) &&
+        !this.bad.has(one)
     )
     if (!isNew) return false
     this.failed = null
@@ -184,25 +221,19 @@ export class VariablesRunner {
   /** Once a second: the tallies that are due, who is let in, and a day that began. */
   private lookAfter(now: number): void {
     this.second = lastSecond(now)
-    const day = this.dayOfSecond(this.second)
+    this.day = this.dayOfSecond(this.second)
+    const { day } = this
     const next = this.dayOfSecond(lastSecond(now + LEAD_MS))
-    const assets = [...this.series, ...this.indexes]
+    const assets = new Set([...this.series, ...this.indexes, ...this.leading])
     for (const asset of assets)
       for (const one of new Set([day, next])) this.read(asset, one, now)
 
-    const lacks = (asset: string): boolean => !this.isWhole(asset, day)
-    const isShort = [...this.live].some(lacks)
-    if (this.seconds && day !== this.day && isShort) this.short = day
-    this.day = day
-    if (this.short !== null && !isShort) this.drop()
-
-    if (this.failed) return
-    const ready = assets.filter((asset) => !lacks(asset))
-    // It keeps that past for the day, so it is made anew before the asset is let in.
-    const wasBlind = (asset: string): boolean =>
-      !this.live.has(asset) && this.blind.has(asset)
-    if (ready.some(wasBlind)) this.drop()
-    for (const asset of ready) this.live.add(asset)
+    for (const asset of [...this.live.keys()])
+      if (!this.isWhole(asset, day)) this.leaveOut(asset)
+    if (this.failed !== null) return
+    for (const asset of assets)
+      if (this.isWhole(asset, day) && !this.live.has(asset))
+        this.live.set(asset, now)
     if (this.live.size === 0 || this.seconds) return
     // Here `SecondsOptions.only` will name the columns that the wanted models read: today every
     // column of the registry is worked out, and a registry with fewer would have another id.
@@ -210,10 +241,7 @@ export class VariablesRunner {
     this.seconds = this.options.create({
       registry: this.options.registry,
       closeOf,
-      tallies: (asset) => {
-        if (!this.isWhole(asset, this.day)) this.blind.add(asset)
-        return [...(this.tallies.get(asset)?.values() ?? [])]
-      },
+      tallies: (asset) => [...(this.tallies.get(asset)?.values() ?? [])],
     })
     this.seconds.advance(now)
   }
@@ -276,11 +304,7 @@ export class VariablesRunner {
   /** Why a market of this series has no numbers here, at the moment of the last `advance`. */
   why(series: string, index: string | null): string | null {
     const day = this.dayOfSecond(this.second)
-    const needed = [series, ...(index === null ? [] : [index])]
-    // A past that the runner kept short concerns every number of it.
-    const assets =
-      this.short === null ? needed : [...new Set([...needed, ...this.live])]
-    for (const asset of assets) {
+    for (const asset of [series, ...(index === null ? [] : [index])]) {
       const read = this.reads.get(`${asset} ${day}`)
       if (read && read.missing.length > 0)
         return `The tallies of ${asset} are not there for ${read.missing.join(", ")}.`
@@ -290,10 +314,25 @@ export class VariablesRunner {
           `The tallies of ${asset} for ${nameOfDay(day)} are still being read.`
         )
     }
-    if (this.failed)
-      return `The variables failed and start again with the next market. ${this.failed.why}`
-    if (this.short !== null) return "The variables are being started again."
+    if (this.failed !== null)
+      return `The variables failed and start again with the next market. ${this.failed}`
     return this.seconds ? null : "The variables are being started."
+  }
+
+  /** Why an index has not been heard for as long as these columns read it. Null when it has. */
+  unheard(
+    columns: Parameters<typeof unheardProblem>[0],
+    ticker: string,
+    index: string | null,
+    rows: Heard["rows"]
+  ): string | null {
+    return unheardProblem(columns, {
+      registry: this.options.registry,
+      since: (id) => this.live.get(id),
+      facts: this.markets.get(ticker) ?? null,
+      index,
+      rows,
+    })
   }
 
   get columns(): Seconds["columns"] | null {
@@ -308,17 +347,26 @@ export class VariablesRunner {
 
   private drop(): void {
     this.seconds = null
-    this.short = null
     this.live.clear()
-    this.blind.clear()
     this.markets.clear()
+    this.allSince = Infinity
+  }
+
+  /** The clock went back: what waits for a time is asked for at once, and the runner starts anew. */
+  setBack(now: number): void {
+    this.retryTs.clear()
+    this.fail("The clock was set back.", now)
   }
 
   /** Drops the runner. Nothing of it can be trusted after an error. */
   fail(why: string, now: number): void {
-    const old = new Set(this.markets)
+    for (const ticker of this.markets.keys()) this.old.add(ticker)
+    for (const tickers of [this.old, this.bad])
+      for (const ticker of tickers)
+        if (tickers.size > MOST_FAILED || (closeOf(ticker) ?? Infinity) < now)
+          tickers.delete(ticker)
     this.drop()
-    this.failed = { old, why: sentence(why) }
-    this.options.tell(this.failed.why, now)
+    this.failed = sentence(why)
+    this.options.tell(this.failed, now)
   }
 }
