@@ -95,6 +95,10 @@ interface OnSeries extends Ranked {
 const followedOn = (row: StrategyRow, series: string): BacktestStats | null =>
   row.coins.find((one) => one.series === series)?.followed?.stats ?? null
 
+/** What stands for the night's test that is not there: no promise of one that never comes. */
+const noNightWords = ({ neverTested }: Pick<StrategyRow, "neverTested">) =>
+  neverTested ?? "No night has tested it yet"
+
 function onEverySeries(row: StrategyRow): OnSeries[] {
   const tested = row.nightly.map((night): OnSeries => {
     const { series, market, line } = night
@@ -103,7 +107,7 @@ function onEverySeries(row: StrategyRow): OnSeries[] {
       ...{ series, row, contracts: market },
       scores: made?.account?.kScores ?? null,
       each: made?.stats ?? followedOn(row, series),
-      unscored: line === null ? "No night has tested it yet" : nightLacks(line),
+      unscored: line === null ? noNightWords(row) : nightLacks(line),
     }
   })
   const others = row.coins
@@ -274,7 +278,7 @@ const plainResults = (row: StrategyRow) => ({
     series,
     coin: market,
     ...(line === null
-      ? { none: "No night has tested it yet" }
+      ? { none: noNightWords(row) }
       : {
           time: at(line.ts),
           ...("problem" in line

@@ -12,6 +12,7 @@ import { DAY_MS, dayOf } from "@ktrader/core/variables/past"
 import type { DayTally } from "@ktrader/core/variables/past"
 import { columnOf } from "@ktrader/core/variables/registry"
 import type { Registry } from "@ktrader/core/variables/registry"
+import { closeOf } from "@ktrader/kalshi/tickers"
 
 import { createLakeReader } from "./lake-events"
 import type { LakeRow } from "./lake-events"
@@ -72,8 +73,8 @@ export interface SecondTableOptions {
   until: number
   /** The tallies of earlier days. Without them the numbers have no past to be read against. */
   tallies: readonly DayTally[]
-  /** Waits for a promise, so that a slow reader holds the rows back. */
-  write: (row: TableRow) => void | Promise<void>
+  /** Waits for a promise, so that a slow reader holds the rows back. Leave it out when only the tallies are wanted. */
+  write?: (row: TableRow) => void | Promise<void>
 }
 
 export interface SecondTableResult {
@@ -104,6 +105,7 @@ export async function fillSecondTable(
   }
   const seconds: Seconds = createSeconds({
     registry,
+    closeOf,
     tallies(asset) {
       const own = seconds.tallies(asset)
       note(own)
@@ -118,7 +120,7 @@ export async function fillSecondTable(
   const put = async (some: readonly SecondRow[]): Promise<void> => {
     for (const row of some) {
       if (row.ts <= from) continue
-      await write(toTableRow(row, seconds.columns, registry.id))
+      await write?.(toTableRow(row, seconds.columns, registry.id))
       count += 1
     }
   }

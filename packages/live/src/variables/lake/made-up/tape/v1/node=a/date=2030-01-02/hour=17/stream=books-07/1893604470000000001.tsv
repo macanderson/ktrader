@@ -1,0 +1,340 @@
+1893604470000000001	{"type":"tape","event":"connected"}
+
+1893604470300000004	{"type":"subscribed","id":1,"msg":{"channel":"books-07","sid":1}}
+
+1893604470300000007	{"type":"orderbook_snapshot","sid":1,"seq":1,"sending_ts_ms":1893604470300,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","yes_dollars_fp":[["0.4600","50.00"],["0.4500","50.00"],["0.4400","50.00"]],"no_dollars_fp":[["0.4800","83.00"],["0.4900","50.00"],["0.5000","50.00"]]}}
+
+1893604470342000008	{"type":"orderbook_delta","sid":1,"seq":2,"sending_ts_ms":1893604470337,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4800","delta_fp":"-5.00","side":"no","ts_ms":1893604470266}}
+
+1893604470670000009	{"type":"orderbook_delta","sid":1,"seq":3,"sending_ts_ms":1893604470665,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4600","delta_fp":"-48.00","side":"yes","ts_ms":1893604470618}}
+
+1893604470764000010	{"type":"orderbook_delta","sid":1,"seq":4,"sending_ts_ms":1893604470759,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"19.00","side":"yes","ts_ms":1893604470723}}
+
+1893604471017000011	{"type":"orderbook_delta","sid":1,"seq":5,"sending_ts_ms":1893604471012,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-3.00","side":"yes","ts_ms":1893604470959}}
+
+1893604471173000013	{"type":"orderbook_delta","sid":1,"seq":6,"sending_ts_ms":1893604471168,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4500","delta_fp":"2.00","side":"yes","ts_ms":1893604471100}}
+
+1893604471367000014	{"type":"orderbook_delta","sid":1,"seq":7,"sending_ts_ms":1893604471362,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4500","delta_fp":"44.00","side":"yes","ts_ms":1893604471311}}
+
+1893604471642000016	{"type":"orderbook_delta","sid":1,"seq":8,"sending_ts_ms":1893604471637,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-7.00","side":"yes","ts_ms":1893604471552}}
+
+1893604471729000020	{"type":"orderbook_delta","sid":1,"seq":9,"sending_ts_ms":1893604471724,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-9.00","side":"yes","ts_ms":1893604471664}}
+
+1893604471754000021	{"type":"orderbook_delta","sid":1,"seq":10,"sending_ts_ms":1893604471749,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4600","delta_fp":"-2.00","side":"yes","ts_ms":1893604471664}}
+
+1893604471754000022	{"type":"orderbook_delta","sid":1,"seq":11,"sending_ts_ms":1893604471749,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4500","delta_fp":"-96.00","side":"yes","ts_ms":1893604471664}}
+
+1893604471861000023	{"type":"orderbook_delta","sid":1,"seq":12,"sending_ts_ms":1893604471856,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"36.00","side":"no","ts_ms":1893604471764}}
+
+1893604471990000025	{"type":"orderbook_delta","sid":1,"seq":13,"sending_ts_ms":1893604471985,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-8.00","side":"no","ts_ms":1893604471897}}
+
+1893604472058000027	{"type":"orderbook_delta","sid":1,"seq":14,"sending_ts_ms":1893604472053,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"44.00","side":"yes","ts_ms":1893604472027}}
+
+1893604472291000030	{"type":"orderbook_delta","sid":1,"seq":15,"sending_ts_ms":1893604472286,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-6.00","side":"no","ts_ms":1893604472201}}
+
+1893604472493000031	{"type":"orderbook_delta","sid":1,"seq":16,"sending_ts_ms":1893604472488,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4400","delta_fp":"16.00","side":"yes","ts_ms":1893604472427}}
+
+1893604472648000032	{"type":"orderbook_delta","sid":1,"seq":17,"sending_ts_ms":1893604472643,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4900","delta_fp":"16.00","side":"no","ts_ms":1893604472560}}
+
+1893604472790000033	{"type":"orderbook_delta","sid":1,"seq":18,"sending_ts_ms":1893604472785,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"53.00","side":"yes","ts_ms":1893604472707}}
+
+1893604473017000035	{"type":"orderbook_delta","sid":1,"seq":19,"sending_ts_ms":1893604473012,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-17.00","side":"no","ts_ms":1893604472918}}
+
+1893604473017000036	{"type":"orderbook_delta","sid":1,"seq":20,"sending_ts_ms":1893604473012,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-5.00","side":"no","ts_ms":1893604472975}}
+
+1893604473218000038	{"type":"orderbook_delta","sid":1,"seq":21,"sending_ts_ms":1893604473213,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4800","delta_fp":"-17.00","side":"no","ts_ms":1893604473187}}
+
+1893604473410000039	{"type":"orderbook_delta","sid":1,"seq":22,"sending_ts_ms":1893604473405,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4900","delta_fp":"49.00","side":"no","ts_ms":1893604473339}}
+
+1893604473707000040	{"type":"orderbook_delta","sid":1,"seq":23,"sending_ts_ms":1893604473702,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.5000","delta_fp":"7.00","side":"no","ts_ms":1893604473620}}
+
+1893604474002000041	{"type":"orderbook_delta","sid":1,"seq":24,"sending_ts_ms":1893604473997,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.5000","delta_fp":"43.00","side":"no","ts_ms":1893604473966}}
+
+1893604474299000043	{"type":"orderbook_delta","sid":1,"seq":25,"sending_ts_ms":1893604474294,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4500","delta_fp":"2.00","side":"yes","ts_ms":1893604474245}}
+
+1893604474340000044	{"type":"orderbook_delta","sid":1,"seq":26,"sending_ts_ms":1893604474335,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"21.00","side":"yes","ts_ms":1893604474273}}
+
+1893604474565000045	{"type":"orderbook_delta","sid":1,"seq":27,"sending_ts_ms":1893604474560,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"43.00","side":"no","ts_ms":1893604474495}}
+
+1893604474604000047	{"type":"orderbook_delta","sid":1,"seq":28,"sending_ts_ms":1893604474599,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-8.00","side":"no","ts_ms":1893604474545}}
+
+1893604474667000048	{"type":"orderbook_delta","sid":1,"seq":29,"sending_ts_ms":1893604474662,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-16.00","side":"no","ts_ms":1893604474627}}
+
+1893604474751000050	{"type":"orderbook_delta","sid":1,"seq":30,"sending_ts_ms":1893604474746,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4500","delta_fp":"7.00","side":"yes","ts_ms":1893604474662}}
+
+1893604474952000051	{"type":"orderbook_delta","sid":1,"seq":31,"sending_ts_ms":1893604474947,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4900","delta_fp":"40.00","side":"no","ts_ms":1893604474879}}
+
+1893604475225000053	{"type":"orderbook_delta","sid":1,"seq":32,"sending_ts_ms":1893604475220,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-6.00","side":"no","ts_ms":1893604475172}}
+
+1893604475481000054	{"type":"orderbook_delta","sid":1,"seq":33,"sending_ts_ms":1893604475476,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-12.00","side":"no","ts_ms":1893604475430}}
+
+1893604475875000055	{"type":"orderbook_delta","sid":1,"seq":34,"sending_ts_ms":1893604475870,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4600","delta_fp":"28.00","side":"yes","ts_ms":1893604475840}}
+
+1893604476244000057	{"type":"orderbook_delta","sid":1,"seq":35,"sending_ts_ms":1893604476239,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-1.00","side":"no","ts_ms":1893604476216}}
+
+1893604476258000060	{"type":"orderbook_delta","sid":1,"seq":36,"sending_ts_ms":1893604476253,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4800","delta_fp":"-7.00","side":"no","ts_ms":1893604476216}}
+
+1893604476441000061	{"type":"orderbook_delta","sid":1,"seq":37,"sending_ts_ms":1893604476436,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4600","delta_fp":"35.00","side":"yes","ts_ms":1893604476388}}
+
+1893604476749000062	{"type":"orderbook_delta","sid":1,"seq":38,"sending_ts_ms":1893604476744,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4600","delta_fp":"27.00","side":"yes","ts_ms":1893604476729}}
+
+1893604477147000064	{"type":"orderbook_delta","sid":1,"seq":39,"sending_ts_ms":1893604477142,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4600","delta_fp":"-44.00","side":"yes","ts_ms":1893604477116}}
+
+1893604477370000065	{"type":"orderbook_delta","sid":1,"seq":40,"sending_ts_ms":1893604477365,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4600","delta_fp":"-42.00","side":"yes","ts_ms":1893604477301}}
+
+1893604477572000066	{"type":"orderbook_delta","sid":1,"seq":41,"sending_ts_ms":1893604477567,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4800","delta_fp":"-2.00","side":"no","ts_ms":1893604477475}}
+
+1893604477791000067	{"type":"orderbook_delta","sid":1,"seq":42,"sending_ts_ms":1893604477786,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"55.00","side":"no","ts_ms":1893604477706}}
+
+1893604477840000068	{"type":"orderbook_delta","sid":1,"seq":43,"sending_ts_ms":1893604477835,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-6.00","side":"no","ts_ms":1893604477781}}
+
+1893604477981000070	{"type":"orderbook_delta","sid":1,"seq":44,"sending_ts_ms":1893604477976,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4500","delta_fp":"58.00","side":"yes","ts_ms":1893604477891}}
+
+1893604478588000073	{"type":"orderbook_delta","sid":1,"seq":46,"sending_ts_ms":1893604478583,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-18.00","side":"no","ts_ms":1893604478546}}
+
+1893604478588000074	{"type":"tape","event":"gap","sid":1,"seq":46}
+
+1893604478660000079	{"type":"orderbook_delta","sid":1,"seq":47,"sending_ts_ms":1893604478655,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4600","delta_fp":"-4.00","side":"yes","ts_ms":1893604478575}}
+
+1893604478660000080	{"type":"orderbook_delta","sid":1,"seq":48,"sending_ts_ms":1893604478655,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4500","delta_fp":"-67.00","side":"yes","ts_ms":1893604478575}}
+
+1893604478660000081	{"type":"orderbook_delta","sid":1,"seq":49,"sending_ts_ms":1893604478655,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4400","delta_fp":"-66.00","side":"yes","ts_ms":1893604478575}}
+
+1893604479042000082	{"type":"orderbook_delta","sid":1,"seq":50,"sending_ts_ms":1893604479037,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4400","delta_fp":"51.00","side":"yes","ts_ms":1893604478989}}
+
+1893604479089000083	{"type":"orderbook_delta","sid":1,"seq":51,"sending_ts_ms":1893604479084,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"37.00","side":"no","ts_ms":1893604479036}}
+
+1893604479460000085	{"type":"orderbook_delta","sid":1,"seq":52,"sending_ts_ms":1893604479455,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4400","delta_fp":"-28.00","side":"yes","ts_ms":1893604479418}}
+
+1893604479717000086	{"type":"orderbook_delta","sid":1,"seq":53,"sending_ts_ms":1893604479712,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"27.00","side":"no","ts_ms":1893604479672}}
+
+1893604480114000088	{"type":"orderbook_delta","sid":1,"seq":54,"sending_ts_ms":1893604480109,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"38.00","side":"yes","ts_ms":1893604480059}}
+
+1893604480192000089	{"type":"orderbook_snapshot","sid":1,"seq":55,"sending_ts_ms":1893604480192,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","yes_dollars_fp":[["0.4400","23.00"],["0.4300","156.00"]],"no_dollars_fp":[["0.4700","73.00"],["0.4800","52.00"],["0.4900","155.00"],["0.5000","100.00"]]}}
+
+1893604480517000091	{"type":"orderbook_delta","sid":1,"seq":56,"sending_ts_ms":1893604480512,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-8.00","side":"no","ts_ms":1893604480452}}
+
+1893604480691000092	{"type":"orderbook_delta","sid":1,"seq":57,"sending_ts_ms":1893604480686,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4200","delta_fp":"34.00","side":"yes","ts_ms":1893604480658}}
+
+1893604480844000093	{"type":"orderbook_delta","sid":1,"seq":58,"sending_ts_ms":1893604480839,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4400","delta_fp":"-15.00","side":"yes","ts_ms":1893604480802}}
+
+1893604480900000094	{"type":"orderbook_delta","sid":1,"seq":59,"sending_ts_ms":1893604480895,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"53.00","side":"no","ts_ms":1893604480833}}
+
+1893604481044000095	{"type":"orderbook_delta","sid":1,"seq":60,"sending_ts_ms":1893604481039,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4900","delta_fp":"51.00","side":"no","ts_ms":1893604480981}}
+
+1893604481479000097	{"type":"orderbook_delta","sid":1,"seq":61,"sending_ts_ms":1893604481474,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-93.00","side":"no","ts_ms":1893604481384}}
+
+1893604481786000098	{"type":"orderbook_delta","sid":1,"seq":62,"sending_ts_ms":1893604481781,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-8.00","side":"no","ts_ms":1893604481734}}
+
+1893604481917000100	{"type":"orderbook_delta","sid":1,"seq":63,"sending_ts_ms":1893604481912,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4400","delta_fp":"-7.00","side":"yes","ts_ms":1893604481886}}
+
+1893604482243000103	{"type":"orderbook_delta","sid":1,"seq":64,"sending_ts_ms":1893604482238,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4400","delta_fp":"-1.00","side":"yes","ts_ms":1893604482194}}
+
+1893604482284000105	{"type":"orderbook_delta","sid":1,"seq":65,"sending_ts_ms":1893604482279,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-5.00","side":"yes","ts_ms":1893604482194}}
+
+1893604482542000107	{"type":"orderbook_delta","sid":1,"seq":66,"sending_ts_ms":1893604482537,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"3.00","side":"no","ts_ms":1893604482481}}
+
+1893604482855000108	{"type":"orderbook_delta","sid":1,"seq":67,"sending_ts_ms":1893604482850,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-10.00","side":"yes","ts_ms":1893604482824}}
+
+1893604482942000111	{"type":"orderbook_delta","sid":1,"seq":68,"sending_ts_ms":1893604482937,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-6.00","side":"no","ts_ms":1893604482871}}
+
+1893604483272000113	{"type":"orderbook_delta","sid":1,"seq":69,"sending_ts_ms":1893604483267,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-8.00","side":"no","ts_ms":1893604483240}}
+
+1893604483645000116	{"type":"orderbook_delta","sid":1,"seq":70,"sending_ts_ms":1893604483640,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-6.00","side":"no","ts_ms":1893604483547}}
+
+1893604483645000117	{"type":"orderbook_delta","sid":1,"seq":71,"sending_ts_ms":1893604483640,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4800","delta_fp":"-3.00","side":"no","ts_ms":1893604483547}}
+
+1893604483798000118	{"type":"orderbook_delta","sid":1,"seq":72,"sending_ts_ms":1893604483793,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4800","delta_fp":"-24.00","side":"no","ts_ms":1893604483729}}
+
+1893604483927000119	{"type":"orderbook_delta","sid":1,"seq":73,"sending_ts_ms":1893604483922,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"31.00","side":"no","ts_ms":1893604483840}}
+
+1893604484095000121	{"type":"orderbook_delta","sid":1,"seq":74,"sending_ts_ms":1893604484090,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4800","delta_fp":"48.00","side":"no","ts_ms":1893604484039}}
+
+1893604484326000122	{"type":"orderbook_delta","sid":1,"seq":75,"sending_ts_ms":1893604484321,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-26.00","side":"no","ts_ms":1893604484238}}
+
+1893604484426000123	{"type":"orderbook_delta","sid":1,"seq":76,"sending_ts_ms":1893604484421,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-9.00","side":"yes","ts_ms":1893604484344}}
+
+1893604484566000124	{"type":"orderbook_delta","sid":1,"seq":77,"sending_ts_ms":1893604484561,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"4.00","side":"yes","ts_ms":1893604484534}}
+
+1893604485009000127	{"type":"orderbook_delta","sid":1,"seq":78,"sending_ts_ms":1893604485004,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-6.00","side":"yes","ts_ms":1893604484942}}
+
+1893604485159000130	{"type":"orderbook_delta","sid":1,"seq":79,"sending_ts_ms":1893604485154,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"17.00","side":"no","ts_ms":1893604485073}}
+
+1893604485197000131	{"type":"orderbook_delta","sid":1,"seq":80,"sending_ts_ms":1893604485192,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-12.00","side":"yes","ts_ms":1893604485110}}
+
+1893604485436000134	{"type":"orderbook_delta","sid":1,"seq":81,"sending_ts_ms":1893604485431,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-22.00","side":"no","ts_ms":1893604485388}}
+
+1893604485436000135	{"type":"orderbook_delta","sid":1,"seq":82,"sending_ts_ms":1893604485431,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4800","delta_fp":"-46.00","side":"no","ts_ms":1893604485388}}
+
+1893604485792000136	{"type":"orderbook_delta","sid":1,"seq":83,"sending_ts_ms":1893604485787,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"23.00","side":"yes","ts_ms":1893604485748}}
+
+1893604486215000138	{"type":"orderbook_delta","sid":1,"seq":84,"sending_ts_ms":1893604486210,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4800","delta_fp":"-6.00","side":"no","ts_ms":1893604486165}}
+
+1893604486637000140	{"type":"orderbook_delta","sid":1,"seq":85,"sending_ts_ms":1893604486632,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-42.00","side":"yes","ts_ms":1893604486541}}
+
+1893604486744000141	{"type":"orderbook_delta","sid":1,"seq":86,"sending_ts_ms":1893604486739,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-82.00","side":"yes","ts_ms":1893604486667}}
+
+1893604487072000143	{"type":"orderbook_delta","sid":1,"seq":87,"sending_ts_ms":1893604487067,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"55.00","side":"no","ts_ms":1893604487032}}
+
+1893604487143000144	{"type":"orderbook_delta","sid":1,"seq":88,"sending_ts_ms":1893604487138,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-8.00","side":"yes","ts_ms":1893604487099}}
+
+1893604487360000145	{"type":"orderbook_delta","sid":1,"seq":89,"sending_ts_ms":1893604487355,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-6.00","side":"no","ts_ms":1893604487331}}
+
+1893604487589000147	{"type":"orderbook_delta","sid":1,"seq":90,"sending_ts_ms":1893604487584,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-3.00","side":"yes","ts_ms":1893604487562}}
+
+1893604488038000148	{"type":"orderbook_delta","sid":1,"seq":91,"sending_ts_ms":1893604488033,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4200","delta_fp":"24.00","side":"yes","ts_ms":1893604487946}}
+
+1893604488390000150	{"type":"orderbook_delta","sid":1,"seq":92,"sending_ts_ms":1893604488385,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-2.00","side":"yes","ts_ms":1893604488322}}
+
+1893604488606000152	{"type":"orderbook_delta","sid":1,"seq":93,"sending_ts_ms":1893604488601,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-6.00","side":"no","ts_ms":1893604488521}}
+
+1893604488801000153	{"type":"orderbook_delta","sid":1,"seq":94,"sending_ts_ms":1893604488796,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4200","delta_fp":"47.00","side":"yes","ts_ms":1893604488781}}
+
+1893604488853000154	{"type":"orderbook_delta","sid":1,"seq":95,"sending_ts_ms":1893604488848,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-3.00","side":"yes","ts_ms":1893604488824}}
+
+1893604489011000155	{"type":"orderbook_delta","sid":1,"seq":96,"sending_ts_ms":1893604489006,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4200","delta_fp":"44.00","side":"yes","ts_ms":1893604488945}}
+
+1893604489390000158	{"type":"orderbook_delta","sid":1,"seq":97,"sending_ts_ms":1893604489385,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-7.00","side":"no","ts_ms":1893604489302}}
+
+1893604489464000160	{"type":"orderbook_delta","sid":1,"seq":98,"sending_ts_ms":1893604489459,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-1.00","side":"yes","ts_ms":1893604489405}}
+
+1893604489464000161	{"type":"orderbook_delta","sid":1,"seq":99,"sending_ts_ms":1893604489459,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4200","delta_fp":"-19.00","side":"yes","ts_ms":1893604489405}}
+
+1893604489616000163	{"type":"orderbook_delta","sid":1,"seq":100,"sending_ts_ms":1893604489611,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4900","delta_fp":"54.00","side":"no","ts_ms":1893604489590}}
+
+1893604490000000164	{"type":"tape","event":"disconnected"}
+
+1893604491000000167	{"type":"tape","event":"connected"}
+
+1893604491300000170	{"type":"subscribed","id":1,"msg":{"channel":"books-07","sid":1}}
+
+1893604491300000173	{"type":"orderbook_snapshot","sid":1,"seq":1,"sending_ts_ms":1893604491300,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","yes_dollars_fp":[["0.4300","52.00"],["0.4200","142.00"],["0.4000","2.00"]],"no_dollars_fp":[["0.4700","10.00"],["0.4800","68.00"],["0.4900","260.00"],["0.5000","100.00"]]}}
+
+1893604491457000174	{"type":"orderbook_delta","sid":1,"seq":2,"sending_ts_ms":1893604491452,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"8.00","side":"yes","ts_ms":1893604491388}}
+
+1893604491568000175	{"type":"orderbook_delta","sid":1,"seq":3,"sending_ts_ms":1893604491563,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"-10.00","side":"no","ts_ms":1893604491515}}
+
+1893604491585000177	{"type":"orderbook_delta","sid":1,"seq":4,"sending_ts_ms":1893604491580,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4800","delta_fp":"-19.00","side":"no","ts_ms":1893604491515}}
+
+1893604491650000179	{"type":"orderbook_delta","sid":1,"seq":5,"sending_ts_ms":1893604491645,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4800","delta_fp":"4.00","side":"no","ts_ms":1893604491600}}
+
+1893604492073000181	{"type":"orderbook_delta","sid":1,"seq":6,"sending_ts_ms":1893604492068,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4100","delta_fp":"30.00","side":"yes","ts_ms":1893604492011}}
+
+1893604492185000182	{"type":"orderbook_delta","sid":1,"seq":7,"sending_ts_ms":1893604492180,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4800","delta_fp":"-23.00","side":"no","ts_ms":1893604492100}}
+
+1893604492426000183	{"type":"orderbook_delta","sid":1,"seq":8,"sending_ts_ms":1893604492421,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4200","delta_fp":"28.00","side":"yes","ts_ms":1893604492336}}
+
+1893604492672000184	{"type":"orderbook_delta","sid":1,"seq":9,"sending_ts_ms":1893604492667,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4900","delta_fp":"11.00","side":"no","ts_ms":1893604492641}}
+
+1893604492991000185	{"type":"orderbook_delta","sid":1,"seq":10,"sending_ts_ms":1893604492986,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-58.00","side":"yes","ts_ms":1893604492953}}
+
+1893604493152000188	{"type":"orderbook_delta","sid":1,"seq":11,"sending_ts_ms":1893604493147,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-2.00","side":"yes","ts_ms":1893604493081}}
+
+1893604493152000189	{"type":"orderbook_delta","sid":1,"seq":12,"sending_ts_ms":1893604493147,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4200","delta_fp":"-8.00","side":"yes","ts_ms":1893604493081}}
+
+1893604493457000191	{"type":"orderbook_delta","sid":1,"seq":13,"sending_ts_ms":1893604493452,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"23.00","side":"yes","ts_ms":1893604493400}}
+
+1893604493906000192	{"type":"orderbook_delta","sid":1,"seq":14,"sending_ts_ms":1893604493901,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.5000","delta_fp":"24.00","side":"no","ts_ms":1893604493813}}
+
+1893604494273000194	{"type":"orderbook_delta","sid":1,"seq":15,"sending_ts_ms":1893604494268,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4800","delta_fp":"-7.00","side":"no","ts_ms":1893604494204}}
+
+1893604494459000196	{"type":"orderbook_delta","sid":1,"seq":16,"sending_ts_ms":1893604494454,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4200","delta_fp":"5.00","side":"yes","ts_ms":1893604494396}}
+
+1893604494734000197	{"type":"orderbook_delta","sid":1,"seq":17,"sending_ts_ms":1893604494729,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4900","delta_fp":"23.00","side":"no","ts_ms":1893604494685}}
+
+1893604494951000198	{"type":"orderbook_delta","sid":1,"seq":18,"sending_ts_ms":1893604494946,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4400","delta_fp":"10.00","side":"yes","ts_ms":1893604494855}}
+
+1893604495257000200	{"type":"orderbook_delta","sid":1,"seq":19,"sending_ts_ms":1893604495252,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4800","delta_fp":"-1.00","side":"no","ts_ms":1893604495213}}
+
+1893604495531000201	{"type":"orderbook_delta","sid":1,"seq":20,"sending_ts_ms":1893604495526,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"36.00","side":"yes","ts_ms":1893604495487}}
+
+1893604495724000202	{"type":"orderbook_delta","sid":1,"seq":21,"sending_ts_ms":1893604495719,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4900","delta_fp":"38.00","side":"no","ts_ms":1893604495651}}
+
+1893604496061000205	{"type":"orderbook_delta","sid":1,"seq":22,"sending_ts_ms":1893604496056,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4800","delta_fp":"-10.00","side":"no","ts_ms":1893604495998}}
+
+1893604496078000206	{"type":"orderbook_delta","sid":1,"seq":23,"sending_ts_ms":1893604496073,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4900","delta_fp":"40.00","side":"no","ts_ms":1893604496040}}
+
+1893604496491000209	{"type":"orderbook_delta","sid":1,"seq":24,"sending_ts_ms":1893604496486,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4400","delta_fp":"-7.00","side":"yes","ts_ms":1893604496397}}
+
+1893604496623000210	{"type":"orderbook_delta","sid":1,"seq":25,"sending_ts_ms":1893604496618,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4400","delta_fp":"-3.00","side":"yes","ts_ms":1893604496585}}
+
+1893604496959000212	{"type":"orderbook_delta","sid":1,"seq":26,"sending_ts_ms":1893604496954,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4800","delta_fp":"-11.00","side":"no","ts_ms":1893604496892}}
+
+1893604497231000215	{"type":"orderbook_delta","sid":1,"seq":27,"sending_ts_ms":1893604497226,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4800","delta_fp":"-1.00","side":"no","ts_ms":1893604497156}}
+
+1893604497231000216	{"type":"orderbook_delta","sid":1,"seq":28,"sending_ts_ms":1893604497226,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4900","delta_fp":"-5.00","side":"no","ts_ms":1893604497156}}
+
+1893604497427000218	{"type":"orderbook_delta","sid":1,"seq":29,"sending_ts_ms":1893604497422,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4900","delta_fp":"-6.00","side":"no","ts_ms":1893604497386}}
+
+1893604497626000220	{"type":"orderbook_delta","sid":1,"seq":30,"sending_ts_ms":1893604497621,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-20.00","side":"yes","ts_ms":1893604497543}}
+
+1893604497806000221	{"type":"orderbook_delta","sid":1,"seq":31,"sending_ts_ms":1893604497801,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-6.00","side":"yes","ts_ms":1893604497727}}
+
+1893604498098000225	{"type":"orderbook_delta","sid":1,"seq":32,"sending_ts_ms":1893604498093,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4900","delta_fp":"-9.00","side":"no","ts_ms":1893604498054}}
+
+1893604498486000228	{"type":"orderbook_delta","sid":1,"seq":33,"sending_ts_ms":1893604498481,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-7.00","side":"yes","ts_ms":1893604498407}}
+
+1893604498490000229	{"type":"orderbook_delta","sid":1,"seq":34,"sending_ts_ms":1893604498485,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4100","delta_fp":"49.00","side":"yes","ts_ms":1893604498435}}
+
+1893604498699000230	{"type":"orderbook_delta","sid":1,"seq":35,"sending_ts_ms":1893604498694,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4800","delta_fp":"18.00","side":"no","ts_ms":1893604498605}}
+
+1893604499047000233	{"type":"orderbook_delta","sid":1,"seq":36,"sending_ts_ms":1893604499042,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4800","delta_fp":"-13.00","side":"no","ts_ms":1893604498977}}
+
+1893604499360000234	{"type":"orderbook_delta","sid":1,"seq":37,"sending_ts_ms":1893604499355,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.5000","delta_fp":"56.00","side":"no","ts_ms":1893604499335}}
+
+1893604499516000235	{"type":"orderbook_delta","sid":1,"seq":38,"sending_ts_ms":1893604499511,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-16.00","side":"yes","ts_ms":1893604499487}}
+
+1893604499739000237	{"type":"orderbook_delta","sid":1,"seq":39,"sending_ts_ms":1893604499734,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-2.00","side":"yes","ts_ms":1893604499696}}
+
+1893604499807000238	{"type":"orderbook_delta","sid":1,"seq":40,"sending_ts_ms":1893604499802,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4200","delta_fp":"58.00","side":"yes","ts_ms":1893604499721}}
+
+1893604499873000239	{"type":"orderbook_delta","sid":1,"seq":41,"sending_ts_ms":1893604499868,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"56.00","side":"no","ts_ms":1893604499789}}
+
+1893604500198000241	{"type":"orderbook_delta","sid":1,"seq":42,"sending_ts_ms":1893604500193,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"58.00","side":"no","ts_ms":1893604500133}}
+
+1893604500528000242	{"type":"orderbook_delta","sid":1,"seq":43,"sending_ts_ms":1893604500523,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-7.00","side":"yes","ts_ms":1893604500486}}
+
+1893604500772000244	{"type":"orderbook_delta","sid":1,"seq":44,"sending_ts_ms":1893604500767,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4300","delta_fp":"-1.00","side":"yes","ts_ms":1893604500749}}
+
+1893604500848000247	{"type":"orderbook_delta","sid":1,"seq":45,"sending_ts_ms":1893604500843,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4200","delta_fp":"-5.00","side":"yes","ts_ms":1893604500749}}
+
+1893604500891000248	{"type":"orderbook_delta","sid":1,"seq":46,"sending_ts_ms":1893604500886,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4200","delta_fp":"-14.00","side":"yes","ts_ms":1893604500810}}
+
+1893604501093000252	{"type":"orderbook_delta","sid":1,"seq":47,"sending_ts_ms":1893604501088,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4200","delta_fp":"-10.00","side":"yes","ts_ms":1893604501020}}
+
+1893604501274000253	{"type":"orderbook_delta","sid":1,"seq":48,"sending_ts_ms":1893604501269,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4900","delta_fp":"59.00","side":"no","ts_ms":1893604501178}}
+
+1893604501628000255	{"type":"orderbook_delta","sid":1,"seq":49,"sending_ts_ms":1893604501623,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4200","delta_fp":"-11.00","side":"yes","ts_ms":1893604501538}}
+
+1893604501693000256	{"type":"orderbook_delta","sid":1,"seq":50,"sending_ts_ms":1893604501688,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4200","delta_fp":"-153.00","side":"yes","ts_ms":1893604501604}}
+
+1893604501953000257	{"type":"orderbook_delta","sid":1,"seq":51,"sending_ts_ms":1893604501948,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4000","delta_fp":"19.00","side":"yes","ts_ms":1893604501884}}
+
+1893604502000000258	{"type":"orderbook_snapshot","sid":1,"seq":0,"sending_ts_ms":1893604502000,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","yes_dollars_fp":[["0.4200","32.00"],["0.4100","79.00"],["0.4000","21.00"]],"no_dollars_fp":[["0.4700","114.00"],["0.4800","5.00"],["0.4900","411.00"],["0.5000","180.00"]]}}
+
+1893604502364000260	{"type":"orderbook_delta","sid":1,"seq":52,"sending_ts_ms":1893604502359,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"51.00","side":"no","ts_ms":1893604502293}}
+
+1893604502675000261	{"type":"orderbook_delta","sid":1,"seq":53,"sending_ts_ms":1893604502670,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4100","delta_fp":"29.00","side":"yes","ts_ms":1893604502614}}
+
+1893604502915000262	{"type":"orderbook_delta","sid":1,"seq":54,"sending_ts_ms":1893604502910,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4200","delta_fp":"15.00","side":"yes","ts_ms":1893604502867}}
+
+1893604503129000264	{"type":"orderbook_delta","sid":1,"seq":55,"sending_ts_ms":1893604503124,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4200","delta_fp":"-46.00","side":"yes","ts_ms":1893604503050}}
+
+1893604503479000265	{"type":"orderbook_delta","sid":1,"seq":56,"sending_ts_ms":1893604503474,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4600","delta_fp":"30.00","side":"no","ts_ms":1893604503391}}
+
+1893604503620000266	{"type":"orderbook_delta","sid":1,"seq":57,"sending_ts_ms":1893604503615,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4200","delta_fp":"-1.00","side":"yes","ts_ms":1893604503538}}
+
+1893604503982000268	{"type":"orderbook_delta","sid":1,"seq":58,"sending_ts_ms":1893604503977,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4100","delta_fp":"-6.00","side":"yes","ts_ms":1893604503917}}
+
+1893604504063000269	{"type":"orderbook_delta","sid":1,"seq":59,"sending_ts_ms":1893604504058,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4000","delta_fp":"54.00","side":"yes","ts_ms":1893604503988}}
+
+1893604504155000271	{"type":"orderbook_delta","sid":1,"seq":60,"sending_ts_ms":1893604504150,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.3900","delta_fp":"60.00","side":"yes","ts_ms":1893604504083}}
+
+1893604504382000272	{"type":"orderbook_delta","sid":1,"seq":61,"sending_ts_ms":1893604504377,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.3900","delta_fp":"43.00","side":"yes","ts_ms":1893604504324}}
+
+1893604504506000274	{"type":"orderbook_delta","sid":1,"seq":62,"sending_ts_ms":1893604504501,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4600","delta_fp":"-6.00","side":"no","ts_ms":1893604504460}}
+
+1893604504800000276	{"type":"orderbook_delta","sid":1,"seq":63,"sending_ts_ms":1893604504795,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4600","delta_fp":"-13.00","side":"no","ts_ms":1893604504737}}
+
+1893604504879000277	{"type":"orderbook_delta","sid":1,"seq":64,"sending_ts_ms":1893604504874,"msg":{"market_ticker":"KXTEST15M-30JAN021215-15","price_dollars":"0.4700","delta_fp":"40.00","side":"no","ts_ms":1893604504801}}
+
