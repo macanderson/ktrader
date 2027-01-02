@@ -163,6 +163,18 @@ describe("names of contracts", () => {
     )
   })
 
+  it("names an hourly level of every coin in dollars, as exact as the coin's price", () => {
+    expect(tickerName("KXETHD-26DEC0915-T2999.99")).toBe(
+      "Ethereum, 3 PM above $3,000"
+    )
+    expect(tickerName("KXHYPED-26DEC0907-T99.7499")).toBe(
+      "Hyperliquid, 7 AM above $99.75"
+    )
+    expect(tickerName("KXDOGED-26DEC0916-T0.0563999")).toBe(
+      "Dogecoin, 4 PM above $0.0564"
+    )
+  })
+
   it("names an hourly level of an index in points", () => {
     expect(tickerName("KXINXU-26DEC09H1500-T6899.9999")).toBe(
       "S&P 500, 3 PM above 6,900"

@@ -45,6 +45,7 @@ import {
   lateUnderlyings,
   readUnderlyingsKept,
 } from "../underlyings-kept"
+import { tallyProblems } from "../variables/tallies"
 import { readWatchNews } from "../watch-state"
 import { ARCHIVE_SERIES } from "./archive"
 import { booksNews, readBooksFound } from "./books-news"
@@ -529,6 +530,8 @@ export async function jobsHealth({
     now
   )
   if (gapScan.why !== null) problems.push(`The gap scanner: ${gapScan.why}`)
+  // A workflow makes them, so no job is late.
+  problems.push(...(await tallyProblems(store, now)))
 
   if (hasDatabase && now - (journal.copiedTs ?? 0) > COPY_LATE_MS)
     markLate(

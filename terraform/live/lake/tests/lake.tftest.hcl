@@ -146,6 +146,36 @@ run "the_role_reads_the_recordings_and_writes_the_lake_only" {
   }
 }
 
+# The nightly job of the variables: packages/live/src/variables/nightly.ts.
+run "the_job_of_the_variables_reads_as_judge_and_writes_its_tallies_alone" {
+  command = plan
+  assert {
+    condition = (
+      length(data.aws_iam_policy_document.variables_trust.statement) == 1 &&
+      alltrue([
+        for s in data.aws_iam_policy_document.variables_trust.statement : (
+          s.actions == toset(["sts:AssumeRoleWithWebIdentity"]) &&
+          { for c in s.condition : c.variable => "${c.test} ${join(",", c.values)}" } == {
+            "token.actions.githubusercontent.com:aud" = "StringEquals sts.amazonaws.com"
+            "token.actions.githubusercontent.com:sub" = "StringEquals repo:macanderson@542881/ktrader-data@1514730454:ref:refs/heads/main"
+          }
+        )
+      ])
+    )
+    error_message = "Only a workflow of ktrader-data on its branch main keeps tallies: whoever takes this role reads the lake as judge."
+  }
+  assert {
+    condition = (
+      { for s in data.aws_iam_policy_document.variables.statement : one(s.actions) => s.resources } == {
+        "s3:GetObject"  = toset(["arn:aws:s3:::ktrader-documents-123456789012/lake/health.json", "arn:aws:s3:::ktrader-documents-123456789012/variables/*"])
+        "s3:PutObject"  = toset(["arn:aws:s3:::ktrader-documents-123456789012/variables/status.json", "arn:aws:s3:::ktrader-documents-123456789012/variables/tallies/*"])
+        "s3:ListBucket" = toset(["arn:aws:s3:::ktrader-documents-123456789012"])
+      }
+    )
+    error_message = "It reads how the lake is and writes its own folder: no other document of the app, and nothing it could delete."
+  }
+}
+
 # `lake ask`: apps/lake/ask/ask.test.mjs runs the document's command. Here: who may start it.
 run "a_role_asks_as_the_login_of_its_policy_and_gets_no_shell" {
   command = plan

@@ -462,12 +462,22 @@ describe("what makes a check due", () => {
     const ELSE = ["docs/", "apps/web/", "packages/core/", "apps/tape/"]
     holds(
       "//#lake",
-      ["apps/lake/sql/", "apps/lake/door/", "apps/lake/ask/"],
+      [
+        "apps/lake/sql/",
+        "apps/lake/door/",
+        "apps/lake/ask/",
+        "packages/live/src/variables/lake/made-up/",
+      ],
       [...ELSE, "apps/lake/past/", "apps/lake/reference/", "apps/lake/main.go"]
     )
     holds(
       "//#lake-loader",
-      ["apps/lake/main.go", "apps/lake/sql/", "apps/lake/testdata/"],
+      [
+        "apps/lake/main.go",
+        "apps/lake/sql/",
+        "apps/lake/testdata/",
+        "packages/live/src/variables/lake/market-rows.sql",
+      ],
       [...ELSE, "apps/lake/past/", "apps/lake/reference/", "terraform/"]
     )
     for (const part of ["past", "reference"])

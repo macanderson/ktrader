@@ -10,8 +10,12 @@
  * a series of no coin that ktrader follows is in no number, only the name of the series: the
  * currencies among them are under a running test, and nobody keeps their days.
  */
-import { captureLedger } from "@ktrader/core/capture/ledger"
-import type { CaptureLedger, CapturedRun } from "@ktrader/core/capture/ledger"
+import { captureLedger, sumsOf } from "@ktrader/core/capture/ledger"
+import type {
+  CaptureLedger,
+  CaptureSums,
+  CapturedRun,
+} from "@ktrader/core/capture/ledger"
 import { growthOf } from "@ktrader/core/capture/growth"
 import type { GrownRun, GrowthReport } from "@ktrader/core/capture/growth"
 import { atRecordedPrice, possibleSignals } from "@ktrader/core/capture/signals"
@@ -26,7 +30,10 @@ import type {
   SignalEntry,
   SignalLine,
 } from "@ktrader/core"
+import { isTested } from "@ktrader/core/learning/trust"
 import type { Ending, Side } from "@ktrader/core/market"
+import { hasNightlyOdds } from "@ktrader/core/pricing/nightly"
+import type { Numbers } from "@ktrader/core/pricing/nightly"
 import { BOT_REACTION } from "@ktrader/core/rule"
 import { isLadder } from "@ktrader/core/rules/ladder"
 import { savedDaysProblem } from "@ktrader/core/sim/backtest"
@@ -76,8 +83,14 @@ export interface CaptureRequest {
 export interface Coverage {
   /** Markets in which somebody traded. */
   traded: number
-  /** Of them, those with our own odds and a published strategy that could be replayed on them. */
+  /**
+   * Of them, those that a tested model priced: a published strategy that goes by our odds was
+   * replayed on them, and results of the series had tested those odds before they opened
+   * (`isTested` in core's `learning/trust.ts`). A strategy that reads no odds prices nothing.
+   */
   priced: number
+  /** The same with odds that no results had tested yet. */
+  untested: number
 }
 
 /** `no_strikes`: the saved hours do not say yet which levels a ladder rule looks at (`jobs/window-strikes.ts`). */
@@ -89,6 +102,16 @@ export interface SeriesCapture extends Coverage {
   why: CandidateGapReason | null
   /** By hash: published strategies that could not be replayed on it, because the store lacks something that they go by. */
   leftOut: { version: string; why: LeftOutReason }[]
+}
+
+/** A published strategy of which the ledger has only what the bot wrote down itself: nobody knows what it missed unseen. */
+export interface NotReplayed {
+  /** By hash. */
+  version: string
+  /** In words. Null when it trades only what is sealed or not kept on that day. */
+  why: string | null
+  /** The signals that the bot wrote down of it. They are in the ledger too. */
+  own: CaptureSums
 }
 
 /** What the bot traded itself on a series that is in no other number of the ledger. */
@@ -118,8 +141,7 @@ export interface CaptureDay {
   sealed: string[]
   /** Series of no coin, which the bot trades and of which nothing is shown. */
   shut: string[]
-  /** Published strategies that no bar a minute can answer, or that trade only what is sealed or not kept. By hash. */
-  notReplayed: string[]
+  notReplayed: NotReplayed[]
   /** How many signals have the price that the recorder wrote down. The others have that of the minute bars. */
   atRecordedPrice: number
 }
@@ -128,8 +150,10 @@ const hasTraded = ({ high }: MarketBars): boolean =>
   high.some((price) => price > 0)
 const hasStrike = ({ windowStrike }: MarketBars): boolean =>
   windowStrike !== undefined
-const hasOdds = ({ odds }: MarketBars): boolean =>
-  odds.some((chance) => chance > 0)
+const hasOdds = (market: MarketBars, numbers: Numbers): boolean =>
+  numbers === "nightly"
+    ? hasNightlyOdds(market)
+    : market.odds.some((chance) => chance > 0)
 
 /**
  * The newest day that at least half of the saved series have in the store. One series whose
@@ -143,19 +167,27 @@ export function newestCaptureDay({
   return end === 0 ? null : end / DAY - 1
 }
 
+/** The numbers behind our odds that a saved day can have. */
+const KINDS_OF_ODDS: readonly Numbers[] = [undefined, "nightly"]
+/** At one contract an order, nothing else of a rule reads our odds (`needsOf`). */
+const goesByOdds = ({ rule }: CapturedVersion): boolean =>
+  rule.entry.kind === "edge"
+
 /** The day of one series: how many markets were covered, and every signal of the strategies that could be replayed. */
 function replay(
   { day, lacking }: CandidateSeriesRead,
   versions: readonly CapturedVersion[]
-): { seen: SeriesCapture; possible: PossibleSignal[] } {
+): { seen: SeriesCapture; possible: PossibleSignal[]; replayed: string[] } {
   const { series, markets, leftOut: missing } = day
   const seen: SeriesCapture = {
-    ...{ series, traded: 0, priced: 0, leftOut: [] },
+    ...{ series, traded: 0, priced: 0, untested: 0, leftOut: [] },
     why: lacking.find(({ who }) => who === "every")?.why ?? null,
   }
-  if (seen.why !== null) return { seen, possible: [] }
+  const replayed: string[] = []
+  if (seen.why !== null) return { seen, possible: [], replayed }
   const possible: PossibleSignal[] = []
-  let isReplayed = false
+  /** The numbers behind the odds that a replayed strategy went by. */
+  const used = new Set<Numbers>()
   for (const version of versions) {
     const { rule } = version
     if (!seriesOfMarket(rule.market).some((one) => one === series)) continue
@@ -169,13 +201,23 @@ function replay(
       seen.leftOut.push({ version: version.hash, why: "no_strikes" })
       continue
     }
-    isReplayed = true
+    replayed.push(version.hash)
+    if (goesByOdds(version)) used.add(needs.numbers)
     possible.push(...possibleSignals(version, day))
   }
-  const traded = markets.filter(hasTraded)
-  seen.traded = traded.length
-  seen.priced = isReplayed ? traded.filter(hasOdds).length : 0
-  return { seen, possible }
+  const isPriced = (market: MarketBars, numbers: Numbers): boolean =>
+    used.has(numbers) && hasOdds(market, numbers)
+  const isTestedFor = ({ openTs }: MarketBars, numbers: Numbers): boolean =>
+    !missing.includes(
+      numbers === "nightly" ? "nightly_trust" : "fixed_trust"
+    ) && isTested(day.trustIn(numbers, openTs))
+  for (const market of markets.filter(hasTraded)) {
+    seen.traded++
+    const by = KINDS_OF_ODDS.filter((numbers) => isPriced(market, numbers))
+    if (by.some((numbers) => isTestedFor(market, numbers))) seen.priced++
+    else if (by.length > 0) seen.untested++
+  }
+  return { seen, possible, replayed }
 }
 
 /** The signals that `isIn` takes, each with the line that says how its order ended. That line names no contract. */
@@ -239,20 +281,22 @@ export async function readCaptureDay({
       savedDaysProblem(rule) === null &&
       seriesOfMarket(rule.market).some((one) => open.includes(one))
   )
-  const needs = versions.map(({ rule }) => needsOf(rule))
+  // How far the odds were trusted says whether results tested them, also for a rule that does not ask.
+  const needs = versions.filter(goesByOdds).map(({ rule }) => needsOf(rule))
   const [history, quietTimes] = await Promise.all([
     readHistoryState(store),
     readQuietTimes(store, place),
   ])
   const wants = {
     nightly: needs.some(({ numbers }) => numbers === "nightly"),
-    fixedTrust: needs.some((one) => one.trust && one.numbers === undefined),
-    nightlyTrust: needs.some((one) => one.trust && one.numbers === "nightly"),
+    fixedTrust: needs.some(({ numbers }) => numbers === undefined),
+    nightlyTrust: needs.some(({ numbers }) => numbers === "nightly"),
     quietTimes,
   }
   const results = new Map(known)
   const series: SeriesCapture[] = []
-  const replayed: PossibleSignal[] = []
+  const signals: PossibleSignal[] = []
+  const replayedOn = new Map<string, readonly string[]>()
   // One after the other: a day of one series fills some megabytes.
   for (const name of open) {
     // The second lock: a day that is sealed does not count, and is then not read.
@@ -262,13 +306,14 @@ export async function readCaptureDay({
     )
     for (const { ticker, result } of read.day.markets)
       results.set(ticker, result)
-    const { seen, possible } = replay(read, versions)
+    const { seen, possible, replayed } = replay(read, versions)
     series.push(seen)
-    for (const signal of possible) replayed.push(signal)
+    replayedOn.set(name, replayed)
+    for (const signal of possible) signals.push(signal)
   }
   const { signals: possible, count } = offerAt
-    ? await atRecordedPrices(replayed, results, offerAt)
-    : { signals: replayed, count: 0 }
+    ? await atRecordedPrices(signals, results, offerAt)
+    : { signals, count: 0 }
 
   const isRead = (ticker: string): boolean =>
     series.some((one) => one.series === seriesOf(ticker) && one.why === null)
@@ -298,12 +343,17 @@ export async function readCaptureDay({
 
   const ledger = captureLedger({
     ...{ versions, possible, results, seriesOf },
+    isReplayed: (version, name) =>
+      replayedOn.get(name)?.includes(version) ?? false,
     runs: runs.map((run) => ({
       ...run,
       signals: signalsOf(isRead, run),
       trades: of(isRead)(tradesOfDay(run)),
       fills: of(isRead)(run.fills),
       turns: run.turns && { ...run.turns, list: of(isRead)(run.turns.list) },
+      ...(run.looks && {
+        looks: { ...run.looks, list: of(isRead)(run.looks.list) },
+      }),
     })),
   })
   const shown = runs.map((run) => ({
@@ -316,10 +366,12 @@ export async function readCaptureDay({
     .filter(({ ticker }) => !isRead(ticker))
   const traded = series.reduce((sum, one) => sum + one.traded, 0)
   const priced = series.reduce((sum, one) => sum + one.priced, 0)
+  const untested = series.reduce((sum, one) => sum + one.untested, 0)
+  const share = traded === 0 ? null : priced / traded
   return {
     day,
     growth: growthOf(shown),
-    coverage: { traded, priced, share: traded === 0 ? null : priced / traded },
+    coverage: { traded, priced, untested, share },
     ledger,
     series,
     ownTrades: [...new Set(apart.map(({ ticker }) => seriesOf(ticker)))]
@@ -340,7 +392,11 @@ export async function readCaptureDay({
     ].sort(),
     notReplayed: published
       .filter((one) => !versions.includes(one))
-      .map(({ hash }) => hash),
+      .map(({ hash, rule }): NotReplayed => ({
+        version: hash,
+        why: savedDaysProblem(rule),
+        own: sumsOf(ledger.list.filter(({ version }) => version === hash)),
+      })),
     atRecordedPrice: count,
   }
 }
