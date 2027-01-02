@@ -669,6 +669,11 @@ package of contract types (`packages/contracts/README.md`), which the setting
 `CONTRACT_PACKAGES` names. `entry.modelVersion` is the version of the model that the strategy
 was made for. It needs engine 11, so an older bot refuses the strategy.
 
+- **Series that only such a strategy can trade** are those of an underlying that no code here prices
+  (`PACKAGE_SERIES` in `packages/kalshi/src/coins.ts`): Kalshi's 15-minute currency pairs. A paper bot can be
+  given them. The bot reads no last hours of them and asks for no index on Kalshi's channel, and it opens
+  nothing there while no price of the underlying has reached its desk. Nothing brings one yet
+  (`docs/bot-private-package.md`).
 - **Where the package runs.** In one thread for the whole process, whatever the number of bots
   (`package-odds-main.ts` in `apps/bot/src`). The first question starts it. A process in which no
   strategy goes by a package starts no thread, loads nothing and asks nobody.
