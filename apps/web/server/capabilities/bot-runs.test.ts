@@ -12,6 +12,7 @@ import { BEST_SETUPS } from "@ktrader/core/strategy/catalog"
 import {
   changeBotControl,
   changeBotRelease,
+  readBotRelease,
   readBotControl,
   startPaperRun,
   stopBot,
@@ -658,6 +659,46 @@ describe("the bot with real money", () => {
     await tools.store.write("bot/owner/real/control.json", "{")
     expect((await readBotControl(tools.store, REAL)).problem).toBe("damaged")
     expect((await invoke("bot_move", { commit: BEFORE }, asker)).ok).toBe(true)
+  })
+
+  it("gives no new strategy with a move to a bot whose plan has changed since", async () => {
+    const [CURRENT, READY] = ["b".repeat(40), "c".repeat(40)]
+    const PICK = "learned-odds@4"
+    await changeBotRelease(tools.store, OWNER, () => ({
+      checkedTs: NOW,
+      current: { commit: CURRENT, ts: NOW - 2_000 },
+      ready: {
+        ...{ commit: READY, ts: NOW - 1_000, readyTs: NOW },
+        ...{ changes: ["A change"], count: 1 },
+      },
+      previous: null,
+      strategies: { [CURRENT]: [], [READY]: [PICK] },
+      move: null,
+      problem: null,
+    }))
+    const planName = async () => {
+      const read = await invoke("bot_status", { bot: "real" }, asker)
+      if (!read.ok || read.value.kind !== "done")
+        throw new Error(`No status: ${JSON.stringify(read)}`)
+      return (read.value.value as { planName: string }).planName
+    }
+    const onPlan = { real: await planName() }
+    expect(onPlan).toEqual({ real: "none" })
+    const move = { commit: READY, real: PICK }
+    expect((await assign("real", on(OTHER))).ok).toBe(true)
+    expect(await invoke("bot_move", { ...move, onPlan }, asker)).toMatchObject({
+      ok: false,
+      status: 409,
+      refusal: { reason: "plan_changed" },
+    })
+    const named = { real: await planName() }
+    expect(
+      (await invoke("bot_move", { ...move, onPlan: named }, asker)).ok
+    ).toBe(true)
+    expect((await readBotRelease(tools.store, OWNER))?.move).toMatchObject({
+      strategies: { paper: null, real: PICK },
+      onPlan: named,
+    })
   })
 
   it("starts with the strategy it falls back on", async () => {

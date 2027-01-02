@@ -64,6 +64,7 @@ import {
   settingsNow,
   sizingSentence,
 } from "../../app/bot/money"
+import { planKey } from "@ktrader/core/plan-key"
 import { percentOf, strategyOf } from "../../app/bot/plan-set"
 import { legName, stakeWords } from "../../app/bot/plan-words"
 import { nightFacts, withoutNightWords } from "../../app/bot/night-words"

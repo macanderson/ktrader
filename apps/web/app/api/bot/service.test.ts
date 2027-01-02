@@ -34,6 +34,7 @@ import {
 import { ENGINE_VERSION, engineNeeded } from "@ktrader/core/strategy/version"
 import {
   appendSignals,
+  assignRule,
   chainSignal,
   changeBotList,
   changeBotControl,
@@ -83,6 +84,7 @@ import {
   oldForStrategy,
   type Reported,
 } from "../../bot/words"
+import { moveTo } from "../../bot/release"
 import { commandRecord, readCommands } from "./audit"
 import {
   BOOK_DAYS_LISTED,
@@ -587,6 +589,10 @@ describe("a command", () => {
     { kind: "move", commit: "main", strategies: { paper: null, real: null } },
     { kind: "move", commit: "c".repeat(40) },
     { kind: "move", commit: "c".repeat(40), strategies: { paper: 1 } },
+    {
+      ...{ kind: "move", commit: "c".repeat(40), onPlan: { real: 7 } },
+      strategies: { paper: null, real: "learned-odds@4" },
+    },
   ])("%j is no command", async (body) => {
     const tools = bench()
     expect(await sendCommand(tools, body)).toMatchObject({
@@ -2317,6 +2323,58 @@ describe("a command", () => {
       expect((await entriesOf(tools)).map(({ command }) => command)).toEqual([
         MOVE,
       ])
+    })
+
+    it("names the plans that its strategies were picked for, and is refused once a bot has another one", async () => {
+      const tools = bench()
+      const real = bench(REAL, tools.store)
+      await changeBotRelease(tools.store, owner, () => RELEASE)
+      // Nothing is to be picked while nobody knows which strategies are new.
+      expect(valueOf(await readBot(tools))).not.toHaveProperty("plans")
+      const offered = {
+        ...RELEASE,
+        strategies: { ...RELEASE.strategies, [RELEASE.current.commit]: [] },
+      }
+      await changeBotRelease(tools.store, owner, () => offered)
+      await assignRule(tools.store, REAL, NOW - MINUTE, LEARNED_ODDS)
+      const plans = { paper: null, real: planFor(LEARNED_ODDS) }
+      for (const page of [tools, real])
+        expect(valueOf(await readBot(page)).plans).toEqual(plans)
+      const strategies = { paper: "learned-odds@4", real: "learned-odds@4" }
+      const press = moveTo(COMMIT, strategies, plans)
+
+      await assignRule(tools.store, REAL, NOW, LADDER_ABOVE_98)
+      const now = { ...plans, real: planFor(LADDER_ABOVE_98) }
+      const refused = await sendCommand(tools, press)
+      expect(refused).toMatchObject({
+        ok: false,
+        status: 409,
+        refusal: { reason: "plan_changed", botNow: { plans: now } },
+      })
+      expect(!refused.ok && refused.refusal.error).toContain(
+        "The strategies of the bot with real money have changed"
+      )
+      expect(valueOf(await readBot(tools)).release).toEqual(offered)
+
+      // A bot that keeps what it has does not hold up the move.
+      const again = moveTo(COMMIT, strategies, now)
+      const { reading, entry } = valueOf(await sendCommand(tools, again))
+      expect(reading.release?.move).toMatchObject({
+        strategies,
+        onPlan: { paper: "none", real: planKey(now.real) },
+      })
+      expect(entry.command).toEqual(again)
+      expect((await entriesOf(tools))[0]?.command).toEqual(again)
+    })
+
+    it("has no plan to show of a bot whose commands cannot be read", async () => {
+      const tools = bench()
+      await changeBotRelease(tools.store, owner, () => ({
+        ...RELEASE,
+        strategies: { ...RELEASE.strategies, [RELEASE.current.commit]: [] },
+      }))
+      await tools.store.write("bot/owner/real/control.json", "{")
+      expect(valueOf(await readBot(tools)).plans).toEqual({ paper: null })
     })
 
     it("is refused while one is under way, and for a version that is not ready", async () => {

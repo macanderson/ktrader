@@ -1181,6 +1181,11 @@ test.describe("Bot", () => {
       window.getByLabel("Strategy with real money", { exact: true })
     ).toHaveValue("keep")
     await expect(window).not.toContainText("ends a paper run")
+    // What a pick would replace stands beside it, for each bot.
+    for (const name of ["bot on paper", "bot with real money"])
+      await expect(
+        window.getByRole("region", { name: `What the ${name} trades now` })
+      ).toBeVisible()
     await paper.selectOption({ index: 1 })
     await expect(window).toContainText("ends a paper run")
     expect(await accessibilityProblems(page)).toEqual([])

@@ -456,7 +456,9 @@ New versions reach the server by themselves, and the bot moves when you say so.
    the newest image that changes something about the bot and puts it into the place
    that is free. It writes what it found into `bot/<owner>/release.json`.
 3. The Bot page says that a new version is ready. Its window lists the changes and any
-   new strategy version. Each bot keeps its strategy unless you pick another one there.
+   new strategy version, with what each bot trades now. Each bot keeps its strategy unless
+   you pick another one there. One whose strategies change before the move has ended keeps
+   those, and the page says so then.
 4. "Move both bots" writes your click into the same document, and the server sees it
    within a minute. It starts the new version next to the old one, as described below,
    and then waits until both bots are seen trading in it. When one of them does not

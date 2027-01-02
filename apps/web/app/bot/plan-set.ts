@@ -13,7 +13,6 @@ import type {
 } from "@ktrader/core/plan-legs"
 import {
   freeLegId,
-  legsKey,
   legsOf,
   rulesOf,
   setProblem,
