@@ -89,3 +89,42 @@ func TestTheVariablesOpenTheFilesOfTheirMinutesAlone(t *testing.T) {
 		t.Logf("%s: %d objects asked for, of %d", c.file, len(read), len(w.s3.names(lakeBucket+"/v1/")))
 	}
 }
+
+// What was said of the contracts of a series and their minute bars, and whether a day has them: what a view or a name of a
+// file is called in those three questions is what the loader makes. sql/variables-facts.test.mjs has what they cost.
+func TestTheVariablesFindALifeAndItsMinutes(t *testing.T) {
+	w := newWorld(t)
+	w.only = nil
+	const day = 24 * 60
+	for days := range 2 {
+		for _, node := range []string{"a", "b"} {
+			w.put(node, "life", days*day, madeUp(t, "life", days*day, 0))
+		}
+	}
+	w.putIn("rest", "past-candles", 0, []string{pastCandle("KXMADEUP-30JAN01-T1", 5), pastCandle("KXMADEUP-30JAN01-T1", 6), pastCandle("KXOTHER-30JAN01-T1", 5)})
+	w.clock = w.clock.Add(2 * 24 * time.Hour)
+	w.load()
+	w.opens()
+
+	ask := func(file, of string) string {
+		said, err := os.ReadFile("../../packages/live/src/variables/lake/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ns := func(at uint64) string { return fmt.Sprintf("toUInt64(%d)", at) }
+		question := strings.NewReplacer("{asset:String}", text("KXMADEUP"), "{from_ns:UInt64}", ns(testdataStart),
+			"{still_ns:UInt64}", ns(testdataStart), "{until_ns:UInt64}", ns(testdataStart+uint64(48*time.Hour)),
+			"{day:String}", text("2030-01-01"), "{day_before:String}", text("2029-12-31")).Replace(string(said))
+		return w.reads("judge", "SELECT "+of+" FROM (\n"+question+"\n)")
+	}
+	// Both machines heard each hour. One of them is in the table, so nothing is said twice.
+	if said := ask("life-rows.sql", "uniqExact(intDiv(recv_ns, 3600000000000)), uniqExact(src_key), countIf(table = 'life') > 20, count() = uniqExact(recv_ns)"); said != "2\t2\t1\t1" {
+		t.Errorf("hours, files, messages of a contract, and each once: %s", said)
+	}
+	if said := ask("minute-rows.sql", "count(), min(end_ts), max(end_ts), any(ticker)"); said != fmt.Sprintf("2\t%d\t%d\tKXMADEUP-30JAN01-T1", atMs(6, 0)/1000, atMs(7, 0)/1000) {
+		t.Errorf("the minutes: %s", said)
+	}
+	if said := ask("day-check.sql", "login, hidden, minute_hours"); said != "judge\t0\t1" {
+		t.Errorf("the day: %s", said)
+	}
+}

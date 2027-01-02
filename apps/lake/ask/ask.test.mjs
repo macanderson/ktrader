@@ -1370,6 +1370,7 @@ test("the questions of the variables run as judge, who gets the held rows, and s
       ["book_changes", "book_full", "notes", "trades"],
     ],
     ["index-rows", "MADEUP_RTI", ["index_1s"]],
+    ["life-rows", "KXMADEUP", ["life", "notes"]],
   ]) {
     const got = await question(name, { asset, ...hour })
     assert.equal(got.code, 0, `${name}\n${got.err}`)
@@ -1392,7 +1393,15 @@ test("the questions of the variables run as judge, who gets the held rows, and s
     assert.equal(got.code, 0, got.err)
     return JSON.parse(got.text)
   }
-  assert.deepEqual(await check(), { login: "judge", hidden: 0 })
+  const whole = { login: "judge", hidden: 0, minute_hours: 0 }
+  assert.deepEqual(await check(), whole)
+  // Two files of one hour, and one of another day.
+  const bars = ["01-01/hour=05", "01-01/hour=05", "01-02/hour=06"].map(
+    (hour, i) =>
+      `('rest/v1/date=2030-${hour}/stream=past-candles/${i}.tsv.zst')`
+  )
+  await boss(`INSERT INTO lake.loaded_fast VALUES ${bars.join()}`)
+  assert.deepEqual(await check(), { ...whole, minute_hours: 1 })
   const hide = (day) =>
     boss(
       `INSERT INTO lake_load.unsorted VALUES ('tape/v1/node=a/date=${day}/hour=00/stream=trades/1.tsv.zst')`

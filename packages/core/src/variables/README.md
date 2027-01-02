@@ -19,7 +19,9 @@ nothing trades on one until a new strategy version reads it and somebody chooses
 | `seconds.ts`                                  | The runner: events in, one row out for each second in which a number changed          |
 | `events.ts`                                   | What it hears                                                                         |
 | `packages/kalshi/src/socket.ts`               | `onMarketEvent`: the bot's messages as these events. `openHub` passes it on           |
-| `packages/live/src/variables/`                | The lake's rows as the same events, the job that fills `second`, the parity test      |
+| `packages/live/src/variables/`                | The lake's rows as the same events, the job that fills `second`, the parity tests     |
+| `lake-rows.ts` there                          | Which rows of the lake a day of an asset needs, from when on, and in which order      |
+| `lake-facts.ts`, `lake-minutes.ts` there      | The lake's rows of a contract's own facts and of its minute bars as events            |
 | `nightly.ts`, `tallies.ts` there              | The tallies of finished days, made every night and read by a bot                      |
 
 ## Add a variable
@@ -53,6 +55,17 @@ rows those are. The questions that give them are `packages/live/src/variables/la
 how they have to be sorted. Numbers may come as numbers, as the lake sends them: `parseLakeRow` keeps every digit. Whole UTC days only, oldest first:
 each day is measured against the tallies of the days before it. `describe` instead of `fill` prints
 what each column means. A second without a row is the same as the row before it.
+
+With `ageSeconds.facts` or `ageSeconds.minutes` a market needs rows from long before its day, and `--start` with the moment
+at which its books and trades begin. `rowsFor` in `lake-rows.ts` asks for all of it in the right order. Who asks by hand:
+
+- `life-rows.sql` from `LISTED_AHEAD_MS` (32 days) before the start. A contract is described once, when it is listed, and that
+  can be a month before it opens. Without that message it has no facts. The question reads one or two blocks of 8,192 rows
+  of each day, however many other contracts the day has (`apps/lake/sql/variables-facts.test.mjs`), as long as the month
+  lies on the lake's fast disk. Then a day of a series of 15-minute contracts has about 3,000 markets that are known and not
+  open yet. They cost about a minute and a half of work for the filled day, measured on made-up listings.
+- `minute-rows.sql` from `LONGEST_OPEN_MS` (8 days) before the start, with `still_ns` at the start. Its rows are sorted by the
+  moment at which a bar was known, which is `MINUTE_KNOWN_AFTER_MS` after the end of its minute, and not by `recv_ns`.
 
 ## Keep the tallies where a bot reads them
 
@@ -105,11 +118,15 @@ that they gave:
 - `leadingIndexes`: ids of indexes whose moves stand beside every other index. Whoever fills gives their rows too.
 
 - `ageSeconds.facts`: how old the facts of a contract are when a bot can use them. With it come the variables of the contract
-  and of the clock. `marketFacts` in `packages/kalshi/src/market-facts.ts` makes the event `facts`, and **nobody sends one yet**:
-  neither the bot's socket nor the reader of the lake. Until both do, and send the same at the same time, these are null.
+  and of the clock. `createFactsFeed` in `packages/kalshi/src/facts-feed.ts` makes the event `facts` out of Kalshi's messages,
+  for the bot's socket and for the reader of the lake alike. **The bot has no facts of a market that was listed before it
+  began to listen**, and nobody has compared the fields that it reads with real messages yet.
 - `ageSeconds.minutes`: how long after its end a minute bar can be read. With it come the variables of minute bars, and more
-  of them with `ageSeconds.facts`. `minuteBar` in the same file makes the bar of the event `minute`, which **nobody sends
-  yet** either. A minute without a bar is unknown and not silent: who knows that nobody traded in it sends a bar that says so.
+  of them with `ageSeconds.facts`. `minuteBar` in `packages/kalshi/src/market-facts.ts` makes the bar of the event `minute`. The
+  reader of the lake sends it, **and the bot does not yet**. Give at least `MINUTE_KNOWN_AFTER_MS` of `lake-minutes.ts`, ten
+  seconds, which is an assumption too: nothing in the lake says when a bar could be read. The table has the bars of a day
+  only days later, when the walk through the past has come to it, and the nightly job waits for them.
+  A minute without a bar is unknown and not silent: who knows that nobody traded in it sends a bar that says so.
 - `minuteSpans`: their lookbacks, in whole minutes.
 - `stockHours`: when US stocks trade, with the holidays and short days of every year that is filled.
 
@@ -137,7 +154,10 @@ that they gave:
   another moment, so a study and a bot that are to have the same number both read these columns.
 - `spread_steps` needs the prices that a contract can have, so it is null until somebody sends `facts`.
 - After a gap a book counts only from its next whole one, and trades only from the next `complete`.
-  The facts of a market count only from its next `facts`. Nobody sends a gap of them yet: whoever sends `facts` has to.
+  The facts of a market count only from its next `facts`. The reader of the lake sends their gap at each hole of the
+  recording and when the other machine goes on, and then **every market that was listed before has no facts in the table until
+  Kalshi says all of it again**, which for most is never. **The bot's socket does not send that gap yet**: it has to, or the
+  table and the bot differ after a hole.
   Everything that looks back across the gap is null.
 
 ## Decisions
