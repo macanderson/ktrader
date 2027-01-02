@@ -137,6 +137,13 @@ What the machine asks of the program:
 
 `server/heartbeat.sh` asks once a minute, and `tests/boot.sh` fails when the answer has another form.
 
+**Is every day there, and whole?** Two timers answer that for the app's `system_health` (`lake`):
+
+- `ktrader-lake-days`, once an hour: `lake check` of one finished day that nobody has counted yet, the newest first. It
+  reads the day's raw files again, line by line, against the Parquet. The results stay in `/var/lib/ktrader-lake/days/`.
+- `ktrader-lake-state`, every ten minutes: the days that are loaded, the days that were counted and `lake health`, as
+  `lake/health.json` in the app's documents. `apps/web/server/capabilities/lake.ts` says from it what is wrong.
+
 ## Who may ask
 
 `apps/lake/ask/lake ask "<sql>"` asks from a cloud session, and `apps/lake/ask/README.md` says how it travels.

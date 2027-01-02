@@ -99,18 +99,19 @@ run "the_role_reads_the_recordings_and_writes_the_lake_only" {
     condition = alltrue([
       for right in local.allowed : contains([
         "s3:GetObject arn:aws:s3:::ktrader-documents-123456789012/lake/v1/*",
-        "s3:ListBucket arn:aws:s3:::ktrader-documents-123456789012"
+        "s3:ListBucket arn:aws:s3:::ktrader-documents-123456789012",
+        "s3:PutObject arn:aws:s3:::ktrader-documents-123456789012/lake/health.json"
       ], right) if strcontains(right, "documents")
-    ]) && length([for right in local.allowed : right if strcontains(right, "documents")]) == 2
-    error_message = "Of the app's documents the machine reads only the files that were made for it, below lake/v1/."
+    ]) && length([for right in local.allowed : right if strcontains(right, "documents")]) == 3
+    error_message = "Of the app's documents the machine reads only the files that were made for it, below lake/v1/, and writes only how it is."
   }
   assert {
     condition = alltrue([
       for right in local.allowed : contains(["s3:GetObject", "s3:ListBucket"], split(" ", right)[0])
       if startswith(right, "s3:") && !strcontains(right, " arn:aws:s3:::ktrader-lake-123456789012") &&
-      right != "s3:PutObject arn:aws:s3:::ktrader-tape-123456789012/rest/v1/*"
+      !contains(["s3:PutObject arn:aws:s3:::ktrader-tape-123456789012/rest/v1/*", "s3:PutObject arn:aws:s3:::ktrader-documents-123456789012/lake/health.json"], right)
     ])
-    error_message = "Raw files stay unchanged for good: outside the lake the role may only list and read, and add the files of the reference recorder."
+    error_message = "Raw files stay unchanged for good: outside the lake the role may only list and read, and add the files of the reference recorder and its own word of how it is."
   }
   assert {
     condition = alltrue([

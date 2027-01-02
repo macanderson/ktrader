@@ -1303,6 +1303,12 @@ test("the eleven questions of ../README.md run as author on the made-up rows, an
       assert.equal(got.code, 0, `${number}. ${title}\n${got.err}`)
       const lines = got.text.trimEnd().split("\n")
       assert.ok(lines.length >= 2, `${number}. ${title}: no row\n${got.text}`)
+      // The full book of 00:00:00.003 has 333 contracts at the price of our order, and a change adds 12.
+      if (number === 11) {
+        const [names, ...rows] = lines.map((line) => line.split("\t"))
+        const waited = rows.map((row) => row[names.indexOf("waited")])
+        assert.deepEqual(waited, ["345"], got.text)
+      }
       assert.ok(
         !/\bfrom\s+(?!lake\.|system\.columns|\(\s*select\s)/i.test(sql),
         `${number}: it names its table as lake.<table>`

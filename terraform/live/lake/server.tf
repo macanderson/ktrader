@@ -50,6 +50,11 @@ data "aws_iam_policy_document" "lake" {
       values   = ["lake/v1/*"]
     }
   }
+  # How the lake is, for `system_health` of the app: server/state.sh. This one document and no other.
+  statement {
+    actions   = ["s3:PutObject"]
+    resources = ["arn:aws:s3:::${local.documents}/lake/health.json"]
+  }
   # The recorder of reference data (server/units/ktrader-lake-reference.service) adds files of its own to the
   # tape's bucket, and only below this folder.
   statement {
