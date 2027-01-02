@@ -5,9 +5,11 @@
 import { BOT_REACTION } from "@ktrader/core"
 import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import { ruleWith } from "@ktrader/core/sim/testing"
+import { DOLLAR, MOST_CASH } from "@ktrader/core/units"
 import { jsonDocument } from "@ktrader/db/documents"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { checkAccount, FIRST_ACCOUNT } from "../../lib/backtest/account"
 import { readSetup } from "../../lib/backtest/server/service"
 import {
   publishSample,
@@ -94,6 +96,59 @@ describe("a test that the page hands to the server", () => {
     expect((await record())?.tries).toBe(1)
   })
 
+  it("takes every account that the form of the page takes", async () => {
+    const most = MOST_CASH / DOLLAR
+    const { amounts } = FIRST_ACCOUNT
+    for (const typed of [
+      { start: 0.01 },
+      // $2,147.48 is the most that `isCount` lets through.
+      { start: 2_148 },
+      { start: most },
+      { sizing: "dollars", amounts: { ...amounts, dollars: 5_000 } },
+      { sizing: "dollars", amounts: { ...amounts, dollars: most } },
+      { priorOrders: 3_000_000_000, halfLifeDays: 3_000_000_000 },
+    ] as const) {
+      const { begin, read, end, start } = await bench()
+      // By the share of the account: `RULE` has no odds, which a stake by the edge needs.
+      const form = checkAccount({
+        ...FIRST_ACCOUNT,
+        sizing: "percent",
+        ...typed,
+      })
+      if (!form.ok) throw new Error(JSON.stringify(form.problems))
+      const { account } = form
+      const name = JSON.stringify(typed)
+      expect(await begin({ start, account }), name).toMatchObject({
+        ...{ ok: true, value: { state: "running" } },
+      })
+      await end()
+      expect(await read("id-1"), name).toMatchObject({
+        value: {
+          state: "done",
+          page: { result: { account: { settings: account } } },
+        },
+      })
+    }
+  })
+
+  it("takes the smallest and the largest trade above $2,147.48 too", async () => {
+    const { begin, read, end, start } = await bench()
+    const [minTrade, maxTrade] = [3_000 * DOLLAR, MOST_CASH]
+    const sizing = { kind: "percent", percent: 50 } as const
+    const money = { ...DEFAULT_ACCOUNT.money, sizing, minTrade, maxTrade }
+    await begin({
+      start,
+      account: { ...DEFAULT_ACCOUNT, start: 10_000 * DOLLAR, money },
+    })
+    await end()
+    expect(await read("id-1")).toMatchObject({
+      value: {
+        state: "done",
+        page: { result: { account: { settings: { money } } } },
+      },
+    })
+  })
+
   it("has the days that a test in the browser has, and no agent gets its result", async () => {
     const id = "btc-15m"
     const { begin, read, end, ask } = await bench(id)
@@ -176,6 +231,9 @@ describe("a test that the page hands to the server", () => {
       { start },
       { start: { ...start, locked: true }, account: DEFAULT_ACCOUNT },
       { start, account: { ...DEFAULT_ACCOUNT, start: "100" } },
+      { start, account: { ...DEFAULT_ACCOUNT, start: -DOLLAR } },
+      { start, account: { ...DEFAULT_ACCOUNT, start: 0.5 } },
+      { start, account: { ...DEFAULT_ACCOUNT, start: MOST_CASH + 1 } },
       { start, account: { ...DEFAULT_ACCOUNT, money: {} } },
       { start: { ...start, rule: {} }, account: DEFAULT_ACCOUNT },
     ])

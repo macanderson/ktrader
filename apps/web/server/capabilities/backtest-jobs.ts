@@ -9,6 +9,7 @@
 import type { AccountSettings } from "@ktrader/core"
 import type { EdgeFollowing } from "@ktrader/core/edge-track"
 import type { MoneySizing } from "@ktrader/core/money"
+import { MOST_CASH } from "@ktrader/core/units"
 import {
   byKind,
   type Check,
@@ -16,6 +17,7 @@ import {
   isBoolean,
   isCount,
   isId,
+  isInteger,
   isMoment,
   listOf,
   orNull,
@@ -34,24 +36,31 @@ import { type Context, no, yes } from "./handler"
 
 type Money = AccountSettings["money"]
 
+/** No `isCount`: that ends at 2,147,483,647, which is $2,147.48 in `Micros`. */
+const isWhole: Check<number> = (value): value is number =>
+  isInteger(value) && value >= 0
+/** As much as the form of the page takes (`checkAccount`). */
+const isCash: Check<number> = (value): value is number =>
+  isWhole(value) && value <= MOST_CASH
+
 /** Its form. What the numbers may be is the engine's to say, in words, as in the browser. */
 const isAccount = shape<
   Pick<AccountSettings, "start" | "mostContracts"> & { money: Money }
 >({
-  start: isCount,
+  start: isCash,
   money: shape<Money>({
     sizing: byKind<MoneySizing>({
       kelly: { fraction: isAmount },
       percent: { percent: isAmount },
-      dollars: { dollars: isCount },
+      dollars: { dollars: isCash },
       contracts: { contracts: isAmount },
     }),
-    minTrade: isCount,
-    maxTrade: orNull(isCount),
+    minTrade: isCash,
+    maxTrade: orNull(isCash),
     edge: shape<EdgeFollowing>({
       follows: isBoolean,
-      priorOrders: isCount,
-      halfLifeDays: isCount,
+      priorOrders: isWhole,
+      halfLifeDays: isWhole,
     }),
   }),
   mostContracts: orNull(isAmount),
