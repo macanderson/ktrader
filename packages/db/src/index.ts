@@ -75,6 +75,7 @@ export {
   turnHourOf,
   turnsKeptSince,
 } from "./bot-turns"
+export { readStudyLog, studyFileOf } from "./bot-study-log"
 export { changeBotRelease, readBotRelease } from "./bot-release"
 export {
   appendSignals,

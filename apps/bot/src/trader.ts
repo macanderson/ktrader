@@ -170,6 +170,8 @@ import {
   latenessOf,
   speedReport,
 } from "@ktrader/core/records/speed"
+import { turnInput } from "@ktrader/core/records/study-log"
+import type { TurnNote } from "@ktrader/core/records/study-log"
 import {
   countLeg,
   countRun,
@@ -238,13 +240,14 @@ import {
   TURN_MS,
   bidOverTs,
   hasBidBought,
+  judgeTurn,
   sinceTurn,
   leavesAtLine,
   stepRule,
   withoutFuture,
 } from "@ktrader/core/sim/rule-engine"
 import type { RuleState } from "@ktrader/core/sim/rule-engine"
-import { turnsOf } from "@ktrader/core/sim/turn-reading"
+import { turnReading, turnsOf } from "@ktrader/core/sim/turn-reading"
 import {
   fillWords,
   heldOverWords,
@@ -369,6 +372,7 @@ import { lineTimes, timesTaken } from "./order-times"
 import type { OrderClock } from "./order-times"
 import { SentDates } from "./sent-dates"
 import { newChain, oldSignalsFolder, putSignalsAside } from "./signal-chain"
+import { quietly } from "./study-log"
 import { TurnTracer } from "./turn-trace"
 import type { ToldTurn } from "./turn-trace"
 
@@ -568,6 +572,8 @@ export interface TraderOptions {
   meter?: LookMeter & { report(now: number): EngineSpeed | null }
   /** Hears once the state is saved what a rule with a pace saw when it sent or canceled an order. */
   decisions?: (decision: SavedDecision) => void
+  /** Hears with it what every turn was decided by, and one look a minute of a rule without turns. For studies alone: `StudyLog`. */
+  study?: (note: TurnNote) => void
   timing?: Partial<TraderTiming>
 }
 
@@ -633,6 +639,13 @@ const OF_THE_BOT: ReadonlySet<News["kind"]> = new Set([
   "order",
   "saved history",
 ])
+
+/** A decision of one strategy about one market: what it saw, and what the rule remembered of the market before it. */
+interface Judged {
+  leg: TradedLeg
+  view: MarketView
+  before: RuleState
+}
 
 /** One look: the copy of the state it works on, and what it wants done once that copy is saved. */
 interface Look {
@@ -982,6 +995,8 @@ export class Trader {
   private usableAccounts: KalshiAccount[] | null = null
   /** Since when the books and the exchange hold something else on a market the bot follows. Null while they agree. */
   private apartSince: number | null = null
+  /** By strategy and market: the last minute that `keepSample` kept a look of. */
+  private readonly sampled = new Map<string, number>()
   /** By order that a turn sent: the rule's memory of its market before that turn, so that a refusal for lack of money gives the turn back. */
   private readonly tries = new Map<
     string,
@@ -4041,6 +4056,11 @@ export class Trader {
             : null
       const mayOpen = this.closingOnly === null && hindrance === null
       if (!mayOpen) {
+        if (rule.every === undefined)
+          this.keepSample(look, {
+            ...{ leg, view, before },
+            undecided: hindrance ?? "closing_only",
+          })
         this.cancelOpening(look, view, rule, held)
         // A rule that buys in turns sells at a stop line only. Its turn stays open until it is too late for it.
         if (hindrance !== null && rule.every !== undefined) {
@@ -4058,6 +4078,7 @@ export class Trader {
           const outcome = this.tell(look, view, leg, missed)
           if (outcome !== null) this.count(look, window, leg.id, outcome)
           this.keepTurn(look, leg, missed, outcome)
+          this.keepInput(look, { leg, view, before, told: missed, outcome })
           // What it holds can still go at its line. Whatever else the rule asks for below is not sent.
           if (!leavesAtLine(rule, before, view)) continue
         }
@@ -4273,6 +4294,11 @@ export class Trader {
       if (outcome !== null && !isAgain)
         this.count(look, window, leg.id, outcome)
       this.keepTurn(look, leg, told, outcome)
+      this.keepInput(look, { leg, view, before, told, outcome })
+      if (rule.every === undefined && mayOpen)
+        this.keepSample(look, {
+          ...{ leg, view, before, sizer, undecided: waitsFor },
+        })
     }
   }
 
@@ -4303,6 +4329,68 @@ export class Trader {
     const { ticker, turn } = told.reading
     const kept = { runId: run.id, leg: id, ticker, turn, outcome }
     after.push(() => this.options.turns?.(kept))
+  }
+
+  /** The same turn with what it was decided by, for studies. */
+  private keepInput(
+    look: Look,
+    {
+      leg,
+      view,
+      before,
+      told,
+      outcome,
+    }: Judged & { told: ToldTurn | null; outcome: TurnOutcome | null }
+  ): void {
+    if (told === null || outcome === null) return
+    const { words, reading } = told
+    this.study(look, { leg, view, before }, { outcome, words, reading })
+  }
+
+  /** A rule without turns decides at every look. One of them a minute is kept, with what the rule says to a purchase at that moment. */
+  private keepSample(
+    look: Look,
+    {
+      sizer,
+      undecided,
+      ...judged
+    }: Judged & { sizer?: EntrySizer; undecided: string | null }
+  ): void {
+    if (!this.options.study) return
+    const { leg, view } = judged
+    const key = `${leg.id ?? ""} ${view.spec.ticker}`
+    const minute = Math.floor(look.now / 60_000)
+    if (this.sampled.get(key) === minute) return
+    this.sampled.set(key, minute)
+    for (const [old, at] of this.sampled)
+      if (at < minute - 60) this.sampled.delete(old)
+    quietly(() => {
+      const turn = judgeTurn(leg.rule, view, look.now, sizer)
+      this.study(look, judged, {
+        outcome: null,
+        words: undecided,
+        reading: turnReading(leg.rule, view, look.now, turn),
+      })
+    })
+  }
+
+  private study(
+    { draft: { run }, now, after }: Look,
+    { leg, view, before }: Judged,
+    decision: Pick<TurnNote, "outcome" | "words" | "reading">
+  ): void {
+    const { study } = this.options
+    if (!study || !run) return
+    quietly(() => {
+      // Now and not after the save: the past that the view looks up moves on.
+      const note: TurnNote = {
+        ...{ kind: "turn", ts: now, runId: run.id, leg: leg.id },
+        ticker: decision.reading.ticker,
+        ...decision,
+        input: turnInput(leg.rule, view, before.entries),
+      }
+      after.push(() => quietly(() => study(note)))
+    })
   }
 
   /** Tells what became of a turn, in the live log and on the page. Gives back what it counts as. */

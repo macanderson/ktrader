@@ -359,7 +359,8 @@ func sources(set settings) []*source {
 			feeds:  func(string) []string { return names(polyTables()) },
 		},
 		{
-			name: "reference", bucket: set.marketBucket, prefix: "rest/v1/", label: "rest",
+			// Its recorder writes beside the tape: REFERENCE_BUCKET in terraform/live/lake/server/install.sh.
+			name: "reference", bucket: set.tapeBucket, prefix: "rest/v1/", label: "rest",
 			holds:    func(stream string) bool { return !strings.HasPrefix(stream, isPast) },
 			holdsSQL: "NOT startsWith(%s, '" + isPast + "')",
 			frames:   []string{"ref_frames"}, tables: referenceTables(), feeds: referenceFeeds, since: set.since, live: true, conversion: 1,
