@@ -61,7 +61,5 @@ async function SignIn({
         />
       </>
     )
-  return (
-    <SignInWays next={next} isOver={asked.ended !== undefined} />
-  )
+  return <SignInWays next={next} isOver={asked.ended !== undefined} />
 }

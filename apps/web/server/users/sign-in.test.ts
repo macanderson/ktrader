@@ -93,13 +93,18 @@ function routes() {
 }
 
 beforeAll(async () => {
+  // As on our server, where the load balancer names the caller.
+  vi.stubEnv("KTRADER_BALANCER", "on")
   test = await openTestDatabase()
   await signInAsOwner(test)
   await deployAndSignIn(test, "ktrader_runtime, made after accounts")
   world.db = test.db
   await open("add a user", (scope) => createTenant(scope, MEMBER, NOW))
 })
-afterAll(() => test.close())
+afterAll(async () => {
+  vi.unstubAllEnvs()
+  await test.close()
+})
 beforeEach(async () => {
   now = NOW
   lock = { state: "locked", key: MADE_UP_KEY }
@@ -132,8 +137,11 @@ function browser(address = "203.0.113.7") {
           headers: {
             "content-type": "application/json",
             origin: SITE,
+            host: new URL(SITE).host,
             "x-forwarded-for": address,
-            cookie: [...jar].map(([name, value]) => `${name}=${value}`).join("; "),
+            cookie: [...jar]
+              .map(([name, value]) => `${name}=${value}`)
+              .join("; "),
             ...headers,
           },
           body: JSON.stringify(body),
@@ -153,7 +161,7 @@ function browser(address = "203.0.113.7") {
         body: (await response.json()) as Record<string, string>,
       }
     },
-    session: () => readSession(jar.get(SESSION_COOKIE), MADE_UP_KEY, now),
+    session: () => readSession(MADE_UP_KEY, jar.get(SESSION_COOKIE), now),
   }
 }
 
@@ -220,7 +228,9 @@ it("takes a link once", async () => {
 it("takes no link that is too old, and none that was changed", async () => {
   const here = await asked()
   const token = tokenOf()
-  const other = token.startsWith("A") ? `B${token.slice(1)}` : `A${token.slice(1)}`
+  const other = token.startsWith("A")
+    ? `B${token.slice(1)}`
+    : `A${token.slice(1)}`
   for (const changed of [other, token.slice(1), `${token}A`, "", "a b"])
     expect((await here.send("press", { token: changed })).status).toBe(410)
   now += LINK_MS
@@ -286,7 +296,10 @@ it("answers before anybody has looked whether the address is known", async () =>
   const answer = await openRoute(slow.ask)(
     new Request(`${SITE}/api/session/email`, {
       method: "POST",
-      headers: { "content-type": "application/json", origin: SITE },
+      headers: {
+        ...{ "content-type": "application/json", origin: SITE },
+        host: new URL(SITE).host,
+      },
       body: JSON.stringify({ email: MEMBER.email }),
     })
   )
@@ -307,9 +320,11 @@ it("sends at most five mails to one address, whoever asks, and says the same for
   for (const email of [MEMBER.email, "nobody@example.com"]) {
     for (let n = 0; n < MAILS_TO_ONE; n++)
       await asked(browser(`198.51.100.${n}`), email)
-    expect(await browser("198.51.100.99").send("ask", { email })).toMatchObject({
-      status: 429,
-    })
+    expect(await browser("198.51.100.99").send("ask", { email })).toMatchObject(
+      {
+        status: 429,
+      }
+    )
   }
   expect(sent).toHaveLength(MAILS_TO_ONE)
   now += LIMIT_MS
@@ -386,7 +401,9 @@ it("takes nothing that another site sends", async () => {
 it("keeps addresses, links and codes out of the log", async () => {
   const lines: unknown[] = []
   for (const way of ["log", "warn", "error"] as const)
-    vi.spyOn(console, way).mockImplementation((...said) => void lines.push(said))
+    vi.spyOn(console, way).mockImplementation(
+      (...said) => void lines.push(said)
+    )
   const here = await asked()
   const token = tokenOf()
   const { body } = await browser("198.51.100.4").send("press", { token })

@@ -40,7 +40,11 @@ describe("askedProblem", () => {
       { kind: "name", text: "Ruth" },
       { kind: "email", text: EMAIL },
     ] as const
-    for (const text of ["Switch ruth off", `${EMAIL} off`, "off: Ruth  Example"])
+    for (const text of [
+      "Switch ruth off",
+      `${EMAIL} off`,
+      "off: Ruth  Example",
+    ])
       expect(reason(said(text), { person }), text).toBeNull()
     for (const text of ["Switch them off", "Tell the truth", "Ruthless"])
       expect(reason(said(text), { person }), text).toBe("not_said")

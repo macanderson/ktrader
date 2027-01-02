@@ -410,8 +410,8 @@ describe("a member who is signed in", () => {
       `Bearer ${MADE_UP_JOB_SECRET}`
     )
     expect(await owner.requireSession({ monitors: true })).toEqual({
-      who: "member",
-      ...WHO,
+      ...{ who: "member", ...WHO },
+      sinceTs: NOW,
     })
     expect(await owner.ownerRefusal()).toMatchObject({ reason: "not_allowed" })
     expect(lookUp).not.toHaveBeenCalled()
@@ -439,7 +439,10 @@ describe("a member who is signed in", () => {
 
   it("is looked up by the backend, not by a frontend", async () => {
     const owner = await started({ BACKEND_URL: "https://backend.test" })
-    expect(await owner.requireSessionPage()).toEqual({ who: "member", ...WHO })
+    expect(await owner.requireSessionPage()).toEqual({
+      ...{ who: "member", ...WHO },
+      sinceTs: NOW,
+    })
     expect(await owner.isSignedIn()).toBe(true)
     expect(lookUp).not.toHaveBeenCalled()
   })

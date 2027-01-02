@@ -42,7 +42,9 @@ it("the invitation says who it is from and leads to the sign-in page, with nothi
 it("loads nothing from anywhere, so nobody learns that a mail was read", () => {
   for (const { html } of [link, invitation]) {
     expect(html).not.toMatch(/<(img|link|script|iframe)|src=|url\(/i)
-    expect(html.match(/https?:\/\/[^"<]+/g)?.every((url) => url.startsWith(SITE))).toBe(true)
+    expect(
+      html.match(/https?:\/\/[^"<]+/g)?.every((url) => url.startsWith(SITE))
+    ).toBe(true)
   }
 })
 

@@ -810,11 +810,11 @@ out" button stands in its place.
 Somebody types their address, gets a mail and presses the link in it. `apps/web/server/users/sign-in.ts` has the three steps, each an
 open route, `packages/db/src/sign-in-links.ts` the rows, and `apps/web/app/sign-in` the pages.
 
-| Step                       | What is sent | What it does                                                                                      |
-| -------------------------- | ------------ | ------------------------------------------------------------------------------------------------- |
-| `POST /api/session/email`  | An address   | Sends a link when it is that of a user. Gives this browser a random name in the cookie `ktrader-sign-in` |
-| `POST /api/session/link`   | The secret   | In the browser that asked: signs in. In any other: answers with a code of six digits              |
-| `POST /api/session/code`   | The code     | In the browser that asked: signs in                                                               |
+| Step                      | What is sent | What it does                                                                                             |
+| ------------------------- | ------------ | -------------------------------------------------------------------------------------------------------- |
+| `POST /api/session/email` | An address   | Sends a link when it is that of a user. Gives this browser a random name in the cookie `ktrader-sign-in` |
+| `POST /api/session/link`  | The secret   | In the browser that asked: signs in. In any other: answers with a code of six digits                     |
+| `POST /api/session/code`  | The code     | In the browser that asked: signs in                                                                      |
 
 - **Nobody learns who has an account.** The first step answers before anybody has looked, with the same words, cookies and limits for
   every address.

@@ -60,7 +60,8 @@ export function PressLink() {
         {heading("Type this code on your other device")}
         <p className="mt-2 text-muted-foreground">
           You asked for the link on another device or in another browser. Go
-          back there, to the page that says Check your email, and type this code.
+          back there, to the page that says Check your email, and type this
+          code.
         </p>
         <p className="my-8 rounded-xl border bg-card py-6 text-center text-5xl font-semibold tracking-widest tabular-nums">
           {/* Read out digit by digit, and copied without the gap. */}
@@ -71,9 +72,9 @@ export function PressLink() {
           </span>
         </p>
         <p className="text-muted-foreground">
-          The code works for 10 minutes. Give it to nobody, also not to
-          somebody who calls or writes to you. Did you not ask to sign in? Then
-          close this page.
+          The code works for 10 minutes. Give it to nobody, also not to somebody
+          who calls or writes to you. Did you not ask to sign in? Then close
+          this page.
         </p>
         <NewLink>Is that page gone? Sign in on this device</NewLink>
       </>

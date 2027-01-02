@@ -98,7 +98,7 @@ const IS_OFF = no(
   "This user is switched off. Switch them on first."
 )
 export const CANNOT_MAIL =
-  "ktrader cannot send mail yet. What has to be set up is in docs/architecture.md, under \"Signing in by mail\"."
+  'ktrader cannot send mail yet. What has to be set up is in docs/architecture.md, under "Signing in by mail".'
 const MAIL_FAILED =
   "The invitation was not sent, because the mail service did not take it. Check the address, then send it again."
 
@@ -240,10 +240,7 @@ async function inviteAgain(
   const user = await findUser(tools, id)
   if (!user) return NO_SUCH_USER
   if (user.state !== "active") return IS_OFF
-  if (
-    user.invitedTs !== null &&
-    tools.now() - user.invitedTs < INVITE_AGAIN_MS
-  )
+  if (user.invitedTs !== null && tools.now() - user.invitedTs < INVITE_AGAIN_MS)
     return no(
       429,
       "just_invited",

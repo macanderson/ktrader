@@ -137,7 +137,9 @@ export function CheckMail({
   async function submit(event: React.FormEvent): Promise<void> {
     event.preventDefault()
     if (!/^\d{6}$/.test(code.replace(/\s/g, ""))) {
-      setProblem("The code has six digits. It is on the page that the link opened.")
+      setProblem(
+        "The code has six digits. It is on the page that the link opened."
+      )
       return field.current?.focus()
     }
     const reply = await run(() => typeCode(code, send))
@@ -156,8 +158,8 @@ export function CheckMail({
         the button in it. The link works for 15 minutes.
       </p>
       <p className="mt-3 text-muted-foreground">
-        Nothing there after a few minutes? Look in the folder for junk mail,
-        and check that the address above is right.
+        Nothing there after a few minutes? Look in the folder for junk mail, and
+        check that the address above is right.
       </p>
       <form
         noValidate

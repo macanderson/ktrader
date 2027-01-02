@@ -1,5 +1,12 @@
 import type { ChangeName } from "@ktrader/capabilities/registry"
-import { type Check, isId, isText, oneOf, orMissing, shape } from "@ktrader/db/check"
+import {
+  type Check,
+  isId,
+  isText,
+  oneOf,
+  orMissing,
+  shape,
+} from "@ktrader/db/check"
 
 import type { BotsThen, UserChange } from "../../../lib/users/api"
 import { route } from "../../../server/http"

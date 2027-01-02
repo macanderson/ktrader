@@ -8,6 +8,9 @@ export const POST = route(
   { feature: "signed_in", changes: true },
   async ({ request, viewer }) => {
     await endSessionsOf(viewer)
-    return goodbye(request, Response.json({ ok: true }))
+    return goodbye(
+      request,
+      Response.json({ ok: true }, { headers: { "Cache-Control": "no-store" } })
+    )
   }
 )

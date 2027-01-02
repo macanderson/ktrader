@@ -84,12 +84,11 @@ beforeEach(() => {
                 ? Promise.reject(new Error("not taken"))
                 : Promise.resolve(void sent.push(mail)),
           },
-    storeOf: (tenant) => tenantStorage(documents, tenant),
+    storeOf: (tenant) => tenantStorage(tenant, { store: documents }).store,
   }
 })
 
-const change = (wanted: UserChange) =>
-  changeUsers(tools, wanted)
+const change = (wanted: UserChange) => changeUsers(tools, wanted)
 /** Adds somebody with an address of their own, and answers with how they are listed. */
 async function added(firstName = "Ruth") {
   const email = `${firstName.toLowerCase()}-${++ids}@example.com`
@@ -136,9 +135,15 @@ it("adds a user although no mail goes out, and says so", async () => {
       await change({ kind: "add", firstName: "Quin", lastName: "", email })
     ).toMatchObject({
       ok: true,
-      value: { said: expect.stringContaining("is added"), problem: expect.any(String) },
+      value: {
+        said: expect.stringContaining("is added"),
+        problem: expect.any(String),
+      },
     })
-    expect(await listed(email)).toMatchObject({ state: "added", invitedTs: null })
+    expect(await listed(email)).toMatchObject({
+      state: "added",
+      invitedTs: null,
+    })
   }
   expect(JSON.stringify(quiet.mock.calls)).not.toContain("@example.com")
   quiet.mockRestore()
@@ -150,7 +155,9 @@ it("keeps every address to one person, however it is typed", async () => {
     ...{ kind: "add", firstName: "Other", lastName: "" },
     email: ` ${user.email?.toUpperCase()} `,
   } as const
-  expect(await change(again)).toMatchObject({ refusal: { reason: "email_taken" } })
+  expect(await change(again)).toMatchObject({
+    refusal: { reason: "email_taken" },
+  })
   const email = "twice@example.com"
   const both = await Promise.all([
     change({ kind: "add", firstName: "One", lastName: "", email }),
@@ -204,7 +211,9 @@ it("switches a user off: the sessions end at once and the links with them", asyn
   expect(await session(user.id, since)).toBeNull()
   expect((await listed(user.email ?? "")).state).toBe("off")
   expect(
-    await tools.asOperator("look", (scope) => scope.db.select().from(signInLinks))
+    await tools.asOperator("look", (scope) =>
+      scope.db.select().from(signInLinks)
+    )
   ).toEqual([])
   for (const kind of ["switch_off", "invite_again"] as const)
     expect(await change({ kind, id: user.id })).toMatchObject({
@@ -230,8 +239,12 @@ async function withBots(id: string) {
       ...{ id: name, name: `Bot ${name}`, side: "paper", series: "KXBTC15M" },
       ...{ share: null, version: null, createdTs: now, archivedTs: null },
     }) as const
-  await changeBotList(store, tenant, (bots) => [...bots, bot("bone1"), bot("btwo1")])
-  const owner = ownerOfBot(tenant, { id: "bone1", side: "paper" })
+  await changeBotList(store, tenant, (bots) => [
+    ...bots,
+    bot("bone01"),
+    bot("btwo01"),
+  ])
+  const owner = ownerOfBot(tenant, { id: "bone01", side: "paper" })
   await changeBotControl(store, owner, now, () => ({ enabled: true }))
   return async () => (await readBotControl(store, owner)).control.enabled
 }
@@ -240,9 +253,12 @@ it("asks what happens with the bots of somebody whose bots trade, before it does
   const user = await added()
   const isTrading = await withBots(user.id)
   const answer = await change({ kind: "switch_off", id: user.id })
-  expect(answer).toMatchObject({ status: 409, refusal: { reason: "bots_trade" } })
-  expect(!answer.ok && answer.refusal.error).toContain("Bot bone1")
-  expect(!answer.ok && answer.refusal.error).not.toContain("Bot btwo1")
+  expect(answer).toMatchObject({
+    status: 409,
+    refusal: { reason: "bots_trade" },
+  })
+  expect(!answer.ok && answer.refusal.error).toContain("Bot bone01")
+  expect(!answer.ok && answer.refusal.error).not.toContain("Bot btwo01")
   expect(await session(user.id, now)).not.toBeNull()
   expect(
     await change({ kind: "switch_off", id: user.id, bots: "keep" })

@@ -7,7 +7,7 @@ The web app as a server of its own: every `/api` route, the live stream, MCP and
 | ------------- | ------------------------------------------------------------------------------------ |
 | `door.tf`     | The load balancer, its certificate, and the DNS records of both addresses, in Vercel |
 | `servers.tf`  | Two machines in two zones, their rights, the alarms                                  |
-| `mail.tf`     | The domain at Amazon SES, its DNS records, and the right to send from one address     |
+| `mail.tf`     | The domain at Amazon SES, its DNS records, and the right to send from one address    |
 | `boot.sh.tpl` | First boot: Docker, the settings, then `ktrader-web setup` and `ktrader-web update`  |
 
 `api.ktrader.app` is for the frontend. `mcp.ktrader.app` answers MCP and nothing else.

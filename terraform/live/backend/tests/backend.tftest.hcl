@@ -140,7 +140,7 @@ run "other_mail_servers_can_tell_our_mails_from_forged_ones" {
   override_resource {
     target = aws_sesv2_email_identity.domain
     values = {
-      dkim_signing_attributes = [{ tokens = ["one", "two", "three"] }]
+      dkim_signing_attributes = { tokens = ["one", "two", "three"] }
     }
     override_during = plan
   }

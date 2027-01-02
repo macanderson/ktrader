@@ -57,7 +57,9 @@ async function sessionHere(): Promise<Session | OwnerRefusal> {
  */
 export async function viewerOf(session: Session): Promise<Viewer | null> {
   if (session.who === "member") return memberNow(session)
-  return (await ownerSessionStands(session.sinceTs)) ? getViewer() : null
+  return (await ownerSessionStands(session.sinceTs, getViewer))
+    ? getViewer()
+    : null
 }
 
 /**

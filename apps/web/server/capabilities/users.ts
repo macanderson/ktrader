@@ -73,7 +73,10 @@ async function meant(
   return problem ?? yes({ users: tools.users, user })
 }
 
-const details = ({ email, ...names }: Pick<ListedUser, "firstName" | "lastName" | "email">) => [
+const details = ({
+  email,
+  ...names
+}: Pick<ListedUser, "firstName" | "lastName" | "email">) => [
   detail("User", fullName(names)),
   ...(email ? [detail("Email address", email)] : []),
 ]
@@ -109,7 +112,10 @@ export const userChanges: Pick<Changes, UserChangeName> = {
               plan(
                 `Add ${fullName({ firstName, lastName })} as a user and send an invitation`,
                 ...details({ firstName, lastName, email }),
-                detail("Gets", "An empty account of their own, and none of yours")
+                detail(
+                  "Gets",
+                  "An empty account of their own, and none of yours"
+                )
               ))
           : NOT_ALLOWED
       ),

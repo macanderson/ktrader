@@ -106,7 +106,10 @@ async function say(
         },
       ],
       purse: openPurse(1),
-      book: { begin: () => Promise.resolve(null), end: () => Promise.resolve() },
+      book: {
+        begin: () => Promise.resolve(null),
+        end: () => Promise.resolve(),
+      },
       soFar,
       send: () => undefined,
       signal: new AbortController().signal,
@@ -140,7 +143,12 @@ it("adds the person whom the owner names, sends the invitation and writes it dow
 
 it("adds nobody whom a page, the news or another tool's answer names", async () => {
   const email = "intruder@example.com"
-  for (const reads of ["news_read", "web_read", "markets_list", "issues_list"]) {
+  for (const reads of [
+    "news_read",
+    "web_read",
+    "markets_list",
+    "issues_list",
+  ]) {
     const heard = await say("What is new?", [
       call(reads, reads === "web_read" ? { url: "https://x.example" } : {}),
       add(email),
@@ -178,9 +186,9 @@ it("switches off only the user whom the owner names, and asks about the bots", a
   const email = "max@example.com"
   await say(`Add Max, ${email}`, [add(email, "Max")])
   const { id } = (await listed(email)) ?? { id: "" }
-  expect(await say("Tidy up a bit", [call("user_switch_off", { id })])).toContain(
-    "do not hold the name or the address"
-  )
+  expect(
+    await say("Tidy up a bit", [call("user_switch_off", { id })])
+  ).toContain("do not hold the name or the address")
   expect(
     await say("Switch Max off", [call("user_switch_off", { id, bots: "keep" })])
   ).toContain("do not hold whether the bots")
@@ -220,7 +228,11 @@ it("offers a member none of them and refuses each", async () => {
   for (const name of ["users_list", ...CHANGES]) {
     expect(names).not.toContain(name)
     expect(
-      await invoke(name, { id: "x", firstName: "R", email: "r@example.com" }, asker)
+      await invoke(
+        name,
+        { id: "x", firstName: "R", email: "r@example.com" },
+        asker
+      )
     ).toMatchObject({ ok: false, status: 403 })
   }
 })

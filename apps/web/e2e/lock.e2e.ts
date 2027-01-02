@@ -33,6 +33,9 @@ const WRONG_KEY =
   "That is not the access key. Check it for a missing or extra character, then try again."
 
 const field = (page: Page) => page.getByLabel("Access key", { exact: true })
+/** The field that everybody sees first. `e2e/mail-sign-in.e2e.ts` has the rest of that way in. */
+const mailField = (page: Page) =>
+  page.getByLabel("Email address", { exact: true })
 const signInButton = (page: Page) =>
   page.getByRole("button", { name: "Sign in" })
 /** The menu with the owner's name, at the end of the status bar. */
@@ -50,7 +53,18 @@ async function openUserMenu(page: Page): Promise<void> {
   }).toPass()
 }
 
+/** Goes from the field for an address to the one for the key. A click before the scripts have started does nothing. */
+async function useKey(page: Page): Promise<void> {
+  const way = page.getByRole("button", { name: "Use the access key" })
+  await expect(field(page).or(mailField(page))).toBeVisible()
+  await expect(async () => {
+    if (!(await field(page).isVisible())) await way.click({ timeout: 2_000 })
+    await expect(field(page)).toBeVisible({ timeout: 2_000 })
+  }).toPass()
+}
+
 async function signIn(page: Page, key = MADE_UP_KEY): Promise<void> {
+  await useKey(page)
   await field(page).fill(key)
   await signInButton(page).click()
 }
@@ -82,6 +96,7 @@ test.describe("locked with a key", () => {
     await expect(page.getByRole("banner")).toHaveCount(0)
     await expect(page.getByRole("link")).toHaveCount(0)
     await expect(userMenu(page)).toHaveCount(0)
+    await useKey(page)
     await expect(field(page)).toHaveAttribute("type", "password")
 
     await signIn(page)
@@ -142,7 +157,7 @@ test.describe("locked with a key", () => {
       expect(where(page), path).toBe(
         path === "/" ? "/sign-in" : `/sign-in?next=${encodeURIComponent(path)}`
       )
-      await expect(field(page)).toBeVisible()
+      await expect(mailField(page)).toBeVisible()
     }
   })
 
@@ -271,7 +286,7 @@ test.describe("locked with a key", () => {
     await openUserMenu(page)
     await signOutItem(page).click()
     await page.waitForURL("**/sign-in")
-    await expect(field(page)).toBeVisible()
+    await expect(mailField(page)).toBeVisible()
     expect(
       (await page.context().cookies()).filter(({ name }) => name === SESSION)
     ).toEqual([])
@@ -320,7 +335,7 @@ test.describe("locked with a key", () => {
     await context.clearCookies({ name: SESSION })
     // The page reads the bot again every few seconds. The next reading is refused.
     await page.waitForURL("**/sign-in?next=%2Fbot%3Fpractice%3D1")
-    await expect(field(page)).toBeVisible()
+    await expect(mailField(page)).toBeVisible()
     // Signing in again leads back to where the owner was.
     await signIn(page)
     await page.waitForURL("**/bot?practice=1")
@@ -363,7 +378,7 @@ test.describe("locked with a key", () => {
     // The page asks why, is refused, and leaves.
     expect((await why).status()).toBe(401)
     await page.waitForURL("**/sign-in?next=%2Fflow", { timeout: 45_000 })
-    await expect(field(page)).toBeVisible()
+    await expect(mailField(page)).toBeVisible()
   })
 
   test("a page goes to the sign-in page when the network comes back after the session ended", async ({
@@ -380,7 +395,7 @@ test.describe("locked with a key", () => {
     await context.setOffline(false)
     // Several parts of the page ask again and are refused. The page leaves once.
     await page.waitForURL("**/sign-in?next=%2Fflow", { timeout: 45_000 })
-    await expect(field(page)).toBeVisible()
+    await expect(mailField(page)).toBeVisible()
   })
 
   for (const scheme of SCHEMES)
@@ -389,7 +404,9 @@ test.describe("locked with a key", () => {
     }, info) => {
       await page.emulateMedia({ colorScheme: scheme })
       await page.goto("/bot")
-      await expect(field(page)).toBeVisible()
+      await expect(mailField(page)).toBeVisible()
+      expect(await accessibilityProblems(page)).toEqual([])
+      await useKey(page)
       expect(await accessibilityProblems(page)).toEqual([])
       await signIn(page, "a-wrong-key-to-see-the-error-with-0123456789")
       await expect(page.getByText(WRONG_KEY)).toBeVisible()
@@ -421,8 +438,16 @@ test.describe("locked with a key", () => {
   test("the sign-in page works from the keyboard alone", async ({ page }) => {
     await page.goto("/flow")
     // The page can still show its loading mark once it has loaded, and then Tab finds nothing to go to.
-    await expect(field(page)).toBeVisible()
+    await expect(mailField(page)).toBeVisible()
     await page.keyboard.press("Tab")
+    await expect(mailField(page)).toBeFocused()
+    // Past "Continue" to the other way in.
+    await page.keyboard.press("Tab")
+    await page.keyboard.press("Tab")
+    await page.keyboard.press("Enter")
+    await expect(field(page)).toBeVisible()
+    await page.keyboard.press("Shift+Tab")
+    await page.keyboard.press("Shift+Tab")
     await expect(field(page)).toBeFocused()
     await page.keyboard.type(MADE_UP_KEY)
     await page.keyboard.press("Enter")

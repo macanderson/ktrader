@@ -178,7 +178,8 @@ export function decide({
   if (kind === "sign_in") {
     // Nothing to sign in to, or signed in already: on to the page that was asked for.
     const asked = new URLSearchParams(search)
-    return refusal === null && isReading && !asked.has("ended")
+    const isOver = lock.state !== "open" && asked.has("ended")
+    return refusal === null && isReading && !isOver
       ? { do: "go", to: nextPath(asked.get("next")) }
       : PASS
   }

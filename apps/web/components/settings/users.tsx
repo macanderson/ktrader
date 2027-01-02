@@ -183,8 +183,8 @@ export function Users() {
       )}
       {list.users.length === 0 ? (
         <p className="rounded-lg border p-4 text-muted-foreground">
-          You are the only one. Add somebody, and they get an invitation by
-          mail and an empty account of their own.
+          You are the only one. Add somebody, and they get an invitation by mail
+          and an empty account of their own.
         </p>
       ) : (
         <ul className="grid gap-3">
@@ -257,7 +257,10 @@ export function Users() {
       </div>
       {/* With a window open it says so there. */}
       {!open && <Results of={results} />}
-      <Dialog open={open !== null} onOpenChange={(isOpen) => !isOpen && close()}>
+      <Dialog
+        open={open !== null}
+        onOpenChange={(isOpen) => !isOpen && close()}
+      >
         <DialogContent>
           {open?.kind === "add" && (
             <PersonForm

@@ -32,7 +32,10 @@ export function SignOutEverywhere() {
       >
         {isBusy ? "Signing out" : "Sign out on every device"}
       </Button>
-      <p role="alert" className="text-ui font-medium text-destructive empty:hidden">
+      <p
+        role="alert"
+        className="text-ui font-medium text-destructive empty:hidden"
+      >
         {problem}
       </p>
     </div>
