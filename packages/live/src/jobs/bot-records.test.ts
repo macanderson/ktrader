@@ -238,6 +238,36 @@ describe("the copy of the bots' records for the lake", () => {
     expect(await told(store, FIRST)).toEqual(stays)
   })
 
+  it("takes the note of an order out that names its deleted run only in the order's id", async () => {
+    const store = blobLike()
+    await bought(store, "stays-2")
+    // The bot writes no run into it when the order ended after its run did.
+    const note = (runId: string, rest: string) =>
+      JSON.stringify({
+        ...{ kind: "order", ts: FIRST, runId: null, ticker: TICKER },
+        clientId: `${runId}${rest}`,
+      })
+    await store.write(
+      "bot/owner/study/2027-01-01/10-07-00.250.jsonl",
+      `${note("gone-2", "-a-1")}\n${note("gone-2", "x-a-2")}\n${note("stays-2", "-a-1")}\n`
+    )
+    await copy(store, FIRST + 6 * HOUR)
+    expect(await told(store, FIRST)).toHaveLength(6)
+    await saveBotHistory(test.db, OWNER, {
+      run: run({
+        ...{ id: "gone-2", mode: "paper" },
+        ...{ startedTs: FIRST, endedTs: FIRST + HOUR },
+      }),
+      ...{ orders: [], fills: [], equity: [] },
+    })
+    expect(await deleteWholeRun(test.db, OWNER, "gone-2")).toBe(true)
+    expect((await copy(store, FIRST + 7 * HOUR)).did.cleared).toBe(1)
+    const left = (await hourIn(store, FIRST)) ?? []
+    expect(
+      left.filter(({ type }) => type === "study").map(({ msg }) => msg)
+    ).toMatchObject([{ clientId: "stays-2-a-1" }])
+  })
+
   it("goes on with the next hour when its time was over", async () => {
     const store = blobLike()
     await bought(store)
