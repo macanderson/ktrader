@@ -376,6 +376,22 @@ The command names the strategy (`version:learned-odds@2`, `saved:<id>`, `run:<id
 bot or `trial:<id>` of a backtest), and the server looks its rule up. `run:<id>/<leg>` is
 one strategy of a run that traded several. A page never sends a rule.
 
+**No button undoes a change that its page has not seen.** Every button that assigns strategies,
+on paper and with real money, names the plan that its page read (`onPlan`, by `planKey` in
+`apps/web/app/bot/plan-set.ts`). Once the bot has another plan, the server refuses the command
+with `plan_changed`, leaves the plan as it is, and answers with the bot as it stands (`botNow`).
+The page shows that plan beside what the person had entered, asks again about it, and the next
+press is made for it (`madeFor`). A proposal fits one plan only, so there the page brings new
+proposals instead. The paper run has a name of its own, also when its rule was assigned before.
+
+A press that is repeated because its answer was lost finds the plan that it asks for in place. It
+is done then, and nothing changes: a paper run that began on that rule since goes on.
+
+Two commands name no plan, both on paper, because they replace everything on purpose:
+`start_over`, and `paper_run`, which puts its frozen rule, its limits and a new account in place
+of whatever the bot trades (one that is under way goes on). An agent may leave `onPlan` out, and
+then its command replaces any plan.
+
 ### Money and trade size
 
 The strategy decides what to buy, at what price and when. Everything about the

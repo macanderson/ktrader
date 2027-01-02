@@ -348,7 +348,7 @@ const onPlan = z
   .regex(/^[\w-]{1,100}$/)
   .optional()
   .describe(
-    "The plan that this change was made for, as a proposal of strategies_list names it. The change is refused when the bot has another plan by now. Left out, it replaces any plan."
+    "The plan that this change was made for, as a proposal of strategies_list names it. The change is refused when the bot has another plan by now, unless that is the plan asked for. Left out, it replaces any plan."
   )
 
 export const CAPABILITIES = {

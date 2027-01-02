@@ -1,11 +1,12 @@
-import { planFor } from "@ktrader/core"
+import { type BotPlan, planFor } from "@ktrader/core"
+import { PAPER_RUN_PLAN } from "@ktrader/core/go-live/paper-run"
 import { findVersion } from "@ktrader/core/strategy/catalog"
 import { renderToStaticMarkup } from "react-dom/server"
 import { expect, it } from "vitest"
 
 import { scoreBook } from "@/app/strategies/picked"
 
-import { PickedStrategies } from "./confirm"
+import { PickedStrategies, TradesNow } from "./confirm"
 
 const { rule } = findVersion("learned-odds@12")!
 const account = { kScores: { profit: 84, safety: 20 } }
@@ -36,4 +37,45 @@ it("prints both scores beside the strategy, each in its colour and with a word f
 it("says when there are no scores, and when they are not there yet", () => {
   expect(text(drawn({}))).toContain("No scores yet")
   expect(text(drawn(null))).toContain("Not read yet")
+})
+
+const now = (plan: Parameters<typeof TradesNow>[0]["plan"], bot?: string) =>
+  text(renderToStaticMarkup(<TradesNow plan={plan} bot={bot} />))
+
+it("says what the bot trades now once a change was refused for it", () => {
+  expect(now(planFor(rule))).toMatch(
+    /What the bot trades now Bitcoin, 15-minute up or down: Learned odds 12.*, 100% of the stake/
+  )
+  expect(now(null)).toContain("Nothing is assigned to it.")
+  expect(now(null, "real-money bot")).toContain(
+    "What the real-money bot trades now"
+  )
+  expect(now(PAPER_RUN_PLAN)).toContain("It is on the paper run.")
+  expect(now(planFor(PAPER_RUN_PLAN.rule))).not.toContain("paper run")
+})
+
+it("reads differently for two plans that differ only in a share or in whether it grows", () => {
+  const words = (share: number, grows?: true) => {
+    const markets = [{ series: "KXBTC15M", share, ...(grows && { grows }) }]
+    const plan: BotPlan = {
+      kind: "set",
+      legs: [{ id: "btc", rule, markets }],
+    }
+    const asked = text(
+      renderToStaticMarkup(<PickedStrategies plan={plan} scores={null} />)
+    )
+    return [now(plan), asked] as const
+  }
+  const half = words(0.5)
+  const others = [words(0.5, true), words(0.126), words(0.13), words(0.1255)]
+  for (const at of [0, 1] as const) {
+    expect(half[at]).toContain("50% of the stake")
+    expect(half[at]).not.toContain("to start")
+    expect(others.map((one) => one[at])).toEqual([
+      expect.stringContaining("50% of the stake to start"),
+      expect.stringContaining("12.6% of the stake"),
+      expect.stringContaining("13% of the stake"),
+      expect.stringContaining("12.55% of the stake"),
+    ])
+  }
 })

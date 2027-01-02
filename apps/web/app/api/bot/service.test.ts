@@ -1,5 +1,6 @@
 import {
   type BotAccounts,
+  type BotPlan,
   type BotStatus,
   DEFAULT_EDGE,
   DEFAULT_LIMITS,
@@ -59,7 +60,17 @@ import { describe, expect, it } from "vitest"
 import type { BotCommand, BotHistory, BotReading } from "../../bot/api"
 import { setupWords } from "../../bot/setup-words"
 import { LIMIT_FIELDS } from "../../bot/limits"
-import { keptRef, planKey, type SetLeg } from "../../bot/plan-set"
+import {
+  addLeg,
+  editOf,
+  keptRef,
+  madeFor,
+  parseEdit,
+  planKey,
+  type SetLeg,
+  withPercent,
+  withStrategy,
+} from "../../bot/plan-set"
 import { lostOrders } from "../../bot/reading"
 import { planOfSetup } from "../../bot/setups"
 import type { BotOwner } from "../../bot/side"
@@ -253,6 +264,9 @@ const STUCK: BotStatus = {
   note: `It cannot be found out what became of an order on ${LOST.ticker}.`,
   openOrders: [LOST],
 }
+
+/** What the server sent, as a browser has it. */
+const onPage = <T>(sent: T): T => JSON.parse(JSON.stringify(sent)) as T
 
 /** What the answer said, or the test fails with why it said no. */
 function valueOf<T>(
@@ -1293,7 +1307,10 @@ describe("a command", () => {
       expect(await sendCommand(tools, late)).toMatchObject({
         ok: false,
         status: 409,
-        refusal: { reason: "plan_changed" },
+        refusal: {
+          reason: "plan_changed",
+          botNow: { control: { plan: after } },
+        },
       })
     expect(await planNow()).toEqual(after)
     // A check that cannot be read is not left out.
@@ -1319,6 +1336,163 @@ describe("a command", () => {
       })
     )
   })
+
+  it.each([
+    ["one strategy", { kind: "assign", strategy: "version:learned-odds@2" }],
+    ["several", { kind: "assign_set", legs: TWO }],
+  ])(
+    "takes a repeated press for %s as done when its answer was lost, and changes nothing",
+    async (_, wanted) => {
+      const tools = bench()
+      await writeBotStatus(tools.store, owner, KNOWS_SETS)
+      valueOf(await sendCommand(tools, ASSIGN))
+      const controlNow = async () =>
+        (await readBotControl(tools.store, owner)).control
+      const press = { ...wanted, onPlan: planKey((await controlNow()).plan) }
+      valueOf(await sendCommand(tools, press))
+      const after = await controlNow()
+      tools.clock.now += MINUTE
+      const { entry, reading } = valueOf(await sendCommand(tools, press))
+      expect(entry.outcome).toMatchObject({ kind: "done" })
+      expect(reading.control).toEqual(after)
+      expect(await controlNow()).toEqual(after)
+      // It is no way around the check: another plan is still refused.
+      const other = { ...ASSIGN, onPlan: press.onPlan }
+      expect(await sendCommand(tools, other)).toMatchObject({
+        refusal: { reason: "plan_changed", botNow: { control: after } },
+      })
+      expect(await controlNow()).toEqual(after)
+    }
+  )
+
+  it("leaves a paper run alone that began on the same rule, for a repeated press and for a page that has not seen it", async () => {
+    const tools = bench()
+    await writeBotStatus(tools.store, owner, {
+      ...{ ...TODAY, openEnds: true, sets: true, engine: ENGINE_VERSION },
+    })
+    const controlNow = async () =>
+      (await readBotControl(tools.store, owner)).control
+    const { rule } = PAPER_RUN_PLAN
+    const its = { id: "btc", strategy: keptRef(rule) }
+    const half = [{ series: "KXBTC15M", share: 0.5 }]
+    await setBotPlan(tools.store, owner, NOW, {
+      mode: "paper",
+      plan: { kind: "set", legs: [{ id: "btc", rule, markets: half }] },
+      flattenOnStop: false,
+    })
+    const whole = {
+      kind: "assign_set",
+      legs: [{ ...its, markets: [{ series: "KXBTC15M", share: 1 }] }],
+    }
+    const press = { ...whole, onPlan: planKey((await controlNow()).plan) }
+    valueOf(await sendCommand(tools, press))
+    const ordinary = (await controlNow()).plan
+    expect(ordinary).toEqual(planFor(rule))
+    tools.clock.now += MINUTE
+    valueOf(await sendCommand(tools, START))
+    const run = await controlNow()
+    expect(run.plan).toEqual(PAPER_RUN_PLAN)
+    tools.clock.now += MINUTE
+    valueOf(await sendCommand(tools, press))
+    expect(await controlNow()).toEqual(run)
+    // The page that saw the rule assigned in the ordinary way cannot end the run unasked.
+    const late = { ...ASSIGN, onPlan: planKey(ordinary) }
+    expect(await sendCommand(tools, late)).toMatchObject({
+      refusal: { reason: "plan_changed", botNow: { control: run } },
+    })
+    expect(await controlNow()).toEqual(run)
+    // Whoever saw the run ends it, also with its own rule.
+    const seen = { ...whole, onPlan: planKey(run.plan) }
+    valueOf(await sendCommand(tools, seen))
+    expect((await controlNow()).plan).toEqual(planFor(rule))
+  })
+
+  it("lets the editor of an older page undo nothing, shows the plan of now, and keeps what was entered", async () => {
+    const tools = bench(REAL)
+    await writeBotStatus(tools.store, REAL, { ...REAL_BOT, sets: true })
+    const planNow = async () => valueOf(await readBot(tools)).control.plan
+    // A rule that no version of the catalog names, so the editor names it by the plan.
+    const own = { ...FAVORITES, cooldown: 120 }
+    await setBotPlan(tools.store, REAL, NOW, {
+      mode: "live",
+      plan: planFor(own),
+      flattenOnStop: false,
+    })
+    // The page as the browser has it, with a second strategy at 30% typed into the editor.
+    const opened = onPage(await planNow())
+    const typed = addLeg(editOf(opened), opened).map((leg, index) =>
+      index === 0
+        ? withStrategy(leg, "version:learned-odds@2", opened)
+        : withPercent(leg, 0, 30)
+    )
+    const pressed = (plan: BotPlan | null): BotCommand => {
+      const read = parseEdit(typed, plan)
+      if (!read.ok) throw new Error(read.problem ?? "A share is wrong.")
+      return madeFor({ kind: "assign_set", legs: read.legs }, plan)
+    }
+    // Another device drops the rule that the second line names.
+    valueOf(await sendCommand(tools, ASSIGN))
+    const newer = await planNow()
+    const refused = onPage(await sendCommand(tools, pressed(opened)))
+    expect(refused).toMatchObject({
+      status: 409,
+      refusal: { reason: "plan_changed", botNow: { control: { plan: newer } } },
+    })
+    expect(await planNow()).toEqual(newer)
+    // The editor stands on the plan of now. What it cannot assign any more it says itself.
+    const shown = refused.ok
+      ? null
+      : (refused.refusal.botNow?.control.plan ?? null)
+    expect(parseEdit(typed, shown)).toMatchObject({
+      ok: false,
+      problem: expect.stringContaining("Strategy 2 names a rule") as string,
+    })
+    typed[1] = withStrategy(typed[1]!, "version:learned-odds@2", shown)
+    const { reading } = valueOf(await sendCommand(tools, pressed(shown)))
+    expect(reading.control.plan).toMatchObject({
+      kind: "set",
+      legs: [
+        { markets: [{ series: "KXBTC15M", share: 1 }] },
+        { markets: [{ series: "KXETH15M", share: 0.3 }] },
+      ],
+    })
+  })
+
+  it.each(BEST_SETUPS.map((setup) => [setup.name, setup] as const))(
+    "lets the setup %s of an older page undo nothing with real money",
+    async (_, setup) => {
+      const tools = bench(REAL)
+      await writeBotStatus(tools.store, REAL, {
+        ...{ ...REAL_BOT, shares: true, engine: ENGINE_VERSION },
+        ...{ sets: true, grows: true },
+      })
+      const planNow = async () => valueOf(await readBot(tools)).control.plan
+      const command = setupWords(
+        onPage(valueOf(await readBot(tools))),
+        NOW,
+        {},
+        [setup]
+      )?.choices[0]?.command
+      if (!command) throw new Error("The card does not offer it.")
+      valueOf(await sendCommand(tools, ASSIGN))
+      const newer = await planNow()
+      expect(await sendCommand(tools, command)).toMatchObject({
+        status: 409,
+        refusal: {
+          reason: "plan_changed",
+          botNow: { control: { plan: newer } },
+        },
+      })
+      expect(await planNow()).toEqual(newer)
+      // The next press was made with that plan in sight.
+      valueOf(await sendCommand(tools, madeFor(command, newer)))
+      expect(await planNow()).toEqual(
+        planOfSetup(setup, {
+          ...{ engine: ENGINE_VERSION, sets: true, grows: true },
+        })?.plan
+      )
+    }
+  )
 
   it("assigns a part that grows only to a bot that knows the field", async () => {
     const legs: SetLeg[] = [
