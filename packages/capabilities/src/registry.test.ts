@@ -30,6 +30,7 @@ const CHANGES = [
   "factory_take",
   "factory_report",
   "factory_write",
+  "variable_model_save",
   "search_set",
   "job_run",
   "rule_commit",
@@ -102,6 +103,8 @@ const WITHOUT_WHY: Readonly<Record<string, string>> = {
   factory_take: "asks for work",
   factory_report: "says what came of the work",
   factory_write: "each row says what it is about",
+  variable_model_save:
+    "adds a document that nothing reads until a rule names it",
   experiment_register: "has a hypothesis of its own",
   experiment_record_result: "is what came of a hypothesis",
   experiment_import: "copies an old record",
