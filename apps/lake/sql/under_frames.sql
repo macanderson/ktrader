@@ -1,4 +1,4 @@
--- under_frames: every non-empty line of Kraken's and Bitstamp's streams (`live/v1/`, written by `tape coins`),
+-- under_frames: every non-empty line of Kraken's, Bitstamp's and Coinbase's streams (`live/v1/`, written by `tape coins`),
 -- parsed once and sent to exactly one table. These are prices behind Kalshi's contracts, not the prices it settles on.
 -- Run frames.sql first (for its functions `lake_inexact` and `lake_number_kept`), then this file, then
 -- under_book.sql, under_orders.sql, under_trades.sql and under_notes.sql. The rows of under_notes.sql go to the
@@ -22,7 +22,9 @@
 --   What a column cannot say: trailing zeros of a number. `0.50` comes back as `0.5`.
 -- `extra` is a JSON object: the left-over fields of the object that the row stands for by their names, the fields
 --   around it under `_frame`, and under `_level` what is left of the row's price level. `{}` when there are none, and
---   that is so for every frame as the docs of the three sources describe it. Anything else is news: somebody looks.
+--   that is so for every frame as the docs of the sources describe it. Anything else is news: somebody looks.
+--   Coinbase is the exception: it names more than these tables have columns for, and that stays in `extra`, on the
+--   first row of a frame for what belongs to the frame (under_book.sql, under_trades.sql).
 -- What ClickHouse writes anew goes through a float, because its JSON functions read every number as one: a number
 --   in `extra`, and a `body` or `event` that is a part of a frame (poly_markets, an event out of a list). A number
 --   that a double holds comes back as the same number. One with more digits would come back rounded, and a whole
@@ -88,6 +90,17 @@ CREATE OR REPLACE FUNCTION under_bitstamp_micros AS (o, seconds_name) ->
             AND JSONExtractString(o, seconds_name) = toString(intDiv(toInt64OrZero(JSONExtractString(o, 'microtimestamp')), 1000000)),
         toInt64OrNull(JSONExtractString(o, 'microtimestamp')), NULL);
 
+-- Coinbase's futures write a time without the zeros at its end, `2030-01-01T00:00:00.00025Z`.
+CREATE OR REPLACE FUNCTION under_short_micros AS (o, name) ->
+    if(JSONType(o, name) = 'String' AND match(JSONExtractString(o, name), '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{0,5}[1-9])?Z$')
+            AND replaceRegexpOne(formatDateTime(parseDateTime64BestEffortOrNull(JSONExtractString(o, name), 6, 'UTC'), '%Y-%m-%dT%H:%i:%S.%fZ'), '\\.?0*Z$', 'Z') = JSONExtractString(o, name)
+            AND toUnixTimestamp64Micro(parseDateTime64BestEffortOrNull(JSONExtractString(o, name), 6, 'UTC')) > 0,
+        toUnixTimestamp64Micro(parseDateTime64BestEffortOrNull(JSONExtractString(o, name), 6, 'UTC')), NULL);
+
+-- Coinbase names the side of the order that waited. The tables have the side of the one who came and took it.
+CREATE OR REPLACE FUNCTION under_taker_of AS (maker) ->
+    CAST(multiIf(maker IN ('buy', 'BUY'), 'sell', maker IN ('sell', 'SELL'), 'buy', NULL) AS Nullable(String));
+
 -- 3 `extra`. `taken` is Map(name, 1 when a column holds the field). A name that is not in it is kept.
 
 CREATE OR REPLACE FUNCTION under_left AS (o, taken) ->
@@ -106,6 +119,14 @@ CREATE OR REPLACE FUNCTION under_extra AS (own, frame, level) ->
     concat('{', arrayStringConcat(arrayFilter(x -> x != '', [
         own, if(frame = '', '', concat('"_frame":{', frame, '}')), if(level = '', '', concat('"_level":', level))]), ','), '}');
 
+-- What stands around a row of Coinbase's futures, for `_frame` of `extra`: the frame's own fields on its first row, and
+-- on every row of a later event which event it is (`_event`). `rows_name` is `updates` or `trades`.
+CREATE OR REPLACE FUNCTION under_future_frame AS (frame, event, event_no, row_no, rows_name) ->
+    arrayStringConcat(arrayFilter(x -> x != '', [
+        if(row_no = 1, under_left(frame, map('channel', 1, 'events', 1)), ''),
+        if(event_no = 1, '', concat('"_event":', toString(event_no))),
+        under_left(event, map('type', under_key(event, 'type') != '', 'product_id', rows_name = 'updates' AND under_key(event, 'product_id') != '', rows_name, 1))]), ',');
+
 -- The fields of a Kraken object that go through a float: lists and objects without a column. `q` is the same object
 -- out of `quoted`, and the result is its text, where every number stands in quotes with the digits that came.
 CREATE OR REPLACE FUNCTION under_deep AS (o, q, columns) ->
@@ -118,7 +139,7 @@ CREATE OR REPLACE FUNCTION under_inexact_quoted AS (q) ->
 -- No row could give back an object with a name twice or with a field called as a part of `extra`.
 CREATE OR REPLACE FUNCTION under_plain AS (o) ->
     JSONType(o) = 'Object' AND length(arrayDistinct(JSONExtractKeys(o))) = length(JSONExtractKeys(o))
-        AND NOT hasAny(JSONExtractKeys(o), ['_frame', '_level']);
+        AND NOT hasAny(JSONExtractKeys(o), ['_frame', '_level', '_event']);
 
 -- 4 The view. `shape` is the only place that decides which table a line belongs to: `known_shape` by the kind of
 -- the frame, then `inexact` for a frame whose numbers no row could give back.
@@ -127,8 +148,8 @@ CREATE OR REPLACE VIEW under_frames AS
 SELECT
     *,
     multiIf(
-        shape IN ('kraken_trades', 'bitstamp_trades'), 'under_trades',
-        shape IN ('kraken_book', 'bitstamp_book'), 'under_book',
+        shape IN ('kraken_trades', 'bitstamp_trades', 'coinbase_trades', 'coinbase_future_trades'), 'under_trades',
+        shape IN ('kraken_book', 'bitstamp_book', 'coinbase_book', 'coinbase_future_book'), 'under_book',
         shape IN ('bitstamp_orders', 'bitstamp_whole_book'), 'under_orders',
         'notes') AS goes_to
 FROM
@@ -138,7 +159,7 @@ SELECT
     -- A number that no row could give back (part 1): the frame goes to `notes` whole. `lake_inexact` is the cheap
     -- way out for nearly every frame.
     multiIf(
-        startsWith(known_shape, 'bitstamp_') AND lake_inexact(body), 'inexact',
+        (startsWith(known_shape, 'bitstamp_') OR startsWith(known_shape, 'coinbase_')) AND lake_inexact(body), 'inexact',
         startsWith(known_shape, 'kraken_') AND lake_inexact(body) AND under_inexact_quoted(concat(
             under_deep(body, quoted, ['data']), ' ',
             arrayStringConcat(arrayMap(
@@ -177,6 +198,7 @@ FROM
             AND isValidJSON(quoted) AND JSONLength(quoted, 'data') = JSONLength(body, 'data') AS kraken_data,
         -- Bitstamp: `{"event":…,"channel":"<name>_<pair>","data":{…}}`.
         NOT unreadable AND under_plain(JSONExtractRaw(body, 'data')) AS bitstamp_data,
+        NOT unreadable AND startsWith(stream, 'coinbase-') AS coinbase,
         multiIf(
             kraken_data AND channel = 'trade', 'kraken_trades',
             kraken_data AND channel = 'book'
@@ -188,6 +210,17 @@ FROM
             -- The whole book from Bitstamp's REST API, which `tape coins` writes as a line of its own.
             NOT unreadable AND under_key(body, 'type') = 'tape' AND event_name = 'book' AND under_plain(JSONExtractRaw(body, 'book'))
                 AND JSONType(body, 'book', 'bids') = 'Array' AND JSONType(body, 'book', 'asks') = 'Array', 'bitstamp_whole_book',
+            -- Coinbase's Exchange: one trade, a whole book or the changes of one in a frame.
+            coinbase AND under_key(body, 'type') IN ('match', 'last_match'), 'coinbase_trades',
+            coinbase AND under_key(body, 'type') = 'snapshot' AND JSONType(body, 'bids') = 'Array' AND JSONType(body, 'asks') = 'Array'
+                OR coinbase AND under_key(body, 'type') = 'l2update' AND JSONType(body, 'changes') = 'Array', 'coinbase_book',
+            -- Its futures: `{"channel":…,"events":[{"type":…,"updates":[{…}]}]}`.
+            coinbase AND channel = 'l2_data' AND JSONLength(body, 'events') > 0
+                AND arrayAll(e -> under_plain(e) AND JSONType(e, 'updates') = 'Array'
+                    AND arrayAll(x -> under_plain(x), JSONExtractArrayRaw(e, 'updates')), JSONExtractArrayRaw(body, 'events')), 'coinbase_future_book',
+            coinbase AND channel = 'market_trades' AND JSONLength(body, 'events') > 0
+                AND arrayAll(e -> under_plain(e) AND JSONLength(e, 'trades') > 0 AND JSONType(e, 'trades') = 'Array'
+                    AND arrayAll(x -> under_plain(x), JSONExtractArrayRaw(e, 'trades')), JSONExtractArrayRaw(body, 'events')), 'coinbase_future_trades',
             '') AS known_shape
     FROM
     (

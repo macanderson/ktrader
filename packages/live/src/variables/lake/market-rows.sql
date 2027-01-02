@@ -4,7 +4,9 @@
 --   asset               the series: "KXMADEUP15M"
 --   from_ns, until_ns   by `recv_ns`, the first included and the second not
 --
--- The books and their notes come from one node for each stream and hour: the loader picks it. Trades come from both, and
+-- The books and their notes come from one node for each stream and hour: the loader picks it. What the other node had in
+-- a gap of that one (`.fill-` in `loaded`, apps/lake/fill.go) is left out: the reader starts every book of a stream anew when
+-- the node changes, so rows of two nodes in turn would cost it more than the gap did. Trades come from both, and
 -- the reader counts each once.
 --
 -- It asks `<table>_older`, which has every day, and names the files. The books are never on the fast disk, and a view
@@ -25,6 +27,7 @@ WITH
             '^tape/v1/node=([^/]+)/(date=[^/]+/hour=[^/]+)/stream=([^/]+)/([0-9]+(?:[.]cut)?)[.]tsv(?:[.]zst)?$', '/\\2/\\3.\\1.\\4.parquet') AS object
         FROM lake.loaded_fast
         WHERE match(src_key, '^tape/v1/node=[^/]+/date=[^/]+/hour=[^/]+/stream=(?:trades|books-[0-9]+)/')
+            AND position(version, '.fill-') = 0
             -- A file begins with its first line, whose time is its name, and ends with the five minutes of the clock. A
             -- line that was stamped a moment before another can come after it, so in the next file: that one is read too.
             AND toUInt64OrZero(extract(src_key, '/([0-9]+)[^/]*$')) >= {from_ns:UInt64} - {from_ns:UInt64} % 300000000000

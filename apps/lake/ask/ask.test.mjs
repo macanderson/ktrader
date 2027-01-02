@@ -307,7 +307,7 @@ before(async () => {
   await Promise.all(TABLES.map(makeTable))
   await boss(
     `CREATE TABLE lake.loaded_fast ENGINE = MergeTree ORDER BY src_key AS
-     SELECT DISTINCT src_key FROM (${TABLES.map((name) => `SELECT toString(src_key) AS src_key FROM stage.${name}`).join(" UNION ALL ")})
+     SELECT DISTINCT src_key, '1.0' AS version FROM (${TABLES.map((name) => `SELECT toString(src_key) AS src_key FROM stage.${name}`).join(" UNION ALL ")})
      WHERE startsWith(src_key, 'tape/')`
   )
   // The loader's scaffolding is no part of the lake: what stays is what a reader could reach.
@@ -1404,7 +1404,7 @@ test("the questions of the variables run as judge, who gets the held rows, and s
     (hour, i) => `('rest/v1/date=${hour}/stream=past-candles/${i}.tsv.zst')`
   )
   bars.push(`('rest/v1/date=2030-01-01/hour=07/stream=past-trades/1.tsv.zst')`)
-  await boss(`INSERT INTO lake.loaded_fast VALUES ${bars.join()}`)
+  await boss(`INSERT INTO lake.loaded_fast (src_key) VALUES ${bars.join()}`)
   assert.deepEqual(await check(), { ...whole, minute_hours: 3 })
   const hide = (day) =>
     boss(
