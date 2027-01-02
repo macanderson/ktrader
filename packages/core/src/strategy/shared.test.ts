@@ -51,7 +51,11 @@ it("begins with limits that end at what somebody is willing to lose", () => {
   // Every sum is a whole one, or the bot could not read its commands.
   for (const dollars of [5, 7, 33, 100]) {
     const all = carefulStart(dollars * DOLLAR, 0)
-    for (const sum of [all.money.maxTrade, ...Object.values(all.limits)])
+    const sums: (number | null)[] = [
+      all.money.maxTrade,
+      ...Object.values<number | null>({ ...all.limits }),
+    ]
+    for (const sum of sums)
       if (sum !== null) expect(Number.isSafeInteger(sum)).toBe(true)
   }
 })

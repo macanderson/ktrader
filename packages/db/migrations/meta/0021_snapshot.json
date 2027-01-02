@@ -69,12 +69,8 @@
           "tableFrom": "alerts",
           "tableTo": "users",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -83,12 +79,8 @@
           "tableFrom": "alerts",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -96,10 +88,7 @@
       "compositePrimaryKeys": {
         "alerts_user_id_id_pk": {
           "name": "alerts_user_id_id_pk",
-          "columns": [
-            "user_id",
-            "id"
-          ]
+          "columns": ["user_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -108,9 +97,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"alerts\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"alerts\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -118,9 +105,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -183,12 +168,8 @@
           "tableFrom": "api_credentials",
           "tableTo": "users",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -197,12 +178,8 @@
           "tableFrom": "api_credentials",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -210,10 +187,7 @@
       "compositePrimaryKeys": {
         "api_credentials_user_id_vault_entry_pk": {
           "name": "api_credentials_user_id_vault_entry_pk",
-          "columns": [
-            "user_id",
-            "vault_entry"
-          ]
+          "columns": ["user_id", "vault_entry"]
         }
       },
       "uniqueConstraints": {},
@@ -222,9 +196,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"api_credentials\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"api_credentials\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -232,9 +204,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -300,12 +270,8 @@
           "tableFrom": "bot_equity",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -314,14 +280,8 @@
           "tableFrom": "bot_equity",
           "tableTo": "bot_runs",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "user_id",
-            "run_id"
-          ],
-          "columnsTo": [
-            "user_id",
-            "id"
-          ],
+          "columnsFrom": ["user_id", "run_id"],
+          "columnsTo": ["user_id", "id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -330,14 +290,8 @@
           "tableFrom": "bot_equity",
           "tableTo": "bots",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id",
-            "bot_id"
-          ],
-          "columnsTo": [
-            "account_id",
-            "id"
-          ],
+          "columnsFrom": ["account_id", "bot_id"],
+          "columnsTo": ["account_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -345,11 +299,7 @@
       "compositePrimaryKeys": {
         "bot_equity_user_id_run_id_ts_pk": {
           "name": "bot_equity_user_id_run_id_ts_pk",
-          "columns": [
-            "user_id",
-            "run_id",
-            "ts"
-          ]
+          "columns": ["user_id", "run_id", "ts"]
         }
       },
       "uniqueConstraints": {},
@@ -358,9 +308,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"bot_equity\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"bot_equity\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -368,9 +316,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -475,12 +421,8 @@
           "tableFrom": "bot_fills",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -489,14 +431,8 @@
           "tableFrom": "bot_fills",
           "tableTo": "bot_runs",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "user_id",
-            "run_id"
-          ],
-          "columnsTo": [
-            "user_id",
-            "id"
-          ],
+          "columnsFrom": ["user_id", "run_id"],
+          "columnsTo": ["user_id", "id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -505,14 +441,8 @@
           "tableFrom": "bot_fills",
           "tableTo": "bots",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id",
-            "bot_id"
-          ],
-          "columnsTo": [
-            "account_id",
-            "id"
-          ],
+          "columnsFrom": ["account_id", "bot_id"],
+          "columnsTo": ["account_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -520,11 +450,7 @@
       "compositePrimaryKeys": {
         "bot_fills_user_id_run_id_id_pk": {
           "name": "bot_fills_user_id_run_id_id_pk",
-          "columns": [
-            "user_id",
-            "run_id",
-            "id"
-          ]
+          "columns": ["user_id", "run_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -533,9 +459,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"bot_fills\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"bot_fills\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -543,9 +467,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -711,12 +633,8 @@
           "tableFrom": "bot_orders",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -725,14 +643,8 @@
           "tableFrom": "bot_orders",
           "tableTo": "bot_runs",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "user_id",
-            "run_id"
-          ],
-          "columnsTo": [
-            "user_id",
-            "id"
-          ],
+          "columnsFrom": ["user_id", "run_id"],
+          "columnsTo": ["user_id", "id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -741,14 +653,8 @@
           "tableFrom": "bot_orders",
           "tableTo": "bots",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id",
-            "bot_id"
-          ],
-          "columnsTo": [
-            "account_id",
-            "id"
-          ],
+          "columnsFrom": ["account_id", "bot_id"],
+          "columnsTo": ["account_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -756,11 +662,7 @@
       "compositePrimaryKeys": {
         "bot_orders_user_id_run_id_client_id_pk": {
           "name": "bot_orders_user_id_run_id_client_id_pk",
-          "columns": [
-            "user_id",
-            "run_id",
-            "client_id"
-          ]
+          "columns": ["user_id", "run_id", "client_id"]
         }
       },
       "uniqueConstraints": {},
@@ -769,9 +671,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"bot_orders\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"bot_orders\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -779,9 +679,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -912,12 +810,8 @@
           "tableFrom": "bot_runs",
           "tableTo": "users",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -926,12 +820,8 @@
           "tableFrom": "bot_runs",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -940,14 +830,8 @@
           "tableFrom": "bot_runs",
           "tableTo": "bots",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id",
-            "bot_id"
-          ],
-          "columnsTo": [
-            "account_id",
-            "id"
-          ],
+          "columnsFrom": ["account_id", "bot_id"],
+          "columnsTo": ["account_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -955,10 +839,7 @@
       "compositePrimaryKeys": {
         "bot_runs_user_id_id_pk": {
           "name": "bot_runs_user_id_id_pk",
-          "columns": [
-            "user_id",
-            "id"
-          ]
+          "columns": ["user_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -967,9 +848,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"bot_runs\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"bot_runs\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -977,9 +856,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -1045,12 +922,8 @@
           "tableFrom": "deleted_runs",
           "tableTo": "users",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "restrict",
           "onUpdate": "no action"
         },
@@ -1059,12 +932,8 @@
           "tableFrom": "deleted_runs",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1072,10 +941,7 @@
       "compositePrimaryKeys": {
         "deleted_runs_user_id_run_id_pk": {
           "name": "deleted_runs_user_id_run_id_pk",
-          "columns": [
-            "user_id",
-            "run_id"
-          ]
+          "columns": ["user_id", "run_id"]
         }
       },
       "uniqueConstraints": {},
@@ -1084,9 +950,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"deleted_runs\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"deleted_runs\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -1094,9 +958,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -1607,10 +1469,7 @@
       "compositePrimaryKeys": {
         "predictions_ticker_minute_pk": {
           "name": "predictions_ticker_minute_pk",
-          "columns": [
-            "ticker",
-            "minute"
-          ]
+          "columns": ["ticker", "minute"]
         }
       },
       "uniqueConstraints": {},
@@ -1746,12 +1605,8 @@
           "tableFrom": "saved_rules",
           "tableTo": "users",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1760,12 +1615,8 @@
           "tableFrom": "saved_rules",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1773,10 +1624,7 @@
       "compositePrimaryKeys": {
         "saved_rules_user_id_id_pk": {
           "name": "saved_rules_user_id_id_pk",
-          "columns": [
-            "user_id",
-            "id"
-          ]
+          "columns": ["user_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -1785,9 +1633,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"saved_rules\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"saved_rules\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -1795,9 +1641,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -1848,12 +1692,8 @@
           "tableFrom": "settings",
           "tableTo": "users",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -1862,12 +1702,8 @@
           "tableFrom": "settings",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1875,10 +1711,7 @@
       "compositePrimaryKeys": {
         "settings_user_id_key_pk": {
           "name": "settings_user_id_key_pk",
-          "columns": [
-            "user_id",
-            "key"
-          ]
+          "columns": ["user_id", "key"]
         }
       },
       "uniqueConstraints": {},
@@ -1887,9 +1720,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"settings\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"settings\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -1897,9 +1728,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -1987,10 +1816,7 @@
       "compositePrimaryKeys": {
         "tier_results_ticker_tier_pk": {
           "name": "tier_results_ticker_tier_pk",
-          "columns": [
-            "ticker",
-            "tier"
-          ]
+          "columns": ["ticker", "tier"]
         }
       },
       "uniqueConstraints": {},
@@ -2144,12 +1970,8 @@
           "tableFrom": "trials",
           "tableTo": "users",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2158,12 +1980,8 @@
           "tableFrom": "trials",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2171,10 +1989,7 @@
       "compositePrimaryKeys": {
         "trials_user_id_id_pk": {
           "name": "trials_user_id_id_pk",
-          "columns": [
-            "user_id",
-            "id"
-          ]
+          "columns": ["user_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -2183,9 +1998,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"trials\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"trials\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -2193,9 +2006,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -2396,9 +2207,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"accounts\".\"id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"accounts\".\"id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -2406,9 +2215,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -2458,18 +2265,14 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "exists (select 1 from ktrader.members m where m.user_id = \"ktrader\".\"users\".\"id\" and m.account_id = (select nullif(current_setting('app.account_id', true), '')))"
         },
         "operator": {
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -2712,12 +2515,8 @@
           "tableFrom": "experiment_readings",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2726,14 +2525,8 @@
           "tableFrom": "experiment_readings",
           "tableTo": "experiments",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "user_id",
-            "experiment_id"
-          ],
-          "columnsTo": [
-            "user_id",
-            "id"
-          ],
+          "columnsFrom": ["user_id", "experiment_id"],
+          "columnsTo": ["user_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2741,11 +2534,7 @@
       "compositePrimaryKeys": {
         "experiment_readings_pk": {
           "name": "experiment_readings_pk",
-          "columns": [
-            "user_id",
-            "experiment_id",
-            "n"
-          ]
+          "columns": ["user_id", "experiment_id", "n"]
         }
       },
       "uniqueConstraints": {},
@@ -2754,9 +2543,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"experiment_readings\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"experiment_readings\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -2764,9 +2551,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -2850,12 +2635,8 @@
           "tableFrom": "experiment_steps",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2864,14 +2645,8 @@
           "tableFrom": "experiment_steps",
           "tableTo": "experiments",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "user_id",
-            "experiment_id"
-          ],
-          "columnsTo": [
-            "user_id",
-            "id"
-          ],
+          "columnsFrom": ["user_id", "experiment_id"],
+          "columnsTo": ["user_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2879,11 +2654,7 @@
       "compositePrimaryKeys": {
         "experiment_steps_pk": {
           "name": "experiment_steps_pk",
-          "columns": [
-            "user_id",
-            "experiment_id",
-            "n"
-          ]
+          "columns": ["user_id", "experiment_id", "n"]
         }
       },
       "uniqueConstraints": {},
@@ -2892,9 +2663,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"experiment_steps\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"experiment_steps\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -2902,9 +2671,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -2982,12 +2749,8 @@
           "tableFrom": "experiment_strategies",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2996,14 +2759,8 @@
           "tableFrom": "experiment_strategies",
           "tableTo": "experiments",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "user_id",
-            "experiment_id"
-          ],
-          "columnsTo": [
-            "user_id",
-            "id"
-          ],
+          "columnsFrom": ["user_id", "experiment_id"],
+          "columnsTo": ["user_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3012,14 +2769,8 @@
           "tableFrom": "experiment_strategies",
           "tableTo": "strategy_versions",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id",
-            "version_id"
-          ],
-          "columnsTo": [
-            "account_id",
-            "id"
-          ],
+          "columnsFrom": ["account_id", "version_id"],
+          "columnsTo": ["account_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3027,12 +2778,7 @@
       "compositePrimaryKeys": {
         "experiment_strategies_pk": {
           "name": "experiment_strategies_pk",
-          "columns": [
-            "user_id",
-            "experiment_id",
-            "version_id",
-            "role"
-          ]
+          "columns": ["user_id", "experiment_id", "version_id", "role"]
         }
       },
       "uniqueConstraints": {},
@@ -3041,9 +2787,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"experiment_strategies\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"experiment_strategies\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -3051,9 +2795,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -3326,12 +3068,8 @@
           "tableFrom": "experiments",
           "tableTo": "users",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -3340,12 +3078,8 @@
           "tableFrom": "experiments",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3354,14 +3088,8 @@
           "tableFrom": "experiments",
           "tableTo": "experiments",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "user_id",
-            "follows_id"
-          ],
-          "columnsTo": [
-            "user_id",
-            "id"
-          ],
+          "columnsFrom": ["user_id", "follows_id"],
+          "columnsTo": ["user_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3369,10 +3097,7 @@
       "compositePrimaryKeys": {
         "experiments_user_id_id_pk": {
           "name": "experiments_user_id_id_pk",
-          "columns": [
-            "user_id",
-            "id"
-          ]
+          "columns": ["user_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -3381,9 +3106,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"experiments\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"experiments\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -3391,9 +3114,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -3503,12 +3224,8 @@
           "tableFrom": "strategies",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3516,10 +3233,7 @@
       "compositePrimaryKeys": {
         "strategies_pk": {
           "name": "strategies_pk",
-          "columns": [
-            "account_id",
-            "id"
-          ]
+          "columns": ["account_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -3528,9 +3242,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"strategies\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"strategies\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -3538,9 +3250,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -3682,12 +3392,8 @@
           "tableFrom": "strategy_versions",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3696,14 +3402,8 @@
           "tableFrom": "strategy_versions",
           "tableTo": "strategies",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id",
-            "strategy_id"
-          ],
-          "columnsTo": [
-            "account_id",
-            "id"
-          ],
+          "columnsFrom": ["account_id", "strategy_id"],
+          "columnsTo": ["account_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3712,14 +3412,8 @@
           "tableFrom": "strategy_versions",
           "tableTo": "strategy_versions",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id",
-            "parent_version_id"
-          ],
-          "columnsTo": [
-            "account_id",
-            "id"
-          ],
+          "columnsFrom": ["account_id", "parent_version_id"],
+          "columnsTo": ["account_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3727,10 +3421,7 @@
       "compositePrimaryKeys": {
         "strategy_versions_pk": {
           "name": "strategy_versions_pk",
-          "columns": [
-            "account_id",
-            "id"
-          ]
+          "columns": ["account_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -3739,9 +3430,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"strategy_versions\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"strategy_versions\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -3749,9 +3438,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -3840,12 +3527,8 @@
           "tableFrom": "access_grants",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3853,10 +3536,7 @@
       "compositePrimaryKeys": {
         "access_grants_account_id_id_pk": {
           "name": "access_grants_account_id_id_pk",
-          "columns": [
-            "account_id",
-            "id"
-          ]
+          "columns": ["account_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -3865,9 +3545,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"access_grants\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"access_grants\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -3875,9 +3553,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -3991,12 +3667,8 @@
           "tableFrom": "audit_log",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4008,9 +3680,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"audit_log\".\"account_id\" = (select nullif(current_setting('app.account_id', true), '')) and \"ktrader\".\"audit_log\".\"actor\" like 'user:%'",
           "withCheck": "\"ktrader\".\"audit_log\".\"account_id\" = (select nullif(current_setting('app.account_id', true), '')) and \"ktrader\".\"audit_log\".\"actor\" like 'user:%'"
         },
@@ -4018,9 +3688,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -4060,9 +3728,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -4112,12 +3778,8 @@
           "tableFrom": "bot_control",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4126,14 +3788,8 @@
           "tableFrom": "bot_control",
           "tableTo": "bots",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id",
-            "bot_id"
-          ],
-          "columnsTo": [
-            "account_id",
-            "id"
-          ],
+          "columnsFrom": ["account_id", "bot_id"],
+          "columnsTo": ["account_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4141,10 +3797,7 @@
       "compositePrimaryKeys": {
         "bot_control_account_id_bot_id_pk": {
           "name": "bot_control_account_id_bot_id_pk",
-          "columns": [
-            "account_id",
-            "bot_id"
-          ]
+          "columns": ["account_id", "bot_id"]
         }
       },
       "uniqueConstraints": {},
@@ -4153,9 +3806,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"bot_control\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"bot_control\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -4163,9 +3814,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -4221,12 +3870,8 @@
           "tableFrom": "bot_signal_log",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4235,14 +3880,8 @@
           "tableFrom": "bot_signal_log",
           "tableTo": "bots",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id",
-            "bot_id"
-          ],
-          "columnsTo": [
-            "account_id",
-            "id"
-          ],
+          "columnsFrom": ["account_id", "bot_id"],
+          "columnsTo": ["account_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4250,11 +3889,7 @@
       "compositePrimaryKeys": {
         "bot_signal_log_account_id_bot_id_seq_pk": {
           "name": "bot_signal_log_account_id_bot_id_seq_pk",
-          "columns": [
-            "account_id",
-            "bot_id",
-            "seq"
-          ]
+          "columns": ["account_id", "bot_id", "seq"]
         }
       },
       "uniqueConstraints": {},
@@ -4263,9 +3898,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"bot_signal_log\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"bot_signal_log\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -4273,9 +3906,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -4331,12 +3962,8 @@
           "tableFrom": "bot_state",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4345,14 +3972,8 @@
           "tableFrom": "bot_state",
           "tableTo": "bots",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id",
-            "bot_id"
-          ],
-          "columnsTo": [
-            "account_id",
-            "id"
-          ],
+          "columnsFrom": ["account_id", "bot_id"],
+          "columnsTo": ["account_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4360,10 +3981,7 @@
       "compositePrimaryKeys": {
         "bot_state_account_id_bot_id_pk": {
           "name": "bot_state_account_id_bot_id_pk",
-          "columns": [
-            "account_id",
-            "bot_id"
-          ]
+          "columns": ["account_id", "bot_id"]
         }
       },
       "uniqueConstraints": {},
@@ -4372,9 +3990,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"bot_state\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"bot_state\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -4382,9 +3998,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -4428,12 +4042,8 @@
           "tableFrom": "bot_status",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4442,14 +4052,8 @@
           "tableFrom": "bot_status",
           "tableTo": "bots",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id",
-            "bot_id"
-          ],
-          "columnsTo": [
-            "account_id",
-            "id"
-          ],
+          "columnsFrom": ["account_id", "bot_id"],
+          "columnsTo": ["account_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4457,10 +4061,7 @@
       "compositePrimaryKeys": {
         "bot_status_account_id_bot_id_pk": {
           "name": "bot_status_account_id_bot_id_pk",
-          "columns": [
-            "account_id",
-            "bot_id"
-          ]
+          "columns": ["account_id", "bot_id"]
         }
       },
       "uniqueConstraints": {},
@@ -4469,9 +4070,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"bot_status\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"bot_status\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -4479,9 +4078,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -4549,12 +4146,8 @@
           "tableFrom": "bots",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4563,14 +4156,8 @@
           "tableFrom": "bots",
           "tableTo": "trading_connections",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id",
-            "connection_id"
-          ],
-          "columnsTo": [
-            "account_id",
-            "id"
-          ],
+          "columnsFrom": ["account_id", "connection_id"],
+          "columnsTo": ["account_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4578,10 +4165,7 @@
       "compositePrimaryKeys": {
         "bots_account_id_id_pk": {
           "name": "bots_account_id_id_pk",
-          "columns": [
-            "account_id",
-            "id"
-          ]
+          "columns": ["account_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -4590,9 +4174,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"bots\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"bots\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -4600,9 +4182,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -4665,12 +4245,8 @@
           "tableFrom": "consents",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4679,12 +4255,8 @@
           "tableFrom": "consents",
           "tableTo": "users",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4692,12 +4264,7 @@
       "compositePrimaryKeys": {
         "consents_account_id_user_id_document_version_pk": {
           "name": "consents_account_id_user_id_document_version_pk",
-          "columns": [
-            "account_id",
-            "user_id",
-            "document",
-            "version"
-          ]
+          "columns": ["account_id", "user_id", "document", "version"]
         }
       },
       "uniqueConstraints": {},
@@ -4706,9 +4273,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"consents\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"consents\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -4716,9 +4281,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -4764,18 +4327,14 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "true"
         },
         "operator": {
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -4827,18 +4386,14 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "true"
         },
         "operator": {
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -4901,12 +4456,8 @@
           "tableFrom": "members",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4915,12 +4466,8 @@
           "tableFrom": "members",
           "tableTo": "users",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -4928,10 +4475,7 @@
       "compositePrimaryKeys": {
         "members_account_id_user_id_pk": {
           "name": "members_account_id_user_id_pk",
-          "columns": [
-            "account_id",
-            "user_id"
-          ]
+          "columns": ["account_id", "user_id"]
         }
       },
       "uniqueConstraints": {},
@@ -4940,9 +4484,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"members\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"members\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -4950,9 +4492,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -5047,12 +4587,8 @@
           "tableFrom": "prices",
           "tableTo": "products",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["product_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5062,9 +4598,7 @@
         "prices_provider_price_id_unique": {
           "name": "prices_provider_price_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "provider_price_id"
-          ]
+          "columns": ["provider_price_id"]
         }
       },
       "policies": {
@@ -5072,18 +4606,14 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"prices\".\"published_ts\" is not null"
         },
         "operator": {
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -5178,12 +4708,8 @@
           "tableFrom": "product_grants",
           "tableTo": "products",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "product_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["product_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5195,18 +4721,14 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "exists (select 1 from ktrader.products p where p.id = \"ktrader\".\"product_grants\".\"product_id\")"
         },
         "operator": {
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -5255,18 +4777,14 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"products\".\"state\" <> 'draft'"
         },
         "operator": {
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -5315,12 +4833,8 @@
           "tableFrom": "profit_groups",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5328,10 +4842,7 @@
       "compositePrimaryKeys": {
         "profit_groups_account_id_contract_type_id_pk": {
           "name": "profit_groups_account_id_contract_type_id_pk",
-          "columns": [
-            "account_id",
-            "contract_type_id"
-          ]
+          "columns": ["account_id", "contract_type_id"]
         }
       },
       "uniqueConstraints": {},
@@ -5340,9 +4851,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"profit_groups\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"profit_groups\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -5350,9 +4859,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -5431,12 +4938,8 @@
           "tableFrom": "profit_statements",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5445,14 +4948,8 @@
           "tableFrom": "profit_statements",
           "tableTo": "profit_groups",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id",
-            "contract_type_id"
-          ],
-          "columnsTo": [
-            "account_id",
-            "contract_type_id"
-          ],
+          "columnsFrom": ["account_id", "contract_type_id"],
+          "columnsTo": ["account_id", "contract_type_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5460,21 +4957,14 @@
       "compositePrimaryKeys": {
         "profit_statements_account_id_id_pk": {
           "name": "profit_statements_account_id_id_pk",
-          "columns": [
-            "account_id",
-            "id"
-          ]
+          "columns": ["account_id", "id"]
         }
       },
       "uniqueConstraints": {
         "profit_statements_month": {
           "name": "profit_statements_month",
           "nullsNotDistinct": false,
-          "columns": [
-            "account_id",
-            "contract_type_id",
-            "month"
-          ]
+          "columns": ["account_id", "contract_type_id", "month"]
         }
       },
       "policies": {
@@ -5482,9 +4972,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"profit_statements\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"profit_statements\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -5492,9 +4980,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -5551,12 +5037,8 @@
           "tableFrom": "signal_results",
           "tableTo": "signals",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "signal_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["signal_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5568,18 +5050,14 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "exists (select 1 from ktrader.signals s where s.id = \"ktrader\".\"signal_results\".\"signal_id\")"
         },
         "operator": {
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -5740,18 +5218,14 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "exists (select 1 from ktrader.access_grants g where g.account_id = (select nullif(current_setting('app.account_id', true), '')) and g.contract_type_id = \"ktrader\".\"signals\".\"contract_type_id\" and g.feature = 'signals' and g.from_ts <= now() and (g.until_ts is null or g.until_ts > now())) and exists (select 1 from ktrader.access_grants g where g.account_id = (select nullif(current_setting('app.account_id', true), '')) and g.contract_type_id = \"ktrader\".\"signals\".\"contract_type_id\" and g.strategy_id = \"ktrader\".\"signals\".\"strategy_id\" and g.from_ts <= now() and (g.until_ts is null or g.until_ts > now()))"
         },
         "operator": {
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -5793,10 +5267,7 @@
       "compositePrimaryKeys": {
         "source_rights_source_use_pk": {
           "name": "source_rights_source_use_pk",
-          "columns": [
-            "source",
-            "use"
-          ]
+          "columns": ["source", "use"]
         }
       },
       "uniqueConstraints": {},
@@ -5805,9 +5276,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -5894,12 +5363,8 @@
           "tableFrom": "statement_adjustments",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5908,12 +5373,8 @@
           "tableFrom": "statement_adjustments",
           "tableTo": "prices",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "price_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["price_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5922,14 +5383,8 @@
           "tableFrom": "statement_adjustments",
           "tableTo": "profit_statements",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id",
-            "statement_id"
-          ],
-          "columnsTo": [
-            "account_id",
-            "id"
-          ],
+          "columnsFrom": ["account_id", "statement_id"],
+          "columnsTo": ["account_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -5937,10 +5392,7 @@
       "compositePrimaryKeys": {
         "statement_adjustments_account_id_id_pk": {
           "name": "statement_adjustments_account_id_id_pk",
-          "columns": [
-            "account_id",
-            "id"
-          ]
+          "columns": ["account_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -5949,9 +5401,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"statement_adjustments\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"statement_adjustments\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -5959,9 +5409,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -6011,12 +5459,8 @@
           "tableFrom": "statement_parts",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6025,12 +5469,8 @@
           "tableFrom": "statement_parts",
           "tableTo": "prices",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "price_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["price_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6039,14 +5479,8 @@
           "tableFrom": "statement_parts",
           "tableTo": "profit_statements",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id",
-            "statement_id"
-          ],
-          "columnsTo": [
-            "account_id",
-            "id"
-          ],
+          "columnsFrom": ["account_id", "statement_id"],
+          "columnsTo": ["account_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -6054,11 +5488,7 @@
       "compositePrimaryKeys": {
         "statement_parts_account_id_statement_id_price_id_pk": {
           "name": "statement_parts_account_id_statement_id_price_id_pk",
-          "columns": [
-            "account_id",
-            "statement_id",
-            "price_id"
-          ]
+          "columns": ["account_id", "statement_id", "price_id"]
         }
       },
       "uniqueConstraints": {},
@@ -6067,9 +5497,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"statement_parts\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"statement_parts\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -6077,9 +5505,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -6180,12 +5606,8 @@
           "tableFrom": "statement_trades",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6194,12 +5616,8 @@
           "tableFrom": "statement_trades",
           "tableTo": "prices",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "price_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["price_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6208,14 +5626,8 @@
           "tableFrom": "statement_trades",
           "tableTo": "profit_statements",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id",
-            "statement_id"
-          ],
-          "columnsTo": [
-            "account_id",
-            "id"
-          ],
+          "columnsFrom": ["account_id", "statement_id"],
+          "columnsTo": ["account_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -6224,14 +5636,8 @@
           "tableFrom": "statement_trades",
           "tableTo": "bots",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id",
-            "bot_id"
-          ],
-          "columnsTo": [
-            "account_id",
-            "id"
-          ],
+          "columnsFrom": ["account_id", "bot_id"],
+          "columnsTo": ["account_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6239,10 +5645,7 @@
       "compositePrimaryKeys": {
         "statement_trades_account_id_id_pk": {
           "name": "statement_trades_account_id_id_pk",
-          "columns": [
-            "account_id",
-            "id"
-          ]
+          "columns": ["account_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -6251,9 +5654,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"statement_trades\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"statement_trades\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -6261,9 +5662,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -6333,18 +5732,14 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "SELECT",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "(select nullif(current_setting('app.account_id', true), '')) is not null and (\"ktrader\".\"strategy_offers\".\"for_all_ts\" is not null or exists (select 1 from \"ktrader\".\"strategy_shares\" where \"ktrader\".\"strategy_shares\".\"version_id\" = \"ktrader\".\"strategy_offers\".\"version_id\" and \"ktrader\".\"strategy_shares\".\"account_id\" = (select nullif(current_setting('app.account_id', true), '')) and \"ktrader\".\"strategy_shares\".\"ended_ts\" is null))"
         },
         "operator": {
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -6407,12 +5802,8 @@
           "tableFrom": "strategy_shares",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6421,14 +5812,8 @@
           "tableFrom": "strategy_shares",
           "tableTo": "members",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id",
-            "user_id"
-          ],
-          "columnsTo": [
-            "account_id",
-            "user_id"
-          ],
+          "columnsFrom": ["account_id", "user_id"],
+          "columnsTo": ["account_id", "user_id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -6436,11 +5821,7 @@
       "compositePrimaryKeys": {
         "strategy_shares_account_id_user_id_version_id_pk": {
           "name": "strategy_shares_account_id_user_id_version_id_pk",
-          "columns": [
-            "account_id",
-            "user_id",
-            "version_id"
-          ]
+          "columns": ["account_id", "user_id", "version_id"]
         }
       },
       "uniqueConstraints": {},
@@ -6449,9 +5830,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"strategy_shares\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"strategy_shares\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -6459,9 +5838,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -6510,12 +5887,8 @@
           "tableFrom": "subscription_items",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6524,12 +5897,8 @@
           "tableFrom": "subscription_items",
           "tableTo": "prices",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "price_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["price_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6538,14 +5907,8 @@
           "tableFrom": "subscription_items",
           "tableTo": "subscriptions",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id",
-            "subscription_id"
-          ],
-          "columnsTo": [
-            "account_id",
-            "id"
-          ],
+          "columnsFrom": ["account_id", "subscription_id"],
+          "columnsTo": ["account_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -6553,11 +5916,7 @@
       "compositePrimaryKeys": {
         "subscription_items_account_id_subscription_id_price_id_pk": {
           "name": "subscription_items_account_id_subscription_id_price_id_pk",
-          "columns": [
-            "account_id",
-            "subscription_id",
-            "price_id"
-          ]
+          "columns": ["account_id", "subscription_id", "price_id"]
         }
       },
       "uniqueConstraints": {},
@@ -6566,9 +5925,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"subscription_items\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"subscription_items\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -6576,9 +5933,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -6646,12 +6001,8 @@
           "tableFrom": "subscriptions",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6659,19 +6010,14 @@
       "compositePrimaryKeys": {
         "subscriptions_account_id_id_pk": {
           "name": "subscriptions_account_id_id_pk",
-          "columns": [
-            "account_id",
-            "id"
-          ]
+          "columns": ["account_id", "id"]
         }
       },
       "uniqueConstraints": {
         "subscriptions_provider_subscription_id_unique": {
           "name": "subscriptions_provider_subscription_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "provider_subscription_id"
-          ]
+          "columns": ["provider_subscription_id"]
         }
       },
       "policies": {
@@ -6679,9 +6025,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"subscriptions\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"subscriptions\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -6689,9 +6033,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -6770,12 +6112,8 @@
           "tableFrom": "trading_connections",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6783,10 +6121,7 @@
       "compositePrimaryKeys": {
         "trading_connections_account_id_id_pk": {
           "name": "trading_connections_account_id_id_pk",
-          "columns": [
-            "account_id",
-            "id"
-          ]
+          "columns": ["account_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -6795,9 +6130,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"trading_connections\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"trading_connections\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -6805,9 +6138,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
@@ -6886,12 +6217,8 @@
           "tableFrom": "user_profiles",
           "tableTo": "accounts",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6900,14 +6227,8 @@
           "tableFrom": "user_profiles",
           "tableTo": "members",
           "schemaTo": "ktrader",
-          "columnsFrom": [
-            "account_id",
-            "user_id"
-          ],
-          "columnsTo": [
-            "account_id",
-            "user_id"
-          ],
+          "columnsFrom": ["account_id", "user_id"],
+          "columnsTo": ["account_id", "user_id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -6915,10 +6236,7 @@
       "compositePrimaryKeys": {
         "user_profiles_account_id_user_id_pk": {
           "name": "user_profiles_account_id_user_id_pk",
-          "columns": [
-            "account_id",
-            "user_id"
-          ]
+          "columns": ["account_id", "user_id"]
         }
       },
       "uniqueConstraints": {},
@@ -6927,9 +6245,7 @@
           "name": "account",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_app"
-          ],
+          "to": ["ktrader_app"],
           "using": "\"ktrader\".\"user_profiles\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))",
           "withCheck": "\"ktrader\".\"user_profiles\".\"account_id\" = (select nullif(current_setting('app.account_id', true), ''))"
         },
@@ -6937,9 +6253,7 @@
           "name": "operator",
           "as": "PERMISSIVE",
           "for": "ALL",
-          "to": [
-            "ktrader_operator"
-          ],
+          "to": ["ktrader_operator"],
           "using": "true",
           "withCheck": "true"
         }
