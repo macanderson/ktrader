@@ -2,7 +2,7 @@
 
 /**
  * The forms of the Lab ask for a capability by the same address as a program does, so each
- * change is checked, written down and undone in one place only. Three things differ for a
+ * change is checked and written down in one place only. Three things differ for a
  * person: the words of a refusal, since the ones of a capability name commands, that nothing
  * is sent while the page shows made-up data, and that the page is read again after a change.
  */
@@ -38,7 +38,13 @@ const REFUSALS: Readonly<Record<string, string>> = {
   other_metric:
     "The plan names another number that decides. Measure that one, or add this reading as one that only looks.",
   no_version: "There is no such version of a strategy.",
-  no_registry:
+  drops_done: "A step that is done stays in the list, so nothing was changed.",
+  follows_nothing:
+    "The experiment that this one goes on from is not in the registry.",
+  no_lab_token:
+    "The server has no key for GitHub yet, so it cannot start a study. Set LAB_GITHUB_TOKEN, or let an agent work on it.",
+  no_database: "No database is connected, so nothing was changed.",
+  no_experiment_registry:
     "The database has no table for experiments yet. It comes with the next deploy.",
 }
 
