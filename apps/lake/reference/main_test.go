@@ -138,6 +138,16 @@ func TestHealthTurnsBadWhenChangesStopComing(t *testing.T) {
 	if code, _ := ask(); code != 200 {
 		t.Fatalf("a round ended a minute ago: %d", code)
 	}
+	// A round of the combos may take hours, and not days.
+	h.combosBehind = 6 * time.Hour
+	if code, _ := ask(); code != 200 {
+		t.Fatalf("no round of the combos for half an hour is no problem: %d", code)
+	}
+	h.combosCaughtUp.Store(now.Add(-7 * time.Hour).UnixNano())
+	if code, body := ask(); code != 503 || !strings.Contains(body["problems"].([]any)[0].(string), "the combos' changes") {
+		t.Fatalf("no round of the combos for seven hours: %d %v", code, body)
+	}
+	h.combosCaughtUp.Store(now.UnixNano())
 	h.bucket.waiting.Store(3)
 	h.bucket.waitingSince.Store(now.Add(-31 * time.Minute).UnixNano())
 	if code, body := ask(); code != 503 || !strings.Contains(body["problems"].([]any)[0].(string), "3 files wait for the bucket") {
