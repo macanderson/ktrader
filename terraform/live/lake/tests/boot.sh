@@ -368,10 +368,11 @@ all() {
 all
 cat "$work/said"
 # What the app reads of the lake, before and after a day was counted against its raw files.
-state=$s3/ktrader-documents-123456789012/lake/health.json
+# Read on the machine: the file belongs to a user of its own, and nobody else here may open it.
+written() { inside cat /s3/ktrader-documents-123456789012/lake/health.json; }
 told() {
   inside systemctl start ktrader-lake-state || fail "state.sh failed: $(inside journalctl --unit ktrader-lake-state --lines 10 --no-pager)"
-  jq --exit-status "$1" "$state" >/dev/null || fail "lake/health.json has to hold $1: $(cat "$state")"
+  written | jq --exit-status "$1" >/dev/null || fail "lake/health.json has to hold $1: $(written)"
 }
 told ".version == 1 and .health.ok and .first == \"$yesterday\" and .loaded[0].day == \"$yesterday\" and .loaded[0].rows > 0"
 # Before three in the morning yesterday is not counted yet, so the test says which day is the newest.
