@@ -137,6 +137,25 @@ describe("a strategy that goes by a package", () => {
     )
   })
 
+  it("waits at a turn for the odds of the minute that just ended, and does not go by those of the one before", async () => {
+    const turns = { ...packaged, every: 60 }
+    const minute = Math.floor((A.openTs + 120_000) / 60_000) * 60_000
+    // YES looks cheap by the old minute, and NO by the new one. That one comes 2 seconds late.
+    const one = desk()
+    one.give(odds(null))
+    await one.arm(turns)
+    await one.run(minute - 1_000 - one.now)
+    one.quote(A.ticker, 48, 50)
+    one.give({ ...odds(0.9), minuteTs: minute - 60_000 })
+    await one.run(2_500)
+    expect(one.held()).toEqual([0, 0])
+    one.give(odds(null))
+    await one.run(500)
+    one.give({ ...odds(0.1), minuteTs: minute })
+    await one.run(2_000)
+    expect(one.held()).toEqual([-1, 0])
+  })
+
   it("still sells what it holds when the odds are gone, and takes back the bid that waits", async () => {
     const sells = { ...packaged, exit: { ...packaged.exit, target: 10 } }
     const one = desk()
@@ -232,13 +251,13 @@ describe("the bot's whole process", () => {
     const open = wires()
     const opened = { times: 0, asks: 0 }
     const far = open()
-    const answer = packageModels(sample(kind === "fails"))
+    const models = packageModels(sample(kind === "fails"))
     far.onNews((news) => {
       if (news.kind !== "ask") return
       opened.asks++
       if (kind === "silent") return
       const { from: to, now, minuteTs, spec } = news
-      const says = answer(news)
+      const says = models.answer(news)
       far.post({
         ...{ kind: "answer", to, now, minuteTs },
         ...{ ticker: spec.ticker, says },

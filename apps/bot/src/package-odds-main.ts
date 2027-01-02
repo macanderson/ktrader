@@ -9,27 +9,45 @@
 import { loadContracts, packageNames } from "@ktrader/contracts/load"
 
 import { reasonOf } from "./log"
+import type { MemoryNews } from "./package-memory"
 import { packageModels } from "./package-models"
-import type { PackageAsk, PackageSays } from "./package-odds"
-import { PACKAGE_WIRE, packageWire } from "./package-thread"
+import type { PackageModels } from "./package-models"
+import { MEMORY_WIRE, PACKAGE_WIRE, packageWire } from "./package-thread"
 import { yieldThread } from "./thread-priority"
 
 // The bots go first when the processor is short. Odds that come late are none.
 yieldThread()
 
 const wire = packageWire(PACKAGE_WIRE, { keepsAlive: true })
-type Answer = (ask: PackageAsk) => PackageSays
-const loaded: Promise<Answer> = loadContracts(
-  packageNames(process.env.CONTRACT_PACKAGES)
-).then(packageModels, (error: unknown) => {
+const memories = packageWire<MemoryNews>(MEMORY_WIRE, { keepsAlive: true })
+const unusable = (error: unknown): PackageModels => {
   const problem = `The packages of contract types cannot be used, so a strategy that goes by their odds buys nothing. ${reasonOf(error)}`
-  return () => ({ problem })
+  return {
+    answer: () => ({ problem }),
+    hear: () => undefined,
+    remember: () => undefined,
+  }
+}
+const loaded = loadContracts(packageNames(process.env.CONTRACT_PACKAGES)).then(
+  (registry) => packageModels(registry, memories.post),
+  unusable
+)
+
+memories.onNews((news) => {
+  if (news.kind === "memory")
+    void loaded.then(({ remember }) => {
+      remember(news)
+    })
 })
 wire.onNews((news) => {
-  if (news.kind !== "ask") return
-  void loaded.then((answer) => {
+  if (news.kind === "answer") return
+  void loaded.then((models) => {
+    if (news.kind === "heard") {
+      models.hear(news.index, news.index.at(-1)?.tick.ts ?? 0)
+      return
+    }
     const { from: to, now, minuteTs, spec } = news
-    const says = answer(news)
+    const says = models.answer(news)
     wire.post({
       ...{ kind: "answer", to, now, minuteTs },
       ...{ ticker: spec.ticker, says },

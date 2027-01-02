@@ -12,6 +12,8 @@ import { redact } from "./redact"
 
 /** The name of the channel that all threads of the process open. */
 export const PACKAGE_WIRE = "ktrader-package-odds"
+/** The channel for what a model cannot hear: see `package-memory.ts`. No thread that trades opens it. */
+export const MEMORY_WIRE = "ktrader-package-memory"
 /**
  * What the heap of that thread may take. A package that needs more ends that thread alone.
  * `apps/bot/deploy/aws/memory.test.mjs` checks that the container has room for it.
@@ -23,10 +25,10 @@ export const HANGS_MS = 60_000
 export const START_AGAIN_MS = 60_000
 
 /** A channel that every thread of this process can open by its name. It keeps no thread alive unless that thread lives for it. */
-export function packageWire(
+export function packageWire<News = PackageNews>(
   name: string,
   { keepsAlive = false } = {}
-): PackageWire {
+): PackageWire<News> {
   const channel = new BroadcastChannel(name)
   if (!keepsAlive) channel.unref()
   return {
@@ -35,7 +37,7 @@ export function packageWire(
     },
     onNews: (listener) => {
       channel.onmessage = (event) => {
-        listener((event as { data: PackageNews }).data)
+        listener((event as { data: News }).data)
       }
     },
   }
@@ -119,6 +121,7 @@ export function keepPackageThread(
       waitingSince = null
       return
     }
+    if (kind !== "ask") return
     if (running === null) {
       if (now - startedAt >= START_AGAIN_MS) begin()
       return

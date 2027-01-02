@@ -3,17 +3,11 @@
  * to the model of that contract type, and reads the odds. One model for each contract type,
  * whoever asks, so that heavy work is done once for all bots of the process.
  *
- * Questions of several threads say nearly the same a moment apart. Only what is newer than
- * what a model has heard goes on to it.
+ * Questions of several threads say nearly the same a moment apart. Only what a model has not
+ * heard goes on to it. One that is made anew, because it failed or because its memory came
+ * with readings from before it began, hears all of them from the start.
  */
-import type {
-  IndexTick,
-  LiveEvent,
-  LiveEventOf,
-  MarketSpec,
-  Quote,
-} from "@ktrader/core"
-import { confirmedTs } from "@ktrader/core"
+import type { LiveEvent, MarketSpec, Quote } from "@ktrader/core"
 import type { Registry } from "@ktrader/contracts/registry"
 import type {
   ContractType,
@@ -21,11 +15,15 @@ import type {
 } from "@ktrader/core/platform/contract-type"
 
 import { reasonOf, sentence } from "./log"
-import { underlyingOf } from "./package-odds"
+import type { BringsMemory, MemoryNews } from "./package-memory"
 import type { PackageAsk, PackageSays } from "./package-odds"
+import { PackageReadings } from "./package-readings"
+import type { IndexEvent } from "./package-readings"
 
 /** A model that failed is made anew after this long. What it was fed may be what it fails on, so not at every question. */
 export const NEW_MODEL_MS = 60_000
+/** So long a model that lacks its memory waits before it asks for it again. */
+export const WANTS_AGAIN_MS = 60_000
 /** A contract that has closed stays this long, so that a model sees its result. */
 const TAIL_MS = 180_000
 /** The clocks of two threads can differ by this much without one of them having been set. */
@@ -38,34 +36,57 @@ interface Kept {
   failed: { ts: number; why: string } | null
   /** The newest moment that the model was asked about. */
   now: number
+  /** What a model is told to remember before all else. Undefined while nobody has brought anything. */
+  memory: unknown
+  /** When a memory was last asked for. */
+  wantedTs: number
 }
 
-const isNewer = (one: IndexTick, than: IndexTick | undefined): boolean =>
-  than === undefined ||
-  one.ts > than.ts ||
-  (one.ts === than.ts && confirmedTs(one) > confirmedTs(than))
+export interface PackageModels {
+  /** Never throws. */
+  answer: (ask: PackageAsk) => PackageSays
+  /** Readings that came without a question. */
+  hear: (index: readonly IndexEvent[], now: number) => void
+  /** Takes in a memory. Without a contract type of that version it is left alone. */
+  remember: (news: BringsMemory) => void
+}
 
 /** Odds of YES, or null for what is none. */
 const oddsIn = (value: number | null | undefined): number | null =>
   typeof value === "number" && value >= 0 && value <= 1 ? value : null
 
-/** Answers questions with the models of these packages. It never throws. */
+/**
+ * Answers questions with the models of these packages.
+ *
+ * @param tell Hears which memory is wanted and what is to be saved.
+ */
 export function packageModels(
-  registry: Registry
-): (ask: PackageAsk) => PackageSays {
+  registry: Registry,
+  tell: (news: MemoryNews) => void = () => undefined
+): PackageModels {
   const kept = new Map<string, Kept>()
-  /** The newest reading of each underlying, for a model that begins later. */
-  const readings = new Map<string, LiveEventOf<"index">>()
+  const readings = new PackageReadings()
+
+  const keptOf = ({ id }: ContractType): Kept => {
+    const one: Kept = kept.get(id) ?? {
+      ...{ model: null, failed: null, now: -Infinity },
+      ...{ specs: new Map(), quotes: new Map() },
+      ...{ memory: undefined, wantedTs: -Infinity },
+    }
+    kept.set(id, one)
+    return one
+  }
 
   const begin = (type: ContractType, one: Kept, now: number): SignalModel => {
     // Its strategies are the bot's: a model is only asked for its odds.
     const model = type.createModel({ closes: [], learned: {}, events: [] }, [])
+    if (one.memory !== undefined) model.remember?.(one.memory)
     model.push({ type: "hello", mode: "socket", now, lifetimeMs: Infinity })
     if (one.specs.size > 0)
       model.push({ type: "markets", markets: [...one.specs.values()] })
     if (one.quotes.size > 0)
       model.push({ type: "quotes", quotes: [...one.quotes.values()] })
-    for (const event of readings.values()) model.push(event)
+    for (const event of readings.all()) model.push(event)
     return model
   }
 
@@ -94,57 +115,89 @@ export function packageModels(
     return news
   }
 
-  const newReadings = ({ index }: PackageAsk): LiveEvent[] =>
-    index.filter((event) => {
-      const coin = underlyingOf(event)
-      if (!isNewer(event.tick, readings.get(coin)?.tick)) return false
-      readings.set(coin, event)
-      return true
-    })
-
-  return (ask) => {
-    const { spec } = ask
-    const heard = newReadings(ask)
-    // Every model hears every reading: only its package knows which underlying it is about.
+  /** Every model hears every reading: only its package knows which underlying it is about. */
+  const hear: PackageModels["hear"] = (index, now) => {
+    const news = index.filter((event) => readings.add(event))
     for (const one of kept.values()) {
       const { model } = one
       if (model)
-        attempt(one, ask.now, () => {
-          for (const event of heard) model.push(event)
+        attempt(one, now, () => {
+          for (const event of news) model.push(event)
         })
     }
-    const type = registry.contractTypeOf(spec.ticker)
-    if (type === null)
-      return {
-        problem: `No package on this server has the contracts of ${spec.seriesTicker}, so there are no odds for this strategy. Name the package that has them in CONTRACT_PACKAGES, or trade the strategy elsewhere.`,
-      }
-    const one: Kept = kept.get(type.id) ?? {
-      ...{ model: null, failed: null, now: -Infinity },
-      ...{ specs: new Map(), quotes: new Map() },
+  }
+
+  /** Asks for the memory that a model lacks, and hands on what it has to save. */
+  const exchange = (
+    type: ContractType,
+    one: Kept,
+    model: SignalModel
+  ): void => {
+    const about = { contractTypeId: type.id, modelVersion: type.modelVersion }
+    if (
+      model.remember &&
+      one.memory === undefined &&
+      Math.abs(one.now - one.wantedTs) >= WANTS_AGAIN_MS
+    ) {
+      one.wantedTs = one.now
+      tell({ kind: "wants", ...about })
     }
-    kept.set(type.id, one)
-    // A model takes nothing from after the moment that it is asked about, and another thread may have brought that.
-    const now =
-      one.now - ask.now < SAME_TIME_MS ? Math.max(one.now, ask.now) : ask.now
-    one.now = now
-    const news = newsFor(one, ask)
-    if (one.failed && Math.abs(now - one.failed.ts) < NEW_MODEL_MS)
-      return { problem: one.failed.why }
-    const says = attempt(one, now, () => {
-      const model = one.model ?? begin(type, one, now)
-      // A new one was told all that is known.
-      if (one.model) for (const event of news) model.push(event)
-      one.model = model
-      const { contracts } = model.read(now).board
-      const found = contracts.find((view) => view.spec.ticker === spec.ticker)
-      return {
-        modelVersion: type.modelVersion,
-        model: oddsIn(found?.score.model),
-        blended: oddsIn(found?.score.blended),
-        ...(found?.why !== undefined && { why: found.why }),
-      }
-    })
-    return says ?? { problem: one.failed?.why ?? "" }
+    const memory = model.toSave?.() ?? null
+    if (memory === null) return
+    one.memory = memory
+    tell({ kind: "state", ...about, memory })
+  }
+
+  return {
+    hear,
+    remember({ contractTypeId, modelVersion, memory, readings: older }) {
+      const type = registry.contractType(contractTypeId)
+      if (type?.modelVersion !== modelVersion) return
+      const one = keptOf(type)
+      one.memory = memory
+      const isNews = older.filter((event) => readings.add(event)).length > 0
+      const { model } = one
+      if (!model) {
+        // What it failed on may have been the old memory.
+        one.failed = null
+      } else if (isNews) {
+        // It would hear them after later ones. The next question makes one that hears all in order.
+        one.model = null
+      } else attempt(one, one.now, () => model.remember?.(memory))
+    },
+    answer(ask) {
+      const { spec } = ask
+      hear(ask.index, ask.now)
+      const type = registry.contractTypeOf(spec.ticker)
+      if (type === null)
+        return {
+          problem: `No package on this server has the contracts of ${spec.seriesTicker}, so there are no odds for this strategy. Name the package that has them in CONTRACT_PACKAGES, or trade the strategy elsewhere.`,
+        }
+      const one = keptOf(type)
+      // A model takes nothing from after the moment that it is asked about, and another thread may have brought that.
+      const now =
+        one.now - ask.now < SAME_TIME_MS ? Math.max(one.now, ask.now) : ask.now
+      one.now = now
+      const news = newsFor(one, ask)
+      if (one.failed && Math.abs(now - one.failed.ts) < NEW_MODEL_MS)
+        return { problem: one.failed.why }
+      const says = attempt(one, now, () => {
+        const model = one.model ?? begin(type, one, now)
+        // A new one was told all that is known.
+        if (one.model) for (const event of news) model.push(event)
+        one.model = model
+        const { contracts } = model.read(now).board
+        exchange(type, one, model)
+        const found = contracts.find((view) => view.spec.ticker === spec.ticker)
+        return {
+          modelVersion: type.modelVersion,
+          model: oddsIn(found?.score.model),
+          blended: oddsIn(found?.score.blended),
+          ...(found?.why !== undefined && { why: found.why }),
+        }
+      })
+      return says ?? { problem: one.failed?.why ?? "" }
+    },
   }
 }
 

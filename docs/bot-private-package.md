@@ -12,21 +12,30 @@ An underlying that is no coin comes the same way:
 
 - `coin` is the id of the underlying, and `MarketSpec.coin` of its contracts is the same id.
 - `tick.ts` is the time of the reading itself: for a value of a second, its end. It is never the time
-  of the request. Each reading is sent once, in order.
+  of the request.
+- **Every second is an event of its own, once and in order**, also when a minute of them arrives at once. The last
+  second of a minute is that minute's value. A second or minute that is missing is left out and not filled in.
 - An old price is not sent again as if it were new. Silence is right: the model then has no odds.
-- `UnderlyingRates.reading(id, at, maxAgeMs)` in `packages/live/src/underlying-rate.ts` is a source for this.
-  Something has to ask it about once a second and make the event of each new reading.
+- `UnderlyingRates.values(id)` in `packages/live/src/underlying-rate.ts` is a source for this. Something has to
+  make the event of each second that is newer than the last one that it sent. Nothing does so yet.
 
 **A package that suits a thread that trades.**
 
 - One contract type knows its contracts by their tickers (`readTicker`), and its model keeps one state for each
   underlying. All bots of the process share that model.
 - Without all that it needs, it gives null and says why in `ContractView.why`, without a full stop.
-- It gets no history from the bot: `createModel` is called with empty `closes`, `learned` and `events`. Saved
-  state and the minutes since then come in through `SignalModel.update`, in the thread with the packages. Nothing
-  calls that in the bot. Whoever needs it adds it in `package-models.ts`, and never in a thread that trades.
+- It hears every reading that any thread of the process has sent, in order. One that is made anew hears them
+  again: every second of the last 2 hours, and the last one of each minute of 3 days (`package-readings.ts`).
+- What it cannot hear is its memory: saved state, and minutes from before the process began. It takes that in
+  with the optional `SignalModel.remember`, in the package's own form, and hands it back with `toSave` when there is
+  something to save. Until it has a memory it has no odds and says why.
+- The thread with the packages reaches no store. It says on a channel of its own that it wants the memory, and
+  somebody in another thread answers with it and with the readings since it was made (`package-memory.ts`, messages
+  `wants`, `memory` and `state`). **Nobody answers yet**: that is the work of whoever makes the nightly state.
 - Heavy work is done in parts, one underlying at a `read`. Meanwhile the other contracts of the package have
   no odds for that long. A minute without any answer ends the thread.
+- At a turn on the whole minute the bot waits up to 4 seconds for a reading from the end of that minute, and a turn
+  without odds stays open for 5. So a price that comes a second late is in time.
 - `modelVersion` changes whenever the odds would. A strategy names the version it was made for, and another one
   is refused.
 - It is plain JavaScript in one file, with all that it uses inside. The bundled thread reads no TypeScript.

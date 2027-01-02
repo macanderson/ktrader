@@ -8,6 +8,7 @@ import {
   NO_ODDS_MS,
   OLDEST_ODDS_MS,
   PackageOdds,
+  READINGS_KEPT,
 } from "./package-odds"
 import type {
   PackageAsk,
@@ -29,11 +30,13 @@ const reading = (ts: number, coin?: string): LiveEventOf<"index"> => ({
 /** One thread that trades, and the far end of its wire. */
 function thread() {
   const asks: PackageAsk[] = []
+  const heard: PackageAsk["index"][] = []
   let hear: (news: PackageNews) => void = () => undefined
   const odds = new PackageOdds(
     {
       post: (news) => {
         if (news.kind === "ask") asks.push(news)
+        if (news.kind === "heard") heard.push(news.index)
       },
       onNews: (listener) => {
         hear = listener
@@ -46,6 +49,7 @@ function thread() {
   return {
     odds,
     asks,
+    heard,
     get woken() {
       return woken
     },
@@ -195,5 +199,19 @@ describe("the odds of a package, in a thread that trades", () => {
     expect(one.asks[2]?.index).toEqual([])
     one.answer(GOOD)
     expect(one.woken).toBe(2)
+  })
+
+  it("send the readings without a question when none goes out for long, so that none is missing", () => {
+    const one = thread()
+    one.look()
+    const all = Array.from({ length: READINGS_KEPT + 2 }, (_, i) =>
+      reading(OPEN + i * 1_000)
+    )
+    for (const event of all) one.odds.hear(event)
+    expect(one.heard).toEqual([all.slice(0, READINGS_KEPT)])
+    one.answer(GOOD)
+    one.wait(ASK_EVERY_MS)
+    one.look()
+    expect(one.asks[1]?.index).toEqual(all.slice(READINGS_KEPT))
   })
 })

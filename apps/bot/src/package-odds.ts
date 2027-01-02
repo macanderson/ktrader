@@ -12,7 +12,8 @@
  *   one that hangs. While no run has such a rule nobody asks, so nothing is started.
  *
  * They hear each other on a `BroadcastChannel`, as the threads of the bots do. A question
- * says all that it is about, so that one which gets lost costs nothing but time.
+ * says all that it is about, so that one which gets lost costs nothing but time. What a model
+ * cannot hear from a question comes another way: `package-memory.ts`.
  */
 import type { LiveEventOf, MarketSpec, MarketView, Quote } from "@ktrader/core"
 import { BITCOIN } from "@ktrader/kalshi/coins"
@@ -55,12 +56,18 @@ export interface PackageAnswer {
   says: PackageSays
 }
 
-export type PackageNews = PackageAsk | PackageAnswer
+/** Readings that go without a question, because none has gone out for long and a model has to hear them all. */
+export interface PackageHeard {
+  kind: "heard"
+  index: PackageAsk["index"]
+}
+
+export type PackageNews = PackageAsk | PackageHeard | PackageAnswer
 
 /** The way to the thread with the packages, and from it. Everybody on it hears everybody else. */
-export interface PackageWire {
-  post: (news: PackageNews) => void
-  onNews: (listener: (news: PackageNews) => void) => void
+export interface PackageWire<News = PackageNews> {
+  post: (news: News) => void
+  onNews: (listener: (news: News) => void) => void
 }
 
 /** What a rule sees of a contract. Without usable odds both are null. */
@@ -83,8 +90,8 @@ export const ASK_AGAIN_MS = 5_000
 export const NO_ODDS_MS = 10_000
 /** Nobody asked about the contract for this long: it has closed, or its strategy has ended. */
 const FORGET_MS = 60_000
-/** Each question takes the readings with it. So many would mean that nobody asks any more. */
-const READINGS_KEPT = 1_000
+/** Each question takes the readings with it. So many go without one: nobody asks while no contract is open, and they may not be missing later. */
+export const READINGS_KEPT = 1_000
 const MINUTE_MS = 60_000
 
 interface Asked {
@@ -125,14 +132,16 @@ export class PackageOdds {
     })
   }
 
-  /** Takes in a reading of an index. It keeps none while no rule of this thread asks. */
+  /** Takes in a reading of an index. It keeps none before a rule of this thread has asked. */
   hear(event: LiveEventOf<"index">): void {
     if (!this.isAsking) return
     this.readings.push(event)
-    this.newest.set(underlyingOf(event), event.tick.ts)
+    const id = underlyingOf(event)
+    const { ts } = event.tick
+    this.newest.set(id, Math.max(ts, this.newest.get(id) ?? ts))
     if (this.readings.length < READINGS_KEPT) return
+    this.wire.post({ kind: "heard", index: this.readings })
     this.readings = []
-    this.isAsking = false
   }
 
   /**

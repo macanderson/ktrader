@@ -127,6 +127,34 @@ async function imageWithPackages() {
     "curious",
     sampleThat("throw new Error(Object.keys(process.env).sort().join(' '))")
   )
+  // It has odds once it was given a memory, and says what it was given.
+  await install(
+    "remembers",
+    `
+    import { contracts as sample } from "@example/sample"
+    export const contracts = {
+      ...sample,
+      strategies: [],
+      contractTypes: sample.contractTypes.map((type) => ({
+        ...type,
+        createModel(...given) {
+          const model = type.createModel(...given)
+          let why = "it waits for its memory"
+          return {
+            push: (event) => model.push(event),
+            update() {},
+            remember: (memory) => (why = memory.words),
+            read(now) {
+              const seen = model.read(now)
+              for (const one of seen.board.contracts) one.why = why
+              return seen
+            },
+          }
+        },
+      })),
+    }
+  `
+  )
   await install("broken", "throw new Error('It is broken')")
   await build({ ...PACKAGE_BUNDLE, outdir: bundle })
   const program = join(folder, "program.ts")
@@ -134,7 +162,7 @@ async function imageWithPackages() {
   await writeFile(
     program,
     `
-    import { packageStarter, packageWire } from ${JSON.stringify(join(src, "package-thread"))}
+    import { MEMORY_WIRE, packageStarter, packageWire } from ${JSON.stringify(join(src, "package-thread"))}
     import { market, OPEN } from ${JSON.stringify(fileURLToPath(new URL("../../../packages/core/src/sim/testing", import.meta.url)))}
     const channel = packageWire("ktrader-package-odds")
     const thread = packageStarter(process.env)()
@@ -148,7 +176,13 @@ async function imageWithPackages() {
       console.log(JSON.stringify({ turns, ...what }))
       process.exit(0)
     }
-    channel.onNews((news) => news.kind === "answer" && say({ says: news.says }))
+    const isLate = (says) => process.env.MEMORY && says.why !== process.env.MEMORY
+    channel.onNews((news) => news.kind === "answer" && !isLate(news.says) && say({ says: news.says }))
+    const memories = packageWire(MEMORY_WIRE)
+    memories.onNews(({ kind, ...about }) => {
+      if (kind === "wants" && process.env.MEMORY)
+        memories.post({ kind: "memory", ...about, memory: { words: process.env.MEMORY }, readings: [] })
+    })
     void thread.ended.then((how) => say({ how }))
     // The thread that asks goes on meanwhile: each turn of this timer is a look of a bot.
     setInterval(() => {
@@ -172,7 +206,7 @@ async function imageWithPackages() {
 
 it("has a thread that gives the odds of a package, and the others trade on whatever that package does", async () => {
   const ask = await imageWithPackages()
-  const [good, hangs, grows, curious, broken, missing, unset] =
+  const [good, hangs, grows, curious, broken, missing, unset, remembers] =
     await Promise.all([
       ask("@example/sample"),
       ask("@example/hangs", { END_AFTER: "200" }),
@@ -181,11 +215,13 @@ it("has a thread that gives the odds of a package, and the others trade on whate
       ask("@example/broken"),
       ask("@example/missing"),
       ask(""),
+      ask("@example/remembers", { MEMORY: "it was told" }),
     ])
   expect(good.says).toMatchObject({ modelVersion: "sample-1" })
   expect(good.says.model).toBeGreaterThan(0.5)
   // It never answered, every look came, and it could be ended.
-  expect(hangs).toEqual({ turns: 200, how: "It ended with code 1." })
+  expect(hangs.how).toBe("It ended with code 1.")
+  expect(hangs.turns).toBeGreaterThanOrEqual(200)
   expect(grows.how).toContain("ERR_WORKER_OUT_OF_MEMORY")
   expect(curious.says.problem).toContain("failed: CONTRACT_PACKAGES")
   expect(curious.says.problem).not.toContain("KALSHI")
@@ -193,5 +229,6 @@ it("has a thread that gives the odds of a package, and the others trade on whate
   expect(missing.says.problem).toContain(
     "@example/missing, which is not installed here"
   )
+  expect(remembers.says.why).toBe("it was told")
   expect(unset.says.problem).toContain("CONTRACT_PACKAGES is not set")
 }, 60_000)

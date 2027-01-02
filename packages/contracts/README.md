@@ -46,5 +46,7 @@ Export `contracts`, in the shape of `ContractPackage`. Start from `src/sample`.
 - A model gets the time as an argument. It uses nothing dated later.
 - No odds are better than wrong ones: give null, and say why in `ContractView.why`. The bot
   passes that on to the owner.
+- A model that needs more than it can hear has `remember`, and `toSave` when it has something to save
+  (`SignalModel`). Every reading comes in order, and a missing one stays missing.
 - Do heavy work in parts, for example one underlying at each `read`. All models of a bot's
   process share one thread. The bot ends it when no answer comes for a minute.

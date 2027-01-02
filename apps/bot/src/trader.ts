@@ -4135,11 +4135,14 @@ export class Trader {
         continue
       const turn = turnOf(rule, spec, now)
       // The reading of the index that ends the minute comes a moment after the turn. Only a rule that asks for it waits: the order goes out later.
+      // The odds of a package are an answer from a moment ago. At a turn that is one about the minute before, so such a rule always waits for the next, as long as the turn allows: the price of an underlying that is no coin can take a second.
+      const isOfPackage = numbersOf(rule) === "package"
       const isMinuteDue =
         turn !== null &&
         rule.entry.kind === "edge" &&
-        rule.entry.waitsForMinute === true &&
-        waitForMinute(view, turn) !== null
+        (isOfPackage || rule.entry.waitsForMinute === true) &&
+        waitForMinute(view, turn, isOfPackage ? LAST_TRY_MS : undefined) !==
+          null
       const isWaiting =
         isMinuteDue ||
         (waitsFor !== null &&

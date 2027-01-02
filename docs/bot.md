@@ -683,8 +683,12 @@ was made for. It needs engine 11, so an older bot refuses the strategy.
 - **It mends itself.** A model that failed is made anew after a minute. A thread that ended, or that
   was ended because it gave no answer for a minute, is started again a minute after its last start
   (`package-thread.ts`).
-- **What the package gets**: the contract, its prices and every reading of the index since the
-  last question. It sees the setting with the names of the packages and no key of the bot.
+- **A turn waits for its minute.** At a turn on the whole minute the last answer is about the minute
+  before. So the turn waits up to 4 seconds until the odds have a reading from the end of its minute, whether the
+  rule has `waitsForMinute` or not.
+- **What the package gets**: the contract, its prices and every reading of the index, in order, also those of
+  hours without a question. A model that is made anew hears them again. What it cannot hear, such as saved state,
+  is its memory (`package-memory.ts`). It sees the setting with the names of the packages and no key of the bot.
 - **Cost.** With the sample: 50 MB and 0.15 seconds of a processor at the start, then about 0.15 ms
   from a question to its answer. The heap may grow to 256 MB. The thread has the low priority of
   paper bots.
