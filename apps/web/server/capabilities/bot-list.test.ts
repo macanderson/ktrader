@@ -113,6 +113,34 @@ describe("an agent", () => {
     expect(await enabled(ownerOfBot(OWNER, first))).toBe(true)
   })
 
+  it.each(["above-98@2", "above-98@3"])(
+    "gives a paper bot %s on Dogecoin, when it makes the bot and later",
+    async (version) => {
+      const doge = on(`version:${version}`, "KXDOGE15M")
+      await ask("bot_create", { ...PAPER, name: "Doge", ...doge })
+      await ask("bot_assign_strategies", { bot: "paper", ...doge })
+      for (const id of [await idOf("Doge"), "paper"]) {
+        const owner = ownerOfBot(OWNER, { id, side: "paper" })
+        const { control } = await readBotControl(tools.store, owner)
+        expect(control.plan).toMatchObject({
+          kind: "set",
+          legs: [
+            {
+              rule: findVersion(version)?.rule,
+              markets: [{ series: "KXDOGE15M", share: 1 }],
+            },
+          ],
+        })
+      }
+      const money = { money: "real", series: "KXDOGE15M", sharePercent: 40 }
+      for (const refused of [
+        await refusal("bot_create", { name: "Real", ...money, ...doge }),
+        await refusal("bot_assign_strategies", { bot: "real", ...doge }),
+      ])
+        expect(refused.error).toContain("cannot trade the series KXDOGE15M")
+    }
+  )
+
   it("finds the call for the paper bot of each strategy version, and nothing more to make once they are carried out", async () => {
     type ToMake = {
       version: string

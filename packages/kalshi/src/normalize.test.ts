@@ -1,5 +1,7 @@
 import { endingProblem, UNKNOWN_SHARD } from "@ktrader/core"
 import { coinOf } from "@ktrader/core/pricing/volatility-coins"
+import { STANDARD_FEES } from "@ktrader/core/risk/account"
+import { FINE_TAILS } from "@ktrader/core/ticks"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -264,6 +266,18 @@ describe("specFrom", () => {
     const cents = { ...window, custom_strike: { round_digits: "2" } }
     expect(specFrom(cents, { fees })).not.toHaveProperty("decimals")
     expect(specFrom(cents, { fees }).floorStrike).toBe(61_234.5)
+  })
+
+  it("gives Dogecoin the price steps and the fee that a test on the past takes", () => {
+    const series = seriesFrom({
+      ticker: "KXDOGE15M",
+      fee_type: "quadratic",
+      fee_multiplier: 1,
+    })
+    const spec = specFrom(dogecoin, series)
+    expect(spec).toMatchObject({ kind: "updown", coin: "DOGE" })
+    expect(spec.bands).toEqual(FINE_TAILS)
+    expect(spec.fees).toEqual(STANDARD_FEES)
   })
 
   it("takes the words where a result has more decimals than the number holds", () => {

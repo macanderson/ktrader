@@ -13,8 +13,9 @@ import { createRandom } from "@ktrader/core/math/random"
 import type { ModelNight } from "@ktrader/core/pricing/nightly"
 import { pastForecasts } from "@ktrader/core/pricing/past-forecasts"
 import type { MinuteClose } from "@ktrader/core/pricing/volatility"
-import { BITCOIN_MODEL } from "@ktrader/core/pricing/volatility-coins"
+import { BITCOIN_MODEL, modelOf } from "@ktrader/core/pricing/volatility-coins"
 import { squaredMoves } from "@ktrader/core/readings"
+import { upDownOf } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
 import { seriesOf, specOf } from "./testing/replay-feed"
@@ -27,11 +28,15 @@ const WINDOWS = 48
 const WINDOW = 15 * MINUTE
 
 /** Made-up numbers of a night. `more` makes the price livelier in the whole forecast, and one hour in two livelier still. */
-const nightOf = (ts: number, more: number): ModelNight => ({
+const nightOf = (
+  ts: number,
+  more: number,
+  model = BITCOIN_MODEL
+): ModelNight => ({
   ts,
-  hours: BITCOIN_MODEL.hours.map((hour, i) => hour * (i % 2 ? 1 + more : 1)),
-  minutes: BITCOIN_MODEL.minutes,
-  horizons: BITCOIN_MODEL.horizons.map((horizon) => ({
+  hours: model.hours.map((hour, i) => hour * (i % 2 ? 1 + more : 1)),
+  minutes: model.minutes,
+  horizons: model.horizons.map((horizon) => ({
     ...horizon,
     weights: horizon.weights.map((weight, i) => weight + (i ? 0 : more)),
   })),
@@ -39,17 +44,27 @@ const nightOf = (ts: number, more: number): ModelNight => ({
 /** Two nights in a row, with numbers far enough apart to tell which one gave the odds. */
 const NIGHTS = [nightOf(MIDNIGHT - DAY, 0.6), nightOf(MIDNIGHT, -0.4)]
 
-/** Bitcoin by the second, `length` milliseconds long. The first second of a minute repeats the last one, so that only the measure of the minutes can differ. */
+/** What the odds of another coin need: its series, its price and the decimals of its row. */
+function dogecoin() {
+  const of = upDownOf("KXDOGE15M")
+  const model = modelOf("DOGE")
+  if (!of || !model) throw new Error("Dogecoin has no row or no numbers.")
+  return { series: of.series, coin: of.coin, model, start: 0.0612349 }
+}
+type Other = ReturnType<typeof dogecoin>
+
+/** A coin by the second, `length` milliseconds long. The first second of a minute repeats the last one, so that only the measure of the minutes can differ. */
 function madeUpPrices(
   seed: number,
   from: number,
-  length: number
+  length: number,
+  start = 60_000
 ): (ts: number) => number {
   const random = createRandom(seed)
   const normal = (): number =>
     Math.sqrt(-2 * Math.log(1 - random.uniform())) *
     Math.cos(2 * Math.PI * random.uniform())
-  const prices = [60_000]
+  const prices = [start]
   let liveliness = 1
   for (let i = 1; i <= length / SECOND; i++) {
     const last = prices[i - 1] ?? 0
@@ -75,17 +90,23 @@ function distances(
     opens = MIDNIGHT,
     tested: testedOn,
     live: liveOn = testedOn,
+    other,
   }: {
     /** When the first window opens. */
     opens?: number
     /** The nights that the backtest goes by, and those that the bot does. Left out, both go by the fixed numbers. */
     tested?: readonly ModelNight[]
     live?: readonly ModelNight[]
+    /** Left out, it is Bitcoin. */
+    other?: Other
   } = {}
 ): number[] {
   const from = opens - BEFORE
   const length = BEFORE + WINDOWS * WINDOW
-  const priceAt = madeUpPrices(1, from, length)
+  const exact = madeUpPrices(1, from, length, other?.start)
+  // Kalshi's readings have the decimals of the coin's row.
+  const priceAt = (ts: number): number =>
+    other ? Number(exact(ts).toFixed(other.coin.indexDecimals)) : exact(ts)
   const minutes = Array.from(
     { length: length / MINUTE },
     (_, i): MinuteClose => {
@@ -104,7 +125,8 @@ function distances(
     const openTs = opens + w * WINDOW
     const side = new Uint16Array(15).fill(5_000)
     return {
-      ticker: `TEST-${w}`,
+      ticker: `${other?.series ?? "TEST"}-${w}`,
+      ...(other && { coin: other.coin.id, decimals: other.coin.decimals }),
       kind: "updown",
       openTs,
       closeTs: openTs + WINDOW,
@@ -136,13 +158,14 @@ function distances(
   // How far the odds are trusted plays no part here. The engine only goes by a night when it knows that.
   const unknown = { first: 0, day: 0, before: [], today: [] }
   const engine = createEngine({
+    ...(other && { coin: other.coin.id }),
     closes: minutes.filter(({ ts }) => ts <= opens),
     learned: {},
     events: [],
     settings: { bankroll: 1_000_000_000, risk: "standard" },
     ...(liveOn && {
       nightly: {
-        nights: { BTC: liveOn },
+        nights: { [other?.coin.id ?? "BTC"]: liveOn },
         learned: Object.fromEntries(
           markets.map((market) => [seriesOf(market), unknown])
         ),
@@ -156,6 +179,7 @@ function distances(
       engine.push({
         type: "index",
         tick: { ts, value: priceAt(ts), source: "official" },
+        ...(other && { coin: other.coin.id }),
       })
       const { ticker } = market
       const quote = { ticker, ts, bid: 4_900, ask: 5_000, bidQty: 100 }
@@ -201,6 +225,21 @@ describe("with the numbers of each night, from the evening to the morning", () =
     "gives the odds of a backtest on both sides of midnight",
     () => {
       const found = distances("moves", 90, { opens, tested: NIGHTS })
+      expect(found).toHaveLength(WINDOWS * 14)
+      expect(found.at(-1)).toBeLessThan(0.3)
+    },
+    LONG
+  )
+
+  it(
+    "gives Dogecoin the odds of a backtest, with its own numbers and decimals",
+    () => {
+      const other = dogecoin()
+      const tested = [
+        nightOf(MIDNIGHT - DAY, 0.6, other.model),
+        nightOf(MIDNIGHT, -0.4, other.model),
+      ]
+      const found = distances("moves", 90, { opens, tested, other })
       expect(found).toHaveLength(WINDOWS * 14)
       expect(found.at(-1)).toBeLessThan(0.3)
     },
