@@ -128,7 +128,7 @@ function fieldsFor(
 }
 
 /** The sentence in a refusal, or all of it when it has another shape. */
-function wordsIn(said: string): string {
+export function wordsIn(said: string): string {
   try {
     const { error } = JSON.parse(said) as { error?: { message?: unknown } }
     return typeof error?.message === "string" ? error.message : said

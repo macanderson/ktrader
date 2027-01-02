@@ -156,6 +156,32 @@ the description of a paper, never with its text.
   the day are in the same document.
 - The words of a search go to arXiv. The contract tells the model to name nothing private in them.
 
+## The open web
+
+`web_search` and `web_read` (`web.ts` beside `handlers.ts`, `packages/agent/src/web.ts`) go through the provider of the
+agent's own key ([ADR 0019](adr/0019-the-agent-searches-the-web-through-the-provider-of-its-own.md)). No other account or key is needed.
+
+| Key        | Search                                    | Page                                     | Price besides the tokens       |
+| ---------- | ----------------------------------------- | ---------------------------------------- | ------------------------------ |
+| Anthropic  | `web_search_20250305`                     | `web_fetch_20250910`                     | $0.01 a search, pages nothing  |
+| OpenRouter | `openrouter:web_search` with Exa, in beta | `openrouter:web_fetch`, its own, in beta | $0.007 a search, pages nothing |
+| Any other  | Not available, and the answer says so     | Not available                            |                                |
+
+- **The first key that can do it is asked,** with its own model at low effort, and the next one when it is refused or down.
+- **A request of its own.** The model that reads the web sees the search or the address, nothing of the conversation, and has
+  no tool of ktrader. The agent gets its summary with the title and address of each source, marked as data.
+- **What may leave.** The contracts and the instructions forbid anything private in a search. The code refuses what looks
+  like a key or holds a secret of the server. It cannot recognise a balance or a rule in words.
+- **Which pages.** Public names over http and https, no bare IP address, port or password (`web-address.ts`). In the chat
+  only pages that a search brought in the same answer or whose address the owner wrote, so a page cannot have the agent
+  carry data out in an address. The provider fetches the page and follows its redirects. Our servers never connect to it.
+- **Limits.** Five searches and five pages for each answer, one of them for each call, 20,000 tokens of a page, 90 seconds.
+- **The cost** is paid from the purse of the answer (`purse.ts`), so it is in the cost that the panel shows and counts
+  against `AGENT_TURN_LIMIT_USD`. A program over MCP, HTTP or the CLI has no purse: it reads `costUsd` in the answer, and the
+  limits of the doors hold for it.
+- **The shepherd has neither** (`NOT_FOR_IT` in `server/shepherd/turn.ts`).
+- OpenRouter's search engine keeps to its own rules about what it stores, whatever the model's provider is told.
+
 ## The experiment registry
 
 The owner decided on 31 December 2026 that experiments are tracked in Postgres, in a table of the

@@ -44,6 +44,8 @@ export interface Tools {
   history: ReturnType<typeof createMinuteHistories>
   /** One request to arXiv. Only for `arxiv.ts`, which knows whose turn it is. */
   arxiv(address: string): Promise<string>
+  /** Reaches the provider of the agent's key. Only for `web.ts`. */
+  askProvider: typeof fetch
   wait(ms: number): Promise<unknown>
   /** The three checks, each as its own address answers. */
   checks: Record<"jobs" | "recorder" | "kalshi", () => Promise<Response>>
@@ -92,6 +94,7 @@ export function openTools(viewer: Viewer): Tools {
     rest,
     history,
     arxiv: (address) => askArxiv(address),
+    askProvider: fetch,
     wait: (ms) => sleep(ms),
     checks: {
       jobs: () => deployedJobsHealth(() => Promise.resolve(viewer)),

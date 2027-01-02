@@ -71,6 +71,7 @@ export const specOf = (
   status,
   result: null,
   settledAt: null,
+  ...(market.decimals !== undefined && { decimals: market.decimals }),
   ...(market.coin !== undefined && { coin: market.coin }),
   ...(status === "settled" &&
     (typeof market.result === "number"

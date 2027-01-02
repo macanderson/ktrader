@@ -498,6 +498,8 @@ describe("every capability", () => {
     coding_read: { id: "abcd1234" },
     experiment_read: { id: "sample-exit-65" },
     arxiv_search: { search: "all:odds" },
+    web_search: { search: "bitcoin price data" },
+    web_read: { url: "https://example.com/", question: "What is it?" },
   }
   it.each(NAMES.filter((name) => !isChange(name)))(
     "%s answers, or says why it cannot",
