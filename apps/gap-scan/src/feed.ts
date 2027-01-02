@@ -43,6 +43,30 @@ export interface FeedEvents {
   onPaid: (ticker: string, yes: Price) => void
 }
 
+/** Hands on one message of the books. */
+export function readBook(
+  { type, msg }: Pick<Frame, "type" | "msg">,
+  events: Pick<FeedEvents, "onBook" | "onChange">
+): void {
+  const row = asRow(msg, type)
+  const ticker = readText(row, "market_ticker")
+  if (type === "orderbook_snapshot") {
+    events.onBook(
+      ticker,
+      readLevels(row, "yes_dollars_fp"),
+      readLevels(row, "no_dollars_fp")
+    )
+    return
+  }
+  events.onChange(
+    ticker,
+    readSide(row, "side") === "yes" ? "bid" : "ask",
+    readPrice(row, "price_dollars"),
+    readQty(row, "delta_fp"),
+    optional(readNumber, row, "ts_ms")
+  )
+}
+
 export class Feed {
   private readonly connection: Connection
   messages = 0
@@ -60,7 +84,8 @@ export class Feed {
           // Both sides on the YES scale.
           params: { use_yes_price: true },
           onMessage: (frame) => {
-            this.onBook(frame)
+            this.messages++
+            readBook(frame, events)
           },
           onBreak: () => {
             events.onBreak()
@@ -116,27 +141,6 @@ export class Feed {
     if (!this.connection.isOpen) return
     const { asOfTs } = this.connection
     if (asOfTs === null || now - asOfTs > PING_AFTER_MS) this.connection.ping()
-  }
-
-  private onBook({ type, msg }: Frame): void {
-    this.messages++
-    const row = asRow(msg, type)
-    const ticker = readText(row, "market_ticker")
-    if (type === "orderbook_snapshot") {
-      this.events.onBook(
-        ticker,
-        readLevels(row, "yes_dollars_fp"),
-        readLevels(row, "no_dollars_fp")
-      )
-      return
-    }
-    this.events.onChange(
-      ticker,
-      readSide(row, "side") === "yes" ? "bid" : "ask",
-      readPrice(row, "price_dollars"),
-      readQty(row, "delta_fp"),
-      optional(readNumber, row, "ts_ms")
-    )
   }
 
   private onNews({ type, msg }: Frame): void {

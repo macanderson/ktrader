@@ -7,6 +7,7 @@
   "scripts": {
     "start": "tsx src/main.ts",
     "past": "tsx src/cli/past.ts",
+    "load": "tsx src/cli/load.ts",
     "survey": "tsx src/cli/survey.ts",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",

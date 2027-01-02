@@ -810,15 +810,7 @@ export const CAPABILITIES = {
       "Switches the gap scanner on or off. It only watches Kalshi and writes down what it finds: it never places an order, and no bot changes. Off, it saves what it has and lets go of its books within half a minute. gap_scan_read says how it stands.",
     needs: "backtest",
     effect: "setting",
-    input: z.strictObject({
-      isOn: z.boolean(),
-      reason: z
-        .string()
-        .trim()
-        .min(1)
-        .max(500)
-        .describe("Why, in a sentence. The log of changes keeps it."),
-    }),
+    input: z.strictObject({ ...why, isOn: z.boolean() }),
   }),
   experiments_list: capability({
     title: "List experiments",

@@ -96,13 +96,13 @@ export const readGapScan: Reader<"gap_scan_read"> = async (
 ) => yes(await gapScanOf({ store: tools.store, now: tools.now() }, most))
 
 const gapScanSwitch: Change<"gap_scan_switch"> = {
-  prepare: ({ isOn, reason }) =>
+  prepare: ({ isOn }) =>
     Promise.resolve(
       yes({
         summary: isOn
           ? "Switch the gap scanner on. It watches and writes down, and never places an order."
           : "Switch the gap scanner off. What it found stays.",
-        details: [{ label: "Why", value: reason }],
+        details: [],
       })
     ),
   async run({ isOn }, context) {

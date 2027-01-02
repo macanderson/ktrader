@@ -32,6 +32,14 @@ function numberFrom(
   return value
 }
 
+/** Apart from `readConfig`, for a program that reads public lists alone and has no key. */
+export const readLimits = (
+  env: Record<string, string | undefined>
+): Limits => ({
+  books: numberFrom(env, "GAP_SCAN_BOOKS", 12_000, 100_000),
+  guesses: numberFrom(env, "GAP_SCAN_GUESSED_BOOKS", 2_000, 100_000),
+})
+
 export function readConfig(env: Record<string, string | undefined>): Config {
   const credentials = credentialsFrom(
     env.KALSHI_API_KEY_ID,
@@ -43,10 +51,7 @@ export function readConfig(env: Record<string, string | undefined>): Config {
     )
   return {
     credentials,
-    limits: {
-      books: numberFrom(env, "GAP_SCAN_BOOKS", 12_000, 100_000),
-      guesses: numberFrom(env, "GAP_SCAN_GUESSED_BOOKS", 2_000, 100_000),
-    },
+    limits: readLimits(env),
     listEveryMs: numberFrom(env, "GAP_SCAN_LIST_MINUTES", 10, 1_440) * 60_000,
     pageEveryMs: 1_000,
   }
