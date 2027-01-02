@@ -14,6 +14,8 @@ import {
   type Db,
   newestBenchMoves,
   NO_BENCH_LOG,
+  tryBenchLog,
+  type Viewer,
 } from "@ktrader/db"
 import {
   type JobReport,
@@ -35,8 +37,8 @@ export interface BenchMovesTools extends JobTools {
 }
 
 export interface BenchMovesDid {
-  /** `no_log`: the database is from before the table. */
-  state: "looked" | "no_file_storage" | "no_database" | "no_log"
+  /** `no_log`: the database is from before the table. `not_written`: it takes no rows now. */
+  state: "looked" | "no_file_storage" | "no_database" | "no_log" | "not_written"
   /**
    * What of the bench could not be read. A leg that it could move has no new row.
    *
@@ -49,6 +51,31 @@ export interface BenchMovesDid {
 const SOME_UNREAD =
   "Not all of the bench could be read, so a leg that this could move has no new row. The next run looks again."
 
+/** Nothing of the error: what a query was about tells which legs moved. */
+const NOT_WRITTEN =
+  "The database did not take the log of moves of the bench. The next run writes what this one could not."
+
+/**
+ * Writes the rows, and tells nobody when one is refused. The run has shown before that the log
+ * takes rows (`tryBenchLog`), so what is left is the fault of a row. Only a run with moves has
+ * rows: one that failed by them, or a line in the log of the server, would tell an agent that
+ * something moved (`@ktrader/live/bench-moves-sealed`). The next run tries them again, and until
+ * then the owner's page says of that leg that the log has no row for its state.
+ */
+async function writeDown(
+  db: Db,
+  viewer: Viewer,
+  moves: readonly BenchMove[]
+): Promise<void> {
+  const add = (some: readonly BenchMove[]): Promise<boolean> =>
+    addBenchMoves(db, viewer, some).then(
+      () => true,
+      () => false
+    )
+  // One by one then: legs on open markets that lack their row would tell of the one that is refused.
+  if (!(await add(moves))) for (const move of moves) await add([move])
+}
+
 export async function runBenchMoves(
   tools: BenchMovesTools
 ): Promise<JobReport<BenchMovesDid>> {
@@ -57,18 +84,21 @@ export async function runBenchMoves(
   const ends = (
     state: BenchMovesDid["state"],
     unread: BenchSource[] = [],
-    missing: "database"[] = []
+    {
+      missing = [],
+      failed = null,
+    }: { missing?: "database"[]; failed?: string | null } = {}
   ): JobReport<BenchMovesDid> =>
     reportOf(BENCH_MOVES, tools, startedTs, {
       did: { state, unread },
       left: unread.length > 0 ? SOME_UNREAD : null,
-      missing,
+      ...{ missing, failed },
     })
 
   // An empty store answers every question with "nothing there", and every leg would be gone.
   if (store.kind === "memory") return ends("no_file_storage")
   const db = await tools.openDb()
-  if (!db) return ends("no_database", [], ["database"])
+  if (!db) return ends("no_database", [], { missing: ["database"] })
   const bots = await tools.bots()
   const { viewer } = bots.paper
   // Before the bench: of two runs at once, the one that read an older bench then finds its place taken.
@@ -80,7 +110,13 @@ export async function runBenchMoves(
     at: clock.now(),
     by: BENCH_MOVES,
   }
-  await addBenchMoves(
+  // With moves and without, so that a run that fails says nothing of either.
+  const canWrite = await tryBenchLog(db, viewer).then(
+    () => true,
+    () => false
+  )
+  if (!canWrite) return ends("not_written", unread, { failed: NOT_WRITTEN })
+  await writeDown(
     db,
     viewer,
     benchMovesSince(newestMoves(logged), { legs, unread }, look)

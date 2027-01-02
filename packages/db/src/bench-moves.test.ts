@@ -9,6 +9,7 @@ import {
   listBenchMoves,
   newestBenchMoves,
   NO_BENCH_LOG,
+  tryBenchLog,
 } from "./bench-moves"
 import { ensureSchema, sqlState } from "./client"
 import { MIGRATIONS } from "./migrations"
@@ -146,6 +147,18 @@ describe("the log", () => {
     expect(await list({ kept, series: "TESTS" })).toEqual([mine[0]])
   })
 
+  it("says whether it takes rows, and has none of it afterwards", async () => {
+    expect(await tryBenchLog(test.db, owner)).toBe("ready")
+    const nobody: Viewer = { ...customer(1), accountId: "nobody" }
+    await expect(tryBenchLog(test.db, nobody)).rejects.toThrow("Failed query")
+    const tries = [tryBenchLog(test.db, owner), tryBenchLog(test.db, owner)]
+    expect(await Promise.all(tries)).toEqual(["ready", "ready"])
+    const { rows } = await test.postgres.query(
+      "select 1 from ktrader.bench_moves"
+    )
+    expect(rows).toEqual([])
+  })
+
   it("takes many rows at once", async () => {
     const many = Array.from({ length: 2_500 }, (_, at) =>
       benchMove({ series: `S${at.toString()}` })
@@ -182,6 +195,7 @@ describe.each(SETUP_NAMES)("for %s", (setup) => {
     await deployAndSignIn(test, setup)
     const owner = await getViewer()
     const row = benchMove()
+    expect(await tryBenchLog(test.db, owner)).toBe("ready")
     expect(await addBenchMoves(test.db, owner, [row])).toBe(1)
 
     const as = { accountId: "owner", userId: "owner", role: "owner" } as const
@@ -211,6 +225,26 @@ describe.each(SETUP_NAMES)("for %s", (setup) => {
   })
 })
 
+it("gives no login of the app a right to change or remove a row, beside the triggers", async () => {
+  const test = await start()
+  await signInAsOwner(test)
+  // Its default rights on a new table are all of them (`scripts/logins.sql`).
+  await deployAndSignIn(test, "ktrader_runtime, made before accounts")
+  const { rows } = await test.postgres.query<{ login: string; may: string[] }>(
+    `select login, array_agg(may order by may) as may
+     from unnest(array['ktrader_app', 'ktrader_operator', 'ktrader_runtime']) login,
+       unnest(array['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE']) may
+     where has_table_privilege(login, 'ktrader.bench_moves', may)
+     group by login order by login`
+  )
+  const may = ["INSERT", "SELECT"]
+  expect(rows).toEqual([
+    { login: "ktrader_app", may },
+    { login: "ktrader_operator", may },
+    { login: "ktrader_runtime", may },
+  ])
+})
+
 it("says that there is none in a database from before migration 0025", async () => {
   const test = await start()
   await ensureSchema(
@@ -224,4 +258,5 @@ it("says that there is none in a database from before migration 0025", async () 
   expect(await newestBenchMoves(test.db, owner)).toBe(NO_BENCH_LOG)
   expect(await listBenchMoves(test.db, owner, ALL)).toBe(NO_BENCH_LOG)
   expect(await addBenchMoves(test.db, owner, [benchMove()])).toBe(NO_BENCH_LOG)
+  expect(await tryBenchLog(test.db, owner)).toBe(NO_BENCH_LOG)
 })

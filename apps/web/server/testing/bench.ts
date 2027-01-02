@@ -38,6 +38,8 @@ import type { JobReport } from "@ktrader/live/jobs/report"
 import { saveFirstDays } from "@ktrader/live/testing/candidate-days"
 import { afterAll, beforeAll, beforeEach } from "vitest"
 
+import type { BotTools } from "../../app/api/bot/service"
+import type { BotSide } from "../../app/bot/side"
 import { readLabBench } from "../../lib/lab/bench/load"
 import { type BenchMovesDid, runBenchMoves } from "../bench-moves-job"
 import type { BenchLegTold, StrategyBench } from "../capabilities/bench"
@@ -111,25 +113,25 @@ export const legOf = (
   return leg
 }
 
-/** The job that writes the log of moves, for the owner and at the time of the test's clock. */
-export const lookAtBench = async (
+/** The two bots from before the list, as the owner's own job has them and not as an agent. */
+export const botsOfOwner = async (
   tools: TestTools
-): Promise<JobReport<BenchMovesDid>> => {
-  const bots = async (side: "paper" | "real") => ({
-    ...(await tools.bot(side)),
-    caller: "person" as const,
-  })
-  return runBenchMoves({
+): Promise<Record<BotSide, BotTools>> => ({
+  paper: { ...(await tools.bot("paper")), caller: "person" },
+  real: { ...(await tools.bot("real")), caller: "person" },
+})
+
+/** The job that writes the log of moves, for the owner and at the time of the test's clock. */
+export const lookAtBench = (
+  tools: TestTools
+): Promise<JobReport<BenchMovesDid>> =>
+  runBenchMoves({
     store: tools.store,
     clock: { ...systemClock, now: tools.now },
     deadline: Infinity,
     openDb: tools.openDb,
-    bots: async () => ({
-      paper: await bots("paper"),
-      real: await bots("real"),
-    }),
+    bots: () => botsOfOwner(tools),
   })
-}
 
 interface BotId {
   id: string
@@ -142,13 +144,15 @@ export function benchWorld() {
     test: TestDatabase
     tools: TestTools
     asker: Asker
+    /** For a second world in one test: everything is empty again. */
+    startAgain: () => Promise<void>
   }
   beforeAll(async () => {
     world.test = await openTestDatabase()
     await ensureSchema(world.test.db)
   })
   afterAll(() => world.test.close())
-  beforeEach(async () => {
+  world.startAgain = async () => {
     await startOver(world.test)
     world.tools = testTools(OWNER, () => Promise.resolve(world.test.db))
     world.asker = {
@@ -158,7 +162,8 @@ export function benchWorld() {
     await saveFirstDays(world.tools.store)
     await says({ id: "real", side: "real" }, {})
     await says({ id: "paper", side: "paper" }, {})
-  })
+  }
+  beforeEach(world.startAgain)
 
   const says = ({ id, side }: BotId, more: Partial<Said>): Promise<void> =>
     writeBotStatus(

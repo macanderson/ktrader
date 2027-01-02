@@ -98,6 +98,38 @@ export const listBenchMoves = (
       .then((rows) => rows)
   )
 
+/** It fits every rule that a row has to keep, and no leg has its name. */
+const MADE_UP: BenchMove = {
+  ...{ hash: "made-up", series: "made-up", version: null, name: "Made up" },
+  ...{ n: 1, from: null, to: "idle", at: 0, by: "tryBenchLog" },
+  ...{ condition: "no_bot_trades_it", numbers: {}, why: "Nobody reads it." },
+  ...{ candidate: null, experiment: null, bots: [] },
+}
+
+class TakenBack extends Error {}
+
+/**
+ * Whether the log takes rows now: writes one that is made up and takes it back. It fails as
+ * `addBenchMoves` would, also when there is nothing to add. Nobody ever reads the row.
+ */
+export const tryBenchLog = (
+  db: Db,
+  viewer: Viewer
+): Promise<"ready" | NoBenchLog> =>
+  orNoLog(
+    db
+      .transaction(async (tx) => {
+        await tx
+          .insert(benchMoves)
+          .values({ ...MADE_UP, accountId: accountOf(viewer) })
+        throw new TakenBack()
+      })
+      .catch((error: unknown) => {
+        if (!(error instanceof TakenBack)) throw error
+        return "ready" as const
+      })
+  )
+
 /** Rows in one statement: Postgres takes 65,535 values in one, and a row has 16. */
 const AT_ONCE = 1_000
 

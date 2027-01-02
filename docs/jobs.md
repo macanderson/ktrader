@@ -62,25 +62,25 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
 - **Failing.** A job that could not do what it is there for answers `500`, with its
   whole report and the reason in `failed`:
 
-  | Job               | Has failed when                                                                                  |
-  | ----------------- | ------------------------------------------------------------------------------------------------ |
-  | minute            | no odds were written down, or the journal could not be copied into the database, or that is full |
-  | news              | no source of headlines could be read, or nothing could be saved                                  |
-  | history, archive  | something went wrong before a single day was added                                               |
-  | nights            | something went wrong before a single night was learned                                           |
-  | repair            | the database or the store did not answer                                                         |
-  | shepherd          | the last wake ended without a report, until one ends with it                                     |
-  | books             | the books with real money, those on paper or the cash could not be compared                      |
-  | track             | the database or the store did not answer                                                         |
-  | bot-records       | the database or the store did not answer, or the list of the bots is damaged                     |
-  | bench-moves       | the database did not answer. A silent store of documents only leaves rows for the next run       |
-  | statements        | an account at Kalshi with a key could not be read and kept, also when others were                |
-  | scores            | something went wrong before a single strategy or setup was tested                                |
-  | watch             | a sign could not be fed, also when others were                                                   |
-  | candidates        | the candidates or the saved days could not be read, or a day has waited too long for a part      |
-  | factory           | its ledger is missing or is not the one that was copied                                          |
-  | search            | its state or the saved days could not be read, or a round could not be registered                |
-  | underlying-values | something went wrong and not one chart with prices came                                          |
+  | Job               | Has failed when                                                                                            |
+  | ----------------- | ---------------------------------------------------------------------------------------------------------- |
+  | minute            | no odds were written down, or the journal could not be copied into the database, or that is full           |
+  | news              | no source of headlines could be read, or nothing could be saved                                            |
+  | history, archive  | something went wrong before a single day was added                                                         |
+  | nights            | something went wrong before a single night was learned                                                     |
+  | repair            | the database or the store did not answer                                                                   |
+  | shepherd          | the last wake ended without a report, until one ends with it                                               |
+  | books             | the books with real money, those on paper or the cash could not be compared                                |
+  | track             | the database or the store did not answer                                                                   |
+  | bot-records       | the database or the store did not answer, or the list of the bots is damaged                               |
+  | bench-moves       | the database did not answer, or took no row. A silent store of documents only leaves rows for the next run |
+  | statements        | an account at Kalshi with a key could not be read and kept, also when others were                          |
+  | scores            | something went wrong before a single strategy or setup was tested                                          |
+  | watch             | a sign could not be fed, also when others were                                                             |
+  | candidates        | the candidates or the saved days could not be read, or a day has waited too long for a part                |
+  | factory           | its ledger is missing or is not the one that was copied                                                    |
+  | search            | its state or the saved days could not be read, or a round could not be registered                          |
+  | underlying-values | something went wrong and not one chart with prices came                                                    |
 
   Something smaller that went wrong is in `problems` or `problem`, and the answer
   stays `200`. For watch and candidates every `problem` counts as failed. `200` is also the answer of a job that has nothing to work with because
@@ -961,7 +961,10 @@ and forth has a row each time, stands in `packages/core/src/bench/moves.ts`.
 - **The first row of a leg** has no state before it: the log saw it there first and does not know since when it stood there.
 - **No move by hand.** There is no capability `bench_move`: a state is worked out from what is stored, so it moves when the bot, the
   candidate or the version behind it does.
-- **The report names no number of rows.** It could tell an agent how a candidate on sealed markets stands.
+- **Nobody hears from a run whether something moved.** It could tell an agent how a candidate on sealed markets stands. So the
+  report names no number of rows, and each run tries first whether the log takes one, with a row that it takes back (`tryBenchLog`). It
+  fails by that alone. A row that the database refuses afterwards is named nowhere, holds up no other and is tried again by the
+  next run.
 
 ## The statements job
 
