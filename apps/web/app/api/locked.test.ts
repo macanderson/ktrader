@@ -41,6 +41,8 @@ import { GET as getChat } from "./agent/chat/route"
 import { POST as postMessage } from "./agent/message/route"
 import { POST as postQueue } from "./agent/queue/route"
 import { POST as postStop } from "./agent/stop/route"
+import { GET as getJob } from "./backtest/jobs/[run]/route"
+import { POST as postJob } from "./backtest/jobs/route"
 import { GET as getBacktest } from "./backtest/route"
 import { POST as postRule } from "./backtest/rules/route"
 import { POST as postResult } from "./backtest/runs/[run]/result/route"
@@ -217,6 +219,17 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
     () => postDeleteRun(post("/api/bot/runs/delete", RUN, SAME_SITE)),
   ],
   ["GET /api/backtest", () => getBacktest(get("/api/backtest"))],
+  [
+    "POST /api/backtest/jobs",
+    () => postJob(post("/api/backtest/jobs", {}, SAME_SITE)),
+  ],
+  [
+    "GET /api/backtest/jobs/[run]",
+    () =>
+      getJob(get("/api/backtest/jobs/run-1"), {
+        params: Promise.resolve({ run: "run-1" }),
+      }),
+  ],
   [
     "POST /api/backtest/rules",
     () => postRule(post("/api/backtest/rules", {}, SAME_SITE)),

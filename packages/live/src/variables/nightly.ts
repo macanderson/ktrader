@@ -34,6 +34,14 @@ import { withoutSealed } from "./without-sealed"
 
 /** The tape asks for every book once an hour, so after an hour each one is known. */
 const WARM_UP_MS = 60 * 60_000
+/** An index is known from its next reading on, but its longest span has to be whole by midnight. */
+const warmUpOf = (
+  { settings: { indexSpansSeconds } }: Registry,
+  { of }: Pick<TalliedAsset, "of">
+): number =>
+  of === "market"
+    ? WARM_UP_MS
+    : Math.max(WARM_UP_MS, (indexSpansSeconds?.at(-1) ?? 0) * 1_000)
 /** The lake counts a day some hours after its end, one an hour. */
 const COUNTED_WITHIN_MS = 2 * DAY_MS
 
@@ -68,6 +76,42 @@ async function* counting<T>(
   }
 }
 
+/** Several lists that are sorted by `recv_ns`, as one. */
+async function* inOneLine(
+  lists: readonly AsyncIterable<LakeRow>[]
+): AsyncGenerator<LakeRow> {
+  const readers = lists.map((list) => list[Symbol.asyncIterator]())
+  const heads = await Promise.all(readers.map((reader) => reader.next()))
+  for (;;) {
+    let next = -1
+    let least: bigint | null = null
+    heads.forEach((head, i) => {
+      const ns = head.done ? null : BigInt(String(head.value.recv_ns))
+      if (ns !== null && (least === null || ns < least)) [next, least] = [i, ns]
+    })
+    const [head, reader] = [heads[next], readers[next]]
+    if (!head || head.done || !reader) return
+    yield head.value
+    heads[next] = await reader.next()
+  }
+}
+
+/** The rows of an asset, and for an index those of the indexes that it is read against. */
+function rowsFor(
+  lake: Lake,
+  { settings }: Registry,
+  asset: TalliedAsset,
+  from: number,
+  until: number
+): AsyncIterable<LakeRow> {
+  const own = lake.rows(asset, from, until)
+  if (asset.of === "market") return own
+  const others = (settings.leadingIndexes ?? [])
+    .filter((id) => id !== asset.asset)
+    .map((id) => lake.rows({ asset: id, of: "index" }, from, until))
+  return others.length === 0 ? own : inOneLine([own, ...others])
+}
+
 /** Why the lake cannot give this day whole. */
 async function notWhole(lake: Lake, day: number): Promise<string | null> {
   const { login, hidden } = await lake.check(day)
@@ -95,7 +139,7 @@ async function tallyOf(
   const { tallies } = await fillSecondTable(
     counting(
       withoutSealed(
-        lake.rows(asset, from - WARM_UP_MS, until),
+        rowsFor(lake, registry, asset, from - warmUpOf(registry, asset), until),
         "agent",
         () => undefined
       ),

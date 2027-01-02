@@ -7,7 +7,12 @@
  * another asset. A variable is no strategy: nothing trades on one until a new strategy version
  * reads it and somebody chooses that version.
  */
+import { clockOf } from "./clock-variables"
+import { contractOf } from "./contract-variables"
 import { spreadOf } from "./history"
+import { moreIndexOf } from "./index-variables"
+import { minutesOf } from "./minute-variables"
+import { moreTradesOf } from "./trade-variables"
 import type { Stream } from "./events"
 import { COUNTING } from "./past"
 import { checkSettings } from "./settings"
@@ -28,8 +33,9 @@ export interface Variable {
   rawUnit: string
   /**
    * What the value is counted in, so that it means the same on every asset. `usual`: a multiple of
-   * the raw number's average size at the same hour of the past days. `itself`: a share, and
-   * the same as the raw number.
+   * the raw number's average size at the same hour of the past days. `itself`: the same as the raw number, which
+   * means the same everywhere: a share, the price of a contract that pays $1, or a time by the clock. One in dollars of
+   * the underlying, such as a strike, says so in `rawUnit`: it compares within one underlying alone.
    */
   unit: "usual" | "itself"
   meaning: string
@@ -309,6 +315,12 @@ export const createRegistry = (
       ...bookOf(settings),
       ...indexOf(settings),
       ...barsOf(settings),
+      // New ones come after these, never between them: the order is a part of the id.
+      ...moreTradesOf(settings),
+      ...moreIndexOf(settings),
+      ...contractOf(settings),
+      ...clockOf(settings),
+      ...minutesOf(settings),
     ].filter((one) => only === undefined || only.includes(columnOf(one)))
   )
 
@@ -349,6 +361,21 @@ function idOf(settings: VariableSettings, columns: string[]): string {
     `counts ${COUNTING}`,
     `bars ${settings.barSeconds}x${settings.bars.join(",")}`,
     `reach ${settings.barReachSeconds}`,
+    // Settings that came later are named only where they are set: an id from before stays what it was.
+    ...(settings.indexSpansSeconds
+      ? [`index spans ${settings.indexSpansSeconds.join(",")}`]
+      : []),
+    ...(settings.leadingIndexes?.length
+      ? [`leading ${settings.leadingIndexes.join(",")}`]
+      : []),
+    ...(age.facts === undefined ? [] : [`facts ${age.facts}`]),
+    ...(age.minutes === undefined ? [] : [`minutes ${age.minutes}`]),
+    ...(settings.minuteSpans
+      ? [`minute spans ${settings.minuteSpans.join(",")}`]
+      : []),
+    ...(settings.stockHours
+      ? [`stock hours ${checksum([JSON.stringify(settings.stockHours)])}`]
+      : []),
   ]
   return [...parts, `variables ${columns.length} ${checksum(columns)}`].join(
     "; "

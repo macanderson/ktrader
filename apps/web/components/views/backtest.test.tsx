@@ -1,5 +1,6 @@
 import type { BacktestResult } from "@ktrader/core"
-import { became } from "@ktrader/ui/lib/format"
+import { triesBar } from "@ktrader/core/tries"
+import { became, eachDollars, signedEachDollars } from "@ktrader/ui/lib/format"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
@@ -7,7 +8,7 @@ import { quietBacktest, sampleBacktest } from "@/app/kit/samples"
 import { endsWords } from "@/components/strategy-results/projection-words"
 import { breaksLines } from "@/lib/testing/breaks-lines"
 
-import { BacktestView, type TriedRun } from "./backtest"
+import { type BacktestData, BacktestView, type TriedRun } from "./backtest"
 
 vi.mock("@ktrader/ui/kit/explain", () => import("@ktrader/ui/testing/explain"))
 
@@ -153,6 +154,44 @@ describe("the result of a backtest", () => {
       )
   })
 
+  it("shows its days, the tries so far and what they ask of it as numbers", () => {
+    const { all } = sampleBacktest
+    const bar = triesBar(all, 12)
+    if (bar.margin === null) throw new Error("the sample has one day")
+    const shown = (more: Partial<BacktestData>) =>
+      words(sampleBacktest, {
+        data: {
+          dataset: { title: "Sample contracts", from: 0, to: 1 },
+          ...{ result: sampleBacktest, trials: [], bar },
+          daysRead: ["2026-10-05", "2026-10-08"],
+          missing: {
+            events: 192,
+            days: ["2026-10-06", "2026-10-07"].map((day) => ({
+              ...{ day, events: 96, isEmpty: true },
+            })),
+            uncountedDays: 0,
+          },
+          ...more,
+        },
+      })
+    const text = shown({})
+    expect(text).toContain("Days of data 2 Oct 5 to Oct 8, 2026")
+    expect(text).toMatch(/Days without data .* 2 Oct 6, 2026 and 1 more/)
+    expect(text).toContain("Tries so far 12 On this data, with this one")
+    expect(text).toContain(
+      `${eachDollars(bar.margin)} To be more than luck. It made ${signedEachDollars(all.net)}`
+    )
+    // And in words behind the icon, once.
+    expect(text.split("11 runs came before this one.")).toHaveLength(2)
+    const whole = { events: 0, days: [], uncountedDays: 0 }
+    expect(shown({ missing: whole })).toContain(
+      "Days without data 0 Every day has some"
+    )
+    expect(shown({ missing: undefined })).toContain("Nobody counted them")
+    const oneDay = { ...bar, margin: null, clears: false }
+    expect(shown({ bar: oneDay })).toContain("One day cannot say")
+  })
+
   it("says why a rule never traded", () => {
     expect(words(quietBacktest)).toContain("Its signal never came up")
     expect(words({ ...quietBacktest, unfilled: 1 })).toContain(
@@ -230,6 +269,28 @@ describe("the rules tried", () => {
       <BacktestView data={null} controls="-" runs={{ list: [run], count: 1 }} />
     )
     expect(html).toContain("No result so far")
+  })
+
+  it("open a result that the server has, unless another test is under way", () => {
+    const { rule } = sampleBacktest
+    const one = { ts: 0, rule, locked: false, outcome: null }
+    const list: TriedRun[] = [
+      { ...one, id: "there", onServer: true },
+      { ...one, id: "here" },
+    ]
+    const buttons = (onOpen?: (() => void) | null) =>
+      renderToStaticMarkup(
+        <BacktestView
+          data={null}
+          controls="-"
+          runs={{ list, count: 2 }}
+          onOpen={onOpen}
+        />
+      ).match(/<button[^>]*aria-label="Open the result of [^>]*>/g) ?? []
+    expect(buttons(() => undefined)).toHaveLength(1)
+    expect(buttons(() => undefined)[0]).not.toContain("disabled=")
+    expect(buttons(null)[0]).toContain("disabled=")
+    expect(buttons()).toHaveLength(0)
   })
 
   it("say so when a run has no range", () => {
