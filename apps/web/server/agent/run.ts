@@ -159,7 +159,7 @@ async function claim(
     const now = tools.now()
     const { value, etag } = await chats.loadAnswer(key)
     if (value && value.state !== "running") {
-      await chats.notRunning(key)
+      await chats.over(key, value)
       return null
     }
     if (!isFree(value, now)) return null
@@ -205,7 +205,7 @@ async function claim(
     if (saved === null) continue
     wake(chats.wakeName(key.chat))
     if (!over) return { chat, at, answer: next, etag: saved, run }
-    await chats.notRunning(key)
+    await chats.over(key, next)
     return null
   }
 }
@@ -244,6 +244,8 @@ export const FROM_OUTSIDE: ReadonlySet<string> = new Set<CapabilityName>([
   "web_read",
   "coding_list",
   "coding_read",
+  "session_list",
+  "conversation_read",
   "issues_list",
   "issue_read",
 ])
@@ -257,7 +259,9 @@ function soFarOf({ runs, calls, events }: Answer): string | null {
         ? ["\n"]
         : event.type === "text"
           ? [event.text]
-          : []
+          : event.type === "question"
+            ? [`\nYou asked the owner: ${event.text}\n`]
+            : []
     )
     .join("")
     .trim()
@@ -306,6 +310,7 @@ const NO_LOOK: ReadonlySet<string> = new Set<CapabilityName>([
   "arxiv_search",
   "web_search",
   "web_read",
+  "conversation_read",
   "issues_list",
   "issue_read",
 ])
@@ -572,7 +577,7 @@ export async function runAnswer(key: AnswerKey, runner: Runner): Promise<void> {
   const isOver = answer.state !== "running"
   try {
     await save()
-    if (isOver) await chats.notRunning(key)
+    if (isOver) await chats.over(key, { ...answer, aliveTs: savedTs })
   } catch (error) {
     // The next one finds it as it was last saved, and makes no change again.
     if (!(error instanceof Lost))

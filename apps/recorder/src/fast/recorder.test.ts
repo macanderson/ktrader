@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { parseManifest } from "../archive"
 import { fileName, HOUR, manifestName, MINUTE, SECOND } from "../format"
 import { folderFiles } from "../stores"
+import { testClockSource, TRACKING } from "../testing/clock"
 import {
   cleanFolders,
   only,
@@ -138,6 +139,7 @@ describe("the recorder of the fast feeds", () => {
       {
         t: "print",
         ts: NOW - 12,
+        tsUs: 0,
         seenTs: NOW,
         sentTs: null,
         venue: "coinbase",
@@ -151,6 +153,41 @@ describe("the recorder of the fast feeds", () => {
     expect(test.recorder.status().feeds).toEqual({
       "coinbase:BTC": NOW,
       "coinbase-derivatives:BTC": null,
+    })
+  })
+
+  it("says how far the clock was off, and when each message arrived to the microsecond", async () => {
+    const at = { now: () => NOW }
+    const source = testClockSource(() => at.now())
+    const test = await run({ clockSource: source.clockSource })
+    at.now = () => test.clock.now()
+    test.book()
+    test.trade(5)
+    const first = await test.lines()
+    expect(first[1]).toMatchObject({ t: "clock", ...TRACKING, stepUs: null })
+    for (const line of first)
+      expect([line.t, line.seenUs]).toEqual([
+        line.t,
+        line.t === "quote" || line.t === "print" ? 321 : undefined,
+      ])
+
+    source.says = null
+    source.stepUs = -250_000
+    test.clock.advance(SECOND)
+    await until(
+      async () => only(await test.lines(), "clock").length === 2,
+      "the line about the step"
+    )
+    expect(only(await test.lines(), "clock")[1]).toMatchObject({
+      offsetUs: null,
+      stepUs: -250_000,
+    })
+
+    test.clock.advance(HOUR)
+    expect((await test.lines("2027-01-05T18"))[1]).toMatchObject({
+      t: "clock",
+      offsetUs: null,
+      stepUs: 0,
     })
   })
 

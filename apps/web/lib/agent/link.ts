@@ -181,6 +181,9 @@ export function openLink({
       if (over.aborted) return
       if (isNudged) continue
       if (isMissing) {
+        // It was here and is gone: the owner deleted it on another page.
+        if (!isFresh && place && !seen.thread.pending)
+          show({ thread: { id: newId(), items: [] } })
         // Nobody has written yet, or the message has not arrived.
         await pause(null, over)
         continue
@@ -291,6 +294,16 @@ export function openLink({
     },
     startNew(): void {
       show({ thread: { id: newId(), items: [] }, stopProblem: null })
+      connectAgain()
+    },
+    /** Shows another conversation, or more of this one. The one before goes on by itself. */
+    enter(thread: Thread): void {
+      const { id, picked, pending } = seen.thread
+      const own = id === thread.id && {
+        ...(picked && { picked }),
+        ...(pending && { pending }),
+      }
+      show({ thread: { ...thread, ...own }, stopProblem: null })
       connectAgain()
     },
     pick: (picked: Picked): void => change({ picked }),

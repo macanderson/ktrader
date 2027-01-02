@@ -18,10 +18,19 @@ test("a page or a route that opens the stores itself fails", () => {
     'import * as all from "@ktrader/db"\nconst who = await all.getViewer()',
     'import { environmentVault } from "@ktrader/db/viewer"',
     'import { readKey } from "../cron/cron"',
+    'import { withOperator } from "@ktrader/db/tenancy"',
   ]) {
     assert.equal(problemsOf("apps/web/app/api/new/route.ts", source).length, 1)
     assert.deepEqual(problemsOf("apps/web/server/storage.ts", source), [])
     assert.deepEqual(problemsOf("apps/web/app/api/cron/x/route.ts", source), [])
+  }
+})
+
+test("what storage.ts opens for the system fails outside the files that are listed for it", () => {
+  for (const name of ["systemDocuments", "systemStorage"]) {
+    const source = `import { ${name} } from "@/server/storage"`
+    assert.equal(problemsOf("apps/web/app/api/new/route.ts", source).length, 1)
+    assert.deepEqual(problemsOf("apps/web/app/api/start/route.ts", source), [])
   }
 })
 

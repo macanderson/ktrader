@@ -35,6 +35,7 @@ import { requestSources } from "@/app/journal/sources"
 import { readLab } from "@/app/lab/load"
 import { readNews } from "@/app/news/load"
 import { requireUserPage, requireViewerPage } from "@/app/owner"
+import { readLabGaps } from "@/lib/lab/gaps/load"
 import {
   type ChangesAsked,
   readLabChanges,
@@ -275,6 +276,12 @@ export const READINGS = {
       return context && readLabResults(asked, context)
     }
   ),
+
+  /** What the gap scanner found, on paper. Null for an account without the research. */
+  labGaps: reading(isNothing, async () => {
+    const context = await requestLab()
+    return context && readLabGaps(context)
+  }),
 
   /** The experiment registry. Null for an account without it. */
   experiments: reading(

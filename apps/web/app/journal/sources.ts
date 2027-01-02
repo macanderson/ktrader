@@ -10,7 +10,7 @@ import { type Db, type DocumentStore, type Viewer } from "@ktrader/db"
 import type { Caller } from "@ktrader/live/jobs/seal"
 import { cookies } from "next/headers"
 
-import { storageOf } from "../../server/storage"
+import { signalsFor, storageOf } from "../../server/storage"
 import { requireUserPage } from "../owner"
 
 export interface Sources {
@@ -34,7 +34,7 @@ export const samplesAllowed = (
   env: Readonly<Record<string, string | undefined>> = process.env
 ): boolean => env.KTRADER_SAMPLE_RECORDS === "1" && !env.VERCEL
 
-/** The stores by name: null for the deployment's own, as far as they are `viewer`'s to read. */
+/** The stores by name: null for the deployment's own, with ktrader's signals when `viewer` may see them. */
 export async function openSources(
   sample: string | null,
   viewer: Viewer
@@ -44,7 +44,7 @@ export async function openSources(
       sample,
       now: Date.now(),
       caller: "person",
-      ...storageOf(viewer),
+      ...((await signalsFor(viewer)) ?? storageOf(viewer)),
     }
   if (!samplesAllowed())
     throw new Error("This server does not read stand-in records.")

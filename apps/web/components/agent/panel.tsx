@@ -10,7 +10,7 @@ import {
   SheetTrigger,
 } from "@ktrader/ui/components/sheet"
 import { BrandMark, LoadingMark } from "@ktrader/ui/kit/brand"
-import { SquarePenIcon, XIcon } from "lucide-react"
+import { GitBranchIcon, SquarePenIcon, XIcon } from "lucide-react"
 import Link from "next/link"
 import * as React from "react"
 
@@ -19,12 +19,16 @@ import { AgentChart } from "@/components/agent/chart"
 import { Composer } from "@/components/agent/composer"
 import { Log } from "@/components/agent/log"
 import { Markdown } from "@/components/agent/markdown"
+import { AnswerActions } from "@/components/agent/sessions/answer-actions"
+import { useSessionDrawer } from "@/components/agent/sessions/drawer"
 import { ThinkingStep, ToolCall } from "@/components/agent/step"
 import { ask, readAgentSettings } from "@/lib/agent/client"
 import { type Link as ChatLink, openLink } from "@/lib/agent/link"
 import { type AgentSettingsShown, answering } from "@/lib/agent/provider"
 import {
+  answersOf,
   isAnswering,
+  isSending,
   type Item,
   parseThread,
   type Thread,
@@ -148,32 +152,165 @@ function Conversation() {
   const items = thread.items.length + (pending ? 1 : 0)
   const last = thread.items.at(-1)
   const length = last && "text" in last ? last.text.length : 0
+  const answers = React.useMemo(() => answersOf(thread), [thread])
+  const lastAsked = thread.items.findLastIndex(({ kind }) => kind === "user")
+  // Counted from the last message on, so that older ones, which come in above, move nothing.
+  const sinceAsked = items - lastAsked
+  const asked = thread.items[lastAsked]
+  const turn = asked?.kind === "user" ? asked.turn : undefined
 
   React.useEffect(() => {
     // Without them the message still goes out, and the server says what is wrong.
     readAgentSettings().then(setSettings, () => undefined)
   }, [])
 
-  const send = (text: string): void => void chat.send(text)
+  const drawer = useSessionDrawer({
+    thread,
+    show: chat.enter,
+    startNew: chat.startNew,
+  })
+  const send = (text: string): void => {
+    drawer.leave()
+    void chat.send(text)
+  }
 
   return (
     <>
-      <SheetHeader className="h-13 shrink-0 flex-row items-center gap-1 border-b py-0 pr-2 pl-4">
-        <SheetTitle className="mr-auto flex items-center gap-2.5 text-base headline">
-          <BrandMark className="h-5" />K Agent
-        </SheetTitle>
-        {items > 0 && (
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label="Start a new conversation"
-            className="touch-target"
-            disabled={isBusy}
-            onClick={() => chat.startNew()}
-          >
-            <SquarePenIcon aria-hidden="true" />
-          </Button>
-        )}
+      <div
+        inert={drawer.isCovered}
+        className="flex min-h-0 flex-1 flex-col bg-inherit"
+      >
+        {/* The room on the right is for the button that closes the drawer. */}
+        <SheetHeader className="h-13 shrink-0 flex-row items-center gap-1 border-b py-0 pr-14 pl-4">
+          <SheetTitle className="mr-auto flex items-center gap-2.5 text-base headline">
+            <BrandMark className="h-5" />K Agent
+          </SheetTitle>
+          {items > 0 && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Start a new conversation"
+              className="touch-target"
+              disabled={isSending(thread)}
+              onClick={() => {
+                drawer.leave()
+                chat.startNew()
+              }}
+            >
+              <SquarePenIcon aria-hidden="true" />
+            </Button>
+          )}
+          {drawer.button}
+        </SheetHeader>
+        <Log
+          isBusy={isBusy}
+          asked={`${thread.id} ${pending?.id ?? turn}`}
+          grown={`${sinceAsked} ${length} ${pending?.problem} ${stopProblem} ${drawer.problem} ${isCutOff}`}
+        >
+          {items === 0 && (
+            <div className="my-auto flex flex-col gap-2">
+              {IDEAS.map((idea) => (
+                <Button
+                  key={idea}
+                  variant="outline"
+                  className="h-auto min-h-9 justify-start py-2 text-left whitespace-normal pointer-coarse:min-h-11"
+                  onClick={() => send(idea)}
+                >
+                  {idea}
+                </Button>
+              ))}
+            </div>
+          )}
+          {thread.from && (
+            <Origin
+              from={thread.from}
+              onOpen={drawer.openChat}
+              isBusy={isSending(thread) || drawer.isOpening}
+            />
+          )}
+          {(thread.earlier ?? 0) > 0 && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={isSending(thread) || drawer.isOpening}
+              className="self-center text-muted-foreground touch-target"
+              onClick={() => void drawer.showEarlier()}
+            >
+              Show earlier messages
+            </Button>
+          )}
+          {thread.items.map((item, index) => {
+            const answer = answers.get(index)
+            return (
+              // Nothing in a conversation changes places, and another one begins anew.
+              <React.Fragment key={`${thread.id} ${index}`}>
+                <Entry item={item} isRunning={isBusy && index === items - 1} />
+                {answer && !(isBusy && index > lastAsked) && (
+                  <AnswerActions
+                    answer={answer}
+                    isBranching={isSending(thread) || drawer.isOpening}
+                    onBranch={(after) => void drawer.branch(after)}
+                  />
+                )}
+              </React.Fragment>
+            )
+          })}
+          {pending && <Entry item={{ kind: "user", text: pending.text }} />}
+          {pending?.problem !== undefined && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center gap-2 rounded-lg bg-warn-wash px-3 py-2 text-ui"
+            >
+              {pending.problem}
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={isBusy}
+                onClick={() => void chat.sendAgain()}
+              >
+                Try again
+              </Button>
+            </div>
+          )}
+          {stopProblem !== null && (
+            <Entry item={{ kind: "problem", text: stopProblem }} />
+          )}
+          {drawer.problem !== null && (
+            <Entry item={{ kind: "problem", text: drawer.problem }} />
+          )}
+          {isCutOff && (
+            <p role="status" className="text-ui text-muted-foreground">
+              {isBusy
+                ? "No connection. K Agent goes on, and its answer shows here once the connection is back."
+                : "No connection. Trying again."}
+            </p>
+          )}
+          {isBusy &&
+            (pending ||
+              (last?.kind !== "tool" &&
+                !(
+                  last?.kind === "agent" &&
+                  (length > 0 || last.thinking)
+                ))) && (
+              <p className="flex items-center gap-2 text-ui text-muted-foreground">
+                <LoadingMark className="h-6" />
+                Thinking
+              </p>
+            )}
+        </Log>
+        {settings && <Missing settings={settings} />}
+        <Composer
+          settings={settings}
+          picked={thread.picked ?? {}}
+          onPick={chat.pick}
+          isBusy={isBusy}
+          onSend={send}
+          onStop={() => void chat.stop()}
+        />
+      </div>
+      {drawer.cover}
+      {/* Above what lies over the conversation, so that one press closes the drawer from anywhere. */}
+      <div className="absolute top-0 right-2 flex h-13 items-center">
         <SheetClose
           render={
             <Button
@@ -186,84 +323,38 @@ function Conversation() {
         >
           <XIcon aria-hidden="true" />
         </SheetClose>
-      </SheetHeader>
-      <Log
-        isBusy={isBusy}
-        asked={
-          thread.items.filter(({ kind }) => kind === "user").length +
-          (pending ? 1 : 0)
-        }
-        grown={`${items} ${length} ${pending?.problem} ${stopProblem} ${isCutOff}`}
-      >
-        {items === 0 && (
-          <div className="my-auto flex flex-col gap-2">
-            {IDEAS.map((idea) => (
-              <Button
-                key={idea}
-                variant="outline"
-                className="h-auto min-h-9 justify-start py-2 text-left whitespace-normal pointer-coarse:min-h-11"
-                onClick={() => send(idea)}
-              >
-                {idea}
-              </Button>
-            ))}
-          </div>
-        )}
-        {thread.items.map((item, index) => (
-          // Nothing in a conversation changes places.
-          <Entry
-            key={index}
-            item={item}
-            isRunning={isBusy && index === items - 1}
-          />
-        ))}
-        {pending && <Entry item={{ kind: "user", text: pending.text }} />}
-        {pending?.problem !== undefined && (
-          <div
-            role="alert"
-            className="flex flex-wrap items-center gap-2 rounded-lg bg-warn-wash px-3 py-2 text-ui"
-          >
-            {pending.problem}
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={isBusy}
-              onClick={() => void chat.sendAgain()}
-            >
-              Try again
-            </Button>
-          </div>
-        )}
-        {stopProblem !== null && (
-          <Entry item={{ kind: "problem", text: stopProblem }} />
-        )}
-        {isCutOff && (
-          <p role="status" className="text-ui text-muted-foreground">
-            {isBusy
-              ? "No connection. K Agent goes on, and its answer shows here once the connection is back."
-              : "No connection. Trying again."}
-          </p>
-        )}
-        {isBusy &&
-          (pending ||
-            (last?.kind !== "tool" &&
-              !(last?.kind === "agent" && (length > 0 || last.thinking)))) && (
-            <p className="flex items-center gap-2 text-ui text-muted-foreground">
-              <LoadingMark className="h-6" />
-              Thinking
-            </p>
-          )}
-      </Log>
-      {settings && <Missing settings={settings} />}
-      <Composer
-        settings={settings}
-        picked={thread.picked ?? {}}
-        onPick={chat.pick}
-        isBusy={isBusy}
-        onSend={send}
-        onStop={() => void chat.stop()}
-      />
+      </div>
     </>
+  )
+}
+
+/** Where a branch comes from, with the way back to it. */
+function Origin({
+  from: { id, title, isThere },
+  isBusy,
+  onOpen,
+}: {
+  from: NonNullable<Thread["from"]>
+  isBusy: boolean
+  onOpen: (id: string) => Promise<void>
+}) {
+  return (
+    <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+      <GitBranchIcon aria-hidden="true" className="size-3.5" />
+      Branched from
+      {isThere === false ? (
+        <span>“{title}”, which was deleted</span>
+      ) : (
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => void onOpen(id)}
+          className="max-w-full truncate rounded-sm font-medium text-foreground underline underline-offset-3 touch-target"
+        >
+          {title}
+        </button>
+      )}
+    </p>
   )
 }
 
@@ -317,6 +408,13 @@ const Entry = React.memo(function Entry({
             </div>
           )}
         </>
+      )
+    case "question":
+      return (
+        <p className="rounded-lg border-l-3 border-warn bg-warn-wash px-3 py-2 break-words whitespace-pre-wrap">
+          <span className="mb-0.5 block text-ui font-medium">It asks you</span>
+          {item.text}
+        </p>
       )
     case "problem":
       return (

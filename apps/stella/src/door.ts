@@ -13,7 +13,10 @@
  * | `POST /sessions`              | `CodingSession`, from a `CodingAsked`          |
  * | `GET /sessions/:id?after=N`   | `CodingRead`                                   |
  * | `POST /sessions/:id/messages` | `CodingSession`, from `{ text }`               |
+ * | `GET /sessions/:id?last=N&before=M` | `CodingRead` of its last entries         |
  * | `POST /sessions/:id/stop`     | `CodingSession`                                |
+ * | `POST /sessions/:id/remove`   | `{}`. Only at the outer door                   |
+ * | `POST /sessions/:id/question` | `CodingSession`, from `{ text }`. Only from the session itself |
  * | `POST /issues`                | `IssueAnswer`, from an `IssueAsked`            |
  */
 import { createHash, timingSafeEqual } from "node:crypto"
@@ -67,6 +70,8 @@ const asked = z.object({
   base: gitName.nullable(),
 }) satisfies z.ZodType<CodingAsked>
 const message = z.object({ text: z.string().trim().min(1).max(100_000) })
+const question = z.object({ text: z.string().trim().min(1).max(2_000) })
+const count = z.coerce.number().int().min(0)
 
 export function openDoor(tools: DoorTools): Server {
   return createServer({ keepAliveTimeout: KEEP_MS }, (request, response) => {
@@ -135,17 +140,37 @@ async function answer(
   }
   const which = id.parse(one)
   if (method === "GET" && act === undefined) {
-    const after = z.coerce
-      .number()
-      .int()
-      .min(0)
-      .parse(url.searchParams.get("after") ?? 0)
-    send(response, 200, sessions.read(which, after))
+    const given = (name: string): number | undefined =>
+      count.optional().parse(url.searchParams.get(name) ?? undefined)
+    const last = given("last")
+    send(
+      response,
+      200,
+      sessions.read(
+        which,
+        given("after") ?? 0,
+        last ? { last, before: given("before") } : undefined
+      )
+    )
   } else if (method === "POST" && act === "messages") {
     const { text } = message.parse(await bodyOf(request))
     send(response, 200, await sessions.send(which, text))
   } else if (method === "POST" && act === "stop")
     send(response, 200, sessions.stop(which))
+  // No session may delete another one, or itself.
+  else if (method === "POST" && act === "remove" && token) {
+    await sessions.remove(which)
+    send(response, 200, {})
+  } else if (
+    method === "POST" &&
+    act === "question" &&
+    request.headers["x-coding-session"] === which
+  )
+    send(
+      response,
+      200,
+      sessions.question(which, question.parse(await bodyOf(request)).text)
+    )
   else throw notFound()
 }
 

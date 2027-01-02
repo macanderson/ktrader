@@ -41,7 +41,8 @@ sleeps or a network that is gone ends nothing. Only Stop, the limits of a messag
 
 | File in `apps/web`                  | Its one job                                                                                        |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `server/agent/chats.ts`             | Where conversations lie, and the only place that decides whose they are (`tenantOf`)               |
+| `server/agent/chats.ts`             | Where conversations lie, and how they are read, copied and deleted                                 |
+| `server/agent/own-document.ts`      | Checks at each read that a document is the tenant's (`tenantOf`)                                   |
 | `server/agent/run.ts`               | Works one answer out, saves each part, hands it on, and holds "no change twice"                    |
 | `server/agent/follow.ts`            | Sends a page what is saved after its place, and then what is added                                 |
 | `server/agent/deployed.ts`          | The agent of this deployment, and the timer that finds answers whose server is gone                |
@@ -175,12 +176,53 @@ Both do what `invoke()` does and add no rule of their own.
 checkout, a branch and a conversation of its own, several at once. `coding_list`, `coding_read`,
 `coding_send` and `coding_stop` do the rest, for the panel, MCP and the CLI alike. The server keeps
 the sessions, and the web app only passes on (`server/capabilities/coding.ts`). A session takes the
-model and effort of the agent unless it is given others, and the key that the server has.
+model and effort of the agent unless it is given others, and the key that the server has. `coding_list`
+answers with ten at a time and with `next`, the cursor of the ones after them.
 
 ```bash
 node apps/cli/bin/ktrader.mjs coding_start --title "Fix the footer" --task "On the start page the footer …"
 node apps/cli/bin/ktrader.mjs coding_list
 ```
+
+## The list of sessions
+
+The button with the lines in the drawer opens one list of conversations and coding sessions
+(`components/agent/sessions`). `session_list`, `conversation_read`, `session_archive`, `session_topic_set`,
+`session_delete` and `conversation_branch` do the same for MCP and the CLI.
+
+| File in `apps/web`               | Its one job                                                                             |
+| -------------------------------- | --------------------------------------------------------------------------------------- |
+| `lib/agent/sessions.ts`          | The types, the words of each state, topics from keywords, titles, costs in words        |
+| `lib/agent/session-store.ts`     | The list in the page: polling, "Read more", what the browser remembers of the view      |
+| `server/agent/session-status.ts` | The only place that decides how a session stands                                        |
+| `server/agent/session-groups.ts` | Groups by time (days of New York) or topic, and which rows an answer holds              |
+| `server/agent/session-list.ts`   | The list, and every read and change of one session. Each goes by the viewer             |
+| `server/agent/session-book.ts`   | `agent/<tenant>/sessions.json`: a line for each conversation, what was put away, topics |
+| `server/agent/session-scan.ts`   | Once a day, puts stored conversations into the list that it does not have               |
+| `app/api/agent/sessions`         | The doors of the page                                                                   |
+
+- **State comes from what is stored,** never from the words of a session. While the list says that a
+  conversation works, its saved answer decides (`standingOfChat`). One that nobody saves for `GONE_AFTER_MS` has failed.
+- **The list never holds up an answer.** A line that could not be written is in the log of the server, and what is stored
+  puts it right: the answer for the state, `session-scan.ts` for a line that is missing.
+- **Another conversation can be opened** while an answer runs, which goes on by itself. Only a message on its way keeps the
+  page where it is, because nobody else knows of it yet.
+- **Waiting has to be said.** The agent calls its tool `ask_owner`, and a coding session runs
+  `coding-session ask < question.md`. The next message of the owner clears it. News of CI does not.
+- **Never the whole list.** An answer holds about ten rows, each "Read more" ten more of one group, and no answer more
+  than `MOST_ROWS` of a group. What waits for the owner has a group of its own at the top.
+- **Archived** is out of sight and nothing else: what runs goes on. One that asks or fails afterwards comes back by
+  itself, and a message brings it back too.
+- **Deleted** is gone with all that was said. A coding session is stopped first, and its branch, pull request and merged
+  work stay on GitHub. What it cost stays in the total. A conversation whose answer is being written is refused. The log of
+  changes keeps what the agent did, and a branch of a deleted conversation says so.
+- **A branch** copies what was saved up to one answer into a new conversation. It runs no tool and asks no model.
+- **A conversation that only a tab has,** from before the server kept them, joins the list when the drawer opens (`keep`).
+- **An older server for coding** has neither `remove` nor `question`. Deleting is then refused, and nothing is stopped.
+
+These are decisions of an agent from 2 January 2027 that wait for a record in `docs/adr`, which a cloud session
+could not number: documents instead of a table, because the conversations of one tenant are few and are read whole by
+that tenant alone, and a topic from keywords instead of a model, because it costs nothing and says the same each time.
 
 ## GitHub issues
 
@@ -440,8 +482,12 @@ the sealed weeks:
 | `/lab/experiments`      | `experiments_list` | `experimentsPage` |
 | `/lab/experiments/<id>` | `experiment_read`  | `experimentWith`  |
 | `/lab/changes`          | `changes_list`     | `readChangeLog`   |
+| `/lab/gaps`             | `gap_scan_read`    | `gapScanOf`       |
 
-`lib/lab/experiments/load.ts` calls them for the pages. `?practice` shows made-up data
+`/lab/gaps` shows the gap scanner, which trades on paper alone, and `gap_scan_switch` switches it on and off
+(docs/gap-scan.md). `system_health` tells under `jobs.gapScan` whether it does what its switch says.
+
+`lib/lab/experiments/load.ts` calls them for the pages, and `lib/lab/gaps/load.ts` for the last one. `?practice` shows made-up data
 (`lib/lab/experiments/practice.ts`). The addresses below `/research` lead here for good (`next.config.ts`).
 
 **Why, and what was expected.** An agent gives `reason` and `expected` with every change to a bot, a
@@ -570,5 +616,5 @@ answer and go to the page (`shown.ts`): without the secrets of this server, with
 (`hide-secrets.ts`), and cut when it is long or the answer has many steps. The page shows each as one closed line. Answers are
 markdown, and `markdown.tsx` trusts nothing in them: no HTML, no pictures, only safe links.
 
-Conversations ("How an answer runs"), changes and what came of them are in the Blob store, below `agent/<tenant>/`. The browser's tab has a
+Conversations ("The list of sessions"), changes and what came of them are in the Blob store, below `agent/<tenant>/`. The browser's tab has a
 copy of its conversation under the name of whoever is signed in (`chatKey` of `lib/settings/who.ts`), and nobody else's.

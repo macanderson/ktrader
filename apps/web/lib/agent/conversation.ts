@@ -66,6 +66,8 @@ export type TurnSent =
   | { type: "chart"; chart: Chart }
   /** A change that the agent made. */
   | { type: "approval"; approval: ApprovalCard }
+  /** The agent asks the owner something, and the conversation waits for the next message. */
+  | { type: "question"; text: string }
   | {
       type: "end"
       ok: boolean
@@ -82,13 +84,33 @@ export type TurnSent =
 export type ChatSent =
   | TurnSent
   /** Which conversation it is, for a page that has nothing of it yet. */
-  | { type: "chat"; id: string; before: Said[] }
+  | {
+      type: "chat"
+      id: string
+      before: Said[]
+      /** The conversation that it was branched from. */
+      from?: { id: string; title: string }
+    }
   /** A message of the owner, from this page or another. */
   | { type: "asked"; id: string; text: string }
   /** The server has no such conversation. Nothing follows. */
   | { type: "none" }
   /** The page has all that is saved, or the server is still there. */
   | { type: "here" }
+
+/** The newest part of a conversation, for a page that opens it from the list. */
+export interface Transcript {
+  id: string
+  /** What was said before the server kept it. Empty when older messages were left out. */
+  before: Said[]
+  turns: { id: string; askedTs: number; message: string; events: TurnSent[] }[]
+  /** How many older messages were left out. */
+  earlier: number
+  /** The conversation that it was branched from. `isThere` is false once that one was deleted. */
+  from: { id: string; title: string; isThere?: boolean } | null
+  /** Where a page follows on from here. An answer without its end still runs. */
+  place: Place
+}
 
 /**
  * How far a page has read: the number of the message, and how many parts it has of it. The
@@ -115,7 +137,7 @@ export const MOST_SAID = 40
 const isText = (value: unknown, most: number): value is string =>
   typeof value === "string" && value.length <= most
 
-const isSaid = (value: unknown): value is Said => {
+export const isSaid = (value: unknown): value is Said => {
   if (typeof value !== "object" || value === null) return false
   const { role, text } = value as Record<string, unknown>
   return (

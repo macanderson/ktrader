@@ -125,6 +125,9 @@ export type Line =
   | (Stamped & {
       t: "quote"
       sentTs: number | null
+      /** The exchange's microseconds after `ts` and after `sentTs`. Missing where that one is null. */
+      tsUs?: number
+      sentUs?: number
       venue: string
       coin: string
       bid: number
@@ -136,6 +139,9 @@ export type Line =
   | (Stamped & {
       t: "print"
       sentTs: number | null
+      /** The exchange's microseconds after `ts` and after `sentTs`. Missing where that one is null. */
+      tsUs?: number
+      sentUs?: number
       venue: string
       coin: string
       id: string

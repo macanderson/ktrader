@@ -15,7 +15,11 @@ import { CAPABILITIES, NAMES } from "@ktrader/capabilities/registry"
 import type { CapabilityName } from "@ktrader/capabilities/registry"
 import { defaultPlan } from "@ktrader/core"
 import type * as Db from "@ktrader/db"
-import { SHARED_AREAS, TENANT_AREAS } from "@ktrader/db/tenant-documents"
+import {
+  SHARED_AREAS,
+  SHARED_DOCUMENTS,
+  TENANT_AREAS,
+} from "@ktrader/db/tenant-documents"
 import { tenantOf } from "@ktrader/db/tenant"
 import {
   deployAndSignIn,
@@ -52,6 +56,7 @@ import {
   THE_OWNER,
   watchedStore,
 } from "../../server/testing/tenants"
+import { codingSession } from "../../server/testing/coding"
 import { NOW } from "../../server/testing/tools"
 import { pack } from "../../server/pages/plain"
 import { type ReadingName, READINGS } from "../../server/pages/readings"
@@ -121,6 +126,8 @@ type Handler = (
 
 let test: TestDatabase
 const watched = watchedStore()
+/** What the server wrote down since the last request began. */
+const logged: string[] = []
 let now = NOW
 
 beforeAll(async () => {
@@ -145,7 +152,9 @@ beforeAll(async () => {
   const real = Date.now.bind(Date)
   vi.spyOn(Date, "now").mockImplementation(() => now + real() - since)
   for (const level of ["error", "warn", "info", "log"] as const)
-    vi.spyOn(console, level).mockImplementation(() => undefined)
+    vi.spyOn(console, level).mockImplementation((...said: unknown[]) => {
+      logged.push(said.map(String).join(" "))
+    })
   test = await openTestDatabase()
   await signInAsOwner(test)
   // As in production: the login is no superuser, so row-level security holds for it.
@@ -161,6 +170,7 @@ afterAll(async () => {
 })
 beforeEach(() => {
   watched.touched.clear()
+  logged.length = 0
 })
 
 /** Signs somebody in with a cookie that the sign-in of the app could have made. */
@@ -173,8 +183,12 @@ async function signIn({ viewer }: Person): Promise<void> {
 }
 
 const LIMITS = "limits/"
-/** Numbers that ktrader learns from the market once for everybody, and the odds need: `/api/start`. */
-const LEARNED = /^(?:jobs\/nights\.json$|trust\/)/
+/** What ktrader learns from the market once for everybody, and the odds need: `/api/start`. */
+const LEARNED = "jobs/nights.json"
+/** ktrader's own signals, for everybody who has the feature: `signalsFor` in `server/storage.ts`. */
+const SIGNALS = /^journal(?:-packed)?\//
+/** How the two ways of storage say that somebody may not have something. */
+const REFUSED = /NotYoursError|permission denied|row-level security/
 
 /** Whether somebody may make the store look at this name. */
 function isTheirs(name: string, person: Person): boolean {
@@ -183,8 +197,10 @@ function isTheirs(name: string, person: Person): boolean {
     return tenant === tenantOf(person.viewer)
   return (
     Object.hasOwn(SHARED_AREAS, area) ||
+    Object.hasOwn(SHARED_DOCUMENTS, name) ||
     name.startsWith(LIMITS) ||
-    LEARNED.test(name)
+    SIGNALS.test(name) ||
+    name === LEARNED
   )
 }
 
@@ -275,6 +291,32 @@ const DECEMBER = "?from=2026-12-01&to=2026-12-31&manual=1&balances=1"
 const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
   "agent/chat": (ids) => [{}, { query: `?conversation=${ids.chat}` }],
   "agent/message": (ids) => [{ method: "POST", body: aMessage(ids) }],
+  "agent/sessions": (ids) => [
+    {},
+    { query: "?kind=coding&archived=1" },
+    ...[
+      { do: "archive", kind: "chat", id: ids.chat, archived: false },
+      { do: "topic", kind: "chat", id: ids.chat, topic: "markets" },
+      {
+        ...{ do: "branch", id: ids.chat, to: `branch-${ids.chat}` },
+        after: { turn: ids.turn },
+      },
+      // What a browser says that it has is stored as the sender's own, whatever its id is.
+      {
+        do: "keep",
+        id: "only-in-a-tab",
+        said: [{ role: "user", text: "Mine" }],
+      },
+      { do: "archive", kind: "coding", id: "code1", archived: true },
+      { do: "delete", kind: "coding", id: "code1" },
+      { do: "send", id: "code1", text: "Go on" },
+      { do: "stop", id: "code1" },
+    ].map((body) => ({ method: "POST" as const, body })),
+  ],
+  "agent/sessions/[id]": (ids) => [
+    { params: { id: ids.chat } },
+    { params: { id: "code1" }, query: "?kind=coding" },
+  ],
   "agent/settings": () => [
     {},
     { method: "POST", body: { kind: "test", id: "server:anthropic" } },
@@ -414,6 +456,7 @@ const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
 /** For the super user, or for a job with its secret. A member is turned away before anything is read. */
 const SYSTEM_ROUTES = [
   "bot/watch",
+  "gap-scan",
   "jobs/health",
   "kalshi/check",
   "recorder/health",
@@ -437,7 +480,10 @@ const who = (mark: string): Person => {
   return found
 }
 
-/** Runs all that one person asks for, and holds the three proofs against it. */
+/**
+ * Runs all that one person asks for, and holds the proofs against it. Storage refuses nothing on
+ * the way: a question that it refuses gets no answer, and would pass the other proofs with none.
+ */
 async function expectKeptApart(
   person: Person,
   asks: () => Promise<Response[]>,
@@ -446,7 +492,9 @@ async function expectKeptApart(
   await signIn(person)
   const before = await belongingsOfOthers(person)
   watched.touched.clear()
+  logged.length = 0
   const answers = await asks()
+  expect(logged.filter((line) => REFUSED.test(line))).toEqual([])
   const names = [...watched.touched]
   expect(names.filter((name) => !isTheirs(name, person))).toEqual([])
   for (const answer of answers) {
@@ -542,10 +590,11 @@ describe("every route", () => {
   it.each(CASES(SYSTEM_ROUTES))(
     "%s turns %s away and reads nothing",
     async (path, mark) => {
-      const { GET } = await load(path)
-      const [answer] = await expectKeptApart(who(mark), async () =>
-        GET ? [await send(GET, { query: "?bot=real" })] : []
-      )
+      const { GET, POST } = await load(path)
+      const [answer] = await expectKeptApart(who(mark), async () => {
+        if (GET) return [await send(GET, { query: "?bot=real" })]
+        return POST ? [await send(POST, { method: "POST", body: {} })] : []
+      })
       expect(answer?.status).toBe(403)
       expect([...watched.touched]).toEqual([])
     }
@@ -588,7 +637,7 @@ const ASKED: Partial<Record<ReadingName, (ids: Ids) => unknown[]>> = {
 const SYSTEM_READINGS: readonly ReadingName[] = [
   ...(["missing", "strategies", "strategy", "wakes", "candidates"] as const),
   ...(["labResults", "experiments", "experiment", "changes"] as const),
-  ...(["labStrategies", "labStrategy"] as const),
+  ...(["labStrategies", "labStrategy", "labGaps"] as const),
 ]
 
 describe("every reading of a page", () => {
@@ -651,7 +700,6 @@ const INPUTS: Partial<Record<CapabilityName, (ids: Ids) => object[]>> = {
   agent_settings_read: nothing,
   agent_settings_save: () => [{ effort: "high" }],
   approvals_list: () => [{}, { before: "0000000000000-x" }],
-  arxiv_search: () => [{ search: "all:odds" }],
   backtest_look: (ids) => [{ ruleId: ids.rule, dataset: DATASET }],
   backtest_result: (ids) => [{ run: ids.trial }],
   backtest_run: () => [{ dataset: DATASET, rule: RULE }],
@@ -701,6 +749,8 @@ const INPUTS: Partial<Record<CapabilityName, (ids: Ids) => object[]>> = {
   bots_list: nothing,
   bots_summary: nothing,
   changes_list: nothing,
+  conversation_branch: (ids) => [{ id: ids.chat, turn: ids.turn }],
+  conversation_read: (ids) => [{ id: ids.chat }],
   chart_draw: (ids) => [
     {
       ...{ title: "Theirs", minutes: 60 },
@@ -727,8 +777,17 @@ const INPUTS: Partial<Record<CapabilityName, (ids: Ids) => object[]>> = {
   record_read: nothing,
   rule_commit: () => [{ name: "Mine", rule: RULE }],
   rule_delete: (ids) => [{ ruleId: ids.rule }],
+  session_archive: (ids) => [
+    { kind: "chat", id: ids.chat, archived: false },
+    { kind: "coding", id: "code1" },
+  ],
+  // Of a conversation: see "the sessions" below, because a person's own would be gone.
+  session_delete: () => [{ kind: "coding", id: "code1" }],
+  session_list: () => [{}, { kind: "coding", archived: true }],
+  session_topic_set: (ids) => [
+    { kind: "chat", id: ids.chat, topic: "markets" },
+  ],
   settings_read: nothing,
-  settings_save: () => [{ mailWhenInDoubt: true }],
   signals_now: nothing,
   strategy_delete: (ids) => [{ strategies: [`saved:${ids.rule}`] }],
   strategy_restore: (ids) => [{ strategies: [`saved:${ids.rule}`] }],
@@ -784,6 +843,30 @@ describe("every capability", () => {
       [...watched.touched].filter((one) => !one.startsWith(LIMITS))
     ).toEqual([])
   })
+  it("reads a member's own runs and the signals, and does not call the database gone", async () => {
+    for (const person of MEMBERS) {
+      await signIn(person)
+      const ids = idsOf(person)
+      const asks = {
+        bot_ledger: { bot: ids.bot, run: ids.realRun },
+        bot_report: { bot: ids.bot },
+        bots_summary: {},
+        trading_overview: {},
+        journal_read: {},
+        signals_now: {},
+        flow_history: {},
+        underlying_values_list: {},
+        backtest_setup: {},
+      }
+      for (const [name, input] of Object.entries(asks)) {
+        const answer = await call(name, input)
+        const text = await answer.text()
+        expect(answer.status, `${name}: ${text}`).toBe(200)
+        expect(text, name).not.toMatch(/did not answer|could not be read/)
+      }
+    }
+  })
+
   it("is offered to the agent of a member, over every way in, without the super user's", () => {
     const offered = (one: Person, via: WayIn) =>
       listFor({ viewer: one.viewer, via }).map(({ name }) => name)
@@ -845,6 +928,73 @@ describe("an id of somebody else's", () => {
       for (const person of [BERT, THE_OWNER])
         expect(await gists(idsOf(person)), name).toEqual(unknown)
     }
+  })
+})
+
+describe("the sessions", () => {
+  it("of somebody else can be deleted by nobody", async () => {
+    const { POST } = await load("agent/sessions")
+    const door = (await load("capabilities/[name]")).POST
+    if (!POST || !door) throw new Error("The doors are gone.")
+    for (const person of PEOPLE)
+      await expectKeptApart(person, async () => {
+        const answers: Response[] = []
+        for (const other of PEOPLE.filter((one) => one !== person)) {
+          const session = { kind: "chat", id: idsOf(other).chat }
+          const refused = [
+            await send(POST, {
+              method: "POST",
+              body: { do: "delete", ...session },
+            }),
+            await send(door, {
+              ...{ method: "POST", params: { name: "session_delete" } },
+              body: withWhy("session_delete", session),
+            }),
+          ]
+          for (const answer of refused) expect(answer.status).toBe(404)
+          answers.push(...refused)
+        }
+        return answers
+      })
+  })
+
+  it("that write code are shown to the owner alone, and no member reaches their server", async () => {
+    vi.stubEnv("STELLA_URL", "https://stella.test")
+    vi.stubEnv("STELLA_TOKEN", "a-made-up-token-for-this-test")
+    const session = codingSession({ title: `Coding ${THE_OWNER.mark}` })
+    const asked = vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+      Promise.resolve(
+        Response.json({
+          ...{ sessions: [session], lacks: [] },
+          ...{ session, entries: [], next: 0 },
+        })
+      )
+    )
+    const list = await load("agent/sessions")
+    const one = await load("agent/sessions/[id]")
+    const all = async () => {
+      if (!list.GET || !list.POST || !one.GET)
+        throw new Error("The doors are gone.")
+      const code = { params: { id: session.id }, query: "?kind=coding" }
+      return [
+        await send(list.GET, {}),
+        await send(one.GET, code),
+        await send(list.POST, {
+          method: "POST",
+          body: { do: "send", id: session.id, text: "Go on" },
+        }),
+      ]
+    }
+    for (const person of MEMBERS) {
+      const answers = await expectKeptApart(person, all)
+      expect(answers.map(({ status }) => status)).toEqual([200, 404, 404])
+    }
+    expect(asked).not.toHaveBeenCalled()
+    await signIn(THE_OWNER)
+    const [shown] = await all()
+    expect(await shown?.text()).toContain(session.title)
+    expect(asked).toHaveBeenCalled()
+    asked.mockRestore()
   })
 })
 

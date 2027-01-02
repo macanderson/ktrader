@@ -37,6 +37,7 @@ import {
 
 import { type BotTools, readHistory } from "../../app/api/bot/service"
 import type { Answer } from "../http"
+import { NO_SIGNALS } from "../storage"
 
 import { Missing } from "./chart-missing"
 import { nameOfBot } from "./figure-trades"
@@ -271,8 +272,10 @@ async function drawPanes(
     sources.add("Odds: ktrader's own journal, once a minute.")
     if (asked.minutes > ODDS_BACK)
       sources.add("Odds go back 8 hours here. Older ones are in the journal.")
+    const from = await tools.signals()
+    if (!from) throw new Missing(NO_SIGNALS)
     const { entries } = await loadRecentJournal(
-      tools.store,
+      from.store,
       now,
       "agent",
       Math.min(asked.minutes, ODDS_BACK)

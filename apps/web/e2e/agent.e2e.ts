@@ -18,6 +18,7 @@ import type {
   TestShown,
 } from "../lib/agent/provider"
 import { PROVIDER_NAMES } from "../lib/agent/provider"
+import { fakeSessions } from "./agent-sessions"
 import { accessibilityProblems, openPractice, SCHEMES, test } from "./support"
 
 /** The panel of the agent. The server's answers are made up here, so no model is asked. */
@@ -253,6 +254,8 @@ async function takePicture(
     path: `${process.env.E2E_PICTURES}/${test.info().project.name}-${colorScheme}-${name}.png`,
   })
 }
+// The list of sessions has tests of its own in `agent-sessions.e2e.ts`.
+test.beforeEach(({ page }) => fakeSessions(page))
 const openAgent = (page: Page) =>
   page.getByRole("button", { name: "K Agent", exact: true }).click()
 

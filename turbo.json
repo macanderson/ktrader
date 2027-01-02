@@ -96,6 +96,11 @@
       "env": ["SIM_SEEDS"],
       "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
     },
+    "gap-scan#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
+    },
     "recorder#test": {
       "dependsOn": ["transit"],
       "env": ["SIM_SEEDS"],
