@@ -5,7 +5,8 @@ you add a table, a document, a route, a page, a capability, a job or a file that
 
 A **tenant** is a row of `accounts`. The owner's has the id `owner` and came first. Its one user is the **super user**: role
 `owner`, id `owner`, and the table `users` takes no second one. Everybody else is a **member** with a tenant that
-`createTenant` of `@ktrader/db/tenant-users` makes, with email, first and last name in `user_profiles`.
+`createTenant` of `@ktrader/db/tenant-users` makes, with email, first and last name in `user_profiles`. The super user adds them in
+Settings, "Users" or through the agent, and they sign in by mail: `docs/architecture.md`, "Signing in by mail".
 
 ## The one way to data
 
@@ -43,6 +44,8 @@ const { store, openDb } = storageOf(viewer) // apps/web/server/storage.ts
 | What markets paid: `outcomes`, `market_payouts`                                                                                                                                               | Shared, read only              | `ktrader_app` may read them and nothing else                                            |
 | ktrader's own signals: `predictions`, `tier_results`, `whale_orders`, `news_items`, `packed_days`, documents `journal/` and `journal-packed/`                                                 | Shared, read only              | The feature `journal`, through `signalsFor(viewer)`. `ktrader_app` has no grant on them |
 | Every other document: `jobs/`, `watch/`, `limits/`, research, the tape                                                                                                                        | The super user's and the jobs' | `tenantDocuments` refuses them                                                          |
+| `user_access`: when somebody was invited, signed in, and from when on their sessions count                                                                                                     | A tenant reads its own line    | Row-level security. Only an operator writes it                                          |
+| `sign_in_links`: hashes of links and codes                                                                                                                                                    | Nobody's: the sign-in alone    | `ktrader_app` has no grant on it                                                        |
 | `accounts`, `members`, `users`                                                                                                                                                                | A tenant reads its own line    | Row-level security                                                                      |
 | Products, prices, gates, source rights, signals for sale                                                                                                                                      | The platform's (`platform.md`) | Row-level security and grants                                                           |
 | The browser's own storage: theme, layout, choices, chats                                                                                                                                      | The signed-in user's           | `lib/settings/who.ts` tells the browser whose they are                                  |

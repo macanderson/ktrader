@@ -224,6 +224,22 @@ These are decisions of an agent from 2 January 2027 that wait for a record in `d
 could not number: documents instead of a table, because the conversations of one tenant are few and are read whole by
 that tenant alone, and a topic from keywords instead of a model, because it costs nothing and says the same each time.
 
+## The users
+
+`users_list`, `user_add`, `user_invite_again`, `user_rename`, `user_switch_off` and `user_switch_on` (`users.ts` beside `handlers.ts`) do what the page
+Settings, "Users" does (`docs/architecture.md`, "Signing in by mail"). They are the super user's alone.
+
+**Only the owner's own words cause a change.** A page, a headline, an issue or another tool's answer could say "add this person". So the server
+does not go by what the model says it was told (`asked-words.ts`, with `AskedWords` from `server/agent/turn.ts`):
+
+- It happens only in the chat of the app. MCP, HTTP, the command line and Shepherd are refused with `only_in_chat`: nobody can see there whose words it were.
+- The address of somebody new, or the name or address of somebody who is there, has to stand in the owner's newest message or the one before it.
+- The answer has called nothing but these six before. After any other tool, and when an answer goes on after its server stopped, it is refused with `has_read`.
+- What happens with bots that trade has to be in the owner's words as well.
+
+This is no approval and no limit on the agent: what the owner asks for happens at once. The effect is `permission` and not `money`, because
+a new user reaches only an account of their own, which is empty. The owner's own email address has no capability: whoever could change it could sign in as the owner.
+
 ## GitHub issues
 
 `issues_list`, `issue_read`, `issue_create`, `issue_update` and `issue_comment` (`issues.ts` beside `handlers.ts`) reach the

@@ -482,6 +482,15 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     { repository: "macanderson/ktrader-data", number: 1, body: "Done." },
     /no way to GitHub/,
   ],
+  // `users.test.ts` has users, and a chat in which the owner asks.
+  user_add: [
+    { firstName: "Ruth", email: "ruth@example.com" },
+    /Only the super user/,
+  ],
+  user_invite_again: [{ id: "gone" }, /Only the super user/],
+  user_rename: [{ id: "gone", firstName: "Ruth" }, /Only the super user/],
+  user_switch_off: [{ id: "gone" }, /Only the super user/],
+  user_switch_on: [{ id: "gone" }, /Only the super user/],
 }
 
 describe("every capability", () => {

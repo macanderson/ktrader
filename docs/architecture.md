@@ -689,10 +689,9 @@ time and keeps nothing (`docs/reports.md`).
 
 ## The owner lock
 
-The app is for one person: without a source right Kalshi's data may be shown to nobody but the account
-holder (`docs/platform.md`), and the Bot page gives commands to the owner's bot. So the app is locked
-with one secret, `OWNER_ACCESS_KEY`, which signs in the owner. A member has a session of another kind, and a tenant of
-their own: `docs/tenants.md`.
+The app is locked with one secret, `OWNER_ACCESS_KEY`, which signs in the owner. Whoever the owner adds signs in with a link that
+comes by mail, and has a session of another kind and a tenant of their own: "Signing in by mail" below and `docs/tenants.md`.
+There is no open sign-up.
 
 **When it is locked.** `lockOf` in `apps/web/lib/owner/lock.ts` decides. The app
 is shut unless something says otherwise, and it does not have to recognise its
@@ -730,10 +729,14 @@ The right key gets a cookie: `HttpOnly`, `Secure` (left out only on plain http
 on `localhost`), `SameSite=Lax`, `Path=/`, 30 days. Its value is
 `v1.<expiry in ms>.<HMAC-SHA256 of "v1.<expiry>">`. The signing key is itself an
 HMAC of a fixed label under the access key, so a new access key signs everybody
-out. Nothing is stored on the server. `POST /api/session/sign-out` ends the
-cookie. One session cannot be ended alone from elsewhere: only a new key does that, and it ends all of them.
+out. `POST /api/session/sign-out` ends the
+cookie. `POST /api/session/everywhere` ends every session of whoever asks: `user_access.sessions_from_ts` says from when on
+a session counts, and what began before is over. One session cannot be ended alone from elsewhere.
 A member's session names them: `v2.<tenant>.<user>.<expiry>.<signature>`, signed under another label of the same key
-(`makeMemberSession`). Each request looks up whether that member still has an account.
+(`makeMemberSession`). Each request looks up whether that member still has an account and when their sessions began
+(`memberOfSession`), so somebody who is switched off is out at once. The owner's is looked up as well, and counts all the same when the
+database does not answer: the owner is never locked out (`apps/web/server/owner-sessions.ts`).
+A cookie with a good signature whose session is over gets to the sign-in page by `/sign-in?ended=1`.
 `GET /api/session` says whether the session still stands. The pure
 parts are in `apps/web/lib/owner/session.ts` and take the time as an argument.
 
@@ -779,8 +782,8 @@ file that reaches storage without asking. Some older readers of pages ask only w
 (`requireUserPage`): that test lists them with the place that asks for the feature, and a new one
 does not join them. `app/api/tenants.test.ts` beside it asks each route as two other people.
 
-**What needs no session:** the sign-in page, `/api/session` and
-`/api/session/sign-out`, Next's built files, the files listed in
+**What needs no session:** the sign-in page and the page behind a link, `/api/session`,
+`/api/session/sign-out` and the three of "Signing in by mail", Next's built files, the files listed in
 `apps/web/lib/public-files.ts` (icons, manifest, start screens, link preview,
 offline page and service worker), and `/api/cron/*`. The jobs keep their own check: they are called with
 `CRON_SECRET` and without a cookie. `/api/recorder/health` and
@@ -801,6 +804,50 @@ session has ended, the page goes to the sign-in page, which leads back
 afterwards (`apps/web/lib/owner/leave.ts`). When there is a lock, the account
 menu has "Sign out". Without JavaScript the menu cannot open, so a plain "Sign
 out" button stands in its place.
+
+## Signing in by mail
+
+Somebody types their address, gets a mail and presses the link in it. `apps/web/server/users/sign-in.ts` has the three steps, each an
+open route, `packages/db/src/sign-in-links.ts` the rows, and `apps/web/app/sign-in` the pages.
+
+| Step                       | What is sent | What it does                                                                                      |
+| -------------------------- | ------------ | ------------------------------------------------------------------------------------------------- |
+| `POST /api/session/email`  | An address   | Sends a link when it is that of a user. Gives this browser a random name in the cookie `ktrader-sign-in` |
+| `POST /api/session/link`   | The secret   | In the browser that asked: signs in. In any other: answers with a code of six digits              |
+| `POST /api/session/code`   | The code     | In the browser that asked: signs in                                                               |
+
+- **Nobody learns who has an account.** The first step answers before anybody has looked, with the same words, cookies and limits for
+  every address.
+- **A link** is 32 random bytes, works once and for 15 minutes, and is kept as a hash. It stands behind `#`, which a browser sends to
+  nobody. Opening the page uses nothing up, because mail programs open links to check them: only the button does.
+- **Another device** gets a code and no session. So a link that somebody asked for and had another person press gives them nothing. A code
+  works for 10 minutes, five tries and only in the browser that asked.
+- **Limits** within 15 minutes: five mails to one address, and twenty tries of each step from one network address.
+- **Not in the log:** an address, a link, a code or the text of a mail. An error of the database or of SES is named by its kind.
+- **The owner** signs in by mail too once an address is saved in Settings, "Users", "Your email address". It is no environment variable and no
+  capability. The access key goes on working beside it, also without mail and without a database.
+
+**The users.** The page Settings, "Users" adds people, sends an invitation again, corrects a name and switches somebody off or on
+(`server/users/service.ts`, `/api/users`). It is the super user's alone. A new user has an empty tenant and nothing else. The invitation holds no
+secret: it leads to the sign-in page. Switching somebody off ends their sessions and links at once and deletes nothing. While bots of theirs trade, or
+when that cannot be read, it is refused until the owner has said whether they stop. The agent can do the same: `docs/agent.md`, "The users".
+
+**Mail** goes out with Amazon SES in the region `AWS_REGION`, signed in by the role of the server (`server/mail/send.ts`), so there is no key. It needs:
+
+1. `terraform/live/backend/mail.tf` applied: the domain at SES, its DNS records, and the right to send.
+2. SES out of its sandbox, or each address that is to get mail proven there. `terraform/live/backend/README.md`, "Mail".
+3. `MAIL_FROM`, such as `ktrader <hello@ktrader.app>`, and `SITE_URL`, the address that people open, such as `https://ktrader.app`.
+
+Without `MAIL_FROM` or `SITE_URL` the sign-in page says that mail does not work and shows the field for the access key, and the page with the users says
+that nobody can be invited. Links in mails begin with `SITE_URL` and never with what a request names.
+
+**To switch the access key off** as a way in later: first save the owner's address and sign in with it once, on every device that matters. Then
+take `createSignIn` out of `app/api/session/route.ts` and `KeyForm` out of `app/sign-in`. Keep `OWNER_ACCESS_KEY` itself: it signs all sessions. From then on
+nobody gets in while SES or the database is down.
+
+**Why not Auth0** (ADR 0006): the owner asked on 1 January 2027 for a sign-in of ktrader's own by mail, for the few people whom only the owner adds. That decision
+stays for customers who sign up by themselves, which nobody can here. Both end in one session and one table of users, so a later change touches the
+pages of the sign-in and not what belongs to whom.
 
 `getViewer()` in `packages/db` says who the owner is, for the jobs and the bot. Who the request at hand comes from
 is for `app/owner.ts` to say, and their storage comes from `server/storage.ts`.
@@ -943,7 +990,9 @@ types, the defaults, what is read from storage and what the server accepts.
 | `app/api/settings/`              | Reads and saves what belongs to the account                            |
 
 The page Agent is the exception: one `custom` field with a list of keys and a form of its
-own (`components/settings/agent-keys.tsx`), kept by `/api/agent/settings`. `docs/agent.md` has it.
+own (`components/settings/agent-keys.tsx`), kept by `/api/agent/settings`. `docs/agent.md` has it. The page Users is made the same
+way (`components/settings/users.tsx`). It has `needs: "system"`, so it is not in the sidebar of anybody else, and for them its address shows
+that there is no such page.
 
 **Where a choice is kept.** Every field has a `scope`. `device` stays in this
 browser: sound, notifications. `account` follows the person: how the watch counts
@@ -1036,6 +1085,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `DOCUMENTS_BUCKET`, `AWS_REGION`                      | web, bot | An S3 bucket in place of the Blob store                             |
 | `CRON_SECRET`                                         | web      | Scheduled jobs                                                      |
 | `OWNER_ACCESS_KEY`                                    | web      | Signing in. At least 32 characters                                  |
+| `MAIL_FROM`, `SITE_URL`                               | web      | Signing in and inviting by mail ("Signing in by mail")              |
 | `OWNER_LOCK`                                          | web      | `off` opens a production build on your own machine                  |
 | `BOT_ALLOW_DEMO`                                      | bot      | Trading on Kalshi's demo exchange, and only there                   |
 | `STELLA_URL`, `STELLA_TOKEN`                          | web      | The in-app agent (`docs/agent.md`)                                  |

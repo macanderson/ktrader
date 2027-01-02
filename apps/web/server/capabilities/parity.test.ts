@@ -106,7 +106,12 @@ const ROUTES: Record<string, Entry> = {
     "The same statement laid out as a PDF for a person to keep. account_statement has its numbers.",
   "session GET": "It says who is signed in to a browser.",
   "session POST": "Signing in takes the owner's key.",
+  "session/code POST": "It signs a browser in.",
   "session/csp POST": "Browsers report blocked content here.",
+  "session/email POST": "It sends a stranger the link that signs them in.",
+  "session/everywhere POST":
+    "It ends the sessions of browsers, and an agent has none.",
+  "session/link POST": "It signs a browser in.",
   "session/sign-out POST": "It ends a browser's session.",
   "settings GET": ["settings_read"],
   "settings POST": ["settings_save"],
@@ -116,6 +121,16 @@ const ROUTES: Record<string, Entry> = {
   "strategies/restore POST": ["strategy_restore"],
   "stream GET": ["market_read", "signals_now"],
   "trading GET": ["trading_overview"],
+  "users GET": ["users_list"],
+  "users POST": [
+    "user_add",
+    "user_invite_again",
+    "user_rename",
+    "user_switch_off",
+    "user_switch_on",
+  ],
+  "users/own-address POST":
+    "It opens the owner's own account: whoever could change it through an agent could sign in as the owner.",
 }
 
 interface Found {

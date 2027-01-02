@@ -64,6 +64,7 @@ import { GET as getPage } from "./pages/[name]/route"
 import { GET as getHealth } from "./recorder/health/route"
 import { GET as getStatementPdf } from "./reports/statement/pdf/route"
 import { GET as getStatement } from "./reports/statement/route"
+import { POST as signOutEverywhere } from "./session/everywhere/route"
 import { GET as getSession } from "./session/route"
 import { GET as getSettings, POST as postSettings } from "./settings/route"
 import { GET as getStart } from "./start/route"
@@ -74,6 +75,8 @@ import { GET as getResults } from "./strategies/results/route"
 import { GET as getVersionRuns } from "./strategies/runs/route"
 import { GET as getStream } from "./stream/route"
 import { GET as getTrading } from "./trading/route"
+import { POST as postOwnAddress } from "./users/own-address/route"
+import { GET as getUsers, POST as postUsers } from "./users/route"
 
 const { cookies, headers, getViewer, getDocuments, getDb } = vi.hoisted(() => ({
   cookies:
@@ -146,6 +149,9 @@ const FOR_MONITORS = /\/(?:recorder|jobs)\/health$/
 const NOT_THE_OWNERS: Record<string, string> = {
   "POST /api/session": "Signing in.",
   "POST /api/session/sign-out": "Signing out.",
+  "POST /api/session/email": "Asking for a link to sign in with.",
+  "POST /api/session/link": "Signing in with the link of a mail.",
+  "POST /api/session/code": "Signing in with the code of a link.",
   "POST /api/session/csp":
     "What a browser blocked. It holds nothing of the owner's.",
 }
@@ -286,11 +292,34 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
   ["GET /api/start", () => getStart()],
   ["GET /api/stream", () => getStream(get("/api/stream"))],
   ["GET /api/session", () => getSession()],
+  [
+    "POST /api/session/everywhere",
+    () => signOutEverywhere(post("/api/session/everywhere", {}, SAME_SITE)),
+  ],
   ["GET /api/settings", () => getSettings()],
   [
     "POST /api/settings",
     () =>
       postSettings(post("/api/settings", { values: { risk: 500 } }, SAME_SITE)),
+  ],
+  ["GET /api/users", () => getUsers()],
+  [
+    "POST /api/users",
+    () =>
+      postUsers(
+        post("/api/users", { kind: "switch_on", id: "user-1" }, SAME_SITE)
+      ),
+  ],
+  [
+    "POST /api/users/own-address",
+    () =>
+      postOwnAddress(
+        post(
+          "/api/users/own-address",
+          { email: "owner@example.com" },
+          SAME_SITE
+        )
+      ),
   ],
 ]
 

@@ -26,6 +26,12 @@ const OPEN: Record<string, string> = {
     "Signing in. This is where a stranger shows the key.",
   "session/sign-out/route.ts POST":
     "Signing out. It reads nothing and only ends two cookies.",
+  "session/email/route.ts POST":
+    "Signing in by mail. It answers the same for every address.",
+  "session/link/route.ts POST":
+    "Signing in by mail. Whoever sends it shows the secret of a link.",
+  "session/code/route.ts POST":
+    "Signing in by mail. Whoever sends it shows the code of a link.",
 }
 
 /** Made with the helper, with the feature written out where this test can read it. */
@@ -82,8 +88,14 @@ function handlersOf(file: string, source: string): Handler[] {
   })
 }
 
-/** The two addresses that the proxy lets through without a session. */
-const IN_AND_OUT = ["session/route.ts", "session/sign-out/route.ts"]
+/** The addresses that the proxy lets through without a session. */
+const IN_AND_OUT = [
+  "session/route.ts",
+  "session/sign-out/route.ts",
+  "session/email/route.ts",
+  "session/link/route.ts",
+  "session/code/route.ts",
+]
 
 /** An import of `name` from a file whose path ends in `from`, relative or with "@/". */
 const importOf = (name: string, from: string): RegExp =>
