@@ -10,11 +10,7 @@ import type { BacktestStats } from "@ktrader/core"
 import type { KScores } from "@ktrader/core/account"
 import { botsPositions } from "@ktrader/core/bot"
 import { mergeTallies, tradeOf } from "@ktrader/core/records/bot-trades"
-import {
-  profitByDay,
-  type Returns,
-  returnsOf,
-} from "@ktrader/core/records/returns"
+import { type Returns, returnsOf } from "@ktrader/core/records/returns"
 import {
   type Average,
   type Comparison,
@@ -42,7 +38,7 @@ import type { Everything, StrategyRow } from "../strategies/load"
 import type { StrategyRef } from "../strategies/names"
 import { scoreBook, type ScoreBook } from "../strategies/picked"
 import { byClass } from "./contracts"
-import { noonOf, type Pulses, pulsesOf } from "./pulses"
+import { type Pulses, pulsesOf } from "./pulses"
 
 /** Real money first, as on every page. */
 export const BOTH: readonly BotSide[] = ["real", "paper"]
@@ -125,8 +121,6 @@ export interface BotTrading {
   returns: Returns
   /** Markets that it holds something of right now. */
   open: number
-  /** What it had made up to the end of each New York day with a trade. */
-  profit: { ts: number; pnl: number }[]
   /** The numbers to watch for each period that ends today, against the period before. */
   pulse: Pulses
 }
@@ -342,10 +336,6 @@ export function tradingOf(
       ...stateOf(readings[side]),
       returns: returnsOf(days, now),
       open: holding[side].length,
-      profit: profitByDay(days).map(({ day, pnl }) => ({
-        ts: noonOf(day),
-        pnl,
-      })),
       pulse: pulsesOf(days, newYorkDay(now)),
     }
   }

@@ -181,14 +181,16 @@ function Charts({
       </p>
     )
   const { line } = metrics.profit
+  // The line begins at zero on the day before the first trade of the period: days of nothing before it say nothing.
+  const from = Math.max(0, line.findIndex((value) => value !== null) - 1)
   return (
     <div className="grid gap-x-10 gap-y-8 pt-2 md:grid-cols-2">
       <div className="min-w-0">
         <h3 className="mb-1 text-ui text-muted-foreground">Profit over time</h3>
         <EquityChart
-          points={made.map(({ day }, at) => ({
+          points={made.slice(from).map(({ day }, at) => ({
             ts: noonOf(day),
-            pnl: line[at] ?? 0,
+            pnl: line[from + at] ?? 0,
           }))}
           label={`${label}, profit after fees in ${SPAN_WORDS[span].these}`}
           isDaily

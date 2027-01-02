@@ -93,7 +93,8 @@ export function MetricTile({
         {explain && <Explain about={label}>{explain}</Explain>}
       </dt>
       <dd className="grid gap-2 px-3 pt-2 pb-3 @[11rem]/stat:px-4 @[11rem]/stat:pb-4">
-        <span className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
+        {/* Below the number in a narrow tile, beside it in a wide one, whatever the number's length: tiles of one row then look alike. */}
+        <span className="flex flex-col gap-x-3 gap-y-2 @[15rem]/stat:flex-row @[15rem]/stat:flex-wrap @[15rem]/stat:items-end @[15rem]/stat:justify-between">
           <span className="text-xl leading-none display @[11rem]/stat:text-2xl">
             {value ?? (
               <span className="text-faint">
@@ -104,7 +105,7 @@ export function MetricTile({
           </span>
           <Sparkline
             values={line}
-            className="h-8 max-w-44 min-w-20 flex-1 basis-20"
+            className="h-8 w-full max-w-44 shrink-0 @[15rem]/stat:w-auto @[15rem]/stat:min-w-16 @[15rem]/stat:flex-1"
           />
         </span>
         <span className="flex min-h-5 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">

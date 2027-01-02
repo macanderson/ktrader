@@ -52,7 +52,6 @@ const bot = (
     all: NO_RETURN,
   },
   open: 3,
-  profit: [],
   pulse: pulsesOf(days, TODAY),
   ...given,
 })
@@ -127,6 +126,11 @@ describe("one account of the dashboard", () => {
     expect(month).toContain(
       "Profit +$2.00 Worse −$8.00 than vs the 30 days before"
     )
+    // Its line begins at zero the day before the first trade of these days, and the bars show all thirty.
+    expect(month).toMatch(
+      /When Total Dec 21, 2026 \$0\.00 Dec 22, 2026 −\$1\.00 /
+    )
+    expect(month).toContain("Dec 4 Dec 18 Jan 2")
     const all = words(account({ span: "all" }))
     expect(all).toContain("Profit +$12.00 Since the first trade")
     expect(all).not.toContain("days before")

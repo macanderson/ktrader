@@ -227,7 +227,10 @@ describe("what the bots trade", () => {
           0
         )
       ).toBe(bots[side].returns.all.pnl)
-    expect(bots.paper.profit.at(-1)?.pnl).toBe(bots.paper.returns.all.pnl)
+    // The line beside the profit ends where the profit stands.
+    expect(bots.paper.pulse.all.metrics.profit.line.at(-1)).toBe(
+      bots.paper.returns.all.pnl
+    )
     // The numbers to watch are the same trades, period by period.
     for (const side of ["paper", "real"] as const) {
       const { pulse, returns } = bots[side]
@@ -271,7 +274,6 @@ describe("what the bots trade", () => {
       SERIES_FACTS.map(({ series }) => series)
     )
     expect(bots.paper.returns.all.share).toBeNull()
-    expect(bots.paper.profit).toEqual([])
     expect(bots.paper.pulse.all.metrics.trades.value).toBe(0)
     expect(bots.paper.pulse.all.made).toHaveLength(1)
   })
