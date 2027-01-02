@@ -7,6 +7,7 @@ import { newsFor, readMemory } from "./messages.mjs"
 const NOW = Date.UTC(2026, 11, 28, 15)
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
+const DAY = 24 * HOUR
 const COMMIT = "a".repeat(40)
 
 const status = (changes = {}) => ({
@@ -35,8 +36,8 @@ const status = (changes = {}) => ({
 })
 
 /** Looks a minute apart, with one memory that goes from each to the next through the disk. */
-function owner(start = NOW) {
-  let memory = readMemory("")
+function owner(start = NOW, saved = "") {
+  let memory = readMemory(saved)
   let now = start - MINUTE
   const look = (facts = {}, after = MINUTE) => {
     now += after
@@ -960,11 +961,117 @@ describe("the versions", () => {
     const { look } = owner()
     expect(look({ release: { ...release, ready } })).toHaveLength(1)
     const more = { ...ready, package: "0.2.0", changes: [], count: 0 }
-    const [message] = look({ release: { ...release, ready: more } })
+    const [message] = look({ release: { ...release, ready: more } }, DAY)
     expect(message?.id).toBe(`ready-${COMMIT}-0.2.0`)
     expect(message?.text).toContain("version 0.2.0 of the private package")
     expect(message?.text).not.toContain("0 changes")
     expect(look({ release: { ...release, ready: more } })).toEqual([])
+  })
+
+  /** The nth version of a day, with all that changed since the version that trades. */
+  const nth = (n) => ({
+    ...ready,
+    commit: n.toString(16).padStart(40, "0"),
+    changes: Array.from({ length: n }, (_, k) => `Change ${n - k}`),
+    count: n,
+  })
+  const at = (n) => ({ release: { ...release, ready: n && nth(n) } })
+
+  it("sends one message about 20 versions in a day, and one about a failed job at once", () => {
+    const { look } = owner()
+    const well = { status: 200, body: { ok: true, late: [], problems: [] } }
+    const failed = {
+      status: 503,
+      body: { ok: false, late: ["news"], problems: ["The news job is late."] },
+    }
+    const sent = []
+    for (let minute = 0; minute <= DAY / MINUTE; minute += 1) {
+      // A version every hour, and a round of the health every five minutes. The job fails in the tenth hour.
+      const n = Math.min(20, 1 + Math.floor(minute / 60))
+      const round = Math.floor(minute / 5)
+      const jobs = round >= 120 ? failed : well
+      const health = { ts: NOW + round * 5 * MINUTE, jobs, recorder: null }
+      for (const message of look({ ...at(n), health }))
+        sent.push({ minute, ...message })
+    }
+    expect(sent.map(({ minute, subject }) => `${minute} ${subject}`)).toEqual([
+      "0 ktrader: a new version of the bot is ready",
+      // The second round that shows it.
+      "605 ktrader: a scheduled job of the web app needs a look",
+      // The next day begins.
+      "1440 ktrader: a new version of the bot is ready",
+    ])
+    // Everything since the version that trades, and not since the last message.
+    const last = sent.at(-1)
+    expect(last?.text).toContain(`Version ${nth(20).commit.slice(0, 7)} is`)
+    expect(last?.text).toContain("It has 20 changes since the version that")
+    for (const change of nth(20).changes)
+      expect(last?.text).toContain(`- ${change}\n`)
+    expect(last?.text).not.toContain("more.")
+  })
+
+  it("tells of a bot and of a failed move at once while a version waits for its day", () => {
+    const { look } = owner()
+    expect(look(at(1))).toHaveLength(1)
+    const move = {
+      ...{ id: "click-1", commit: COMMIT, askedTs: NOW, ts: NOW },
+      ...{ strategies: { paper: null, real: null }, state: "failed" },
+      problem: "The other version did not start.",
+    }
+    const paper = { status: status(LOST), before: null, startedTs: 0 }
+    const facts = { release: { ...at(2).release, move }, bots: { paper } }
+    expect(subjects(look(facts))).toEqual([
+      "ktrader: the paper bot has ended its run",
+      "ktrader: the bots were not moved to the other version",
+    ])
+  })
+
+  it("says how many changes the server's list leaves out", () => {
+    const { look } = owner()
+    const long = { ...nth(20), count: 57 }
+    const [message] = look({ release: { ...release, ready: long } })
+    expect(message?.text).toContain("It has 57 changes")
+    expect(message?.text).toContain("- Change 1\n- And 37 more.")
+  })
+
+  it("tells of no version that is gone, was told already or changes nothing of the bot", () => {
+    const { look } = owner()
+    expect(look(at(1))).toHaveLength(1)
+    // Another one came and was taken back while it waited.
+    expect(look(at(2))).toEqual([])
+    expect(look(at(1), 2 * DAY)).toEqual([])
+    // The bots have moved to the newest.
+    expect(look(at(null), DAY)).toEqual([])
+    const same = { ...nth(3), changes: [], count: 0 }
+    expect(look({ release: { ...release, ready: same } })).toEqual([])
+    // What changes nothing does not use up the day.
+    expect(look(at(4))).toHaveLength(1)
+  })
+
+  it("goes on from the memory of a server that told of every version, with none twice and none lost", () => {
+    // As that server wrote it: what it told last, and no moment.
+    const { readyToldTs, ...old } = { ...readMemory(""), ready: nth(1).commit }
+    expect(readyToldTs).toBeNull()
+    const { look } = owner(NOW, JSON.stringify(old))
+    expect(look(at(1))).toEqual([])
+    expect(look(at(2))).toEqual([])
+    expect(look(at(3), DAY - 2 * MINUTE)).toEqual([])
+    const [message, ...rest] = look(at(3))
+    expect(rest).toEqual([])
+    expect(message?.id).toBe(`ready-${nth(3).commit}`)
+    expect(look(at(3))).toEqual([])
+    // One that has told of none yet tells of the first at once.
+    const fresh = owner(NOW, JSON.stringify({ ...old, ready: null }))
+    expect(fresh.look(at(1))).toHaveLength(1)
+  })
+
+  it("leaves a memory from which a server of before tells what still waits", () => {
+    const { memory } = newsFor(
+      { ...readMemory(""), ready: nth(1).commit, readyToldTs: NOW },
+      { now: NOW + HOUR, bots: {}, server: null, ...at(2) }
+    )
+    // It compares this name with the version that is ready.
+    expect(memory.ready).toBe(nth(1).commit)
   })
 
   it("tells a move that failed once, and one that went well not at all", () => {
