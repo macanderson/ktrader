@@ -184,6 +184,9 @@ export function receive(thread: Thread, sent: ChatSent): Thread {
           : [])
       )
     }
+    // A server that is newer than this page sent it. The page goes on without.
+    default:
+      return thread
   }
 }
 

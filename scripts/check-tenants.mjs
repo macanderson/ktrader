@@ -49,6 +49,7 @@ const HOW_OFTEN = "Counts how often each account asks, in limits/."
 const FOR_ALL = {
   "apps/web/server/capabilities/often.ts": HOW_OFTEN,
   "apps/web/app/api/agent/message/route.ts": HOW_OFTEN,
+  "apps/web/app/api/agent/sessions/route.ts": HOW_OFTEN,
   "apps/web/app/api/agent/settings/route.ts": HOW_OFTEN,
   "apps/web/app/api/bot/commands/route.ts": HOW_OFTEN,
   "apps/web/app/api/bots/route.ts": HOW_OFTEN,

@@ -15,6 +15,11 @@ import {
 /** The list of sessions in the agent's drawer, and what can be done with an answer. */
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
+/** The middle of the month before last, so that all old ones are in one month on any day. */
+const OLD_MS = ((now) =>
+  now.getTime() - Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 2, 15))(
+  new Date()
+)
 
 const row = (
   id: string,
@@ -60,7 +65,7 @@ const rows = (): SessionRow[] => [
   }),
   coding("d", "Add gold to the page of markets", 3 * DAY, "done", 7.25),
   ...Array.from({ length: 24 }, (_, n) =>
-    row(`old${n}`, `An older talk, number ${n + 1}`, (40 + n / 24) * DAY)
+    row(`old${n}`, `An older talk, number ${n + 1}`, OLD_MS + n * HOUR)
   ),
   row("put-away", "A talk that is put away", 5 * DAY, { isArchived: true }),
 ]
@@ -171,9 +176,7 @@ test("reads ten more rows at a time, from the server", async ({ page }) => {
   const older = rowOf(page, "An older talk")
   const before = await older.count()
   expect(before).toBeGreaterThan(0)
-  const more = list(page).getByRole("button", {
-    name: /^Read more, \d+ left in /,
-  })
+  const more = list(page).getByRole("button", { name: /^Read more of/ })
   await more.click()
   await expect(older).toHaveCount(before + 10)
   expect(fake.asked.some((one) => one.includes("cursor="))).toBe(true)

@@ -240,9 +240,7 @@ function Group({
 }) {
   const isOpen = rows.length > 0
   const headingId = React.useId()
-  const moreWords = isLoading
-    ? "Loading"
-    : `Read more, ${count - rows.length} left`
+  const left = count - rows.length
   return (
     <section aria-labelledby={headingId} className="pt-1">
       <h3 id={headingId}>
@@ -295,11 +293,14 @@ function Group({
           variant="ghost"
           size="sm"
           disabled={isLoading}
-          aria-label={`${moreWords} in ${title}`}
           className="ml-6 text-muted-foreground touch-target"
           onClick={onMore}
         >
-          {moreWords}
+          <span>
+            {isLoading ? "Loading" : "Read more"}
+            <span className="sr-only"> of {title}</span>
+            {!isLoading && `, ${left} left`}
+          </span>
         </Button>
       )}
     </section>

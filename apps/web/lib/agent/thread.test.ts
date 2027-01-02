@@ -297,3 +297,8 @@ it("keeps the input of a change whose outcome nobody knows, also once it was sto
   ])
   expect(parseThread(JSON.stringify(thread))).toEqual(thread)
 })
+
+it("goes on without what it does not know, as from a newer server", () => {
+  const thread: Thread = { id: "talk", items: [] }
+  expect(receive(thread, { type: "later" } as never)).toBe(thread)
+})
