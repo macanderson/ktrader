@@ -12,7 +12,8 @@ import {
   type ToolAnswer,
 } from "@ktrader/agent/turn"
 import type { Message } from "@ktrader/agent/wire"
-import { type Chart, chartSummary } from "@ktrader/capabilities/chart"
+import type { Chart } from "@ktrader/capabilities/chart"
+import { chartSummary } from "@ktrader/capabilities/chart-summary"
 import {
   CAPABILITIES,
   isCapabilityName,
