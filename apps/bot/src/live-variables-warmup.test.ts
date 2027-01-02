@@ -115,6 +115,44 @@ describe("an index that has not been heard for long enough", () => {
     expect(inputsOf(one, long).odds).toBeGreaterThan(0)
   })
 
+  it("waits again when the clock stepped back a little before the gap was told", async () => {
+    const one = await lateAt([LONG], holed)
+    const [long = ""] = one.hashes
+    one.feed(NOON + 149.9 * SECOND)
+    one.variables.hear({ ...drop("trades"), seenTs: NOON + 148 * SECOND })
+    one.feed(NOON + 170 * SECOND)
+    expect(inputsOf(one, long).problem).toMatch(/has not been heard for the 30/)
+  })
+
+  it("gives no odds while the connection is down, before the span lacks too much", async () => {
+    const one = await lateAt([LONG])
+    const [long = ""] = one.hashes
+    one.feed(NOON + 149.9 * SECOND)
+    expect(inputsOf(one, long).odds).toBeGreaterThan(0)
+    one.variables.hear(drop("book"))
+    one.clock.runUntil(NOON + 151.9 * SECOND)
+    expect(inputsOf(one, long).problem).toBe("The index TESTI is not heard.")
+  })
+
+  it("counts an index from its first reading, when it was let in while the connection was down", async () => {
+    const first = NOON + 102 * SECOND
+    const late = events().filter(
+      (one) =>
+        one.type !== "index" || one.ts < NOON + 99 * SECOND || one.ts >= first
+    )
+    const model = modelWith([input("index_swing_60s_v1", "index")])
+    const one = await lateAt([model], late)
+    const [hash = ""] = one.hashes
+    const answers: number[] = []
+    for (let t = NOON + 101.9 * SECOND; t < NOON + 190 * SECOND; t += SECOND) {
+      one.feed(t)
+      if (inputsOf(one, hash).odds !== null) answers.push(t)
+    }
+    // The span, the age of the index, and the second that a reading counts for.
+    expect(answers[0]).toBeGreaterThan(first + (60 + 1 + 1) * SECOND)
+    expect(answers.length).toBeGreaterThan(10)
+  })
+
   it.each([
     ["nothing was told of", []],
     ["only facts were lost beside", [drop("facts")]],

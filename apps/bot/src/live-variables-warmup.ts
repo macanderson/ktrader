@@ -55,8 +55,11 @@ export interface Heard {
   settings: Registry["settings"]
   /** By column: `columnOf`. */
   variables: ReadonlyMap<string, Variable>
-  /** Since when every reading of this index has gone into the runner. Undefined: none does. */
-  since: (index: string) => number | undefined
+  /**
+   * Since when every reading of this index has gone into the runner that a row of `ts` can read.
+   * Undefined: none does, or the newest may be lost.
+   */
+  since: (index: string, ts: number) => number | undefined
   /** The newest facts of the market that the runner heard. */
   facts: MarketFacts | null
   /** The index that whoever wants the model named. */
@@ -81,7 +84,7 @@ export function unheardProblem(
     // A market reads the index that its facts name. Without them it has no number of it.
     const id = of === "index" ? index : (facts?.index ?? null)
     if (id === null) continue
-    const heard = since(id)
+    const heard = since(id, ts)
     if (heard === undefined) return `The index ${id} is not heard.`
     const { seconds, isAverage } = lookBackOf(variable, settings)
     // One second more: a reading counts for a second.

@@ -70,7 +70,11 @@ describe("a gap in a stream", () => {
     const seenTs = one.clock.now()
     // Of all markets, or of these alone: both reach the runner.
     one.variables.hear({ type: "gap", stream, tickers: null, seenTs })
-    one.clock.runUntil(seenTs + 2 * SECOND)
+    // The index goes on, so nothing but the gap can be in the way.
+    const index = events().filter(
+      (event) => event.type === "index" && event.seenTs > seenTs
+    )
+    feeder(one, index)(seenTs + 2 * SECOND)
     expect([one.at().odds, missingColumn(one.at())]).toEqual([null, column])
   })
 })

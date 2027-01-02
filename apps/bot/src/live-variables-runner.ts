@@ -84,10 +84,11 @@ export class VariablesRunner {
   private readonly markets = new Map<string, MarketFacts | null>()
   /** Since when it was told that the trades of all markets are complete. */
   private allSince = Infinity
-  /** The newest reading of each index, by its own time, and when it came. */
-  private readonly readings = new Map<string, { ts: number; seenTs: number }>()
-  /** When a connection last told that it lost something. It tells that before the next reading. */
-  private brokenTs = -Infinity
+  /** The time of the newest reading of each index, and whether a connection told a gap since. */
+  private readonly readings = new Map<
+    string,
+    { ts: number; isBroken: boolean }
+  >()
   /** Why it failed. The next market that no failed runner had starts a new one. */
   private failed: string | null = null
   /** The markets of failed runners, over all their failures. */
@@ -168,7 +169,7 @@ export class VariablesRunner {
         return
       }
       if (event.type === "gap" && event.stream !== "facts")
-        this.brokenTs = event.seenTs
+        for (const reading of this.readings.values()) reading.isBroken = true
       const ours = tickers?.filter(
         (one) => this.live.has(seriesOfTicker(one)) && !this.bad.has(one)
       )
@@ -204,7 +205,8 @@ export class VariablesRunner {
    * No event tells that readings of an index were lost. Where some are missing after a gap of the
    * markets, which come over the same connection, the index counts as heard only from here on. Where
    * some are missing and no gap was told, the source lacks them, and the table does too. A break of
-   * the index channel alone passes for that.
+   * the index channel alone passes for that. An index may be let in while the connection is down, so
+   * it counts from its first reading.
    */
   private noteReading({
     index,
@@ -213,9 +215,18 @@ export class VariablesRunner {
   }: Extract<MarketEvent, { type: "index" }>): void {
     const last = this.readings.get(index)
     if (last && ts <= last.ts) return
-    if (last && ts - last.ts > SECOND && this.brokenTs >= last.seenTs)
+    if (!last || (last.isBroken && ts - last.ts > SECOND))
       this.live.set(index, seenTs)
-    this.readings.set(index, { ts, seenTs })
+    this.readings.set(index, { ts, isBroken: false })
+  }
+
+  /** Since when an index was heard without a hole, for a row of the second that ends at `ts`. */
+  private heardSince(index: string, ts: number): number | undefined {
+    const last = this.readings.get(index)
+    const readTs = ts - this.options.registry.settings.ageSeconds.index * SECOND
+    // A reading is due by then that the broken connection may have lost.
+    if (last?.isBroken && readTs - last.ts >= SECOND) return undefined
+    return this.live.get(index)
   }
 
   private add(ticker: string, now: number): void {
@@ -365,7 +376,7 @@ export class VariablesRunner {
     return unheardProblem(columns, {
       settings: this.options.registry.settings,
       variables: this.variables,
-      since: (id) => this.live.get(id),
+      since: (id, ts) => this.heardSince(id, ts),
       facts: this.markets.get(ticker) ?? null,
       index,
       rows,
