@@ -2149,6 +2149,7 @@ export const CAPABILITIES = {
         "watch",
         "candidates",
         "shepherd",
+        "statements",
         "underlying-values",
       ]),
     }),

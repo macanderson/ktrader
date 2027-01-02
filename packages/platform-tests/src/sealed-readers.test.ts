@@ -117,6 +117,10 @@ const READERS: Readonly<
     uses: ["rest.markets"],
     seal: "open: the results of the markets that the account itself traded, for what its trades made",
   },
+  "apps/web/app/reports/marks.ts": {
+    uses: ["rest.candles", "rest.markets"],
+    seal: "sealed",
+  },
   "apps/web/app/strategies/load.ts": {
     uses: ["listTrials", "loadDataset"],
     seal: "sealed",

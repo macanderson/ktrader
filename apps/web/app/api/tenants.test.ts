@@ -286,6 +286,10 @@ const aMessage = (ids: Ids) => ({
   message: "What did the others trade?",
   history: [],
 })
+const ENTRY = {
+  ...{ day: "2026-12-30", kind: "interest", amount: "1.25", note: "Monthly" },
+}
+const ENTRY_ID = "entered:2026-12-30:interest:1250000:Monthly"
 const DECEMBER = "?from=2026-12-01&to=2026-12-31&manual=1&balances=1"
 
 /** What is asked of each route, with the ids of somebody. Null: see the tests further down. */
@@ -446,8 +450,26 @@ const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
   "artifacts/[id]/picture": ({ artifact: id }) => [{ params: { id } }],
   // Each reading has a test of its own below.
   "pages/[name]": null,
-  "reports/statement": () => [{}, { query: DECEMBER }],
+  "reports/statement": ({ bot }) => [
+    {},
+    { query: DECEMBER },
+    { query: `?money=paper&balances=1&bot=paper&bot=${bot}` },
+  ],
   "reports/statement/pdf": () => [{}, { query: DECEMBER }],
+  "reports/statement/csv": ({ bot }) => [
+    { query: `?money=paper&list=trades&bot=paper&bot=${bot}` },
+    { query: "?money=paper&balances=1&list=cash" },
+  ],
+  "reports/statement/save": () => [
+    { method: "POST", query: "?money=paper&balances=1" },
+  ],
+  "reports/entries": () => [
+    {},
+    { method: "POST", body: { add: ENTRY } },
+    { method: "POST", body: { file: "day,kind,amount\n2026-12-30,credit,2" } },
+    {},
+    { method: "POST", body: { remove: ENTRY_ID } },
+  ],
   "session/csp": () => [{ method: "POST", body: { "csp-report": {} } }],
   session: () => [{}],
   "session/sign-out": () => [{ method: "POST" }],
@@ -746,7 +768,11 @@ const MARKETS = [{ series: "KXBTC15M" }]
 
 /** The inputs of each capability that a member may have. The others are the super user's. */
 const INPUTS: Partial<Record<CapabilityName, (ids: Ids) => object[]>> = {
-  account_statement: () => [{}, { manual: true, balances: true }],
+  account_statement: () => [
+    {},
+    { manual: true, balances: true },
+    { money: "paper", balances: true },
+  ],
   accounts_read: nothing,
   agent_settings_read: nothing,
   agent_settings_save: () => [{ effort: "high" }],
@@ -862,6 +888,9 @@ const INPUTS: Partial<Record<CapabilityName, (ids: Ids) => object[]>> = {
   ],
   settings_read: nothing,
   signals_now: nothing,
+  statement_entries_add: () => [{ entries: [ENTRY] }],
+  statement_entry_remove: () => [{ id: ENTRY_ID }],
+  statement_save: () => [{ money: "paper", balances: true }],
   strategy_delete: (ids) => [{ strategies: [`saved:${ids.rule}`] }],
   strategy_restore: (ids) => [{ strategies: [`saved:${ids.rule}`] }],
   strategy_runs: (ids) => [

@@ -67,7 +67,10 @@ import { GET as getKalshiCheck } from "./kalshi/check/route"
 import { POST as postMcp } from "./mcp/route"
 import { GET as getPage } from "./pages/[name]/route"
 import { GET as getHealth } from "./recorder/health/route"
+import { GET as getEntries, POST as postEntries } from "./reports/entries/route"
+import { GET as getStatementCsv } from "./reports/statement/csv/route"
 import { GET as getStatementPdf } from "./reports/statement/pdf/route"
+import { POST as postStatementSave } from "./reports/statement/save/route"
 import { GET as getStatement } from "./reports/statement/route"
 import { GET as getSession } from "./session/route"
 import { GET as getSettings, POST as postSettings } from "./settings/route"
@@ -312,6 +315,19 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
   [
     "GET /api/reports/statement/pdf",
     () => getStatementPdf(get("/api/reports/statement/pdf")),
+  ],
+  [
+    "GET /api/reports/statement/csv",
+    () => getStatementCsv(get("/api/reports/statement/csv")),
+  ],
+  [
+    "POST /api/reports/statement/save",
+    () => postStatementSave(post("/api/reports/statement/save", {})),
+  ],
+  ["GET /api/reports/entries", () => getEntries(get("/api/reports/entries"))],
+  [
+    "POST /api/reports/entries",
+    () => postEntries(post("/api/reports/entries", { remove: "entered:x" })),
   ],
   ["GET /api/start", () => getStart()],
   ["GET /api/stream", () => getStream(get("/api/stream"))],

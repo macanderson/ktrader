@@ -57,6 +57,11 @@ const WITHOUT_LINE: Readonly<Record<string, string>> = {
   artifact_revise: A_REPORT,
   artifact_rename: A_REPORT,
   artifact_delete: A_REPORT,
+  statement_save: A_REPORT,
+  statement_entries_add:
+    "is a line of the owner's cash, and names no experiment",
+  statement_entry_remove:
+    "is a line of the owner's cash, and names no experiment",
   session_archive: A_SESSION,
   session_topic_set: A_SESSION,
   session_delete: A_SESSION,
