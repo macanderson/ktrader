@@ -76,6 +76,7 @@ const ROUTES: Record<string, Entry> = {
   "bot/activity GET": ["bot_activity"],
   "bot/commands POST": Object.values(COMMANDS),
   "bot/history GET": ["bot_history"],
+  "bot/marks GET": ["bot_positions"],
   "bot/own-trades POST": ["own_price_save"],
   "bot/report GET": ["bot_report"],
   "bot/runs/delete POST": ["bot_run_delete"],
@@ -89,6 +90,9 @@ const ROUTES: Record<string, Entry> = {
   "jobs/health GET": ["system_health"],
   "kalshi/check GET": ["kalshi_check"],
   "recorder/health GET": ["system_health"],
+  "reports/statement GET": ["account_statement"],
+  "reports/statement/pdf GET":
+    "The same statement laid out as a PDF for a person to keep. account_statement has its numbers.",
   "session GET": "It says who is signed in to a browser.",
   "session POST": "Signing in takes the owner's key.",
   "session/csp POST": "Browsers report blocked content here.",

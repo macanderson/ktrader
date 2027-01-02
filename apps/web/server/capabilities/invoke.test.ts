@@ -482,6 +482,7 @@ describe("every capability", () => {
     bot_history: { bot: "paper" },
     bot_activity: { bot: "paper" },
     bot_report: { bot: "paper" },
+    bot_positions: { bot: "paper" },
     bot_delays: { bot: "paper" },
     bot_capture: { bot: "paper" },
     bot_review: { bot: "paper" },

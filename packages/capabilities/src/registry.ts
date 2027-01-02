@@ -983,7 +983,7 @@ export const CAPABILITIES = {
   trading_overview: capability({
     title: "What the bots trade",
     description:
-      "Every contract type that a bot trades, is assigned or once traded, by asset class: what the first two bots, paper and real, made there, and for each strategy whether its trades are better or worse than its test. Begins with what each bot made today, in 7 days, in 30 days and in all. Give contract for one contract type alone with its newest trades and every strategy that is tested there, whether or not a bot trades it. bots_list has every other bot.",
+      "Every contract type that a bot trades, is assigned or once traded, by asset class: what the first two bots, paper and real, made there, and for each strategy whether its trades are better or worse than its test. Begins with what each bot made today, in 7 days, in 30 days and in all, and with its pulse as on the dashboard: profit, return, win rate, trades, profit per trade, fees and largest fall for 7 days, 30 days and all time, each against the period before (better, worse, same, more, less), and what each day made. Give contract for one contract type alone with its newest trades and every strategy that is tested there, whether or not a bot trades it. bots_list has every other bot.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -1015,7 +1015,7 @@ export const CAPABILITIES = {
   bot_ledger: capability({
     title: "Read the profit and loss of a run",
     description:
-      "One run of a bot, trade by trade: what was bought, what it was sold for or that it was held to the close, the edge at the time of the trade, fees and profit. With the totals, how many trades and how much profit the tests expected in the same time, for the run and for each strategy, and the runs of the bot before it. monthsAgainstTheProjection holds each month against the tests from before the run: the markets found and projected, the range in dollars at the markets found, and a verdict on the edge that goes by one contract. Say the range, what it rests on and how far to trust the verdict with it. With class, asset or kind, the totals, trades, strategies, months, runs and what they are held against are about those contracts alone, and run.everyContract has the totals of all of the run beside them.",
+      "One run of a bot, trade by trade: what was bought, what it was sold for or that it was held to the close, the edge at the time of the trade, fees and profit, and where the log tells it, what the coin cost when the bot bought, the strike, and how far the coin was from it, above zero when it was over it. With the totals, how many trades and how much profit the tests expected in the same time, for the run and for each strategy, and the runs of the bot before it. monthsAgainstTheProjection holds each month against the tests from before the run: the markets found and projected, the range in dollars at the markets found, and a verdict on the edge that goes by one contract. Say the range, what it rests on and how far to trust the verdict with it. With class, asset or kind, the totals, trades, strategies, months, runs and what they are held against are about those contracts alone, and run.everyContract has the totals of all of the run beside them.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -1207,6 +1207,43 @@ export const CAPABILITIES = {
       to: newYorkDay("The last day of the period."),
       ...contracts,
     }),
+  }),
+  account_statement: capability({
+    title: "Read the statement of the account at Kalshi",
+    description:
+      "The statement of the owner's account at Kalshi between two days, as on the Reports page and in its PDF, from Kalshi's own lists of fills, settlements, deposits, withdrawals and credits. By default, as the owner wants it, it counts only what ktrader's bots traded and shows profit alone. manual also counts the orders placed by hand at Kalshi. balances adds cash: the balance at the start and the end, deposits, withdrawals, credits and every line that moved cash, all exchanges and subaccounts together. againstThePeriodBefore holds each number to watch against as many days before, with a verdict: better, worse, same, more or less. A trade is one market with all its orders, counts on the New York day of its last fill, and has a profit, after fees, once its market has a result. An order is a bot's when ktrader booked a fill of it or it has a client order id. Without days it is about the whole account. bot_report has the sums of one bot from ktrader's record.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({
+      from: newYorkDay("The first day of the period."),
+      to: newYorkDay("The last day of the period."),
+      manual: z
+        .boolean()
+        .default(false)
+        .describe("Also count the trades placed by hand at Kalshi."),
+      balances: z
+        .boolean()
+        .default(false)
+        .describe(
+          "Also show balances, deposits, withdrawals, credits and every line of the cash."
+        ),
+      most: z
+        .int()
+        .min(0)
+        .max(500)
+        .default(50)
+        .describe(
+          "How many of the newest trades, confirmations and cash lines to list."
+        ),
+    }),
+  }),
+  bot_positions: capability({
+    title: "Read what a bot holds, as a trading desk shows it",
+    description:
+      "Every contract that a bot holds of its own orders, each with: the side and the contracts, what they cost; both sides of the market right now, YES and NO, each with its best bid and ask and how many prices and contracts wait on its bids and its asks in Kalshi's order book; what the coin costs now (Kraken's last trade) and what it cost when the bot bought (the index that the bot saw, averaged by the contracts of each buy); the strike, which is the price to beat of an up-or-down contract or the level of an hourly one; how far the coin is from the strike now and was at the buy, in dollars and percent, above zero when it is over the strike, with the side that wins if it stays there; the profit after fees if it were sold now, if it wins and if it loses; and when it closes. A bid for NO is an offer of YES at 100 minus its price, so each side is the same orders seen from the other end. problems says what could not be read. bot_status has the orders that wait, market_read the whole book of one contract.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({ bot }),
   }),
   bot_delays: capability({
     title: "Read how fast a bot's orders were",

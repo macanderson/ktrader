@@ -793,8 +793,47 @@ they are worked out. With too few trades to tell luck from a difference it says 
 takes, and without a test on that series it says that there is nothing to compare.
 
 **Every trade is a line** (`RunTrades` in `apps/web/components/bot/run-trades.tsx`): what was
-bought, what was sold or that it was held to the close and how that ended, the edge at the
-trade, the fees and the profit.
+bought, what the coin cost then and how far that was from the strike, what was sold or that it
+was held to the close and how that ended, the edge at the trade, the fees and the profit. The
+coin's price is `index` of the signal line of each buy, averaged by the contracts of each order.
+The strike of a market that ended comes from the `outcomes` table and the level of an hourly
+contract from its ticker, so a 15-minute trade that is still open has a price and no distance
+there.
+
+**What is open is a table of positions** (`PositionTable` in
+`apps/web/components/bot/position-table.tsx`, on the Now tab), one row for each contract that
+the bot holds:
+
+| Column              | Says                                                                                                                                    |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Position            | The contracts and the side, the contract, and when it closes                                                                            |
+| Paid                | The average price of a contract and the cost in all                                                                                     |
+| If sold now         | The profit after fees at the bid of the side that is held, and that bid                                                                 |
+| Up or yes           | The bid and the ask of that side, each with the contracts that wait in Kalshi's order book and at how many prices                       |
+| Down or no          | The same for the other side. A bid for NO is an offer of YES at 100¢ minus its price, so the two are one book seen from both ends       |
+| At the close        | The profit if the side that is held wins, and the loss if the other one does                                                            |
+| Coin                | What the coin costs now, and what it cost when the bot bought                                                                           |
+| Strike and distance | The strike, and the coin's price minus the strike now and at the buy, in dollars and percent, with the side that wins if it stays there |
+
+With room it is a table with one heading row. On a phone each row is a block whose cells carry
+their label. The numbers come from two places, joined by `positionRows` in
+`apps/web/app/bot/position-rows.ts`:
+
+- **This browser** reads the prices of Bitcoin's current 15-minute contract by itself, many times
+  a second. Where it does, its bid and ask stand in the row, and the worth that `holdingOf` in
+  `apps/web/app/bot/live.ts` worked out from them.
+- **The server** reads every contract that the bot holds (`readPositionMarks` in
+  `apps/web/app/api/bot/marks.ts`, `GET /api/bot/marks`, `bot_positions` for an agent): Kalshi's
+  public order books and market descriptions, and Kraken's last trade of each coin. The Desk asks
+  for it every 3 seconds, and only while the Now tab shows a bot that holds something
+  (`useMarks`). The server asks Kalshi and Kraken once for all who ask within 1.5 seconds, and
+  reads the signal log for the buys only when the holdings have changed. Where a source does
+  not answer, its cells say that the number is missing and a line below the table says why.
+
+The numbers are worked out in `packages/core/src/records/position-marks.ts`: `bothSides` turns a
+book into the two sides, `strikeGap` is the distance to the strike, and `entrySeen` is the coin's
+price at the buys. A browser test reads made-up markets (`mark-samples.ts`), so it never asks
+Kalshi.
 
 **A row opens to every decision.** The row that is open is the strategy that the call and the
 decisions in it are about (`LiveViewProvider` in `components/bot/live-view.tsx`). This browser

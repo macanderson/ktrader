@@ -2,26 +2,26 @@
 
 import { contractsText } from "@ktrader/core/orders"
 import { Button } from "@ktrader/ui/components/button"
-import { Explain } from "@ktrader/ui/kit/explain"
 import { Panel } from "@ktrader/ui/kit/panel"
-import { cents, countdown, timeOfDay } from "@ktrader/ui/lib/format"
-import { callWord } from "@ktrader/ui/lib/words"
+import { cents, timeOfDay } from "@ktrader/ui/lib/format"
 
 import type { TradeRecord } from "@/app/bot/api"
-import type { Holding, Waiting } from "@/app/bot/live"
-import { goalWords } from "@/app/bot/live-words"
-import { paidDollars } from "@/app/bot/small-money"
+import type { Waiting } from "@/app/bot/live"
+import type { PositionMarks } from "@/app/bot/marks"
+import { positionRows } from "@/app/bot/position-rows"
 import { tickerName } from "@/lib/records"
 
 import { Amount, SideMark, useLiveView } from "./live-view"
+import { PositionTable } from "./position-table"
 
 /**
- * What the bot has in the market right now, one line for each position and each order: what
- * it is, what it makes if it is sold now, and what it can still win or lose.
+ * What the bot has in the market right now: a table of what it holds (`PositionTable`), one
+ * line for each order that waits, and the newest results.
  */
 export function OpenTrades({
   now,
   isKnown,
+  marks = null,
   record,
   failed,
   clearOrders,
@@ -30,6 +30,8 @@ export function OpenTrades({
   now: number
   /** Whether a bot has said what it holds. */
   isKnown: boolean
+  /** What the server read of the markets that the bot holds. Null until it has answered, and where nobody asks. */
+  marks?: PositionMarks | null
   /** Null until it has been read. */
   record: TradeRecord | null
   /** Why it could not be read. */
@@ -42,6 +44,7 @@ export function OpenTrades({
   return (
     <Panel
       title="Open trades"
+      details={<HowToReadIt />}
       fact={
         (holdings.length > 0 || waiting.length > 0) &&
         [
@@ -69,14 +72,27 @@ export function OpenTrades({
           {nextTs !== null && ` The bot decides next at ${timeOfDay(nextTs)}.`}
         </p>
       ) : (
-        <ul className="divide-y rounded-xl border bg-card">
-          {holdings.map((holding) => (
-            <HoldingRow key={holding.ticker} holding={holding} now={now} />
-          ))}
-          {waiting.map((each) => (
-            <WaitingRow key={each.order.clientId} waiting={each} />
-          ))}
-        </ul>
+        <div className="grid gap-3">
+          {holdings.length > 0 && (
+            <PositionTable rows={positionRows(holdings, marks)} now={now} />
+          )}
+          {holdings.length > 0 &&
+            marks?.problems.map((problem) => (
+              <p key={problem} className="text-ui text-muted-foreground">
+                {problem}
+              </p>
+            ))}
+          {waiting.length > 0 && (
+            <ul
+              aria-label="Orders that wait"
+              className="divide-y rounded-xl border bg-card"
+            >
+              {waiting.map((each) => (
+                <WaitingRow key={each.order.clientId} waiting={each} />
+              ))}
+            </ul>
+          )}
+        </div>
       )}
       {clearOrders}
       <LastResults record={record} failed={failed} />
@@ -84,82 +100,30 @@ export function OpenTrades({
   )
 }
 
-function HoldingRow({ holding, now }: { holding: Holding; now: number }) {
-  const { ticker, kind, position, worth, closeTs, isOver } = holding
-  const { side, qty, entry, exit, ifSold, ifWon, ifLost } = worth
-  const other = side === "yes" ? "no" : "yes"
-  return (
-    <li className="grid gap-1 px-4 py-3">
-      <div className="flex items-baseline justify-between gap-4">
-        <div className="min-w-0">
-          <p className="flex items-center gap-1 font-semibold">
-            <span>
-              {contractsText(qty)} <SideMark kind={kind} side={side} />
-            </span>
-            {!isOver && (
-              <Explain about="this trade">{goalWords(holding)}</Explain>
-            )}
-          </p>
-          <p className="text-ui text-soft">{tickerName(ticker)}</p>
-        </div>
-        <p className="shrink-0 text-right">
-          {isOver ? (
-            <span className="text-ui text-muted-foreground">
-              Closed, waiting for the result
-            </span>
-          ) : ifSold === null ? (
-            <>
-              <span className="block font-medium tabular-nums">
-                {closeTs === null ? "Open" : countdown(closeTs - now)}
-              </span>
-              <span className="text-xs text-muted-foreground">
-                {closeTs === null ? "No price right now" : "to its close"}
-              </span>
-            </>
-          ) : (
-            <>
-              <span className="text-lg font-semibold">
-                <Amount amount={ifSold} />
-              </span>
-              <span className="block text-xs text-muted-foreground">
-                if sold now
-              </span>
-            </>
-          )}
-        </p>
-      </div>
-      <dl className="flex flex-wrap gap-x-5 gap-y-1 text-ui">
-        <Fact label="Paid">
-          {cents(entry)} each, {paidDollars(position.cost)} in all
-        </Fact>
-        {exit !== null && !isOver && (
-          <Fact label="Sells for">{cents(exit)}</Fact>
-        )}
-        <Fact label={`${callWord(kind, side)} wins`}>
-          <Amount amount={ifWon} />
-        </Fact>
-        <Fact label={`${callWord(kind, other)} wins`}>
-          <Amount amount={ifLost} />
-        </Fact>
-        {closeTs !== null && !isOver && (
-          <Fact label="Closes">{timeOfDay(closeTs)}</Fact>
-        )}
-      </dl>
-    </li>
-  )
-}
-
-const Fact = ({
-  label,
-  children,
-}: {
-  label: string
-  children: React.ReactNode
-}) => (
-  <div className="flex gap-1.5">
-    <dt className="text-muted-foreground">{label}</dt>
-    <dd className="font-medium tabular-nums">{children}</dd>
-  </div>
+const HowToReadIt = () => (
+  <>
+    <p>
+      Each row is one contract that the bot holds. Every market has two sides,
+      and each side has its own prices: the bid is what a buyer pays for it
+      right now, the ask is what a seller wants. Beside each stands what waits
+      in Kalshi’s order book: how many contracts, and at how many prices.
+    </p>
+    <p>
+      “If sold now” is what the trade makes after fees at the bid of the side
+      that the bot holds. “At the close” is what it makes if that side wins, and
+      what it loses if the other one does.
+    </p>
+    <p>
+      The coin’s price now is the last trade on Kraken. The price at the buy is
+      the index that the bot saw when it bought, averaged over its buys.
+    </p>
+    <p>
+      The strike is the price that decides the contract. The distance is the
+      coin’s price minus the strike, in dollars and in percent of the strike:
+      above zero means the coin is over it. The mark behind it names the side
+      that wins if the coin stays there.
+    </p>
+  </>
 )
 
 function WaitingRow({

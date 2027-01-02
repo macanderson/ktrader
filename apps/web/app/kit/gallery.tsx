@@ -5,6 +5,7 @@ import { contractUrl } from "@ktrader/kalshi/links"
 import { Button, buttonVariants } from "@ktrader/ui/components/button"
 import { CalibrationChart } from "@ktrader/ui/kit/calibration-chart"
 import { CallCard } from "@ktrader/ui/kit/call-card"
+import { DayBars } from "@ktrader/ui/kit/day-bars"
 import { Countdown, WindowBar } from "@ktrader/ui/kit/countdown"
 import { EdgeChip } from "@ktrader/ui/kit/edge-chip"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
@@ -13,6 +14,7 @@ import { EquityChart } from "@ktrader/ui/kit/equity-chart"
 import { FeedBadge } from "@ktrader/ui/kit/feed-badge"
 import { LadderTable } from "@ktrader/ui/kit/ladder-table"
 import { LandingChart } from "@ktrader/ui/kit/landing-chart"
+import { MetricRow, MetricTile } from "@ktrader/ui/kit/metric-tile"
 import { OddsCompare } from "@ktrader/ui/kit/odds-compare"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { PickTable } from "@ktrader/ui/kit/pick-table"
@@ -29,6 +31,7 @@ import {
   NO_TRADE_WORDS,
   STOP_WORDS,
 } from "@ktrader/ui/lib/words"
+import { signedDollars } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
 import { InboxIcon } from "lucide-react"
 import Link from "next/link"
@@ -71,6 +74,13 @@ const HREF = contractUrl(windowSpec)
 const linkTo = (ticker: string) => contractUrl({ ticker })
 const keysOf = <T extends string>(words: Record<T, unknown>) =>
   Object.keys(words) as T[]
+
+/** A profit that adds up over a week, and what each of its days made, in micro-dollars. */
+const SAMPLE_LINE = [-2, 58, 78, 98, 124, 176.6, 172.6]
+const SAMPLE_DAYS = SAMPLE_LINE.map((sum, at) => ({
+  day: `2026-12-${22 + at}`,
+  value: Math.round((sum - (SAMPLE_LINE[at - 1] ?? 0)) * 1_000_000),
+}))
 
 const PRICE = sampleDesk.index?.value ?? null
 const { openTs, closeTs, floorStrike } = windowSpec
@@ -385,6 +395,14 @@ export function Gallery() {
         <State name="The first trade">
           <EquityChart points={smallStakes.slice(1, 2)} label="Profit today" />
         </State>
+        <State name="Profit each day">
+          <DayBars
+            days={SAMPLE_DAYS}
+            label="Profit after fees of each day"
+            flat={1_000_000}
+            say={signedDollars}
+          />
+        </State>
         <State name="An edge that fades">
           <EdgeChart points={fadingEdge} days={30} />
         </State>
@@ -406,6 +424,44 @@ export function Gallery() {
             <StatTile label="Calls" value="3,599" note="21 days" />
             <StatTile label="Not known" value={null} note="Needs a day" />
           </StatRow>
+        </State>
+        <State name="Metric tiles">
+          <MetricRow>
+            <MetricTile
+              label="Profit"
+              value="+$172.60"
+              explain="What the trades of these days made after fees."
+              verdict="better"
+              change="+$7.60"
+              against="the 7 days before"
+              line={SAMPLE_LINE}
+            />
+            <MetricTile
+              label="Largest fall"
+              value="$4.00"
+              verdict="worse"
+              change="+$4.00"
+              against="the 7 days before"
+              line={[0, 0, 0, 0, 0, 0, 4]}
+            />
+            <MetricTile
+              label="Trades"
+              value="117"
+              verdict="more"
+              change="+42"
+              against="the 7 days before"
+              line={[15, 15, 15, 15, 15, 21, 21]}
+            />
+            <MetricTile
+              label="Win rate"
+              value={null}
+              verdict={null}
+              change={null}
+              against="the 7 days before"
+              alone="No trades in these 7 days"
+              line={[null, null, null]}
+            />
+          </MetricRow>
         </State>
         <State name="Countdowns">
           <div className="grid gap-4 text-3xl display">
