@@ -23,6 +23,7 @@ import {
 import { noonOf } from "@/app/reports/words"
 import { type Column, DataTable } from "@/components/data-table"
 import { Money } from "@/components/money"
+import { SwipeRow } from "@/components/swipe-row"
 import { sideOn, tickerName } from "@/lib/records"
 
 /** A name, its value and what has to be said about it, with the meaning behind an icon. */
@@ -148,7 +149,7 @@ export function Groups({ ready }: { ready: ReadyStatement }) {
     >
       {shown ? (
         <>
-          <div className="-mx-4 mb-4 overflow-x-auto px-4 md:mx-0 md:px-0">
+          <SwipeRow className="mb-4">
             <Segmented
               label="Groups"
               className="w-max"
@@ -158,7 +159,7 @@ export function Groups({ ready }: { ready: ReadyStatement }) {
                 ...{ value: grouping, label: title },
               }))}
             />
-          </div>
+          </SwipeRow>
           <DataTable
             caption={`Profit ${shown.title.toLowerCase()}`}
             rows={shown.rows}

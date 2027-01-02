@@ -99,8 +99,11 @@ export function StatusBar({
           >
             <BrandMark className="h-6" />
           </Link>
-          <FeedStatus />
-          {hasPrice && <BitcoinPrice />}
+          {/* On a phone the price stands below the word: side by side, one of them was cut off. */}
+          <div className="flex min-w-0 flex-col sm:contents">
+            <FeedStatus />
+            {hasPrice && <BitcoinPrice />}
+          </div>
         </div>
         {accounts ? (
           <CallAndTotalsRow

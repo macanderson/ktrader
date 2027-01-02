@@ -13,7 +13,8 @@ export default function SignInLayout({ children }: LayoutProps<"/sign-in">) {
           className="-top-[45%] left-20 h-[190%] text-raised md:left-1/3 lg:-top-[70%] lg:-right-[30%] lg:left-auto lg:h-[165%]"
           armClassName="fill-up-mark"
         />
-        <Wordmark className="h-6 lg:h-8" />
+        {/* Without `self-start` the box stretches it and the name lands on the mint arm, where nobody can read it. */}
+        <Wordmark className="h-6 self-start lg:h-8" />
         <div>
           <p className="max-w-[7ch] text-[clamp(2.5rem,6.5vw,6rem)] headline leading-[0.94]">
             The price is wrong.
