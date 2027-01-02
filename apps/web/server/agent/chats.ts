@@ -43,6 +43,7 @@ import { ownDocument } from "./own-document"
 import {
   heldAfter,
   heldWith,
+  interrupting,
   MOST_QUEUED,
   type Queue,
   queueOf,
@@ -220,6 +221,18 @@ export function chatsOf(store: DocumentStore, viewer: Viewer) {
   const loadAnswer = (key: AnswerKey): Promise<Loaded<Answer>> =>
     answerAt(key).load(store)
 
+  /** Stops the answer that message `id` interrupts, while that one runs. */
+  async function stopFor(
+    id: string,
+    chat: Chat | null,
+    work: AnswerKey | null,
+    now: number
+  ): Promise<void> {
+    const item = chat && queueOf(chat).items.find((one) => one.id === id)
+    if (work && item?.isNow && item.interrupts === work.turn)
+      await stopAnswer(work, now)
+  }
+
   /** Writes down that an answer has to stop. */
   async function stopAnswer(key: AnswerKey, now: number): Promise<void> {
     await updateDocument(store, answerAt(key), (answer) => {
@@ -268,6 +281,9 @@ export function chatsOf(store: DocumentStore, viewer: Viewer) {
       const found =
         value && last && !isBusy ? heldAfter(value, last, now) : value
       let next = step(found, isBusy)
+      // One that was written while that answer ran and arrives after its end is held like the others.
+      if (next && last && !isBusy && found && queueOf(found).items.length === 0)
+        next = heldAfter(next, last, now)
       if (next && !isBusy && next.turns.length === (value?.turns.length ?? 0))
         next = withFirstBegun(next, now)
       if (next === null || next === value)
@@ -315,16 +331,16 @@ export function chatsOf(store: DocumentStore, viewer: Viewer) {
      * interrupts stops that answer.
      */
     async begin(asked: MessageAsked, now: number): Promise<Begun> {
-      const { conversation, id, history, when } = asked
+      const { conversation, id, history } = asked
       const came = { isNew: false, isFull: false }
-      const { chat, work, isBusy } = await update(
+      const { chat, work } = await update(
         conversation,
         now,
         (found, isRunning) => {
           const before: Chat = found ?? {
             ...{ owner, id: conversation, before: history, turns: [] },
           }
-          const { items, held, removed } = queueOf(before)
+          const { items, removed } = queueOf(before)
           came.isNew =
             !before.turns.some((turn) => turn.id === id) &&
             !items.some((item) => item.id === id) &&
@@ -332,16 +348,12 @@ export function chatsOf(store: DocumentStore, viewer: Viewer) {
           came.isFull = came.isNew && items.length >= MOST_QUEUED
           if (came.isFull) return found
           if (came.isNew) return withMessage(before, asked, isRunning, now)
-          return when === "now" &&
-            items.some((item) => item.id === id && !item.isNow)
-            ? withQueue(before, stepped({ held, items }, { kind: "now", id }))
-            : found
+          return found
         }
       )
       if (came.isFull || !chat) return { ok: false, why: "full" }
       const isQueued = queueOf(chat).items.some((item) => item.id === id)
-      if (isQueued && when === "now" && isBusy && work)
-        await stopAnswer(work, now)
+      await stopFor(id, chat, work, now)
       return {
         ok: true,
         isNew: came.isNew,
@@ -361,21 +373,17 @@ export function chatsOf(store: DocumentStore, viewer: Viewer) {
       step: QueueStep,
       now: number
     ): Promise<Arranged> {
-      const came = {
-        why: null as "sent" | "gone" | null,
-        isThere: false,
-      }
-      const { chat, work, isBusy } = await update(
+      const came = { why: null as "sent" | "gone" | null }
+      const { chat, work } = await update(
         conversation,
         now,
-        (found) => {
+        (found, isBusy) => {
           came.why = found ? null : "gone"
           if (!found) return null
           const { items, held, removed } = queueOf(found)
           if (step.kind !== "resume") {
             const { id } = step
-            came.isThere = items.some((item) => item.id === id)
-            if (!came.isThere) {
+            if (!items.some((item) => item.id === id)) {
               const isSent = found.turns.some((turn) => turn.id === id)
               // What was wanted is so already.
               const isDone =
@@ -388,13 +396,23 @@ export function chatsOf(store: DocumentStore, viewer: Viewer) {
             }
           }
           const next = stepped({ held, items }, step)
-          // A message that the owner has just touched is not late.
-          const touched =
-            step.kind === "now" || step.kind === "save"
-              ? next.items.map((item) =>
-                  item.id === step.id ? { ...item, askedTs: now } : item
-                )
-              : next.items
+          const running = isBusy ? found.turns.at(-1)?.id : undefined
+          const touched = next.items.map((item) => {
+            const isIt = "id" in step && item.id === step.id
+            if (!isIt || (step.kind !== "now" && step.kind !== "save"))
+              return item
+            // Pressed a second time it still means the same answer.
+            const wasNow = items.some(
+              ({ id, isNow }) => id === item.id && isNow
+            )
+            // A message that the owner has just touched is not late.
+            return {
+              ...(step.kind === "now" && !wasNow
+                ? interrupting(item, running)
+                : item),
+              askedTs: now,
+            }
+          })
           return withQueue(found, {
             held: next.held,
             items: touched,
@@ -403,8 +421,7 @@ export function chatsOf(store: DocumentStore, viewer: Viewer) {
         }
       )
       if (came.why !== null) return { ok: false, why: came.why }
-      if (step.kind === "now" && came.isThere && isBusy && work)
-        await stopAnswer(work, now)
+      if (step.kind === "now") await stopFor(step.id, chat, work, now)
       return { ok: true, queue: chat && queueShown(chat), work }
     },
 

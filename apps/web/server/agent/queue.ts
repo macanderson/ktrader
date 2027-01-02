@@ -25,6 +25,8 @@ const MOST_REMOVED = 50
 export interface Queued extends QueuedShown {
   /** When the owner wrote it, or last touched it. */
   askedTs: number
+  /** The answer that it stops (`isNow`). No other one, also when the same click or message arrives late. */
+  interrupts?: string
   model?: string
   effort?: Effort
 }
@@ -71,16 +73,29 @@ const turnOf = (
   ...(effort !== undefined && { effort }),
 })
 
+/** As it is once it interrupts the answer that runs, if one does. */
+export const interrupting = (item: Queued, running?: string): Queued => {
+  const { interrupts: _, ...rest } = item
+  return { ...rest, ...(running !== undefined && { interrupts: running }) }
+}
+
 /** With the first one begun, when it may go out. Only for a conversation in which no answer runs. */
 export function withFirstBegun(chat: Chat, now: number): Chat {
   const queue = queueOf(chat)
   const [first, ...items] = queue.items
   if (!first || !isDue(queue)) return chat
   return {
-    ...withQueue(chat, { items }),
+    ...withQueue(chat, { items, held: heldBehind(queue.held, items) }),
     turns: [...chat.turns, turnOf(first, now)],
   }
 }
+
+/**
+ * What still holds `items` once a message in front of them begins. With none left the next queue is
+ * a new one, and whatever began is the reply to what was asked.
+ */
+const heldBehind = (held: Held | null, items: Queued[]): Held | null =>
+  held === "asked" || items.length === 0 ? null : held
 
 /** Held, when the answer before did not end as the owner could expect. */
 export function heldAfter(chat: Chat, last: Answer, now: number): Chat {
@@ -121,23 +136,23 @@ export function withMessage(
     withQueue(chat, { items: [...queue.items, item] })
   // Written while an answer ran. When Stop came in between, it waits like the others.
   if (when === "queued") return atTheEnd()
-  if (!isBusy) {
-    // The next one is about to go out by itself, so this one comes after it.
-    if (when === undefined && isDue(queue)) return atTheEnd()
+  // After Stop it is not one of those that wait. And when the next one is about to go out by itself,
+  // this one comes after it.
+  if (when === undefined && (isBusy ? queue.held === null : isDue(queue)))
+    return atTheEnd()
+  const isBehind = isDue(queue) && queue.items[0]?.isNow
+  if (!isBusy && !isBehind) {
     const next = { ...chat, turns: [...chat.turns, turnOf(item, now)] }
-    // With nothing left to hold, the next queue is a new one. And this is the reply to what was asked.
-    return queue.held === "asked" ||
-      (queue.held !== null && queue.items.length === 0)
-      ? withQueue(next, { held: null })
-      : next
+    const held = heldBehind(queue.held, queue.items)
+    return held === queue.held ? next : withQueue(next, { held })
   }
-  // Written after Stop, so it is not one of those that wait.
-  if (when === undefined && queue.held === null) return atTheEnd()
-  const interrupting = queue.items.filter(({ isNow }) => isNow)
   return withQueue(chat, {
     items: [
-      ...interrupting,
-      { ...item, isNow: true },
+      ...queue.items.filter(({ isNow }) => isNow),
+      interrupting(
+        { ...item, isNow: true },
+        isBusy ? chat.turns.at(-1)?.id : undefined
+      ),
       ...queue.items.filter(({ isNow }) => !isNow),
     ],
   })

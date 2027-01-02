@@ -18,6 +18,7 @@ import {
   isDue,
   type QueueAsked,
   type QueueShown,
+  type QueueStep,
   stepped,
 } from "../lib/agent/queue"
 import { accessibilityProblems, openPractice, SCHEMES, test } from "./support"
@@ -141,6 +142,8 @@ async function server(page: Page) {
     asked,
     steps,
     end,
+    /** Somebody does this on another page. */
+    elsewhere: (step: QueueStep): void => change(stepped(queue, step)),
     /** Waits for the message that it answers, which can still be on its way. */
     async says(...events: TurnSent[]): Promise<void> {
       await expect.poll(() => turns.length).toBeGreaterThan(0)
@@ -319,6 +322,35 @@ test("stops with Escape and sends nothing until Resume", async ({ page }) => {
   await input(page).press("Escape")
   await expect(page.getByRole("dialog")).toHaveCount(0)
   expect(agent.stops).toBe(1)
+})
+
+test("loses nothing of an edit when another button or another page ends it", async ({
+  page,
+}) => {
+  const agent = await server(page)
+  await openPractice(page, "/")
+  await openAgent(page)
+  await write(page, "First")
+  await expect(page.getByRole("button", { name: "Stop" })).toBeVisible()
+  await write(page, "Buy", "Look")
+  await expect(rows(page)).toHaveCount(2)
+  const edit = page.getByLabel("Edit the message")
+  await page.getByRole("button", { name: "Edit: Look" }).click()
+  await edit.fill("Look at Bitcoin")
+  await page.getByRole("button", { name: "Edit: Buy" }).click()
+  await expect(rows(page).nth(1)).toContainText("Look at Bitcoin")
+  await edit.fill("Do not buy")
+  await page.getByRole("button", { name: "Stop" }).click()
+  await expect(waiting(page)).toContainText("Paused.")
+  await page.getByRole("button", { name: "Resume" }).click()
+  await expect.poll(() => agent.sent).toEqual(["First", "Do not buy"])
+
+  await page.getByRole("button", { name: "Edit: Look at Bitcoin" }).click()
+  await edit.fill("Look at Ether")
+  const id = agent.asked.at(-1)?.id ?? ""
+  agent.elsewhere({ kind: "remove", id })
+  await expect(waiting(page)).toHaveCount(0)
+  await expect(input(page)).toHaveValue("Look at Ether")
 })
 
 test("leaves the answer alone when Escape is pressed in the list of sessions", async ({

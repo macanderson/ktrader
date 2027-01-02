@@ -30,7 +30,12 @@ const WHY: Record<Held, string> = {
 interface Editing {
   id: string
   text: string
+  /** The text as it is in the queue. */
+  before: string
 }
+/** Nothing that somebody wrote may be dropped for a button that says something else. */
+const isChanged = ({ text, before }: Editing): boolean =>
+  text.trim() !== "" && text.trim() !== before
 
 export function Queue({
   thread,
@@ -43,7 +48,7 @@ export function Queue({
   problem: string | null
   chat: Link
   isBusy: boolean
-  /** An edited text whose message had gone out already. */
+  /** An edited text whose message had gone out already, or is gone. */
   onLost: (text: string) => void
 }) {
   const { id: of, queue, outbox = [] } = thread
@@ -65,11 +70,27 @@ export function Queue({
     [chat, of]
   )
 
+  // Another page sent or removed it in the middle of the edit. What was written goes into the input.
+  const rescue = React.useEffectEvent(() => {
+    const { thread: now } = chat.get()
+    if (!editing || now.id !== of || !now.queue) return
+    if (now.queue.items.some(({ id }) => id === editing.id)) return
+    setEditing(null)
+    if (isChanged(editing)) onLost(editing.text)
+  })
+  React.useEffect(() => chat.subscribe(() => rescue()), [chat])
+
   if (items.length === 0 && outbox.length === 0 && problem === null) return null
 
   async function edit({ id, text }: QueuedShown): Promise<void> {
-    if (editing) void chat.arrange({ kind: "keep", id: editing.id })
-    if (await chat.arrange({ kind: "edit", id })) setEditing({ id, text })
+    if (editing) leave(editing)
+    if (await chat.arrange({ kind: "edit", id }))
+      setEditing({ id, text, before: text })
+  }
+  /** Ends an edit for another button: what was written counts. */
+  function leave(one: Editing): void {
+    if (isChanged(one)) void save(one)
+    else keep(one)
   }
   async function save({ id, text }: Editing): Promise<void> {
     setEditing(null)
@@ -111,7 +132,7 @@ export function Queue({
               size="sm"
               className="touch-target"
               onClick={() => {
-                setEditing(null)
+                if (editing) leave(editing)
                 void chat.arrange({ kind: "resume" })
               }}
             >

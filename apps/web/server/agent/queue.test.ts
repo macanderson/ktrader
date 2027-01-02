@@ -426,6 +426,109 @@ it("holds what waits while the agent asks something, and goes on with it after t
   expect(asked).toHaveLength(count + 2)
 })
 
+it("holds also what arrives just after a question or a failure, as it was written before that", async () => {
+  await begin()
+  const { runner, asked } = server([
+    {
+      say: {
+        calls: [{ name: "ask_owner", input: { question: "Stop it?" } }],
+      },
+    },
+    { say: { text: "Stop it?" } },
+  ])
+  await runAnswer(KEY, runner)
+  const count = asked.length
+  expect(await wait("two", "Yes")).toMatchObject({
+    ...{ state: "queued", work: null, queue: { held: "asked" } },
+  })
+  expect(await turns()).toEqual(["Hello"])
+  expect(asked).toHaveLength(count)
+  // Sent all the same, it is the reply, and nothing is asked any more.
+  await wait("three", "Later")
+  expect(await arrange({ kind: "now", id: "two" })).toMatchObject({
+    ...{ work: { turn: "two" }, queue: { held: null } },
+  })
+
+  tools = await world.fresh()
+  await begin()
+  await endedAlone("failed")
+  expect(await wait("two")).toMatchObject({
+    ...{ state: "queued", queue: { held: "failed" } },
+  })
+})
+
+it("does not hold a new queue for what held the one before", async () => {
+  await begin()
+  await wait("two")
+  await chats().askToStop(KEY, tools.now())
+  const late = gate()
+  const { runner } = server([
+    { say: { text: "2." }, after: late.opened },
+    { say: { text: "3." } },
+  ])
+  await runAnswer(KEY, runner)
+  expect(await held()).toBe("stop")
+  const done = await arrange({ kind: "now", id: "two" })
+  if (!done.ok || !done.work) throw new Error("It did not begin.")
+  const work = runAnswer(done.work, runner)
+  expect(await wait("three")).toMatchObject({ queue: { held: null } })
+  late.open()
+  await work
+  expect(await turns()).toEqual(["Hello", "two", "three"])
+})
+
+it("interrupts the answer that ran at that time and no later one, also when the click arrives again", async () => {
+  await begin()
+  await wait("three")
+  const two = () => begin("two", "two", "talk", "now")
+  const four = () => begin("four", "four", "talk", "now")
+  await two()
+  await four()
+  await arrange({ kind: "now", id: "three" })
+  await endedAlone()
+  // One more that interrupts comes behind those that came before it.
+  await begin("five", "five", "talk", "now")
+  expect(await turns()).toEqual(["Hello", "two"])
+  expect(await queue()).toEqual(["four", "three", "five"])
+  // The replies were lost, or somebody clicked twice.
+  await four()
+  await arrange({ kind: "now", id: "three" })
+  const stop = async () =>
+    (await chats().loadAnswer({ chat: "talk", turn: "two" })).value?.stop
+  expect((await stop()) ?? false).toBe(false)
+  await begin("six", "six", "talk", "now")
+  expect(await stop()).toBe(true)
+})
+
+it("tells the next message of every call of an answer that was stopped, however many there were", async () => {
+  await begin()
+  await wait("two")
+  const { etag } = await chats().loadAnswer(KEY)
+  const call = (at: number, isChange = false) => ({
+    ...{ id: `1-${at}`, name: isChange ? "own_price_save" : "bot_status" },
+    ...{ input: { bot: "real", note: "n".repeat(900) }, isChange, run: 1 },
+    ...{ state: "done" as const, result: "r".repeat(8_000) },
+  })
+  await chats().replaceAnswer(
+    KEY,
+    {
+      ...chats().emptyAnswer(tools.now()),
+      ...{ runs: 1, state: "stopped" },
+      calls: [
+        ...Array.from({ length: 40 }, (_, at) => call(at)),
+        call(40, true),
+      ],
+    },
+    etag
+  )
+  const { runner, asked } = server([{ say: { text: "2." } }])
+  await runAnswer(KEY, runner)
+  const told = JSON.stringify(asked[0]?.messages)
+  expect(told.match(/- bot_status .*?: done\./g)?.[0]).toBeDefined()
+  expect(told.split("- bot_status ")).toHaveLength(41)
+  expect(told).toMatch(/- own_price_save [^-]*: done\./)
+})
+
 it("shows a conversation as working until its queue is empty, and then as done", async () => {
   const late = gate()
   const entry = async () =>

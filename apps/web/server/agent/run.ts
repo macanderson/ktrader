@@ -16,7 +16,11 @@ import { openPurse } from "@ktrader/agent/purse"
 import type { CapabilityName } from "@ktrader/capabilities/registry"
 import type { Viewer } from "@ktrader/db"
 
-import type { Said, TurnSent } from "../../lib/agent/conversation"
+import {
+  LONGEST_SAID,
+  type Said,
+  type TurnSent,
+} from "../../lib/agent/conversation"
 import { historyOf, receive, type Thread } from "../../lib/agent/thread"
 import type { Tools } from "../capabilities/tools"
 import type { Answer as Reply } from "../http"
@@ -255,9 +259,13 @@ export const FROM_OUTSIDE: ReadonlySet<string> = new Set<CapabilityName>([
   "issue_read",
 ])
 
-/** One call and what came of it, for the model. `most` letters of the result, or none. */
-const told = ({ name, input, state, result }: Call, most: number): string =>
-  `- ${name} ${JSON.stringify(input)}: ${
+/** One call and what came of it, for the model. `most` letters of the result, or none, and `mostAsked` of the input. */
+const told = (
+  { name, input, state, result }: Call,
+  most: number,
+  mostAsked = Infinity
+): string =>
+  `- ${name} ${JSON.stringify(input).slice(0, mostAsked)}: ${
     state === "unknown"
       ? "OUTCOME UNKNOWN. It may or may not have happened."
       : `${state}. ${
@@ -269,6 +277,10 @@ const told = ({ name, input, state, result }: Call, most: number): string =>
 
 /** How much of each result the next message is told after an answer that was stopped. */
 const TOLD_LETTERS = 1_500
+/** For all of its calls together. `historyOf` cuts at `LONGEST_SAID`, and the last call must not be lost there. */
+const TOLD_IN_ALL = LONGEST_SAID - 2_000
+/** What a line of `told` has beside the input and the result. */
+const LINE_LETTERS = 110
 
 /**
  * What an answer had done when it was stopped or broke off, for the messages after it. Its words
@@ -281,7 +293,10 @@ function brokenOff({ state, calls }: Answer, isLast: boolean): string | null {
       ? "The owner stopped your answer here, before it was finished."
       : "Your answer broke off here."
   if (calls.length === 0) return why
-  const list = calls.map((call) => told(call, isLast ? TOLD_LETTERS : 0))
+  const room = Math.max(0, TOLD_IN_ALL / calls.length - LINE_LETTERS)
+  const asked = Math.floor(isLast ? room / 3 : room)
+  const most = isLast ? Math.min(TOLD_LETTERS, room - asked) : 0
+  const list = calls.map((call) => told(call, most, asked))
   return `${why} Until then you had called these, and what is done stays done:\n${list.join("\n")}`
 }
 
