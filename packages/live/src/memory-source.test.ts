@@ -160,12 +160,11 @@ describe("the contracts", () => {
       // The newest has none yet.
       result: closeTs === NOW ? null : "yes",
     }) as MarketSpec
-  const candle = (endTs: number): Candle =>
-    ({
-      ...{ endTs, price: null, qty: 0 },
-      bid: { open: 1, high: 1, low: 1, close: 4_000 },
-      ask: null,
-    })
+  const candle = (endTs: number): Candle => ({
+    ...{ endTs, price: null, qty: 0 },
+    bid: { open: 1, high: 1, low: 1, close: 4_000 },
+    ask: null,
+  })
 
   it("come with their result and the prices of each minute, from the archive too", async () => {
     const cutoff = NOW - 10 * 15 * MINUTE
