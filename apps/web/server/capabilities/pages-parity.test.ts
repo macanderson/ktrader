@@ -31,6 +31,11 @@ const SETTINGS: Record<string, [CapabilityName, string] | string> = {
   "alert-test": "It plays a sound on the device in front of the person.",
   avatar: "It only shows who is signed in.",
   name: "It only shows who is signed in.",
+  users: ["user_add", "email"],
+  "own-address":
+    "Whoever could change it could sign in as the owner, so no agent can, whoever asks.",
+  "sign-out-everywhere":
+    "It ends the sessions of the person in front of the page, who would not see an agent do it.",
 }
 
 it("has a capability for every setting", () => {

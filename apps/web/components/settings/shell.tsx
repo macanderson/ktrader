@@ -22,7 +22,7 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 
 import { AccountSync } from "@/components/settings/account-sync"
-import { SETTINGS_DOMAINS, settingsPath } from "@/lib/settings/registry"
+import { domainsFor, settingsPath } from "@/lib/settings/registry"
 
 const LINK = "h-9 text-ui pointer-coarse:h-11"
 
@@ -36,10 +36,13 @@ const stayOpen = (): void => undefined
  */
 export function SettingsShell({
   account,
+  more,
   children,
 }: {
   /** The menu of whoever is using the app. */
   account: React.ReactNode
+  /** The pages that not everybody has: `SettingsLinks`. */
+  more: React.ReactNode
   children: React.ReactNode
 }) {
   return (
@@ -56,7 +59,7 @@ export function SettingsShell({
         Skip to the settings
       </a>
       <Sidebar variant="inset">
-        <SettingsNav account={account} />
+        <SettingsNav account={account} more={more} />
       </Sidebar>
       <SidebarInset className="min-w-0">
         <PhoneBar />
@@ -103,8 +106,10 @@ function PhoneBar() {
   )
 }
 
-function SettingsNav({ account }: { account: React.ReactNode }) {
-  const pathname = usePathname()
+function SettingsNav({
+  account,
+  more,
+}: Pick<React.ComponentProps<typeof SettingsShell>, "account" | "more">) {
   const { setOpenMobile } = useSidebar()
   const close = (): void => setOpenMobile(false)
   return (
@@ -123,39 +128,51 @@ function SettingsNav({ account }: { account: React.ReactNode }) {
         </SidebarMenu>
       </SidebarHeader>
       <SidebarContent>
-        {SETTINGS_DOMAINS.map(({ id, title, pages }) => (
-          <SidebarGroup key={id}>
-            <SidebarGroupLabel render={<h2 />}>{title}</SidebarGroupLabel>
-            <SidebarGroupContent>
-              <SidebarMenu>
-                {pages.map(({ slug, title: name, icon: Icon }) => {
-                  const href = settingsPath(slug)
-                  const isCurrent = pathname === href
-                  return (
-                    <SidebarMenuItem key={slug}>
-                      <SidebarMenuButton
-                        className={LINK}
-                        isActive={isCurrent}
-                        render={
-                          <Link
-                            href={href}
-                            aria-current={isCurrent ? "page" : undefined}
-                            onNavigate={close}
-                          />
-                        }
-                      >
-                        <Icon aria-hidden="true" />
-                        {name}
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  )
-                })}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
-        ))}
+        <SettingsLinks who="everybody" />
+        {more}
       </SidebarContent>
       <SidebarFooter>{account}</SidebarFooter>
     </nav>
   )
+}
+
+/** The pages of the settings in the list, by subject. */
+export function SettingsLinks({
+  who,
+}: {
+  who: Parameters<typeof domainsFor>[0]
+}) {
+  const pathname = usePathname()
+  const { setOpenMobile } = useSidebar()
+  return domainsFor(who).map(({ id, title, pages }) => (
+    <SidebarGroup key={id}>
+      <SidebarGroupLabel render={<h2 />}>{title}</SidebarGroupLabel>
+      <SidebarGroupContent>
+        <SidebarMenu>
+          {pages.map(({ slug, title: name, icon: Icon }) => {
+            const href = settingsPath(slug)
+            const isCurrent = pathname === href
+            return (
+              <SidebarMenuItem key={slug}>
+                <SidebarMenuButton
+                  className={LINK}
+                  isActive={isCurrent}
+                  render={
+                    <Link
+                      href={href}
+                      aria-current={isCurrent ? "page" : undefined}
+                      onNavigate={() => setOpenMobile(false)}
+                    />
+                  }
+                >
+                  <Icon aria-hidden="true" />
+                  {name}
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            )
+          })}
+        </SidebarMenu>
+      </SidebarGroupContent>
+    </SidebarGroup>
+  ))
 }

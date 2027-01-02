@@ -82,6 +82,21 @@ export const test = watched.extend<{ problems: string[] }>({
 export const seen = (locator: Locator): Locator =>
   locator.filter({ visible: true })
 
+/**
+ * On the sign-in page: from the field for an address to the one for the access key. A click before the scripts have
+ * started does nothing.
+ */
+export async function showKey(page: Page): Promise<void> {
+  const key = page.getByLabel("Access key", { exact: true })
+  const mail = page.getByLabel("Email address", { exact: true })
+  const way = page.getByRole("button", { name: "Use the access key" })
+  await expect(key.or(mail)).toBeVisible()
+  await expect(async () => {
+    if (!(await key.isVisible())) await way.click({ timeout: 2_000 })
+    await expect(key).toBeVisible({ timeout: 2_000 })
+  }).toPass()
+}
+
 /** Every button that does something. The icons of `Explain` only say what a name means. */
 export const buttons = (within: Locator): Locator =>
   within.getByRole("button", { name: /^(?!About )/ })

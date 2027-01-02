@@ -272,6 +272,7 @@ describe("what a capability can read", () => {
 const WHO_CHANGED = [
   "apps/web/app/bot/api.ts",
   "apps/web/server/record/giver.ts",
+  "apps/web/server/users/bots.ts",
 ]
 
 /** Who makes a person of the one who asks: routes and pages that let in the signed-in owner and nobody else. */

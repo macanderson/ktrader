@@ -4,14 +4,20 @@ import { describe, expect, it } from "vitest"
 import { config } from "../../proxy"
 import type { Asked, Decision, RouteClass } from "./gate"
 import {
+  ASK_LINK_PATH,
   decide,
   HEALTH_PATHS,
   nextPath,
   routeClassOf,
   SESSION_PATH,
+  SIGN_IN_AGAIN,
+  SIGN_IN_LINK_PATH,
   SIGN_IN_PATH,
+  SIGN_OUT_EVERYWHERE_PATH,
   SIGN_OUT_PATH,
   signInPath,
+  USE_CODE_PATH,
+  USE_LINK_PATH,
   WIDGET_PATH,
 } from "./gate"
 import type { LockFacts, LockState } from "./lock"
@@ -37,7 +43,14 @@ const ADDRESSES: Record<RouteClass, string[]> = {
     "/splash/1320x2868.png",
   ],
   sign_in: [SIGN_IN_PATH],
-  session: [SESSION_PATH, SIGN_OUT_PATH],
+  sign_in_link: [SIGN_IN_LINK_PATH],
+  session: [
+    SESSION_PATH,
+    SIGN_OUT_PATH,
+    ASK_LINK_PATH,
+    USE_LINK_PATH,
+    USE_CODE_PATH,
+  ],
   cron: [
     "/api/cron/minute",
     "/api/cron/news",
@@ -70,6 +83,8 @@ const ADDRESSES: Record<RouteClass, string[]> = {
     "/api/agent/stop",
     "/api/capabilities/bot_start/more",
     "/api/mcp/more",
+    SIGN_OUT_EVERYWHERE_PATH,
+    "/api/users",
     "/api/start",
     "/api/stream",
     "/api",
@@ -168,7 +183,11 @@ describe("routeClassOf", () => {
       ["/Sign-in", "page"],
       ["/sign-in.txt", "page"],
       ["/api/session/", "api"],
+      ["/sign-in/link/", "page"],
+      ["/sign-in/link/more", "page"],
       ["/api/session/more", "api"],
+      ["/api/session/email/", "api"],
+      ["/api/session/link/more", "api"],
       ["/api/session/sign-out/more", "api"],
       ["/api/sessions", "api"],
       ["/api/cron", "api"],
@@ -223,7 +242,7 @@ describe.each<LockState>(["locked", "no_key"])("decide: %s", (lock) => {
   const sessions = lock === "locked" ? [false] : [false, true]
 
   it("lets the files, the session addresses and the jobs through without a session", () => {
-    for (const kind of ["static", "session", "cron"] as const)
+    for (const kind of ["static", "sign_in_link", "session", "cron"] as const)
       for (const pathname of ADDRESSES[kind])
         for (const hasSession of [false, true])
           for (const method of ["GET", "POST"])
@@ -382,6 +401,22 @@ describe("decide: locked, with the owner's session", () => {
   })
 })
 
+describe("decide: a session that ended although its time was not up", () => {
+  const over = (parts: Parameters<typeof ask>[1] = {}): Decision => {
+    const { pathname, search } = new URL(SIGN_IN_AGAIN, "https://x.example")
+    return ask(pathname, { search, hasSession: true, ...parts })
+  }
+
+  it("shows the sign-in page, which a cookie with a good signature would skip", () => {
+    expect(over()).toEqual(PASS)
+    expect(over({ search: "?ended=1&next=%2Fbot" })).toEqual(PASS)
+  })
+
+  it("leads on all the same where there is no lock", () => {
+    expect(over({ lock: "open" })).toEqual(toSignIn("/"))
+  })
+})
+
 describe("decide: locked and nobody can sign in", () => {
   it("is not opened by a session, whoever signed it", () => {
     for (const pathname of [...ADDRESSES.api, ...HEALTH_PATHS])
@@ -444,6 +479,7 @@ describe("what needs no session", () => {
     const expected = [
       ...ADDRESSES.static,
       ...ADDRESSES.sign_in,
+      ...ADDRESSES.sign_in_link,
       ...ADDRESSES.session,
       ...ADDRESSES.cron,
     ]
@@ -458,9 +494,10 @@ describe("what needs no session", () => {
       for (const pathname of owners)
         expect(letOff, pathname).not.toContain(pathname)
       for (const pathname of letOff)
-        expect(["static", "sign_in", "session", "cron"], pathname).toContain(
-          routeClassOf(pathname)
-        )
+        expect(
+          ["static", "sign_in", "sign_in_link", "session", "cron"],
+          pathname
+        ).toContain(routeClassOf(pathname))
     }
   })
 })

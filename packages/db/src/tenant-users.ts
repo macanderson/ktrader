@@ -2,12 +2,20 @@
  * The users of tenants: making one with a tenant of its own, and who a session or an address
  * belongs to. Screens and mails that use this are elsewhere.
  */
-import { and, asc, eq } from "drizzle-orm"
+import { and, asc, desc, eq, getTableColumns, ne } from "drizzle-orm"
 
 import { createAccount } from "./accounts"
 import { noteForOperator } from "./audit"
 import type { Db } from "./client"
-import { accounts, members, userProfiles, users } from "./schema"
+import type { AccountState } from "./platform-words"
+import {
+  accounts,
+  members,
+  OWNER_ACCOUNT,
+  userAccess,
+  userProfiles,
+  users,
+} from "./schema"
 import { type AccountScope, type OperatorScope, withAccount } from "./tenancy"
 import { tenantOf } from "./tenant"
 import type { AccountViewer } from "./viewer"
@@ -96,6 +104,51 @@ export const listUserProfiles = ({
     .from(userProfiles)
     .orderBy(asc(userProfiles.accountId), asc(userProfiles.userId))
 
+/** A member as the super user's list shows them. */
+export interface ListedUser extends UserProfile {
+  state: AccountState
+  /** When the tenant was made. */
+  createdTs: number
+  invitedTs: number | null
+  /** Null until they have signed in once. */
+  firstTs: number | null
+  lastTs: number | null
+}
+
+/**
+ * Every member with how far they have come, the newest first. The super user is not among them.
+ * @param userId Only this one.
+ */
+export const listUsers = (
+  { db }: OperatorScope,
+  userId?: string
+): Promise<ListedUser[]> =>
+  db
+    .select({
+      ...getTableColumns(userProfiles),
+      state: accounts.state,
+      createdTs: accounts.createdTs,
+      invitedTs: userAccess.invitedTs,
+      firstTs: userAccess.firstTs,
+      lastTs: userAccess.lastTs,
+    })
+    .from(userProfiles)
+    .innerJoin(accounts, eq(accounts.id, userProfiles.accountId))
+    .leftJoin(
+      userAccess,
+      and(
+        eq(userAccess.accountId, userProfiles.accountId),
+        eq(userAccess.userId, userProfiles.userId)
+      )
+    )
+    .where(
+      and(
+        ne(userProfiles.accountId, OWNER_ACCOUNT),
+        userId === undefined ? undefined : eq(userProfiles.userId, userId)
+      )
+    )
+    .orderBy(desc(accounts.createdTs), asc(userProfiles.userId))
+
 /** What the one who asks is called. Null when nobody said. */
 export async function readOwnProfile({
   db,
@@ -116,11 +169,19 @@ export async function readOwnProfile({
 
 /**
  * The member that a session names, as the database has them now. Null when there is no such
- * user in that tenant any more, or the tenant is suspended or closed: a session that is good
- * otherwise then opens nothing. Never the super user, whose session names nobody.
+ * user in that tenant any more, the tenant is suspended or closed, or the session began before
+ * they signed out everywhere: a session that is good otherwise then opens nothing. Never the
+ * super user, whose session names nobody.
  */
 export async function memberOfSession(
-  { accountId, userId }: Pick<AccountViewer, "accountId" | "userId">,
+  {
+    accountId,
+    userId,
+    sinceTs,
+  }: Pick<AccountViewer, "accountId" | "userId"> & {
+    /** When the session began. */
+    sinceTs: number
+  },
   db?: Db
 ): Promise<AccountViewer | null> {
   const viewer: AccountViewer = { accountId, userId, role: "member" }
@@ -129,14 +190,29 @@ export async function memberOfSession(
     viewer,
     (scope) =>
       scope.db
-        .select({ state: accounts.state, role: users.role })
+        .select({
+          state: accounts.state,
+          role: users.role,
+          from: userAccess.sessionsFromTs,
+        })
         .from(members)
         .innerJoin(accounts, eq(accounts.id, members.accountId))
         .innerJoin(users, eq(users.id, members.userId))
+        .leftJoin(
+          userAccess,
+          and(
+            eq(userAccess.accountId, members.accountId),
+            eq(userAccess.userId, members.userId)
+          )
+        )
         .where(
           and(eq(members.accountId, accountId), eq(members.userId, userId))
         ),
     db
   )
-  return row?.state === "active" && row.role === "member" ? viewer : null
+  return row?.state === "active" &&
+    row.role === "member" &&
+    sinceTs >= (row.from ?? 0)
+    ? viewer
+    : null
 }

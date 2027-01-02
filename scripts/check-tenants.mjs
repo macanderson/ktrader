@@ -38,6 +38,8 @@ const OPENERS = {
   "apps/web/app/api/kalshi/check/check.ts": "The super user's alone.",
   "apps/web/app/api/stream/route.ts":
     "Prices of the market, read once for everybody with the key of the system.",
+  "apps/web/server/users/store.ts":
+    "Who belongs to an address, for the sign-in, and the list of users, for the super user alone.",
   "apps/web/server/shepherd/job.ts": "A job of the super user.",
   "apps/web/instrumentation.ts":
     "Starts a job of the super user: their own answers of the agent that broke off.",
@@ -55,6 +57,8 @@ const FOR_ALL = {
   "apps/web/app/api/bots/route.ts": HOW_OFTEN,
   "apps/web/app/api/bots/summary/route.ts": HOW_OFTEN,
   "apps/web/app/api/session/route.ts": "Counts wrong keys, in limits/.",
+  "apps/web/server/users/mail-sign-in.ts":
+    "Counts mails and tries to sign in, in limits/.",
   "apps/web/app/api/start/route.ts":
     "What the odds learned from the market, the same for everybody.",
   "apps/web/app/flow/kept.ts": "Order flow, kept for everybody who may see it.",

@@ -163,6 +163,15 @@ export const PLATFORM_ROWS = {
     first_name: "'F'",
     last_name: "'L'",
   },
+  sign_in_links: {
+    account_id: "'owner'",
+    link_hash: "repeat('a', 64)",
+    user_id: "'a'",
+    browser_hash: "repeat('b', 64)",
+    created_ts: TS,
+    expires_ts: TS,
+  },
+  user_access: { account_id: "'owner'", user_id: "'a'", invited_ts: TS },
   strategy_shares: {
     account_id: "'owner'",
     user_id: "'a'",

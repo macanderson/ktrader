@@ -2,13 +2,22 @@
  * What a page does when the server says that the owner's session has ended:
  * it goes to the sign-in page, which leads back to it afterwards.
  */
-import { SIGN_IN_PATH, signInPath } from "./gate"
+import { SIGN_IN_LINK_PATH, SIGN_IN_PATH, signInPath } from "./gate"
 
 /** What the server answers in place of data once the session has ended. */
 const SIGNED_OUT_STATUS = 401
 
 /** After this long on the way, a page that is still here was held back, and may try again. */
 const GIVE_UP_MS = 30_000
+
+/**
+ * The pages where nobody is signed in yet. Each asks for live prices too, as every page does, and is refused. To
+ * leave the page behind the link of a mail would lose the link.
+ */
+const SIGNING_IN: ReadonlySet<string> = new Set([
+  SIGN_IN_PATH,
+  SIGN_IN_LINK_PATH,
+])
 
 /** The part of a window used here. */
 export interface PageLike {
@@ -24,7 +33,7 @@ export interface PageLike {
 const leaving = new WeakSet<PageLike>()
 
 /**
- * Loads the sign-in page in place of this one. Does nothing on the sign-in page itself.
+ * Loads the sign-in page in place of this one. Does nothing on the pages that sign somebody in.
  *
  * When the session ends, everything that asks the server is refused at about the
  * same time. Only the first refusal counts: another start would cancel the
@@ -32,7 +41,7 @@ const leaving = new WeakSet<PageLike>()
  */
 export function leaveForSignIn(page: PageLike = window): void {
   const { pathname, search } = page.location
-  if (pathname === SIGN_IN_PATH || leaving.has(page)) return
+  if (SIGNING_IN.has(pathname) || leaving.has(page)) return
   leaving.add(page)
   // The browser may keep the page and show it again on the way back. It can then leave once more.
   page.addEventListener("pagehide", () => leaving.delete(page), { once: true })
