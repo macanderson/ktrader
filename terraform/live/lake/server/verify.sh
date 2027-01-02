@@ -15,7 +15,8 @@
 #   sizes <UTC day>            what the day takes, and whether the days of fast-days.conf fit on the disk
 #
 # It prints what it found and ends with 0 for a pass, 1 for a fail, 3 for "not yet". Counts, sizes, names of
-# tables and of raw files: never a row, a market, a price or a line of the list.
+# tables and of raw files: never a row, a market, a price or a line of the list. Of sealed rows it says only
+# that there are some: nobody is to summarise them before their test.
 set -euo pipefail
 # shellcheck source=/dev/null
 . /etc/ktrader/lake.conf
@@ -154,17 +155,17 @@ speed)
   [[ -z $slow ]] || fail "One of the two took more than 10 seconds."
   ;;
 shut)
-  rows=$(ask "SELECT sum(total_rows) FROM system.tables WHERE database = 'lake_sealed' AND endsWith(name, '_fast')")
+  is_there=$(ask "SELECT sum(total_rows) > 0 FROM system.tables WHERE database = 'lake_sealed' AND endsWith(name, '_fast')")
   rights=$(ask "SELECT count() FROM system.grants WHERE user_name IN ('author', 'judge') AND (database IS NULL OR (database != 'lake' AND NOT (database = 'lake_load' AND table = 'unsorted')))")
   # `lake_load.unsorted` names the files that the door's policies leave out (apps/lake/hidden.go), and no row.
   [[ $rights == 0 ]] || fail "author or judge has $rights rights outside the database lake."
-  ((rows > 0)) || fail "No sealed row is on this machine, so this shows nothing yet: has the loader the right list?"
-  echo "$rows sealed rows lie on the fast disk, and neither author nor judge has a right outside the database lake."
+  [[ $is_there == 1 ]] || fail "No sealed row is on this machine, so this shows nothing yet: has the loader the right list?"
+  echo "There are sealed rows on the fast disk, and neither author nor judge has a right outside the database lake."
   ;;
 log)
   wanted=${2:?}
   [[ $wanted =~ ^[A-Za-z0-9\ :,.-]{20,}$ ]] || fail "A purpose has 20 characters or more."
-  ask "SYSTEM FLUSH LOGS"
+  ask "SYSTEM FLUSH LOGS query_log"
   logins=$(ask "SELECT arrayStringConcat(arraySort(groupUniqArray(login)), ' ') FROM lake_log.reads WHERE purpose = '$wanted'")
   [[ $logins == "author judge" ]] || fail "The log of reads names only: ${logins:-nobody}."
   systemctl restart ktrader-lake-door || fail "The door failed: journalctl -u ktrader-lake-door -n 20"
@@ -183,25 +184,28 @@ sizes)
     FROM s3('$(url "$TAPE_BUCKET" "tape/v1/node={a,b}/date=$2/**")', 'One') GROUP BY what ORDER BY what SETTINGS s3_allow_server_credentials_in_user_queries = 1" ||
     fail "The raw files of $2 cannot be listed."
   ask "CREATE OR REPLACE TABLE lake_load.sizes ENGINE = Memory AS
-    SELECT table, sum(parquet) AS parquet, sum(fast) AS fast, sum(rows) AS rows FROM (
-      SELECT extract(_path, '/v1(?:-sealed)?/([^/]+)/date=') AS table, sum(_size) AS parquet, 0 AS fast, 0 AS rows
-      FROM s3('$(url "$LAKE_BUCKET" "{v1,v1-sealed}/{$tables}/date=$2/**.parquet")', 'One') GROUP BY table
+    SELECT table, is_sealed, sum(parquet) AS parquet, sum(fast) AS fast, sum(rows) AS rows FROM (
+      SELECT extract(_path, '/v1(?:-sealed)?/([^/]+)/date=') AS table, position(_path, '/v1-sealed/') > 0 AS is_sealed, sum(_size) AS parquet, 0 AS fast, 0 AS rows
+      FROM s3('$(url "$LAKE_BUCKET" "{v1,v1-sealed}/{$tables}/date=$2/**.parquet")', 'One') GROUP BY table, is_sealed
       UNION ALL
-      SELECT replaceRegexpOne(table, '_fast\$', ''), 0, sum(bytes_on_disk), sum(rows) FROM system.parts
-      WHERE active AND database IN ('lake', 'lake_sealed') AND partition_id = '${2//-/}' GROUP BY table)
-    GROUP BY table SETTINGS s3_allow_server_credentials_in_user_queries = 1"
-  ask "SELECT table, formatReadableSize(parquet) AS parquet, formatReadableSize(fast) AS fast_disk, rows FROM lake_load.sizes ORDER BY lake_load.sizes.parquet DESC FORMAT PrettyCompactNoEscapes"
+      SELECT replaceRegexpOne(table, '_fast\$', ''), database = 'lake_sealed', 0, sum(bytes_on_disk), sum(rows) FROM system.parts
+      WHERE active AND database IN ('lake', 'lake_sealed') AND partition_id = '${2//-/}' GROUP BY table, database)
+    GROUP BY table, is_sealed SETTINGS s3_allow_server_credentials_in_user_queries = 1"
+  ask "SELECT table, formatReadableSize(parquet) AS parquet, formatReadableSize(fast) AS fast_disk, rows FROM lake_load.sizes WHERE NOT is_sealed ORDER BY lake_load.sizes.parquet DESC FORMAT PrettyCompactNoEscapes"
   ask "SELECT concat('Converting the day took ', toString(round(sum(ms) / 60000)), ' minutes of one worker. Its Parquet costs \$',
-      toString(round((SELECT sum(parquet) FROM lake_load.sizes) / 1e12 * 23, 2)), ' in its first month.')
+      toString(round((SELECT ceil(sum(parquet) / 1e9) FROM lake_load.sizes) / 1000 * 23, 2)), ' in its first month.')
     FROM lake.loaded_fast WHERE _partition_id = '${2//-/}'"
   disk=$(df --output=size --block-size=1 /var/lib/clickhouse | tail -1)
   # Tables with no row on the fast disk are the order book, while LAKE_FAST_BOOK_DAYS does not reach the day.
-  read -r a_day_bytes book_bytes < <(ask "SELECT sumIf(fast, fast > 0), sumIf(parquet, fast = 0) FROM lake_load.sizes")
+  read -r a_day_bytes book_bytes < <(ask "SELECT sum(disk), sumIf(files, disk = 0) FROM (SELECT sum(fast) AS disk, sum(parquet) AS files FROM lake_load.sizes GROUP BY table)")
   ask "DROP TABLE lake_load.sizes"
   wanted=$((a_day_bytes * LAKE_FAST_DAYS)) room=$((disk * 8 / 10))
+  # The sums hold the sealed rows too, so they are said in whole GB of the day, rounded up, and nothing finer.
+  a_day_gb=$(((a_day_bytes + 999999999) / 1000000000)) book_gb=$(((book_bytes + 999999999) / 1000000000)) room_gb=$((room / 1000000000))
+  rest_gb=$((room_gb - a_day_gb * LAKE_FAST_DAYS)) verdict="The day takes $a_day_gb GB of the fast disk with everything in it. $LAKE_FAST_DAYS days like it take at most $((a_day_gb * LAKE_FAST_DAYS)) GB, and $room_gb GB may be full"
   ((a_day_bytes > 0)) || fail "No row of $2 is on the fast disk."
-  ((wanted < room)) || fail "$LAKE_FAST_DAYS days like this one take $((wanted / 1000000000)) GB, and 80% of the disk is $((room / 1000000000)) GB: set a lower LAKE_FAST_DAYS in server/fast-days.conf."
-  echo "$LAKE_FAST_DAYS days like this one take $((wanted / 1000000000)) GB of the $((room / 1000000000)) GB that may be full. Beside them fit $((book_bytes > 0 ? (room - wanted) / book_bytes : 0)) days of what is read from the bucket only (LAKE_FAST_BOOK_DAYS, now $LAKE_FAST_BOOK_DAYS)."
+  ((wanted < room)) || fail "$verdict: set a lower LAKE_FAST_DAYS in server/fast-days.conf."
+  echo "$verdict. Beside them fit $((book_gb > 0 && rest_gb > 0 ? rest_gb / book_gb : 0)) days of what is read from the bucket only (LAKE_FAST_BOOK_DAYS, now $LAKE_FAST_BOOK_DAYS)."
   ;;
 *)
   sed -n '2,/^set -/p' "$0" | sed '$d' >&2
