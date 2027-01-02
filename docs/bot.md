@@ -473,8 +473,8 @@ smallest trade, and it names the limit that cut it.
 - **A run keeps the way in which it sizes.** The owner's start writes into the run how a
   stake becomes an order (`SizeChoices` in `packages/core/src/money.ts`): to the hundredth
   of a contract, by the measured edge, with the largest trade counted at the most that the
-  order may pay, for no more than the book offers, and with one stake for all strategies of a
-  set on one market. A choice that is absent means that the run does without it. So a run that
+  order may pay, for no more than the book offers, with one stake for all strategies of a
+  set on one market, and without what a person traded there by hand. A choice that is absent means that the run does without it. So a run that
   an older bot started goes on with its old sizes when a newer bot takes it over, and the
   status says `oldSizes` until the owner's next start. A new way to size is a new field there.
   What a field means never changes.
@@ -1703,8 +1703,13 @@ trade by hand, also in the bot's markets. None of that ends a run or needs a new
   trade they count what the bot's orders of all its runs made together (`ownOfBooked`).
 - **The size of the account measures nothing.** A percentage of success divides by what the
   bot's contracts cost (`returnOnPaid`), never by the account.
-- **A stake by the edge** counts everything that the account holds on that market, whoever
-  bought it.
+- **A stake by the edge** counts what the bot's own orders bought on that market, and no trade
+  by hand: what a person buys there leaves the bot its whole stake, and what a person sells
+  of the bot's is not bought again (the owner's decision of 2 January 2027, `ownOnly` in
+  `SizeChoices`). A run that started before this counts what the account holds, whoever
+  bought it, until the next start. The account is worth the same to the stake before and
+  after such a buy, less its fee, and the limit for the loss on one market still counts all
+  that the account holds there.
 
 Kalshi keeps the cash of an account apart for each of its exchanges, and an order can use only
 what is on the exchange of its market. The bot counts the cash on that one and brings the rest there, as
