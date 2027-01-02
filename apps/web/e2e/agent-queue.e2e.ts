@@ -190,9 +190,10 @@ test("lets messages wait, changes them, and sends them one after the other", asy
   await write(page, "Second", "Third", "Fourth")
   await expect(rows(page)).toHaveCount(3)
   await expect(input(page)).toHaveValue("")
-  expect(agent.asked.map(({ when }) => when)).toEqual([
-    ...[undefined, "queued", "queued", "queued"],
-  ])
+  // A message that waits is shown before it is sent, one after the other.
+  await expect
+    .poll(() => agent.asked.map(({ when }) => when))
+    .toEqual([undefined, "queued", "queued", "queued"])
 
   await page.getByRole("button", { name: "Move up: Third" }).click()
   await expect(rows(page).nth(0)).toContainText("Third")
