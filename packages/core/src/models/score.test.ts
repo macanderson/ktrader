@@ -26,6 +26,8 @@ const columns = {
   index: ["index_move_per_s_5s_v1"],
 }
 
+const MARKET = "KXTEST15M-30JAN021200-00"
+
 /** The three inputs of `EXAMPLE` and a base column. The part that nothing reads holds 777. */
 const rowsOf = (
   spread: number | null,
@@ -33,9 +35,11 @@ const rowsOf = (
   move: number | null,
   logOdds: number | null = 0.8
 ): ScoreRows => ({
+  ticker: MARKET,
   registry: REGISTRY_ID,
   columns,
   market: {
+    of: MARKET,
     raw: [spread, 777, logOdds],
     value: [777, volume, 777],
   },
@@ -113,7 +117,7 @@ describe("score", () => {
     expect(score(EXAMPLE, 0.62, { ...ROWS, columns: without }).missing).toEqual(
       spread
     )
-    const short = { ...ROWS, market: { raw: [], value: [] } }
+    const short = { ...ROWS, market: { of: MARKET, raw: [], value: [] } }
     expect(score(EXAMPLE, 0.62, short).missing).toEqual(spread)
   })
 
@@ -133,6 +137,20 @@ describe("score", () => {
     })
   })
 
+  it("refuses the row of a market that the model was not fitted on", () => {
+    const refused = { odds: null, missing: "asset" }
+    const other = "KXTEST15MX-30JAN021200-00"
+    const ofOther = { ...ROWS.market!, of: other }
+    for (const rows of [
+      { ...ROWS, ticker: other, market: ofOther },
+      { ...ROWS, ticker: other, market: null },
+      { ...ROWS, market: ofOther },
+      // The same series, but the row is of its next market.
+      { ...ROWS, market: { ...ofOther, of: "KXTEST15M-30JAN021215-15" } },
+    ])
+      expect(score(EXAMPLE, 0.62, rows)).toEqual(refused)
+  })
+
   it("takes a settled base at the floor of `logit`, half of 1/1,000", () => {
     expect(score(BARE, 0, ROWS).odds).toBe(5)
     expect(score(BARE, 1, ROWS).odds).toBe(9_995)
@@ -144,6 +162,8 @@ describe("score", () => {
     const at = (pricing: number) => score(steep, pricing, ROWS).odds
     expect(at(0.010049)).toBe(at(0.01))
     expect(at(0.0101)).not.toBe(at(0.01))
+    // To the nearest one, and not down.
+    expect(at(0.01006)).toBe(at(0.0101))
   })
 
   it("keeps the odds within 1 and 9,999", () => {
@@ -179,6 +199,7 @@ describe("score", () => {
     const inputs = [EXAMPLE.form.inputs[0]!, EXAMPLE.form.inputs[2]!]
     const model: VariableModel = {
       ...ON_COLUMN,
+      asset: TICKER.split("-", 1)[0]!,
       form: { ...EXAMPLE.form, inputs },
     }
     let sum = rawOf("minute_log_odds_v1") + 0.05
@@ -186,6 +207,7 @@ describe("score", () => {
     const move = rawOf("index_move_per_s_5s_v1") / 0.0001
     sum -= 0.1 * Math.max(-5, Math.min(5, move))
     const rows = {
+      ticker: TICKER,
       registry: registry.id,
       columns: seconds.columns,
       market,

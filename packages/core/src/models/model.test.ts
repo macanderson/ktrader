@@ -111,6 +111,10 @@ describe("parseModel", () => {
     expect(problems(withForm({ inputs: [huge] }))).toEqual([
       "form: Weights and clips this large give a sum without an end.",
     ])
+    // Each of the two is finite by itself.
+    const half = { inputs: [{ ...first, weight: 1e308, clip: 1 }] }
+    expect(problems(withForm(half))).toEqual([])
+    expect(problems(withForm({ ...half, intercept: 1e308 }))).toHaveLength(1)
   })
 
   it.each<[string, object]>([

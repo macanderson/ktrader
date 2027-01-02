@@ -13,20 +13,31 @@ import type { ModelInput, VariableModel } from "./model"
 
 /** The numbers of one market and of its index, as a runner of the variables has them. */
 export interface ScoreRows {
+  /** The market that the odds are of. */
+  ticker: string
   /** `Registry.id` of the runner that made the rows. */
   registry: string
   columns: Seconds["columns"]
   /** Null while there is none. */
-  market: Pick<SecondRow, "raw" | "value"> | null
+  market: Pick<SecondRow, "of" | "raw" | "value"> | null
+  /** Of the index that this market settles on. Nothing here can tell another index from it. */
   index: Pick<SecondRow, "raw" | "value"> | null
 }
 
-/** Why there are no odds: the rows are of another registry, or the first number that was not there. */
+/**
+ * Why there are no odds: the rows are of another registry or of a market that the model was not
+ * fitted on, or the first number that was not there.
+ */
 export type Missing =
-  "registry" | "base" | Pick<ModelInput, "column" | "of" | "part">
+  "registry" | "asset" | "base" | Pick<ModelInput, "column" | "of" | "part">
 
 export type Score =
   { odds: Price; missing: null } | { odds: null; missing: Missing }
+
+/** All series share one registry, so its id does not tell whose row it is. */
+const isOfAsset = ({ asset }: VariableModel, rows: ScoreRows): boolean =>
+  rows.ticker.split("-", 1)[0] === asset &&
+  (rows.market === null || rows.market.of === rows.ticker)
 
 const none = (missing: Missing): Score => ({ odds: null, missing })
 
@@ -73,6 +84,7 @@ export function score(
   rows: ScoreRows
 ): Score {
   if (rows.registry !== model.registry.id) return none("registry")
+  if (!isOfAsset(model, rows)) return none("asset")
   const base = baseOf(model, pricing, rows)
   if (base === null) return none("base")
   // There is one form. Another one has no `inputs`, so it will not compile until it is scored here.
