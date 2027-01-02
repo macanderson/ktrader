@@ -196,6 +196,34 @@ export function withUnderlyingValues(
   }
 }
 
+/** The day with the values of another copy of it. Where both have one, that of the first stays. */
+export function withDay(
+  day: UnderlyingDay,
+  other: UnderlyingDay
+): UnderlyingDay {
+  const both = (
+    runs: ValueRun[] = [],
+    more: ValueRun[] = [],
+    everyMs: number
+  ): ValueRun[] =>
+    runs.length === 0 || more.length === 0
+      ? [...runs, ...more]
+      : runsOf(timesOf([...more, ...runs], everyMs), everyMs)
+  const runsIn = ({ minutes }: UnderlyingDay, event: string) =>
+    minutes.find((one) => one.event === event)?.runs
+  const events = new Set(
+    [...day.minutes, ...other.minutes].map(({ event }) => event)
+  )
+  return {
+    ...day,
+    seconds: both(day.seconds, other.seconds, SECOND),
+    minutes: [...events].sort().map((event) => ({
+      event,
+      runs: both(runsIn(day, event), runsIn(other, event), MINUTE),
+    })),
+  }
+}
+
 /** When the oldest and the newest value of a day became known. Null when it has none. */
 export function knownIn({ seconds, minutes }: UnderlyingDay): Span | null {
   const bounds = [

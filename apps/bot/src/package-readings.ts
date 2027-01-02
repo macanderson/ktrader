@@ -21,7 +21,12 @@ export const MINUTES_KEPT_MS = 72 * HOUR
 /** The second or minute that ends at a reading or next after it. A value dated on the whole minute is the last one of that minute. */
 const placeOf = (ts: number, size: number): number => Math.ceil(ts / size)
 
-/** With more than this between two readings the last one of a whole minute can be missing. */
+/**
+ * After more than this without a reading at least one whole minute has no last value, and the
+ * models ask for their memory again. A shorter gap can cost a minute too: one missing second is
+ * enough when it is the one that ends it. Nobody asks then, and the minute comes with the next
+ * memory.
+ */
 const GAP_MS = MINUTE
 
 interface Known {

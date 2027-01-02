@@ -8,6 +8,7 @@ import { underlyingChartOf } from "@ktrader/kalshi/underlying-charts"
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { memorySource } from "./memory-source"
+import type { DrawnDay } from "./memory-source"
 import { fakeCharts, priceAt } from "./testing/underlying-charts"
 import type { FakeChartsRequest } from "./testing/underlying-charts"
 import {
@@ -56,8 +57,9 @@ function sourceOf(
   rest: Partial<KalshiRest> = {}
 ) {
   const fake = fakeCharts({ now: () => now, since: 0, ...charts })
+  const drawn = new Map<string, DrawnDay>()
   const source = memorySource({
-    store,
+    ...{ store, drawn },
     clock: { now: () => now },
     rest: {
       ...fake.rest,
@@ -65,8 +67,15 @@ function sourceOf(
       ...rest,
     },
   })
-  return { source, asked: fake.asked }
+  return { source, asked: fake.asked, drawn }
 }
+/** How many numbers and texts something holds, in whatever form. */
+const sizeOf = (value: unknown): number =>
+  value instanceof Map || value instanceof Set
+    ? sizeOf([...value])
+    : typeof value === "object" && value !== null
+      ? Object.values(value).reduce((sum: number, one) => sum + sizeOf(one), 0)
+      : 1
 const ends = (from: number, to: number): number[] =>
   Array.from(
     { length: (to - from) / MINUTE },
@@ -175,6 +184,81 @@ describe("the minutes", () => {
     expect(minutes.map(({ ts }) => ts)).toEqual(ends(from, utc(3, 22)))
     expect(minutes[4]).toEqual({ ts: hole, value: priceAt(hole - SECOND) })
     expect(asked.at(-1)).toBe("KXEURUSDAW-27FEB05")
+  })
+
+  it("keep each value once, however often a minute that is missing was asked for", async () => {
+    const hole = utc(3, 15, 5)
+    const { source, asked, drawn } = sourceOf({
+      drawn: (ts) => (ts === hole - SECOND ? null : undefined),
+    })
+    now = hole + 3 * SECOND
+    for (let i = 0; i < 288; i++) {
+      now += 5 * MINUTE
+      expect(await source.minutes(PAIR, hole - MINUTE, hole)).toEqual([])
+      const end = Math.floor(now / MINUTE) * MINUTE
+      const news = await source.minutes(PAIR, end - 5 * MINUTE, end)
+      expect(news).toHaveLength(5)
+    }
+    // It did ask again and again.
+    expect(asked.length).toBeGreaterThan(288)
+    expect(drawn.size).toBe(2)
+    // Every second and every minute of two days, and some names.
+    const most = 2 * (DAY / SECOND + DAY / MINUTE + 200)
+    expect(sizeOf(drawn)).toBeLessThan(most)
+  }, 120_000)
+
+  it("are not taken from a chart while their minute may still run in it", async () => {
+    const turn = utc(4, 0, 5)
+    // Kalshi's answer is 900 ms old: its last minute has what was known then.
+    const drawn = (ts: number, everyMs: number) =>
+      everyMs === SECOND
+        ? null
+        : ts === turn - SECOND && now < turn + 900
+          ? 7
+          : undefined
+    const { source } = sourceOf({ drawn })
+    for (const after of [5, 300]) {
+      now = turn + after
+      const minutes = await source.minutes(PAIR, turn - 2 * MINUTE, turn)
+      expect(minutes.map(({ ts }) => ts)).toEqual([turn - MINUTE])
+    }
+    now = turn + 2 * SECOND
+    const minutes = await source.minutes(PAIR, turn - MINUTE, turn)
+    expect(minutes).toEqual([{ ts: turn, value: priceAt(turn - SECOND) }])
+  })
+
+  it("come from a chart that was asked for right at its close when it is asked for again", async () => {
+    const close = utc(5, 22)
+    const drawn = (ts: number, everyMs: number) =>
+      everyMs === SECOND
+        ? null
+        : ts === close - SECOND && now < close + 900
+          ? 7
+          : undefined
+    const { source } = sourceOf({ drawn })
+    now = close + 300
+    expect(await source.minutes(PAIR, close - MINUTE, close)).toEqual([])
+    now = close + 3 * SECOND
+    const minutes = await source.minutes(PAIR, close - MINUTE, close)
+    expect(minutes).toEqual([{ ts: close, value: priceAt(close - SECOND) }])
+  })
+
+  it("ask for no whole chart again after a later request has failed", async () => {
+    const hole = utc(3, 21, 5)
+    let isDown = true
+    const { source, asked } = sourceOf({
+      drawn: (ts) => (ts === hole - SECOND ? null : undefined),
+      instead: (ticker) =>
+        isDown && ticker.startsWith("KXEURUSDAW")
+          ? new Error("It is down.")
+          : undefined,
+    })
+    const ask = () => source.minutes(PAIR, utc(3, 21), utc(3, 21, 10))
+    await expect(ask()).rejects.toThrow("down")
+    expect(asked).toEqual(["KXEURUSD15M-27FEB031700", "KXEURUSDAW-27FEB05"])
+    isDown = false
+    expect(await ask()).toHaveLength(9)
+    expect(asked.slice(2)).toEqual(["KXEURUSDAW-27FEB05"])
   })
 
   it("fail when Kalshi does, and when nobody saves that price", async () => {

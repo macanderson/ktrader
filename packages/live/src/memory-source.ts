@@ -38,6 +38,7 @@ import {
   emptyUnderlyingDay,
   readUnderlyingDay,
   underlyingValuesIn,
+  withDay,
   withUnderlyingValues,
 } from "./underlying-values"
 import type { DrawnChart, UnderlyingDay } from "./underlying-values"
@@ -50,8 +51,26 @@ const DAY = 24 * HOUR
 const MANY_MINUTES = 120
 /** What Kalshi sends at a time: candles of all contracts together. */
 const CANDLES_AT_ONCE = 10_000
+/**
+ * Kalshi's answer can be a second old, and it draws the running minute with what it has so
+ * far. So the last minute of a chart is taken only this long after its end, and a chart is
+ * whole only this long after its event closed.
+ */
+const SETTLED_MS = 2 * SECOND
 /** A model that hears the past wants every second of so much of it, and before that the last one of each minute (`package-readings.ts` of the bot). */
 const SECONDS_WANTED_MS = 2 * HOUR
+
+/**
+ * What was asked for here of one day. Only the values that came, each once, and never the
+ * charts: while one minute is missing the chart that runs is asked for every few minutes, and
+ * a day of copies fills the heap of the thread.
+ */
+export interface DrawnDay {
+  /** With what was saved by then. */
+  day: UnderlyingDay
+  /** The events that had closed when they were asked for: the first answer is the last. */
+  whole: Set<string>
+}
 
 export interface MemorySourceOptions {
   store: DocumentStore
@@ -59,6 +78,8 @@ export interface MemorySourceOptions {
   rest: Pick<KalshiRest, "read" | "markets" | "candles" | "cutoff">
   clock: Pick<Clock, "now">
   signal?: AbortSignal
+  /** What was asked for here of today and yesterday, by underlying and day, so that nobody asks twice. A test hands it in to count what is kept. */
+  drawn?: Map<string, DrawnDay>
 }
 
 export function memorySource({
@@ -66,10 +87,8 @@ export function memorySource({
   rest,
   clock,
   signal,
+  drawn = new Map(),
 }: MemorySourceOptions): MemorySource {
-  /** The charts of today and yesterday that were asked for here, by underlying and day, so that nobody asks twice. */
-  const drawn = new Map<string, (DrawnChart & { isWhole: boolean })[]>()
-
   async function chartOf(
     row: UnderlyingChart,
     event: string
@@ -89,6 +108,7 @@ export function memorySource({
     if (chart?.id !== row.id) return null
     const { everyMs, points } = chart
     const { closingMs = 0, tradingHours } = row
+    const overTs = askedTs - (everyMs === MINUTE ? SETTLED_MS : 0)
     const [first, last] = [points[0]?.ts ?? 0, points.at(-1)?.ts ?? 0]
     const open = tradingStretches(tradingHours, first - DAY, last + DAY)
     return {
@@ -96,7 +116,7 @@ export function memorySource({
       everyMs,
       points: points.filter(
         ({ ts }) =>
-          ts + everyMs <= askedTs &&
+          ts + everyMs <= overTs &&
           open.some(([start, end]) => ts >= start && ts < end + closingMs)
       ),
     }
@@ -109,6 +129,8 @@ export function memorySource({
     from: number,
     to: number
   ): Promise<UnderlyingDay> {
+    const now = clock.now()
+    const today = dayStartOf(now)
     const key = `${row.id} ${String(start)}`
     const saved = await readUnderlyingDay(store, row.id, start).catch(
       (error: unknown) => {
@@ -118,10 +140,10 @@ export function memorySource({
       }
     )
     const known = saved ?? emptyUnderlyingDay(row, start)
-    const charts = drawn.get(key) ?? []
-    let day = withUnderlyingValues(known, charts)
+    const before = drawn.get(key)
+    const whole = new Set(before?.whole)
+    let day = before ? withDay(known, before.day) : known
     let missing = missingMinutes(row, day, from, to)
-    const now = clock.now()
     const running = { ticker: runningEventOf(row, now) ?? "", draws: "seconds" }
     const quarter = 15 * MINUTE
     const closes = (Math.floor(now / quarter) + 1) * quarter
@@ -148,21 +170,17 @@ export function memorySource({
       const isOf = (end: number) => end > fromTs && end <= closeTs
       if (!missing.some(isOf)) continue
       // One that was asked for while it ran has grown since. Of any other the first answer is the last.
-      if (charts.some(({ event, isWhole }) => isWhole && event === ticker))
-        continue
-      const isWhole = closeTs <= clock.now()
+      if (whole.has(ticker)) continue
+      const isWhole = closeTs + SETTLED_MS <= clock.now()
       const chart = await chartOf(row, ticker)
       if (!chart) continue
-      charts.push({
-        ...chart,
-        isWhole,
-        points: chart.points.filter(({ ts }) => dayStartOf(ts) === start),
-      })
-      day = withUnderlyingValues(known, charts)
+      if (isWhole) whole.add(ticker)
+      const points = chart.points.filter(({ ts }) => dayStartOf(ts) === start)
+      day = withUnderlyingValues(day, [{ ...chart, points }])
+      // At once, so that it stays when the next request fails.
+      if (start >= today - DAY) drawn.set(key, { day, whole })
       missing = missingMinutes(row, day, from, to)
     }
-    const today = dayStartOf(now)
-    if (start >= today - DAY && charts.length > 0) drawn.set(key, charts)
     for (const other of drawn.keys())
       if (Number(other.split(" ")[1]) < today - DAY) drawn.delete(other)
     return day
