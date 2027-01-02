@@ -93,6 +93,8 @@ interface Kept {
   isWanted: boolean
   /** `savedTs` of the memory that was sent last. */
   sentTs: number | null
+  /** `SaysState.saidTs` of the newest state that was kept. Every memory from then on is that state, was made from it, or was saved later by another process. */
+  stateTs?: number
   /** The newest memory while the store has not taken it. The models get it all the same, and the next one is made from it. */
   unsaved: SavedMemory | null
   /** One step after the other: a memory is never made twice at once. */
@@ -220,6 +222,7 @@ export function keepMemories({
         const { id: contractTypeId, modelVersion } = type
         wire.post({
           ...{ kind: "memory", contractTypeId, modelVersion, memory, readings },
+          ...(one.stateTs !== undefined && { stateTs: one.stateTs }),
         })
         one.isWanted = false
         one.sentTs = saved.savedTs
@@ -253,7 +256,7 @@ export function keepMemories({
 
   const keep = (
     one: Kept,
-    { memory }: Pick<SaysState, "memory">
+    { memory, saidTs }: Pick<SaysState, "memory" | "saidTs">
   ): Promise<void> =>
     (one.work = one.work.then(async () => {
       try {
@@ -268,6 +271,7 @@ export function keepMemories({
         })
         // The model that said so has it.
         one.sentTs = one.unsaved.savedTs
+        one.stateTs = saidTs
         const failed = await save(one)
         if (failed === null) return
         one.tell(failed, now)
