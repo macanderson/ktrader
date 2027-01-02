@@ -169,8 +169,8 @@ describe("PaperBids", () => {
       [300, "through"],
       [700, "through"],
     ])
-    const [first, second] = lines.filter(
-      (x) => x.type === "placed" || x.type === "refused"
+    const [first, second] = lines.flatMap((x) =>
+      x.type === "placed" ? [x] : []
     )
     expect(second).toMatchObject({ price: 4200, replaces: first?.id })
   })
