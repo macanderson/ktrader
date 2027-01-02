@@ -228,6 +228,23 @@ describe("what the bots trade", () => {
         )
       ).toBe(bots[side].returns.all.pnl)
     expect(bots.paper.profit.at(-1)?.pnl).toBe(bots.paper.returns.all.pnl)
+    // The numbers to watch are the same trades, period by period.
+    for (const side of ["paper", "real"] as const) {
+      const { pulse, returns } = bots[side]
+      for (const span of ["week", "month", "all"] as const) {
+        expect(pulse[span].metrics.profit.value).toBe(returns[span].pnl)
+        expect(pulse[span].metrics.trades.value).toBe(returns[span].trades)
+        expect(pulse[span].metrics.return.value).toBe(returns[span].share)
+        expect(pulse[span].made.at(-1)?.value).toBe(returns.today.pnl)
+      }
+    }
+    // Real money traded nine days ago: in the seven days before the last seven.
+    expect(bots.real.pulse.week.metrics.trades).toMatchObject({
+      value: 0,
+      before: 1,
+      verdict: "less",
+    })
+    expect(bots.real.pulse.week.metrics.profit.verdict).toBeNull()
     expect(
       activeContracts(contracts).map(({ facts }) => facts.series)
     ).toContain("KXBTC15M")
@@ -255,6 +272,8 @@ describe("what the bots trade", () => {
     )
     expect(bots.paper.returns.all.share).toBeNull()
     expect(bots.paper.profit).toEqual([])
+    expect(bots.paper.pulse.all.metrics.trades.value).toBe(0)
+    expect(bots.paper.pulse.all.made).toHaveLength(1)
   })
 })
 
@@ -356,7 +375,21 @@ describe("the strategies on the page of a contract type", () => {
     expect(all).toMatchObject({
       ok: true,
       value: {
-        bots: { paper: { isTrading: false } },
+        bots: {
+          paper: {
+            isTrading: false,
+            // The pulse of the dashboard, in dollars and percent.
+            pulse: {
+              last7Days: {
+                heldAgainst: { from: expect.any(String) as unknown },
+                profitDollars: { now: expect.any(Number) as unknown },
+                trades: { went: expect.any(String) as unknown },
+              },
+              allTime: { heldAgainst: null, winPercent: { before: null } },
+              madeEachDay: expect.any(Array) as unknown,
+            },
+          },
+        },
         // Only what a bot trades, is assigned or once traded.
         contracts: [{ series: "KXBTC15M" }],
       },

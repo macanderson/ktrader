@@ -1,4 +1,5 @@
 /** What both bots trade, contract type by contract type, in the words and units that an agent reads. */
+import type { PulseKey, PulseMetric } from "@ktrader/core/records/pulse"
 import type { Returns } from "@ktrader/core/records/returns"
 
 import type { BotTools } from "../../app/api/bot/service"
@@ -18,6 +19,7 @@ import {
   type StrategyHere,
   type TradedLine,
 } from "../../app/trading/model"
+import type { Pulses, SpanPulse } from "../../app/trading/pulses"
 import type { Answer } from "../http"
 import { no, yes } from "./handler"
 import { at, inCents, inContracts, inDollars, inPercent } from "./plain"
@@ -35,11 +37,70 @@ const plainReturns = ({ today, week, month, all }: Returns) => {
   }
 }
 
-const plainBot = ({ account, word, isTrading, returns, open }: BotTrading) => ({
+/** Each number of the pulse under a name that says its unit. */
+const PULSE_NAMES = {
+  profit: "profitDollars",
+  return: "percentOfWhatContractsCost",
+  winRate: "winPercent",
+  trades: "trades",
+  perTrade: "profitPerTradeDollars",
+  fees: "feesDollars",
+  fall: "largestFallDollars",
+} as const satisfies Record<PulseKey, string>
+
+const PULSE_UNITS: Record<PulseKey, (value: number | null) => number | null> = {
+  profit: inDollars,
+  return: inPercent,
+  winRate: inPercent,
+  trades: (value) => value,
+  perTrade: inDollars,
+  fees: inDollars,
+  fall: inDollars,
+}
+
+/** One period of the dashboard: each number now, in the period of the same length before, and which way it went. */
+const plainPulse = ({ period, before, metrics }: SpanPulse) => ({
+  ...{ from: period.from, to: period.to, heldAgainst: before },
+  ...(Object.fromEntries(
+    (Object.entries(metrics) as [PulseKey, PulseMetric][]).map(
+      ([key, { value, before: past, verdict }]) => [
+        PULSE_NAMES[key],
+        {
+          now: PULSE_UNITS[key](value),
+          before: PULSE_UNITS[key](past),
+          went: verdict,
+        },
+      ]
+    )
+  ) as Record<
+    (typeof PULSE_NAMES)[PulseKey],
+    { now: number | null; before: number | null; went: PulseMetric["verdict"] }
+  >),
+})
+
+const plainPulses = ({ week, month, all }: Pulses) => ({
+  last7Days: plainPulse(week),
+  last30Days: plainPulse(month),
+  allTime: plainPulse(all),
+  /** The days with a result that is not zero, the first first. The charts of the dashboard draw these. */
+  madeEachDay: all.made
+    .filter(({ value }) => value !== 0)
+    .map(({ day, value }) => ({ day, dollars: inDollars(value) })),
+})
+
+const plainBot = ({
+  account,
+  word,
+  isTrading,
+  returns,
+  open,
+  pulse,
+}: BotTrading) => ({
   ...{ state: word, isTrading, openTrades: open },
   accountDollars: inDollars(account.total),
   accountAsOf: at(account.ts),
   made: plainReturns(returns),
+  pulse: plainPulses(pulse),
 })
 
 const average = (
