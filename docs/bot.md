@@ -735,6 +735,7 @@ restart goes on with them. A new run starts its own count.
 | `ordered`, `not_sent`              | Orders that were decided, and those given up before they left                    |
 | `filled`, `partly`, `unfilled`     | How the orders that left ended                                                   |
 | `too_late`, `rejected`             | Orders that arrived after their time was over, or that the exchange turned down  |
+| `lost_to_saves`                    | Of `too_late` and `not_sent`, those that came to nothing because saving was slow |
 | `markets`                          | Markets with at least one order that filled. This is what the page calls a trade |
 
 `halted` means the bot opens nothing new until something changes. After a limit for the
@@ -978,6 +979,15 @@ each of `status.turns`. The counts have every turn that was decided, bought or n
 without turns looks all the time, so only its looks that send an order are counted. A strategy of several is counted for itself. The counts are part of the
 books, so a restart goes on with them. The server's health file has them too
 (docs/bot-on-aws.md).
+
+**Slow saves.** An order lives three to four seconds, and it leaves only once the books and the
+signal log are saved. On the server they are safe on its own disk first, so slow storage costs no order
+there. Where a save does take that long, or the log cannot be written, the bot looks healthy and buys
+nothing. So it counts each order of which more than half the time was over when it left, and each one
+that was given up because of the log (`lost_to_saves`). The page says how many that were in the last
+24 hours, and that saving is slow once one in ten orders waited a second or more. The live log says it
+once an hour (`order_lost_to_saves`), and `trouble` of `bot_status` has both. The bot's server sends one
+mail a day for each bot with real money and for the main paper bot (`packages/live/src/jobs/saves-news.ts`).
 
 **From the index to each order.** The `order` line of the signal log, which says that the order of
 a signal is over, has `times` (`OrderLineTimes`): the second of the index reading in the odds,
@@ -1389,7 +1399,8 @@ with every save, at least every 30 seconds. It lasts 90 seconds.
   marks orders without an answer as unknown, opens its gateway with the open
   orders, and trades only after the gateway has said what became of each.
 - A process that dies gives nothing up. The next one takes over when the lease
-  has run out, 90 seconds at most after the last save.
+  has run out, 90 seconds at most after the last save. Why it is no shorter stands at
+  `TIMING` in `apps/bot/src/trader.ts`.
 - A process that a service starts in the place of a dead one does not wait for that
   lease (`apps/bot/src/restart-place.ts`). The service ends the last process of a place
   before it starts the next one there, and names the place in `BOT_PLACE`. Should the last
@@ -2245,7 +2256,8 @@ passes, a sleep of the computer included. Kalshi refuses a signature that is mor
 seconds off, and its refusal says what time it is, so a connection comes about on a
 computer whose clock is hours off too. While the two clocks are half a second or more
 apart, `status.clockGapMs`, the Bot page, the live log (`clock`) and the server's
-`health.json` say so. Nobody has to do anything about it.
+`health.json` say so. It costs no order, and nobody has to do anything about it
+(`parity-trouble.test.ts`).
 
 **A price with a wrong date.** Each price has two times: the one Kalshi gives it, and the
 latest moment by our own clock at which it was surely right (`ts` and `provenTs` in

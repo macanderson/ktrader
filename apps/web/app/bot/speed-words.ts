@@ -1,6 +1,7 @@
 /** The words about how fast the bot is. The numbers come from the bot's status. */
 import { slowestStep } from "@ktrader/core/records/speed"
 import type { SpeedKey, SpeedReport } from "@ktrader/core/records/speed"
+import type { TurnReport } from "@ktrader/core/records/turn-counts"
 
 /** What each row of the table measures. */
 const NAMES: Record<SpeedKey, { name: string; what: string }> = {
@@ -37,7 +38,25 @@ export const secondsWords = (ms: number): string =>
 export const clockWords = (gapMs: number | undefined): string | null =>
   gapMs === undefined
     ? null
-    : `The clock of the bot's computer is ${secondsWords(Math.abs(gapMs))} ${gapMs > 0 ? "behind" : "ahead of"} Kalshi's. The bot goes by Kalshi's time, so there is nothing to do.`
+    : `The clock of the bot's computer is ${secondsWords(Math.abs(gapMs))} ${gapMs > 0 ? "behind" : "ahead of"} Kalshi's. The bot goes by Kalshi's time, so this costs no orders and there is nothing to do.`
+
+/** Saves that take this long are worth a word. An order lives three to four seconds, and two saves come before it leaves. */
+const SLOW_SAVE_MS = 1_000
+
+/** Whether the saves are slow, and how many orders that cost in the last 24 hours. Null while they are fast and cost none. */
+export function saveWords(
+  speed: Pick<SpeedReport, "day"> | undefined,
+  counts: Pick<TurnReport, "day"> | undefined
+): string | null {
+  const lost = counts?.day.lost_to_saves ?? 0
+  if (lost > 0)
+    return `Saving took too long for ${lost.toLocaleString("en-US")} ${lost === 1 ? "order" : "orders"} in the last 24 hours. ${lost === 1 ? "Its time was" : "Their time was"} over before ${lost === 1 ? "it" : "they"} could buy.`
+  const slowMs = speed?.day.saved?.slowMs ?? 0
+  // A bot from before this was counted cannot say that it cost nothing.
+  return slowMs >= SLOW_SAVE_MS
+    ? `Saving is slow: one in ten orders waited ${secondsWords(slowMs)} or more for it. An order lives for three to four seconds.`
+    : null
+}
 
 /** One sentence: which step is the slowest, or what is known while there is only one. */
 export function speedWords(report: Pick<SpeedReport, "day">): string {

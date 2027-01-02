@@ -406,6 +406,30 @@ describe("several strategies", () => {
     })
   })
 
+  it("reads what a wrong clock and slow saves cost, and nothing while there is none", async () => {
+    const troubleOf = async (): Promise<unknown> => {
+      const read = await invoke("bot_status", { bot: "real" }, asker)
+      if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
+      return (read.value.value as { bot: { trouble: unknown } }).bot.trouble
+    }
+    const older = { ...botStatus("live"), ...NEWEST }
+    await writeBotStatus(tools.store, REAL, older)
+    expect(await troubleOf()).toEqual({
+      ...{ clock: null, saves: null, ordersLostToSavesInADay: 0 },
+    })
+    const day = { ordered: 3, too_late: 2, lost_to_saves: 2 }
+    await writeBotStatus(tools.store, REAL, {
+      ...older,
+      clockGapMs: 2_000,
+      counts: { sinceTs: 0, today: day, day, run: day, windows: [] },
+    })
+    expect(await troubleOf()).toEqual({
+      clock: expect.stringContaining("2.0 s behind Kalshi's") as string,
+      saves: expect.stringContaining("for 2 orders") as string,
+      ordersLostToSavesInADay: 2,
+    })
+  })
+
   it("reads the K scores of each setup, in the order of the card", async () => {
     const scoresOf = async (): Promise<object[]> => {
       const read = await invoke("bot_status", { bot: "paper" }, asker)

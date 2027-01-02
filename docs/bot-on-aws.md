@@ -374,6 +374,7 @@ threads does a message say so (`paperThreads` in the same file). Each message na
 | may no longer trade                                           | The permission has ended                                                                                                               | Start the bot again on the Bot page                                                                 |
 | has no money where it trades                                  | All of the account's cash is on another of Kalshi's exchanges, and the bot does not move it. The message has the reason                | Move it on the page that the message names, or put the reason right. The bot goes on by itself      |
 | hears Kalshi late                                             | Kalshi's messages came too late for more than a minute in all, so the bot may miss trades. Each further paper thread has its own       | "What to do when an alarm goes off" in `docs/operations.md`                                         |
+| loses orders because saving takes too long                    | An order's time was over before the bot had saved it, so it bought nothing. Once a day at most for each bot                            | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | hears Kalshi in time again                                    | None came late for an hour                                                                                                             | Nothing                                                                                             |
 | the bots were started again                                   | The process ended without being told to, and the server started it again. If it keeps ending, the next one comes after a quiet hour    | Nothing. If it repeats, `sudo ktrader-bot status`                                                   |
 | the bot's server has started again                            | The whole server has started again, and the bots with it                                                                               | Nothing                                                                                             |
@@ -422,7 +423,8 @@ needed: the next round reads them. After a change of `CRON_SECRET`, change `JOBS
 too. The bots do not need the web app, and nothing of this touches their trading.
 
 The answer about the jobs also carries `news`: what the owner has to hear of once and what is no
-fault of a job, such as a day whose books differ from Kalshi's, or a sign of the watch that an edge
+fault of a job, such as a day whose books differ from Kalshi's, a bot that loses orders because saving
+takes too long, or a sign of the watch that an edge
 of a bot may have faded (`docs/shepherd.md`, section 2). Each comes once by its id, at the
 first round that names it, in the words of the web app. None is ever called over, and none stops
 a bot. It needs a version of the bots and of `ktrader-bot.sh` that knows it: an older one sends
