@@ -448,11 +448,12 @@ export const modelOn = (
 export type Numbers = "nightly" | undefined
 
 /**
- * The same for a rule, whose odds can also come from a package of contract types. Nothing
- * here makes or learns those: the bot asks the package (`package-odds.ts` in `apps/bot/src`),
- * and no saved day has them.
+ * The same for a rule, whose odds can also come from a package of contract types or from a
+ * model over variables. The engine makes and learns neither: the bot asks the package
+ * (`package-odds.ts` in `apps/bot/src`), `score` in `models/score.ts` works out a model, and
+ * no saved day has either.
  */
-export type RuleNumbers = Numbers | "package"
+export type RuleNumbers = Numbers | "package" | "variables"
 
 /** What a rule asks for. A rule that reads no odds of ours asks for nothing. */
 export const numbersOf = ({ entry }: Pick<Rule, "entry">): RuleNumbers =>
@@ -464,8 +465,8 @@ export const numbersOf = ({ entry }: Pick<Rule, "entry">): RuleNumbers =>
  * nightly ones was never tested on them, so here it has no odds: it buys nothing and
  * takes back the bids that wait. What it holds it still sells at its prices.
  *
- * The engine has no odds of a package either, so a rule that goes by one sees none here.
- * Whoever has asked the package puts its odds in place.
+ * The engine has no odds of a package or of a model over variables either, so a rule that
+ * goes by one sees none here. Whoever has those odds puts them in place.
  */
 export const onNight = <
   View extends {
@@ -477,7 +478,9 @@ export const onNight = <
   numbers: RuleNumbers,
   seen: View
 ): View =>
-  numbers === "package" || (numbers === "nightly" && seen.nightTs == null)
+  numbers === "package" ||
+  numbers === "variables" ||
+  (numbers === "nightly" && seen.nightTs == null)
     ? { ...seen, model: null, blended: null }
     : seen
 
@@ -488,7 +491,7 @@ export const onNight = <
  */
 export function onNightly(market: MarketBars): MarketBars | null {
   if (market.numbers === "nightly") return market
-  const { nightly, ...bars } = market
+  const { nightly, modelVersion: _, ...bars } = market
   return nightly ? { ...bars, ...nightly, numbers: "nightly" } : null
 }
 
@@ -504,17 +507,23 @@ export const hasNightlyOdds = ({
  * here, with `numbersOf` the rule. It does no harm to call this twice.
  *
  * A market whose odds from these numbers are not at hand has none. Odds from other
- * numbers would make it a test of another strategy.
+ * numbers would make it a test of another strategy. So too with a model over variables, where
+ * `modelVersion` says which one the rule names: `withModelOdds` (models/bars.ts) puts them in place.
  */
 export const marketsWith = (
   numbers: RuleNumbers,
-  markets: readonly MarketBars[]
+  markets: readonly MarketBars[],
+  modelVersion?: string
 ): MarketBars[] =>
   markets.map((market) => {
-    if (market.numbers === numbers) return market
+    if (
+      market.numbers === numbers &&
+      (numbers !== "variables" || market.modelVersion === modelVersion)
+    )
+      return market
     const known = numbers === "nightly" ? onNightly(market) : null
     if (known) return known
-    const { numbers: _, nightly: __, ...bars } = market
+    const { numbers: _, nightly: __, modelVersion: ___, ...bars } = market
     return {
       ...bars,
       odds: new Uint16Array(bars.odds.length),

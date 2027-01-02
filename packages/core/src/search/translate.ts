@@ -28,6 +28,11 @@ const wholeMinutes = (seconds: number): boolean => seconds % 60 === 0
 function signalOf(entry: Entry): Condition[] | string {
   switch (entry.kind) {
     case "edge": {
+      // Without these it would be searched by the odds of the fixed numbers.
+      if (entry.numbers === "package")
+        return "Its odds come from a package of contract types."
+      if (entry.numbers === "variables")
+        return "Its odds come from a model over variables."
       if (entry.odds === "blended" && entry.numbers !== "nightly")
         return "It mixes the price with the odds of the fixed numbers."
       const variable =
@@ -91,6 +96,8 @@ function signalOf(entry: Entry): Condition[] | string {
 export function fromRule(rule: Rule): SearchRule | string {
   const { entry, filters, order, exit, size, maxEntries, every } = rule
   if (rule.market !== "updown") return "It trades no up-or-down contract."
+  if (rule.stakeModelVersion !== undefined)
+    return "Its stake goes by a model over variables."
   if (size.kind !== "contracts") return "Its size depends on the price."
   const signal = signalOf(entry)
   if (typeof signal === "string") return signal

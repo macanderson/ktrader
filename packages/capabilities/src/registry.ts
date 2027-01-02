@@ -2373,6 +2373,28 @@ export const CAPABILITIES = {
     effect: "read",
     input: nothing,
   }),
+  event_ages_read: capability({
+    title: "Read how late prices and trades reach the bot",
+    description:
+      "How late order book changes (book), trades and index readings reach the bot on paper, for choosing ageSeconds of the variables. series: days in UTC of each series or index and stream, by watcher (a thread of the bot, never added up): watched seconds, isWhole (all 86400, no gap), events, and for each age of agesMs late (events older than it) and spoiled (seconds that a late event would have made wrong). pick, for book and trades: the smallest age at which no day of any series or watcher had more than 1 - share of its seconds spoiled. ageMs is null when no age does, or fewer than leastDays days are whole with leastEvents events. Defaults: 0.99, so at most 864 wrong seconds on the worst day; 3, so that one calm day decides nothing; 1000, so that a market that nobody trades does not speak for the rest. tornDays and missingDays are what the pick lacks: a restart tears a day. Series sealed for agents are left out, and sealed says so.",
+    needs: "system",
+    effect: "read",
+    input: z.strictObject({
+      days: z
+        .int()
+        .min(1)
+        .max(31)
+        .default(7)
+        .describe("How many days, ending with lastDay."),
+      lastDay: z.iso
+        .date()
+        .optional()
+        .describe('The newest day, such as "2027-01-09". Today when left out.'),
+      share: z.number().min(0).max(1).default(0.99),
+      leastDays: z.int().min(1).max(31).default(3),
+      leastEvents: z.int().min(0).default(1_000),
+    }),
+  }),
   underlying_values_list: capability({
     title: "List the saved prices of the underlyings",
     description:

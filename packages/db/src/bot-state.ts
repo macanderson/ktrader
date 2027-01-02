@@ -201,6 +201,8 @@ const isTracked = shape<TrackedOrder>({
   isSale: orMissing(isBoolean),
 })
 
+const isTrue = (value: unknown): value is true => value === true
+
 const isRuleState = shape<RuleState>({
   entries: isCount,
   sent: isCount,
@@ -214,6 +216,10 @@ const isRuleState = shape<RuleState>({
       from: orMissing(isInteger),
       goal: orMissing(isInteger),
       limit: orMissing(isPrice),
+      // Only a rule whose stake goes by a model. An older bot reads past it.
+      byModel: orMissing(isTrue),
+      sizedOdds: orMissing(isAmount),
+      offer: orMissing(isPrice),
     })
   ),
   trade: orNull(

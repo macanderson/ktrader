@@ -63,6 +63,8 @@ export interface TurnInput {
   /** Odds of YES, 0 to 1. */
   model: number | null
   blended: number | null
+  /** The odds of YES by the model that sets the stake. Left out without one. */
+  stakeOdds?: { modelVersion: string; odds: number }
   /** Kalshi: of which night the learned numbers in the odds are. Left out without them. */
   nightTs?: number
   /** The coin's price in dollars, and the second that it describes. */
@@ -108,6 +110,7 @@ export function turnInput(
     quoteAgeMs: Number.isFinite(quoteAgeMs) ? quoteAgeMs : null,
     ...{ model: view.model, blended: view.blended },
     ...(nightTs != null && { nightTs }),
+    ...(view.stakeOdds && { stakeOdds: view.stakeOdds }),
     index: past.index(0),
     indexTs: view.indexTs ?? null,
     indexDelayMs: view.indexDelayMs ?? null,

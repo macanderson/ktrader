@@ -87,6 +87,18 @@ describe("the edge a rule expects of a contract", () => {
   })
 })
 
+describe("the edge of a contract of a rule whose stake goes by a model", () => {
+  it("is that model's edge, which sizes the stake, and none without its odds", () => {
+    const hash = "3f2a9c1b".repeat(8)
+    const staked = { ...ruleWith(), stakeModelVersion: hash }
+    const view = viewWith({ bid: 4_800, ask: 5_000, model: 0.6 })
+    const by = { ...view, stakeOdds: { modelVersion: hash, odds: 0.9 } }
+    // 90 cents of odds, less the price of 50 and its fee of 1.75.
+    expect(expectedEdge(staked, "yes", by)).toBe(382_500)
+    expect(expectedEdge(staked, "yes", view)).toBeNull()
+  })
+})
+
 describe("one contract of a signal that no order went out for", () => {
   const view = viewWith({ blended: 0.6 })
 

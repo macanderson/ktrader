@@ -3902,7 +3902,7 @@ export class Trader {
     const numbers = rule && numbersOf(rule)
     const tails = rule && tailsOf(rule)
     const found =
-      numbers === "package"
+      numbers === "package" || numbers === "variables"
         ? engine.view(spec.ticker, now)
         : engine.view(spec.ticker, now, numbers, tails)
     if (!found) return null

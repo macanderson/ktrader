@@ -78,3 +78,67 @@ run "a_machine_sends_its_sign_of_life_and_buys_nothing" {
     error_message = "The Pyth feed costs $1,000 a month. Only the owner switches it on."
   }
 }
+
+# One service on two machines: both are given the same, and each writes below its own name.
+run "both_machines_record_the_same" {
+  command = plan
+  override_resource {
+    target          = aws_s3_bucket.tape
+    override_during = plan
+    values          = { id = "a-bucket" }
+  }
+  assert {
+    condition = (
+      length(aws_instance.tape) == 2 &&
+      replace(replace(aws_instance.tape["a"].user_data, "TAPE_NODE=a ", ""), "TAPE_NODE=coins-a ", "") ==
+      replace(replace(aws_instance.tape["b"].user_data, "TAPE_NODE=b ", ""), "TAPE_NODE=coins-b ", "")
+    )
+    error_message = "The machines may differ in their name alone, or one of them has what the other cannot fill."
+  }
+  assert {
+    condition = alltrue([
+      for node, machine in aws_instance.tape : alltrue([
+        for line in [
+          "TAPE_NODE=${node} TAPE_BUCKET=${local.market_bucket} AWS_REGION=us-east-2", "TAPE_HEALTH_PORT=8789",
+          "TAPE_COINBASE_PAIRS=BTC-USD,ETH-USD,SOL-USD,XRP-USD,DOGE-USD,HYPE-USD", "TAPE_COINBASE_FUTURES=BIP-20DEC30-CDE",
+          "TAPE_KRAKEN_PAIRS=${join(",", var.kraken_pairs)}", "TAPE_BITSTAMP_PAIRS=${join(",", var.bitstamp_pairs)}",
+        ] : strcontains(machine.user_data, "\nEnvironment=${line}\n")
+      ]) && strcontains(machine.user_data, "\nExecStart=/usr/local/bin/ktrader-tape coins\n")
+    ])
+    error_message = "Each machine needs the second recorder with every pair of coins.tf."
+  }
+  assert {
+    # AWS takes 16 KB before it is packed.
+    condition     = alltrue([for machine in aws_instance.tape : length(machine.user_data) < 16000])
+    error_message = "The first boot is longer than AWS takes."
+  }
+  assert {
+    condition = alltrue([
+      for node, policy in data.aws_iam_policy_document.tape : anytrue([
+        for s in policy.statement : toset(s.actions) == toset(["s3:PutObject"]) &&
+        alltrue([for r in s.resources : strcontains(r, "/v1/node=${node}/*")]) && length(s.resources) == 2
+      ])
+    ])
+    error_message = "A recorder writes below its own name in both buckets, and never into the files of the other."
+  }
+}
+
+# Cheap storage by itself, and nothing is ever deleted.
+run "old_files_get_cheap_and_stay" {
+  command = plan
+  assert {
+    condition = alltrue([
+      for rule in aws_s3_bucket_lifecycle_configuration.tape.rule :
+      one(rule.transition).days == 3 && one(rule.transition).storage_class == "GLACIER_IR" && length(rule.expiration) == 0
+    ])
+    error_message = "Files of the tape move to the cheap class after three days, stay readable at once, and no rule deletes one."
+  }
+}
+
+run "a_pair_that_coinbase_spells_otherwise_stops_the_plan" {
+  command = plan
+  variables {
+    coinbase_pairs = ["BTC/USD"]
+  }
+  expect_failures = [aws_instance.tape]
+}

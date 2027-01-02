@@ -31,10 +31,13 @@ shellcheck terraform/**/*.sh apps/stella/deploy/*.sh apps/lake/**/*.sh apps/lake
 echo "== The owner hears of a recorder that stops"
 bash .github/checks/tape-alarm.sh
 
+echo "== The recorders are upgraded one after the other"
+node --test "terraform/live/platform/tests/*.test.mjs"
+
 echo "== The walks through Kalshi's past wait, and tell how they are"
 bash terraform/live/past/tests/scripts.sh
 
-echo "== The recorder of the coins that the machine builds knows its settings"
+echo "== The recorders that the machines build know their settings"
 bash .github/checks/tape-coins-commit.sh
 
 wait "$go"

@@ -43,6 +43,13 @@ export type Entry =
    * other version has no odds for it: other odds would make it another strategy. No saved
    * day has such odds, so no test of this repository can answer the rule.
    *
+   * With `"variables"` the odds come from a model over variables (`models/model.ts`), and
+   * `modelVersion` is the hash of its document (`modelHash`): another model is another rule.
+   * `odds` is `"model"` then, and the market `updown`: the bot hears the whole order book of
+   * no others. The engine itself has no such odds (`onNight`), so a rule sees none until
+   * whoever has scored the model puts them in place. Without odds it buys nothing, takes
+   * back the bids that wait and still sells what it holds at its prices. No saved day has them.
+   *
    * `maxEdge` is for a rule that leaves the larger edges to another one. It buys the
    * better side only while that side's edge is below so many cents, so a rule with
    * `maxEdge: 1` and one with `minEdge: 1` never want the same moment. That holds while
@@ -62,7 +69,7 @@ export type Entry =
       minEdge: number
       maxEdge?: number
       odds: "blended" | "model"
-      numbers?: "nightly" | "package"
+      numbers?: "nightly" | "package" | "variables"
       modelVersion?: string
       waitsForMinute?: true
     }
@@ -228,6 +235,21 @@ export interface Rule {
    * every change until that pace has passed its test: `strategy/pace-gate.ts`.
    */
   pace?: Pace
+  /**
+   * The Kelly stake is worked out by the odds of a model over variables and by nothing else:
+   * the hash of its document (`modelHash` in `models/model.ts`). What is bought, at which
+   * price and when stays with `entry`, of any kind, and selling is not touched. Whoever has
+   * scored the model puts its odds in `MarketView.stakeOdds`. The edge that is measured for such a rule
+   * (`expectedEdge`) goes by them too. Without them, or without an
+   * edge by them at the price, the stake is nothing, and no contract is bought at a price much
+   * dearer than the one that the size was worked out at (`stakeLimit`). A fixed stake does not look at it,
+   * the rule's own or the one of the bot's money settings. No saved day has such odds.
+   * A turn without these odds stays open, as one without the entry's. A bid that already
+   * waits stays as it is when they go.
+   * It is here and not in `size`, which no strategy keeps. Only `updown` rules can have
+   * it. Left out, the field is not written.
+   */
+  stakeModelVersion?: string
 }
 
 /** Whether anything that this rule does follows each change, and not the turns alone. */

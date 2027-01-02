@@ -5,8 +5,10 @@
  */
 import { describe, expect, it } from "vitest"
 
+import { ruleProgram } from "../factory/rule-program"
 import { numbersOf, onNight, marketsWith } from "../pricing/nightly"
 import type { Entry } from "../rule"
+import { fromRule } from "../search/translate"
 import { backtestProblem, savedDaysProblem } from "../sim/backtest"
 import { barsFrom, ruleWith } from "../sim/testing"
 import { toBody } from "../strategy/body"
@@ -130,11 +132,21 @@ describe("nothing here works out odds for such a rule", () => {
     expect(trades.get("plain")).not.toEqual([])
   })
 
+  it("so the search has no condition for it", () => {
+    for (const odds of ["model", "blended"] as const)
+      expect(fromRule({ ...rule, entry: { ...PACKAGE, odds } })).toBe(
+        "Its odds come from a package of contract types."
+      )
+  })
+
   it("and whoever asks for a test hears why there is none", () => {
     for (const problem of [
       savedDaysProblem(rule),
       backtestProblem(rule, [bars]),
     ])
       expect(problem).toContain("odds from a package of contract types")
+    expect(() => ruleProgram(rule, { delayMs: 500 })).toThrow(
+      "odds from a package of contract types"
+    )
   })
 })
