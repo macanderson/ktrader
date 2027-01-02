@@ -363,10 +363,17 @@ all() {
   passes day "$yesterday"
   passes speed "$yesterday"
   passes shut
+  # Of sealed rows nobody hears more than that there are some.
+  ! grep -q '[0-9]' "$work/said" || fail "The check of the sealed rows says a number: $(cat "$work/said")"
   passes sizes "$yesterday"
 }
 all
 cat "$work/said"
+# One of the made-up perps is sealed: what is said of the table is what lies open of it.
+open=$(ask "SELECT sum(rows) FROM system.parts WHERE active AND database = 'lake' AND table = 'perp_quotes_fast' AND partition_id = '${yesterday//-/}'")
+shut=$(ask "SELECT sum(rows) FROM system.parts WHERE active AND database = 'lake_sealed' AND table = 'perp_quotes_fast' AND partition_id = '${yesterday//-/}'")
+[[ $shut =~ ^[1-9][0-9]*$ ]] || fail "No perp is sealed yesterday, so the next line shows nothing: $shut"
+[[ $(awk '/ perp_quotes / { print $(NF - 1) }' "$work/said") == "${open:-0}" ]] || fail "The sizes of a day count sealed rows: $(cat "$work/said"), and $open lie open."
 # What the app reads of the lake, before and after a day was counted against its raw files.
 # Read on the machine: the file belongs to a user of its own, and nobody else here may open it.
 written() { inside cat /s3/ktrader-documents-123456789012/lake/health.json; }
