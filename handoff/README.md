@@ -72,8 +72,11 @@ only what someone who works in this repository should know first.
 - That a ping keeps prices young in a quiet market is tested against stand-ins,
   not against the real Kalshi.
 - The kept reading of the Flow history (`use cache: remote`) works in a production build with a
-  Postgres of its own. On the deployed app only the owner can see it, signed in, by opening Flow
-  twice within a quarter of an hour: [#98](https://github.com/macanderson/ktrader/issues/98).
+  Postgres of its own. On the deployed app only the owner can look, signed in: open Flow twice within
+  the same clock quarter (from :00, :15, :30 or :45 to the next) and compare the numbers. Each server
+  keeps its own copy, so the second visit may read the database once more on the other server. Equal
+  numbers show no fault, but do not prove that the copy was used, and a single difference is no proof
+  of a fault: [#98](https://github.com/macanderson/ktrader/issues/98).
 - Saving settings to an account never ran against the real Neon database. On the
   deployed app, change the bankroll, then open ktrader in a second browser: it
   should show the same amount: [#57](https://github.com/macanderson/ktrader/issues/57).
