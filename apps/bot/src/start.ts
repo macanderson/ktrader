@@ -87,7 +87,9 @@ import {
 import type { Log } from "./log"
 import { FollowedMarkets, lookLoop } from "./look-loop"
 import { nightNews } from "./nights"
+import { OrderNotes } from "./order-notes"
 import { OrderTimes, timesWords } from "./order-times"
+import type { OrderClock } from "./order-times"
 import { openRestartPlace } from "./restart-place"
 import { resultFinder } from "./result"
 import { kalshiAccountOf } from "./saved"
@@ -100,6 +102,7 @@ import {
 } from "./self-learning"
 import type { SelfLearningProcess } from "./self-learning-process"
 import { openShared, wordOf } from "./shared-capital"
+import { StudyLog } from "./study-log"
 import { TurnLog } from "./turn-log"
 import { Trader } from "./trader"
 import type { TraceLine, TraderOptions } from "./trader"
@@ -266,6 +269,13 @@ export async function runBot(
   const activities: ActivityLog[] = []
   /** What became of every turn of the bots that are at work, by their ids. */
   const turnLogs = new Map<string, TurnLog>()
+  /** What studies of fills read later, by the ids of the bots that are at work. */
+  const studyLogs = new Map<string, StudyLog>()
+  let momentsOf: OrderClock["momentsOf"] = () => null
+  const orderNotes = new OrderNotes({
+    clock,
+    momentsOf: (clientId) => momentsOf(clientId),
+  })
 
   /** Writes a line to the output and to the pages of these bots. */
   const logTo =
@@ -294,13 +304,14 @@ export async function runBot(
     }
 
   /** The last lines say why the process ended, so they are waited for, but not for long. */
-  const saveLastLines = (): Promise<unknown> =>
-    Promise.race([
-      Promise.all(
-        [...activities, ...turnLogs.values()].map((kept) => kept.close())
-      ),
+  const saveLastLines = (): Promise<unknown> => {
+    orderNotes.close()
+    const logs = [...activities, ...turnLogs.values(), ...studyLogs.values()]
+    return Promise.race([
+      Promise.all(logs.map((kept) => kept.close())),
       new Promise<void>((done) => clock.after(LAST_LINES_MS, done)),
     ])
+  }
 
   const run = async (): Promise<number> => {
     const config = readConfig(env)
@@ -349,6 +360,7 @@ export async function runBot(
         })
       }
     )
+    momentsOf = (clientId) => orderTimes.momentsOf(clientId)
     const store = orderTimes.watch(journal ?? shared)
     const {
       crew,
@@ -683,11 +695,17 @@ export async function runBot(
         demoKey: switches.allowDemo ? key.credentials : null,
         tradeKey: owner.side === "real" ? tradeKey : PAPER_BOT,
         gateway: { now: () => clock.now() },
+        paperTrace: (step) => orderNotes.hearPaper(step),
       })
       const open = openShared(own, bot, crew, switches, tell)
       return (...about) => {
         const venue = open(...about)
         orderTimes.follow(venue.gateway)
+        orderNotes.follow(bot.id, venue.gateway, (note) => {
+          const run = bots.get(bot.id)?.trader.state?.run?.id
+          const isOwn = run !== undefined && isOrderOf(run, note.clientId)
+          studyLogs.get(bot.id)?.add(isOwn ? { ...note, runId: run } : note)
+        })
         return journal === null
           ? venue
           : guarded(venue, {
@@ -706,6 +724,8 @@ export async function runBot(
       let allotment: Allotment | null = null
       const turns = new TurnLog({ store, viewer: owner })
       turnLogs.set(bot.id, turns)
+      const study = new StudyLog({ store, viewer: owner, now: clock.now })
+      studyLogs.set(bot.id, study)
       return new Trader({
         store,
         ...(journal !== null && { timing: { storeWaitMs: STORE_WAIT_MS } }),
@@ -755,6 +775,9 @@ export async function runBot(
         turns: (turn) => {
           turns.add(turn)
         },
+        study: (note) => {
+          study.add(note)
+        },
       })
     }
 
@@ -783,6 +806,7 @@ export async function runBot(
       // Not waited for: the page's log must never hold up a trade.
       void page.flush(now)
       void turnLogs.get(bot.id)?.flush(now)
+      void studyLogs.get(bot.id)?.flush(now)
       const took = clock.now() - now
       if (took > SLOW_LOOK_MS)
         logTo([page], prefixOf(bot))(
@@ -798,6 +822,7 @@ export async function runBot(
       (shiftEndsTs !== null && clock.now() >= shiftEndsTs)
     /** A bot has handed over. The last lines of the process still go to the pages of those that were there until the end. */
     const end = (id: string, page: ActivityLog): void => {
+      orderNotes.close(id)
       bots.delete(id)
       if (isOver()) return
       pages.delete(id)
@@ -805,6 +830,8 @@ export async function runBot(
       void page.close()
       void turnLogs.get(id)?.close()
       turnLogs.delete(id)
+      void studyLogs.get(id)?.close()
+      studyLogs.delete(id)
     }
     /** Puts a bot to work. It hears everything from now on, and looks for the first time once `ready` resolves. */
     const begin = (bot: ListedBot, ready: Promise<unknown>): void => {
@@ -865,6 +892,7 @@ export async function runBot(
       tellOfClock(event)
       followed.hear(event)
       orderTimes.hear(event, now)
+      orderNotes.hear(event, now)
       for (const { trader, wake, isAbout } of bots.values()) {
         trader.hear(event, now)
         if (isAbout(event)) wake()
