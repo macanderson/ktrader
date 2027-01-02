@@ -177,7 +177,7 @@ export interface BotClients {
   signals: Pick<NodeJS.EventEmitter, "on">
   /** Starts a process that learns once in place of the web app: see `self-learning.ts`. The first thread calls it for all. Without it no bot of this process ever learns. */
   startSelfLearning?: (order: SelfLearningOrder) => SelfLearningProcess
-  /** Opens the way to the thread with the packages of contract types: see `package-odds.ts`. Called once a rule of this thread wants their odds, and never before. Left out, such a rule has none. */
+  /** Opens the way to the process with the packages of contract types: see `package-odds.ts`. Called once a rule of this thread wants their odds, and never before. Left out, such a rule has none. */
   packageWire?: () => PackageWire
   /** Public reads of Kalshi's charts, for the live price of an underlying that is no coin: see `underlying-seconds.ts`. Asked once a rule that goes by a package asks about one, and never before. Left out, no package hears such a price. */
   underlyingCharts?: Pick<KalshiRest, "read">

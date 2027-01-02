@@ -657,7 +657,7 @@ followed, before the result is known. When a contract settles it writes the
 - **Private Blob store, `journal-archive/`**: every prediction since the archive began, one
   file an hour.
 - **Private Blob store, `underlyings/`**: the prices that Kalshi settles its currency, index,
-  yield, metal and oil contracts on. For studies, and for the one thread of the bot that makes the
+  yield, metal and oil contracts on. For studies, and for the one process of the bot that makes the
   memory of a package's model. No page reads them (`docs/jobs.md`, "The underlying-values job").
 - **Private Blob store, `memories/`**: what the models of private packages remember, one file for each
   version of a model (`docs/bot-private-package.md`, "The memory of a model").
@@ -682,7 +682,7 @@ months of prices. `trust/earlier/<series>.json` closes that gap: it holds what t
 before had taught, worked out by a study, and `advanceTrust` adds it once.
 
 **From the index to a trade by the odds of a package.** The bot's process loads the packages of
-contract types in one thread of their own, and the threads that trade ask it over a channel
+contract types in a process of their own, and the threads that trade ask it over a channel
 without waiting: `docs/bot.md`, "Strategies that go by a package".
 
 **From the index to a trade by the nightly numbers.** The nights job reads each coin's

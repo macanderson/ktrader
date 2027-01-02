@@ -1,4 +1,4 @@
-/** The thread with the packages, without the thread: questions in, odds of the sample out. */
+/** The process with the packages, without the process: questions in, odds of the sample out. */
 import type { Registry } from "@ktrader/contracts/registry"
 import { createRegistry } from "@ktrader/contracts/registry"
 import { contracts } from "@ktrader/contracts/sample"
@@ -10,7 +10,12 @@ import type {
 import { describe, expect, it } from "vitest"
 
 import type { MemoryNews } from "./package-memory"
-import { NEW_MODEL_MS, packageModels, WANTS_AGAIN_MS } from "./package-models"
+import {
+  GAP_SETTLES_MS,
+  NEW_MODEL_MS,
+  packageModels,
+  WANTS_AGAIN_MS,
+} from "./package-models"
 import type { PackageAsk } from "./package-odds"
 import { market, OPEN } from "./testing/bench"
 
@@ -131,6 +136,21 @@ describe("the models of the packages", () => {
     expect(answer(askAt(NOW, { index: [] }))).toMatchObject({
       ...{ model: null, why: "the state is old" },
     })
+  })
+
+  it("pass on no reason that is no text", () => {
+    const { answer } = packageModels(
+      withModel((model) => ({
+        ...model,
+        read(now) {
+          const seen = model.read(now)
+          for (const one of seen.board.contracts)
+            Object.assign(one, { why: null })
+          return seen
+        },
+      }))
+    )
+    expect(answer(askAt(NOW))).not.toHaveProperty("why")
   })
 
   it("take nothing for odds that is none", () => {
@@ -255,6 +275,20 @@ describe("the models of the packages", () => {
     expect(other.wanted).toEqual([wants])
   })
 
+  it("give Kalshi's charts time before they ask for what was said in a gap", () => {
+    const one = listening(undefined, ["BTC"])
+    const memory = { kind: "memory", ...about, memory: "old" } as const
+    one.answer(askAt(NOW, { index: [readingAt(0)] }))
+    one.remember({ ...memory, readings: [] })
+    const gapTs = NOW + HOUR
+    one.answer(askAt(gapTs, { index: [readingAt(3_600)] }))
+    one.answer(askAt(gapTs + GAP_SETTLES_MS - 1, { index: [] }))
+    expect(one.wanted).toHaveLength(1)
+    one.answer(askAt(gapTs + GAP_SETTLES_MS, { index: [] }))
+    one.answer(askAt(gapTs + HOUR, { index: [] }))
+    expect(one.wanted).toHaveLength(2)
+  })
+
   it("hand on what is to be saved, and begin anew with it", () => {
     let isBroken = false
     const one = listening(() => isBroken)
@@ -269,5 +303,28 @@ describe("the models of the packages", () => {
     isBroken = false
     one.answer(askAt(NOW + 2_000 + NEW_MODEL_MS, { index: [] }))
     expect(one.told[1]?.[0]).toBe("memory learned")
+  })
+
+  it("keep what they said after they asked for their memory, when an older one is brought", () => {
+    let isBroken = false
+    const one = listening(() => isBroken)
+    const memory = { kind: "memory", ...about, memory: "old" } as const
+    one.answer(askAt(NOW))
+    one.saved.push("learned")
+    one.answer(askAt(NOW + 1_000, { index: [] }))
+    one.remember({ ...memory, readings: [] })
+    expect(one.told[0]?.at(-1)).toBe("memory learned")
+    isBroken = true
+    one.answer(askAt(NOW + 2_000, { index: [] }))
+    isBroken = false
+    one.answer(askAt(NOW + 2_000 + NEW_MODEL_MS, { index: [] }))
+    expect(one.told[1]?.[0]).toBe("memory learned")
+    // One that is made after that is newer, also when a state was said before it came.
+    one.remember({ ...memory, memory: "new", readings: [] })
+    expect(one.told[1]?.at(-1)).toBe("memory new")
+    one.saved.push("learned more")
+    one.answer(askAt(NOW + 3_000 + NEW_MODEL_MS, { index: [] }))
+    one.remember({ ...memory, memory: "newer", readings: [] })
+    expect(one.told[1]?.at(-1)).toBe("memory newer")
   })
 })

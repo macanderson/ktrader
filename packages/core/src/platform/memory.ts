@@ -1,7 +1,7 @@
 /**
  * How a package makes what its model remembers (`SignalModel.remember`), when that takes
  * weeks of the past or seconds of work. The program that runs the model calls `make` in a
- * thread that neither trades nor gives odds, hands it the past that it asks for, and keeps
+ * process that neither trades nor gives odds, hands it the past that it asks for, and keeps
  * what it gives. Nothing in here knows what a memory is: only the package does.
  *
  * The rules of models hold here too: no clock, no random source, no request of its own.

@@ -9,7 +9,7 @@
  * - **Contracts** with their results and prices come from Kalshi. Nothing of ours saves those
  *   of a series that only a package knows.
  *
- * Only the thread that makes memories loads this file (`.github/checks/bot-imports.test.mjs`).
+ * Only the process that makes memories loads this file (`.github/checks/bot-imports.test.mjs`).
  */
 import type {
   MemorySource,
@@ -63,7 +63,7 @@ const SECONDS_WANTED_MS = 2 * HOUR
 /**
  * What was asked for here of one day. Only the values that came, each once, and never the
  * charts: while one minute is missing the chart that runs is asked for every few minutes, and
- * a day of copies fills the heap of the thread.
+ * a day of copies fills the heap of the process.
  */
 export interface DrawnDay {
   /** With what was saved by then. */

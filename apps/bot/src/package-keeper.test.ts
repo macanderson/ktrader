@@ -110,7 +110,11 @@ const settle = async () => {
 }
 
 /** The thread that keeps memories, as it is after a start. */
-function keeper(type: ContractType, isDown = () => false) {
+function keeper(
+  type: ContractType,
+  isDown = () => false,
+  send = (): void => undefined
+) {
   const sent: BringsMemory[] = []
   const lines: string[] = []
   const asked: number[] = []
@@ -118,7 +122,10 @@ function keeper(type: ContractType, isDown = () => false) {
   const { hear, stop } = keepMemories({
     registry: { contractType: (id) => (id === type.id ? type : null) },
     wire: {
-      post: (news) => news.kind === "memory" && sent.push(news),
+      post(news) {
+        send()
+        if (news.kind === "memory") sent.push(news)
+      },
       onNews: () => undefined,
     },
     store,
@@ -438,6 +445,19 @@ describe("when saving it fails", () => {
     expect(again.sent).toMatchObject([{ memory: { sum: 7 } }])
     expect(one.sent).toEqual([])
   })
+})
+
+it("says why one cannot be sent, and sends it later", async () => {
+  let isTooLong = true
+  const one = keeper(typeWith(), undefined, () => {
+    if (isTooLong) throw new Error("A message of 33 characters was not sent")
+  })
+  await one.wants()
+  expect(one.sent).toEqual([])
+  expect(one.lines.join(" ")).toContain("A message of 33 characters")
+  isTooLong = false
+  await one.wait(TRY_AGAIN_MS)
+  expect(one.sent).toMatchObject([{ memory: { ts: START } }])
 })
 
 it("is kept also when its package never wants to make another", async () => {
