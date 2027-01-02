@@ -119,6 +119,7 @@ describe("no variable reads what a bot does not have yet", () => {
     for (const raw of [
       (view) => view.top(5)?.bid?.qty ?? null,
       (view) => view.topFlow(9, 5)?.came.bid ?? null,
+      (view) => view.depth(5, 100)?.bid ?? null,
       (view) => view.orders(9, 5)?.buy.qty ?? null,
       (view) => view.lastTrades(100, 5, 60)?.seconds ?? null,
       (view) => view.orderList(9, 5)?.length ?? null,
@@ -182,6 +183,12 @@ it("makes a registry again from the columns that it had, whatever was added sinc
   const first = columns.slice(0, 116)
   expect(createRegistry(TEST_SETTINGS, first).id).toMatchInlineSnapshot(
     `"ages 0.5/0.5/1; spans 1,5,15,60; big 0.95; small 0.5; past 7 days 600 s late; counts from the first change or trade to the last before the close; bars 15x1,3,10; reach 600; variables 116 f7312b0c"`
+  )
+  // The 248 from before those of the book's own price and depth.
+  expect(
+    createRegistry(ALL_SETTINGS, columns.slice(0, 248)).id
+  ).toMatchInlineSnapshot(
+    `"ages 0.5/0.5/1; spans 1,5,15,60; big 0.95; small 0.5; past 7 days 600 s late; counts from the first change or trade to the last before the close; bars 15x1,3,10; reach 600; index spans 30,60; leading TESTI; facts 1; minutes 2; minute spans 1,2; stock hours 964ef232; variables 248 ff23fc7b"`
   )
   const older = first.filter((column) => !column.startsWith("index_"))
   const again = createRegistry(TEST_SETTINGS, older)
@@ -386,6 +393,18 @@ describe("the registry", () => {
     ].map(({ id }) => id)
     expect(new Set(ids).size).toBe(ids.length)
     expect(createRegistry(ALL_SETTINGS).id).toBe(registry.id)
+  })
+
+  it("has one id for the same trading hours, in whatever order a file names them", () => {
+    const { week, days } = ALL_SETTINGS.stockHours ?? { week: [], days: {} }
+    const turned = Object.fromEntries(Object.entries(days).reverse())
+    expect(Object.keys(turned)).not.toEqual(Object.keys(days))
+    const idOf = (stockHours: typeof ALL_SETTINGS.stockHours) =>
+      createRegistry({ ...ALL_SETTINGS, stockHours }).id
+    expect(idOf({ days: turned, week })).toBe(registry.id)
+    expect(idOf({ week, days: { ...days, "2030-01-03": [] } })).not.toBe(
+      registry.id
+    )
   })
 
   it("refuses two of one name and version, and one that does not say what it reads", () => {

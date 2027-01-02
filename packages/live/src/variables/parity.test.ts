@@ -14,6 +14,7 @@ import { DAY_MS } from "@ktrader/core/variables/past"
 import type { DayTally } from "@ktrader/core/variables/past"
 import { createRegistry } from "@ktrader/core/variables/registry"
 import { createSeconds } from "@ktrader/core/variables/seconds"
+import type { SecondsOptions } from "@ktrader/core/variables/seconds"
 import {
   inOrder,
   madeUpMarket,
@@ -33,7 +34,7 @@ import type { LakeRow } from "./lake-events"
 import { linesOf, rowsOf, tapeOf } from "./made-up-hour"
 import type { Holes, Step } from "./made-up-hour"
 import { fillSecondTable, rawColumn, toTableRow } from "./second-table"
-import type { TableRow } from "./second-table"
+import type { SecondTableOptions, TableRow } from "./second-table"
 
 const MINUTE = 60_000
 const HOUR = 3_600
@@ -126,19 +127,32 @@ function playToBot(
   return told
 }
 
-/** The table that a bot would write, with what it heard. */
+/** The table that a bot would write, with what it heard. Its tallies can come late, and it can name its columns. */
 function tableOfBot(
   heard: readonly MarketEvent[],
   tallies: readonly DayTally[],
-  until: number
+  until: number,
+  {
+    late = -Infinity,
+    only,
+  }: { late?: number } & Pick<SecondsOptions, "only"> = {}
 ) {
+  let isThere = late === -Infinity
   const seconds = createSeconds({
     registry,
     closeOf,
-    tallies: (asset) => tallies.filter((one) => one.asset === asset),
+    tallies: (asset) =>
+      isThere ? tallies.filter((one) => one.asset === asset) : [],
+    only,
+    // As a bot does: it reads none of its own.
+    makesTallies: false,
   })
   const rows = [
-    ...heard.flatMap((event) => seconds.hear(event)),
+    ...heard.flatMap((event) => {
+      if (isThere || event.seenTs < late) return seconds.hear(event)
+      isThere = true
+      return [...seconds.renewPast(late), ...seconds.hear(event)]
+    }),
     ...seconds.advance(until + 1),
   ].map((row) => toTableRow(row, seconds.columns, registry.id))
   return {
@@ -154,6 +168,7 @@ describe("one hour through the bot and through the lab", () => {
   const steps = linesOf(hourFrom(NOON, HOUR, 31), NOON, HOLES)
   let saved: DayTally[]
   const table: TableRow[] = []
+  let heard: MarketEvent[]
   let bot: TableRow[]
   let columns: string[]
 
@@ -180,7 +195,7 @@ describe("one hour through the bot and through the lab", () => {
     })
     // The bot reads the tallies back from where they were saved.
     const stored = JSON.parse(JSON.stringify(saved)) as DayTally[]
-    const { heard } = playToBot(steps)
+    ;({ heard } = playToBot(steps))
     ;({ rows: bot, columns } = tableOfBot(heard, stored, MIDNIGHT + DAY_MS))
   }, 120_000)
 
@@ -192,6 +207,61 @@ describe("one hour through the bot and through the lab", () => {
     expect(ours).toHaveLength(theirs.length)
     expect(theirs.length).toBeGreaterThan(3 * 3_000)
   })
+
+  it("gives a bot that works out a few columns the numbers that the table has in them", () => {
+    const only = ["spread_v1", "trade_lean_15s_v1", "volume_bars_move_3_v1"]
+    const few = tableOfBot(heard, saved, MIDNIGHT + DAY_MS, { only })
+    expect(few.columns).toHaveLength(only.length)
+    const names = only.flatMap((column) => [column, rawColumn(column)])
+    /** The seconds in which one of them changed. */
+    const changes = (rows: readonly TableRow[]) => {
+      const last = new Map<unknown, string>()
+      return rows.flatMap(({ ticker, ts_ms, ...row }) => {
+        const numbers = JSON.stringify(names.map((name) => row[name] ?? null))
+        if ((last.get(ticker) ?? NONE) === numbers) return []
+        last.set(ticker, numbers)
+        return [`${ticker} ${ts_ms} ${numbers}`]
+      })
+    }
+    const NONE = JSON.stringify(names.map(() => null))
+    expect(changes(few.rows)).toEqual(changes(table))
+    expect(few.rows).toHaveLength(changes(few.rows).length)
+    expect(few.rows.length).toBeGreaterThan(3_000)
+  })
+
+  it("gives a bot whose tallies came late the numbers of a table that is told when", async () => {
+    const late = NOON + 200_000
+    const end = NOON + 500_000
+    const start = steps.filter(({ at }) => at <= end)
+    const fill = async (some: Pick<SecondTableOptions, "tallies" | "late">) => {
+      const rows: TableRow[] = []
+      const { tallies } = await fillSecondTable(rowsOf(start), {
+        ...{ registry, from: MIDNIGHT, until: MIDNIGHT + DAY_MS, ...some },
+        write: (row) => void rows.push(row),
+      })
+      return { rows, tallies }
+    }
+    const told = await fill({
+      tallies: [],
+      late: saved.map((tally) => ({ seenTs: late, tally })),
+    })
+    const mine = tableOfBot(playToBot(start).heard, saved, MIDNIGHT + DAY_MS, {
+      late,
+    })
+    expect(sorted(mine.rows)).toEqual(sorted(told.rows))
+    // A day that was measured against less must not be saved.
+    expect(told.tallies).toEqual([])
+    const inTime = await fill({ tallies: saved })
+    const from = (rows: readonly TableRow[]) =>
+      sorted(rows.filter(({ ts_ms }) => Number(ts_ms) > late))
+    expect(from(told.rows)).toEqual(from(inTime.rows))
+    // Until then nothing could be measured against the past, and the raw numbers were there.
+    const before = told.rows.filter(
+      ({ ticker, ts_ms }) => ticker === TICKER && Number(ts_ms) < late
+    )
+    expect(before.at(-1)?.[rawColumn("spread_v1")]).toEqual(expect.any(Number))
+    expect(before.filter((row) => row.spread_v1 !== null)).toEqual([])
+  }, 120_000)
 
   it("has a number and a value for every variable", () => {
     const empty = columns.filter(

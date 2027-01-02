@@ -51,6 +51,16 @@ interface TopAt extends Top {
   askGone: Qty
 }
 
+/** What waits at each price of one side, in no order. A price that is empty again can be there with 0. */
+export type SideLevels = ReadonlyMap<Price, Qty>
+
+interface ChangeAt {
+  at: number
+  side: BookSide
+  price: Price
+  delta: Qty
+}
+
 export class BookHistory {
   private book: LiveBook | null = null
   /**
@@ -58,6 +68,8 @@ export class BookHistory {
    * noted before a loss goes too, because the loss may be older than the message that showed it.
    */
   private tops: TopAt[] = []
+  /** Every change since then, at any price. With them the whole book is taken back to how it stood. */
+  private changes: ChangeAt[] = []
 
   constructor(private readonly keepMs: number) {}
 
@@ -70,6 +82,7 @@ export class BookHistory {
     if (this.book && isSame(this.book, next)) return false
     this.book = next
     this.tops = []
+    this.changes = []
     this.note(at)
     return true
   }
@@ -89,7 +102,8 @@ export class BookHistory {
     // The best price before or after it. Taking away the best makes the next one the best,
     // and what waits there did not come just now.
     const isBest = price === before || price === book.top(side)?.price
-    this.note(at, isBest ? { side, delta } : undefined)
+    const notedAt = this.note(at, isBest ? { side, delta } : undefined)
+    this.changes.push({ at: notedAt, side, price, delta })
     return true
   }
 
@@ -98,6 +112,7 @@ export class BookHistory {
     if (!this.book) return false
     this.book = null
     this.tops = []
+    this.changes = []
     return true
   }
 
@@ -107,6 +122,26 @@ export class BookHistory {
     // Crossed for a moment: one side is gone already and its change is on the way.
     const isCrossed = one.bid && one.ask && one.bid.price >= one.ask.price
     return isCrossed ? null : one
+  }
+
+  /**
+   * All that waited at every price. It goes back from the book of now through the changes after `at`, which are few: so
+   * it costs nothing until somebody asks, and is the same whoever asked for what before.
+   */
+  levels(at: number): Record<BookSide, SideLevels> | null {
+    if (!this.book || !this.top(at)) return null
+    const { bids, asks } = this.book.read()
+    const [bid, ask] = [bids, asks].map(
+      (side) => new Map(side.map(({ price, qty }) => [price, qty]))
+    ) as [Map<Price, Qty>, Map<Price, Qty>]
+    const all = { bid, ask }
+    for (let i = this.changes.length - 1; i >= 0; i--) {
+      const one = this.changes[i]
+      if (!one || one.at <= at) break
+      const side = all[one.side]
+      side.set(one.price, (side.get(one.price) ?? 0) - one.delta)
+    }
+    return all
   }
 
   /** After `from`, up to and including `to`. */
@@ -129,7 +164,8 @@ export class BookHistory {
     return this.tops[lastWhere(this.tops, (one) => one.at <= at)]
   }
 
-  private note(ts: number, came?: { side: BookSide; delta: Qty }): void {
+  /** Notes the best prices as they are now, and returns the time it gave them. */
+  private note(ts: number, came?: { side: BookSide; delta: Qty }): number {
     const last = this.tops.at(-1)
     // Arrival decides the order. A time that steps back would undo what came before it.
     const at = Math.max(ts, last?.at ?? -Infinity)
@@ -149,14 +185,20 @@ export class BookHistory {
     if (last?.at === at) this.tops[this.tops.length - 1] = next
     else this.tops.push(next)
     this.trim(at - this.keepMs)
+    return at
   }
 
   /** Keeps the last one before `from`, which says how things stood then. */
   private trim(from: number): void {
     const first = lastWhere(this.tops, (one) => one.at <= from)
     // In one go now and then, so that a change costs little.
-    if (first > 1_000 && first > this.tops.length / 2)
+    if (first > 1_000 && first > this.tops.length / 2) {
       this.tops.splice(0, first)
+      this.changes.splice(
+        0,
+        lastWhere(this.changes, (one) => one.at <= from) + 1
+      )
+    }
   }
 }
 

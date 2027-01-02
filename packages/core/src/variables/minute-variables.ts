@@ -36,7 +36,7 @@ function stepAt(price: number, bands: readonly PriceBand[]): number | null {
 }
 
 /** How many steps of price the ask is above the bid. */
-function stepsBetween(
+export function stepsBetween(
   bid: Price,
   ask: Price,
   bands: readonly PriceBand[]

@@ -15,7 +15,7 @@ export const hourOf = (ts: number): number =>
 /**
  * Which seconds of a market make up "usual": those in which somebody could trade it. An order that
  * comes or goes and a trade show that. So a second counts once the market had one of them before it
- * and has the next one after it (`Subject.waiting` in `seconds.ts`). The empty book of a window that
+ * and has the next one after it (`SubjectCounter` in `day-tallies.ts`). The empty book of a window that
  * waits for its opening has none before, the silence after the end has none after. A whole book, a
  * gap and a `complete` are about the connection and not about the market: a new connection begins
  * and ends nothing, and a busy market goes on counting with its next change.
