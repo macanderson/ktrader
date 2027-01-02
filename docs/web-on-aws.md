@@ -5,14 +5,15 @@
 stream, MCP and the scheduled jobs. Everything that differs is a setting. Where none is set the
 app does what it does on Vercel, and where Vercel's own signs are present they win.
 
-| File                                       | What it does                                                     |
-| ------------------------------------------ | ---------------------------------------------------------------- |
-| `apps/web/deploy/Dockerfile`               | The image. No secret is in it, and it runs as the user `node`    |
-| `apps/web/deploy/aws/ktrader-web.sh`       | `ktrader-web` on the server: set up, update, migrate, run a job  |
-| `apps/web/deploy/aws/ktrader-web-follow.*` | Looks for a new version every five minutes                       |
-| `apps/web/deploy/aws/ktrader-web.service`  | Fetches the secrets and runs the container                       |
-| `apps/web/deploy/aws/ktrader-web-job@*`    | One timer for each job, at the times of `jobs.json`              |
-| `apps/web/deploy/deploy.test.ts`           | Timers and `jobs.json` agree. The script, with stand-ins for AWS |
+| File                                           | What it does                                                     |
+| ---------------------------------------------- | ---------------------------------------------------------------- |
+| `apps/web/deploy/Dockerfile`                   | The image. No secret is in it, and it runs as the user `node`    |
+| `apps/web/deploy/aws/ktrader-web.sh`           | `ktrader-web` on the server: set up, update, migrate, run a job  |
+| `apps/web/deploy/aws/ktrader-web-follow.*`     | Looks for a new version every five minutes                       |
+| `apps/web/deploy/aws/ktrader-web.service`      | Fetches the secrets and runs the container                       |
+| `apps/web/deploy/aws/ktrader-web-job@*`        | One timer for each job, at the times of `jobs.json`              |
+| `apps/web/deploy/aws/ktrader-gap-scan.service` | The gap scanner, on a server without the jobs (docs/gap-scan.md) |
+| `apps/web/deploy/deploy.test.ts`               | Timers and `jobs.json` agree. The script, with stand-ins for AWS |
 
 ## Settings
 

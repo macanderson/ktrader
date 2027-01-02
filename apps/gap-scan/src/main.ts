@@ -1,6 +1,6 @@
 /**
  * The process of the gap scanner. It waits for its switch and watches while that is on. It only
- * reads from Kalshi: no import of it can place an order, and `reads-only.test.ts` holds it to that.
+ * reads from Kalshi: no import of it can place an order, and `gap-scan-reads-only.test.ts` holds it to that.
  */
 import { openDocuments } from "@ktrader/db/blob"
 import { scanSwitch } from "@ktrader/db/gap-scan"

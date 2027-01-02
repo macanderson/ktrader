@@ -841,6 +841,7 @@ names a series, except for the live odds that only Bitcoin's contracts have (`ha
 | `/lab/experiments`      | Every experiment of the registry, newest first, and each on `/lab/experiments/<id>`        |
 | `/lab/changes`          | Every change to the trading, with its reason and what came of it                           |
 | `/lab/strategies`       | The strategies of the code catalog, and the versions of each on `/lab/strategies/<id>`     |
+| `/lab/gaps`             | What the gap scanner finds on paper, and its switch (`docs/gap-scan.md`)                   |
 | `/lab/odds`             | How ktrader makes up its mind, and how good its odds have been                             |
 
 `contractPath` in `apps/web/app/trading/contracts.ts` makes the address, such as

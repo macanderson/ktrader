@@ -129,6 +129,7 @@ class Stage {
       if (isHeard) {
         this.answer()
         this.line.pong()
+        this.line.ping()
       }
       // What waits for a store or a list goes on.
       for (let i = 0; i < 20; i++) await Promise.resolve()

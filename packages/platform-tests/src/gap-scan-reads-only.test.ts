@@ -19,10 +19,11 @@ const importsOf = (code: string): string[] =>
     ),
   ].map((match) => match[1] ?? match[2] ?? "")
 
-const exportsOf = (folder: string): Record<string, string> =>
+type Target = string | { default: string }
+const exportsOf = (folder: string): Record<string, Target> =>
   (
     JSON.parse(readFileSync(join(folder, "package.json"), "utf8")) as {
-      exports: Record<string, string>
+      exports: Record<string, Target>
     }
   ).exports
 
@@ -41,9 +42,10 @@ function fileOf(from: string, name: string): string | null {
   const folder = join(ROOT, "packages", workspace)
   const entries = exportsOf(folder)
   const key = path === undefined ? "." : `./${path}`
-  const target = entries[key] ?? entries["./*"]?.replace("*", path ?? "")
+  const target = entries[key] ?? entries["./*"]
   if (target === undefined) throw new Error(`${from} imports ${name}.`)
-  return join(folder, target)
+  const file = typeof target === "string" ? target : target.default
+  return join(folder, file.replace("*", path ?? ""))
 }
 
 function closure(): { files: Map<string, string>; packages: Set<string> } {

@@ -39,7 +39,7 @@ beforeEach(() => {
 const read = async (input: object = {}): Promise<GapScanAnswer> => {
   const answer = await invoke("gap_scan_read", input, asker)
   if (!answer.ok) throw new Error(answer.refusal.error)
-  return answer.value as GapScanAnswer
+  return answer.value.value as GapScanAnswer
 }
 
 it("is off and empty before it ever ran", async () => {

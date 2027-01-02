@@ -215,10 +215,11 @@ export class Scan {
     if (this.isStopped) return
     this.isStopped = true
     for (const stop of this.stops) stop()
-    this.feed.stop()
     const now = this.options.clock.now()
     this.countWatched(now)
+    // Before the connection goes: its end would count as a book that went wrong.
     this.gaps.stop(now)
+    this.feed.stop()
     this.inTurn("save", async () => this.save(true))
     this.inTurn("status", async () => this.report("off"))
     await this.work
