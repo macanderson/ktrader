@@ -2,8 +2,9 @@
  * The plan of an experiment and the steps on the way to its answer: `experiment_plan_revise`
  * and `experiment_steps_set`. The plan is fixed with the first reading.
  */
-import type { ExperimentStep } from "@ktrader/core/experiments"
+import { type ExperimentStep, MOST_STEPS } from "@ktrader/core/experiments"
 import {
+  addSteps,
   type Db,
   finishStep,
   listReadings,
@@ -102,7 +103,7 @@ export const planChanges: Pick<
         ? `experiment_read {"id":"${id}"} shows how it stands.`
         : `experiment_steps_set {"id":"${id}","done":[${step}]} marks that one as done.`
     },
-    async work(db, { id, steps, done = [] }, { viewer, tools }) {
+    async work(db, { id, add, steps, done = [] }, { viewer, tools }) {
       const found = await readExperiment(db, viewer, id)
       if (found === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
       if (found === null) return noExperiment(id)
@@ -123,6 +124,14 @@ export const planChanges: Pick<
               ? dropsDoneUnseen(id)
               : dropsDone(id, answer.steps)
       }
+      if (add !== undefined) {
+        const answer = await addSteps(db, viewer, id, add)
+        if (answer === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
+        if (!answer.added)
+          return answer.problem === "no_experiment"
+            ? noExperiment(id)
+            : tooManySteps(id, answer.count)
+      }
       for (const n of done) {
         const answer = await finishStep(db, viewer, id, n, tools.now())
         if (answer === NO_EXPERIMENT_REGISTRY) return NO_REGISTRY
@@ -136,6 +145,13 @@ export const planChanges: Pick<
   }),
 }
 
+const tooManySteps = (id: string, count: number): Answer<never> =>
+  no(
+    409,
+    "too_many_steps",
+    `add: "${id}" has ${count.toString()} steps and takes ${MOST_STEPS.toString()}, so none was added. Put several into one step.`
+  )
+
 const noStep = (id: string, n: number): Answer<never> =>
   no(
     404,
@@ -148,7 +164,7 @@ const dropsDoneUnseen = (id: string): Answer<never> =>
   no(
     409,
     "drops_done",
-    `steps: "${id}" has a step that is done, and its text is kept from agents. So an agent cannot write the list again. Mark steps with done instead: experiment_steps_set {"id":"${id}","done":[1]}.`
+    `steps: "${id}" has a step that is done, and its text is kept from agents. So an agent cannot write the list again. Put new steps behind it with add, and mark steps with done: experiment_steps_set {"id":"${id}","add":[{"text":"..."}]}.`
   )
 
 const dropsDone = (
@@ -158,5 +174,5 @@ const dropsDone = (
   no(
     409,
     "drops_done",
-    `steps: a step that is done stays in the list of "${id}" with the same text. Add these to yours: ${steps.map(({ text }) => JSON.stringify(clipped(text))).join(", ")}.`
+    `steps: a step that is done stays in the list of "${id}" with the same text. Add these to yours: ${steps.map(({ text }) => JSON.stringify(clipped(text))).join(", ")}. Or send only the new ones in add.`
   )

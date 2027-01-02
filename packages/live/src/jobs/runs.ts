@@ -27,6 +27,7 @@ export const JOBS = [
   "record",
   "repair",
   "scores",
+  "search",
   "shepherd",
   "track",
   "underlying-values",

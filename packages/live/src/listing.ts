@@ -5,7 +5,7 @@
  */
 import { endingOf } from "@ktrader/core"
 import type { MarketSpec, MarketStatus } from "@ktrader/core"
-import { BITCOIN_15M, seriesWith, upDownOf } from "@ktrader/kalshi/coins"
+import { BITCOIN_15M, seriesWith, heardOf } from "@ktrader/kalshi/coins"
 import type { UpDownSeries } from "@ktrader/kalshi/coins"
 import { statusAt } from "@ktrader/kalshi/normalize"
 import { KalshiError } from "@ktrader/kalshi/rest"
@@ -99,7 +99,7 @@ export function nextRead(
     if (isSettled) return Infinity
     if (contracts.some((spec) => endingOf(spec) !== null))
       return lastRead + AVERAGE_EVERY
-    return wait(upDownOf(series) ? WINDOW_RESULT : HOURLY_RESULT, closeTs)
+    return wait(heardOf(series) ? WINDOW_RESULT : HOURLY_RESULT, closeTs)
   }
   if (now < openTs) return Infinity
   const isMissingStrike = contracts.some(

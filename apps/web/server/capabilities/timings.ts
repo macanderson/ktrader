@@ -2,16 +2,13 @@
  * How old the bot's numbers were when it decided, for whoever measures it. The bot
  * writes all of it down already (`docs/bot.md`, "How fast it is"): these only read it.
  */
-import type {
-  BotTurn,
-  OrderLineTimes,
-  SignalCost,
-  SignalEntry,
-} from "@ktrader/core"
+import type { BotTurn, SignalCost, SignalEntry } from "@ktrader/core"
 import type { EngineSpeed } from "@ktrader/core/records/engine-speed"
 import type {
   DelayDay,
   DelayOf,
+  DelaySums,
+  OrderDelay,
   TimeOf,
 } from "@ktrader/core/records/order-delay"
 import { delayOf } from "@ktrader/core/records/order-delay"
@@ -61,14 +58,15 @@ export function plainTiming(decision: BotTurn) {
   }
 }
 
-const namedDelay = (times: OrderLineTimes) => {
-  const { tickToOrderMs, heardToOrderMs, orderToAnswerMs } = delayOf(times)
-  return {
-    indexToOrderMs: tickToOrderMs,
-    ofThatTheBotMs: heardToOrderMs,
-    orderToAnswerMs,
-  }
-}
+export const namedDelay = ({
+  tickToOrderMs,
+  heardToOrderMs,
+  orderToAnswerMs,
+}: OrderDelay) => ({
+  indexToOrderMs: tickToOrderMs,
+  ofThatTheBotMs: heardToOrderMs,
+  orderToAnswerMs,
+})
 
 const plainDelay = (delay: DelayOf | null) =>
   delay && {
@@ -148,13 +146,17 @@ const plainParts = (times: TimeOf | null) => {
   )
 }
 
-/** One day of `bot_delays`. */
-export const plainDelayDay = (one: DelayDay) => ({
-  day: one.day,
+export const plainDelaySums = (one: DelaySums) => ({
   ordersTimed: one.timed,
   indexToOrder: plainDelay(one.tickToOrder),
   ofThatTheBot: plainDelay(one.heardToOrder),
   orderToAnswer: plainDelay(one.orderToAnswer),
+})
+
+/** One day of `bot_delays`. */
+export const plainDelayDay = (one: DelayDay) => ({
+  day: one.day,
+  ...plainDelaySums(one),
 })
 
 /** What belongs beside the words of a signal's line and of the end of its order. Nothing for any other line. `cost` is what `signalCosts` made of it. */
@@ -170,5 +172,5 @@ export const signalTiming = ({ line }: SignalEntry, cost?: SignalCost) =>
         newestMinuteBehindIndexMs: line.minuteAgeMs ?? null,
       }
     : line.kind === "order" && line.times
-      ? { clientId: line.clientId, ...namedDelay(line.times) }
+      ? { clientId: line.clientId, ...namedDelay(delayOf(line.times)) }
       : {}

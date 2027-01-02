@@ -155,6 +155,7 @@ bots with real money and fifty paper bots need in the tests:
 | Each thread of ten paper bots                                   | 100 MB |
 | Each bot with real money, in a thread of its own                | 40 MB  |
 | The process that learns in place of the web app, while it works | 330 MB |
+| The thread with packages of contract types, once one is asked   | 310 MB |
 
 A paper bot more takes less than 1 MB of its thread and about a tenth of a second of a processor a
 minute, measured with 28 of them on four series each.
@@ -479,6 +480,12 @@ that the server cannot fetch new versions. CI warns about it too.
 
 **When nothing new shows up**, the panel "Version" under Settings says why. On the server,
 `journalctl -u ktrader-bot-releases -n 50` has the details.
+
+**The image has no private package.** It is public, and everybody can read what is in it. A
+strategy that goes by the odds of ktrader's own package therefore buys nothing on this server and
+says so (`docs/bot.md`, "Strategies that go by a package"). Never add that package to this image, to
+this repository or to a log of its CI. `docs/bot-private-package.md` is the design of the way it
+gets there.
 
 **By hand.** On your own computer, in the folder of this repository:
 

@@ -237,10 +237,12 @@ export {
   type ReadingWish,
 } from "./experiment-readings"
 export {
+  addSteps,
   finishStep,
   listSteps,
   setSteps,
   type StepFinished,
+  type StepsAdded,
   type StepsSet,
   type StepWish,
 } from "./experiment-steps"
@@ -272,6 +274,7 @@ export {
   type VersionWithdrawn,
   withdrawStrategyVersion,
 } from "./strategies"
+export { type CatalogTaken, takeStrategyCatalog } from "./strategy-catalog"
 export {
   type AccountScope,
   type Operator,

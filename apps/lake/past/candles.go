@@ -59,6 +59,11 @@ func (w *Walk) tickersOf(ctx context.Context, from time.Time) ([]string, error) 
 	return tickers, nil
 }
 
+// begins says whether the ticker begins with one of these.
+func begins(ticker string, with []string) bool {
+	return slices.ContainsFunc(with, func(prefix string) bool { return strings.HasPrefix(ticker, prefix) })
+}
+
 func dayOf(at time.Time) time.Time { return at.UTC().Truncate(day) }
 
 // candles stores the one-minute candles of the day that starts at `from`: 24 files, one for
@@ -69,6 +74,9 @@ func dayOf(at time.Time) time.Time { return at.UTC().Truncate(day) }
 // (markets.go) when the store has one. Only the list can show a market whose trades are all
 // missing: its candles then have a volume that no stored trade explains. Without a list the
 // day's note has no `listed`, and the check does not pass the day.
+//
+// A market that LeaveOut names is not asked. A day of late 2026 has hundreds of thousands of combos
+// with a few trades each, and a day of them would take days (README.md, "How long candles take").
 //
 // The 24 files reach the store one after another. When a day is asked again and the run ends in
 // between, files of two walks stand side by side, and the note of the first hour speaks for the
@@ -82,6 +90,10 @@ func (w *Walk) candles(ctx context.Context, from time.Time) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	leftOut := len(traded)
+	out := func(ticker string) bool { return begins(ticker, w.LeaveOut) }
+	traded, list = slices.DeleteFunc(traded, out), slices.DeleteFunc(list, out)
+	leftOut -= len(traded)
 	// Both are in order. `notListed` is what the list lacks: it is not whole then.
 	tickers := slices.Compact(slices.Sorted(slices.Values(slices.Concat(traded, list))))
 	notListed := []string{}
@@ -92,6 +104,7 @@ func (w *Walk) candles(ctx context.Context, from time.Time) (int64, error) {
 			}
 		}
 	}
+	w.Log("candles of %s: asking for %d markets, %d with a trade are left out", from.Format(time.DateOnly), len(tickers), leftOut)
 	var name [8]byte
 	if _, err := rand.Read(name[:]); err != nil {
 		return 0, err
@@ -217,6 +230,9 @@ func (w *Walk) candles(ctx context.Context, from time.Time) (int64, error) {
 			fields["markets"], fields["without_candles"] = len(traded), missing(traded)
 			if listed {
 				fields["listed"], fields["not_listed"] = len(list), notListed
+			}
+			if len(w.LeaveOut) > 0 {
+				fields["left_out"], fields["left_out_by"] = leftOut, w.LeaveOut
 			}
 		}
 		if err := firstError(file.note(w.Now(), "window", fields), file.finish()); err != nil {

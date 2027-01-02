@@ -19,7 +19,13 @@ import type {
   CapturedVersion,
   PossibleSignal,
 } from "@ktrader/core/capture/signals"
-import type { MarketBars, Micros, Price } from "@ktrader/core"
+import type {
+  MarketBars,
+  Micros,
+  Price,
+  SignalEntry,
+  SignalLine,
+} from "@ktrader/core"
 import type { Ending, Side } from "@ktrader/core/market"
 import { BOT_REACTION } from "@ktrader/core/rule"
 import { isLadder } from "@ktrader/core/rules/ladder"
@@ -172,6 +178,22 @@ function replay(
   return { seen, possible }
 }
 
+/** The signals that `isIn` takes, each with the line that says how its order ended. That line names no contract. */
+function signalsWhere(
+  entries: readonly SignalEntry[],
+  isIn: (line: Extract<SignalLine, { kind: "signal" }>) => boolean
+): SignalEntry[] {
+  const orders = new Set<string>()
+  for (const { line } of entries)
+    if (line.kind === "signal" && line.order && isIn(line))
+      orders.add(line.order.clientId)
+  return entries.filter(
+    ({ line }) =>
+      (line.kind === "signal" && isIn(line)) ||
+      (line.kind === "order" && orders.has(line.clientId))
+  )
+}
+
 async function atRecordedPrices(
   signals: readonly PossibleSignal[],
   results: ReadonlyMap<string, Ending>,
@@ -255,9 +277,7 @@ export async function readCaptureDay({
     dayOfClose(closeTs) === place
   const runs = all.map((run) => ({
     ...run,
-    signals: run.signals.filter(
-      ({ line }) => line.kind === "signal" && isOfDay(line)
-    ),
+    signals: signalsWhere(run.signals, isOfDay),
   }))
   // The fills know no close, and the signals behind them do.
   const ofDay = new Set(
@@ -274,9 +294,7 @@ export async function readCaptureDay({
     <T extends { ticker: string }>(list: readonly T[]): T[] =>
       list.filter(({ ticker }) => isIn(ticker))
   const signalsOf = (isIn: (ticker: string) => boolean, run: CapturedRun) =>
-    run.signals.filter(
-      ({ line }) => line.kind === "signal" && isIn(line.ticker)
-    )
+    signalsWhere(run.signals, ({ ticker }) => isIn(ticker))
 
   const ledger = captureLedger({
     ...{ versions, possible, results, seriesOf },

@@ -49,9 +49,36 @@ import { BET_PARTS, earnEvidence } from "./evidence"
 
 /**
  * The first form was "j1". It counted every candidate that had earned its place in the
- * bar of the others, and it replayed no filter for news.
+ * bar of the others, and it replayed no filter for news. In the second, "j2", a test
+ * had no last day.
  */
-export const JUDGE_FORM = "j2"
+export const JUDGE_FORM = "j3"
+
+const DAY = 86_400_000
+
+/**
+ * How many days a candidate has to earn its place. One that has not earned it by then is
+ * dropped (`dropOverdue`).
+ *
+ * A year, because a rule that needs longer is worth little: the evidence of a round is
+ * what a stake on it would have made (`earnEvidence`), so a candidate that is still short
+ * of its bar after a year has not grown a stake by that factor either. And no season of
+ * the market is left out.
+ *
+ * Another number here is another judge: give `JUDGE_FORM` another name with it.
+ */
+export const CANDIDATE_DAYS = 365
+
+/**
+ * When a candidate is dropped unless it has earned its place: the first midnight UTC that
+ * lies `CANDIDATE_DAYS` or more after the moment from which its markets count. Fixed at
+ * its entry. A midnight, because the judge takes whole UTC days and no market of the
+ * kept series is open over one.
+ *
+ * @param countsFrom The moment from which the markets of the entry count (`entryCountsFrom` in packages/live/src/candidate-door.ts).
+ */
+export const candidateDropsAt = (countsFrom: number): number =>
+  Math.ceil(countsFrom / DAY + CANDIDATE_DAYS) * DAY
 
 /**
  * Room for the fees of one contract, bought and sold: 7% of price × (1 − price) is
@@ -61,18 +88,24 @@ export const JUDGE_FORM = "j2"
 export const FEE_ROOM: Price = 5 * CENT
 
 /**
- * Why a test has ended. A round broke a limit that makes the test fair, so nothing it
+ * Why a test has ended.
+ *
+ * In the first three a round broke a limit that makes the test fair, so nothing it
  * said before can be trusted to be fair either, a place that it had earned included.
  * `earned` stays all the same: the bars of the others went by it, and the count of
  * the ideas may not fall (candidate.ts). So whoever goes by a place asks for both.
  *  - `more_contracts`: the round held more contracts than `mostOrders` allows.
  *  - `below_least`: the round fell further below its line than `leastOfRound` allows.
  *  - `no_number`: a trade of the round had no number for what it made.
+ *
+ * In the last one nothing broke, and the candidate had not earned its place:
+ *  - `time_over`: the day on which it is dropped had come (`dropOverdue`).
  */
-export type CandidateStopReason = "more_contracts" | "below_least" | "no_number"
+export type CandidateStopReason =
+  "more_contracts" | "below_least" | "no_number" | "time_over"
 
 export interface CandidateStop {
-  /** The close of the round that ended the test. */
+  /** The close of the round that ended the test. For `time_over`: `candidateDropsAt`. */
   ts: number
   why: CandidateStopReason
 }
@@ -106,7 +139,7 @@ export interface JudgedCandidate {
    */
   last: number | null
   test: CandidateTest
-  /** Set when a round ended the test. Such a candidate takes no round and cannot earn its place. */
+  /** Set when a round or its last day ended the test. Such a candidate takes no round and cannot earn its place. */
   stopped: CandidateStop | null
   /** Set once and never taken back. The test goes on, to show what the rule makes since. */
   earned: CandidateEarned | null
@@ -200,7 +233,7 @@ export function evidenceOfRound({
   mostOrders,
   trades,
 }: Omit<CandidateRound, "place">):
-  readonly number[] | CandidateStopReason | null {
+  readonly number[] | Exclude<CandidateStopReason, "time_over"> | null {
   if (!Number.isInteger(mostOrders) || mostOrders < 1) return null
   let surplus: Micros = 0
   let contracts = 0
@@ -321,6 +354,29 @@ export function judgeMoment(
   }
   return next
 }
+
+/**
+ * Ends the test of every candidate that had its time and has not earned its place. Call
+ * it for each day that the judge takes, after the rounds of that day.
+ *
+ * It costs nothing in fairness: a test may stop at any time (candidate.ts), and the bars
+ * of the others go by the places that were given and earned, which stay. A candidate that
+ * has earned its place goes on, to show what its rule makes since.
+ *
+ * @param through The midnight that ends the day.
+ * @param dropsAt By place: `candidateDropsAt` of the entry.
+ */
+export const dropOverdue = (
+  judged: readonly JudgedCandidate[],
+  through: number,
+  dropsAt: (place: number) => number
+): JudgedCandidate[] =>
+  judged.map((one) => {
+    const ts = dropsAt(one.place)
+    return one.stopped || one.earned || ts > through
+      ? one
+      : { ...one, stopped: { ts, why: "time_over" } }
+  })
 
 /**
  * How far a candidate is on its way to its place, from 0 to 1, while `found` ideas

@@ -456,11 +456,14 @@ def walk_events(
         save()
 
 
-_TICKER_TIME = re.compile(r"-(\d{2})([A-Z]{3})(\d{2})-?(\d{2})")
+_TICKER_TIME = re.compile(r"-(\d{2})([A-Z]{3})(\d{2})-?(\d{2})(EST)?")
 
 
 def ticker_close_time(event_ticker: str) -> Any:
-    """Scheduled close encoded in an event ticker (``...-26DEC2714`` = Dec 27 2026, 14:00 US Eastern), in UTC."""
+    """Scheduled close encoded in an event ticker (``...-26DEC2714`` = Dec 27 2026, 14:00 US Eastern), in UTC.
+
+    When the clocks go back an hour comes twice, and the second event of that name ends in ``EST`` (``...-26NOV0101EST``).
+    """
     match = _TICKER_TIME.search(event_ticker)
     if not match:
         return pd.NaT
@@ -468,7 +471,7 @@ def ticker_close_time(event_ticker: str) -> Any:
         local = datetime.strptime("".join((match.group(1), match.group(2).title(), match.group(3), match.group(4))), "%y%b%d%H")
     except ValueError:
         return pd.NaT
-    return pd.Timestamp(local.replace(tzinfo=ZoneInfo("America/New_York"))).tz_convert("UTC")
+    return pd.Timestamp(local.replace(tzinfo=ZoneInfo("America/New_York"), fold=1 if match.group(5) else 0)).tz_convert("UTC")
 
 
 def _tidy_event_list(events: pd.DataFrame) -> pd.DataFrame:

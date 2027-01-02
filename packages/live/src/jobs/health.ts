@@ -81,6 +81,7 @@ export const LATE_AFTER_MS: Readonly<Record<JobName, number>> = {
   books: 3 * HOUR,
   archive: 3 * HOUR,
   scores: 3 * HOUR,
+  search: 3 * HOUR,
   shepherd: 3 * HOUR,
   track: 3 * HOUR,
   "bot-records": 3 * HOUR,

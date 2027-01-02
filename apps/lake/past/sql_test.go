@@ -449,6 +449,7 @@ func agrees(t *testing.T, name string, rows []row, want DayCheck) {
 		number(t, r["candle_walks"]) != int64(want.CandleWalks) ||
 		number(t, r["lines_without_a_table"]) != int64(want.Odd) || fmt.Sprint(r["markets_listed"]) != listed || number(t, r["traded_not_listed"]) != int64(len(want.NotListed)) ||
 		!sameNumber(r["contracts_in_trades"], want.Traded.String()) || !sameNumber(r["kalshi_volume"], want.Volume.String()) ||
+		number(t, r["markets_left_out"]) != int64(want.LeftOut) || !sameNumber(r["contracts_left_out"], want.LeftOutTraded.String()) ||
 		!sameNumber(r["apart"], want.Difference.String()) || ok != want.OK() {
 		t.Errorf("%s: SQL says %v, the files say %+v (ok %v)", name, r, want, want.OK())
 	}
@@ -460,21 +461,24 @@ func agrees(t *testing.T, name string, rows []row, want DayCheck) {
 func TestTheCheckInSQLAgreesWithTheCheckOfTheFiles(t *testing.T) {
 	clickhouse(t)
 	for name, c := range map[string]struct {
-		market string
-		share  float64
-		list   []string
-		listed bool
-		ok     bool
+		market   string
+		share    float64
+		list     []string
+		listed   bool
+		ok       bool
+		leaveOut []string
 	}{
-		"a whole day":                            {"", 0, dayMarkets, true, true},
-		"one part in ten thousand is missing":    {"KXMADEUP-B", 0.0001, dayMarkets, true, true},
-		"one part in a hundred is missing":       {"KXMADEUP-B", 0.01, dayMarkets, true, false},
-		"all trades of one market are missing":   {"KXOTHER-2", 1, dayMarkets, true, false},
-		"a whole day without a list":             {"", 0, nil, false, false},
-		"a whole day whose list lacks a market":  {"", 0, dayMarkets[1:], true, false},
-		"a whole day whose list names no market": {"", 0, nil, true, false},
+		"a whole day":                            {"", 0, dayMarkets, true, true, nil},
+		"one part in ten thousand is missing":    {"KXMADEUP-B", 0.0001, dayMarkets, true, true, nil},
+		"one part in a hundred is missing":       {"KXMADEUP-B", 0.01, dayMarkets, true, false, nil},
+		"all trades of one market are missing":   {"KXOTHER-2", 1, dayMarkets, true, false, nil},
+		"a whole day without a list":             {"", 0, nil, false, false, nil},
+		"a whole day whose list lacks a market":  {"", 0, dayMarkets[1:], true, false, nil},
+		"a whole day whose list names no market": {"", 0, nil, true, false, nil},
+		"a whole day with markets left out":      {"", 0, dayMarkets, true, true, []string{"KXMADEUP-", "KXQUIET-"}},
+		"all of one missing and others left out": {"KXOTHER-2", 1, dayMarkets, true, false, []string{"KXMADEUP-"}},
 	} {
-		_, folder, from := walkedDayWith(t, c.list, c.listed, func(s *standIn) {
+		_, folder, from := walkedDayLeaving(t, c.leaveOut, c.list, c.listed, func(s *standIn) {
 			if c.share > 0 {
 				hide(s, date(t, "2026-11-03T00:00:00Z"), c.market, c.share)
 			}

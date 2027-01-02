@@ -30,6 +30,7 @@ const CHANGES = [
   "factory_take",
   "factory_report",
   "factory_write",
+  "search_set",
   "job_run",
   "rule_commit",
   "rule_delete",

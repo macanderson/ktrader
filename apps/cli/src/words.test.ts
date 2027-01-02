@@ -29,6 +29,12 @@ Stopped: none`
   )
 })
 
+it("knows the growth of a day, alone and behind another word", () => {
+  expect(inWords({ percentADay: 0.5, expectedPercentADay: 2 })).toBe(
+    "Percent a day: 0.5% a day\nExpected: 2% a day"
+  )
+})
+
 it("sets a list of like entries as a table", () => {
   expect(
     inWords({

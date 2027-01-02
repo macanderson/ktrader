@@ -19,7 +19,13 @@ import type {
 } from "../lib/agent/provider"
 import { PROVIDER_NAMES } from "../lib/agent/provider"
 import { fakeSessions } from "./agent-sessions"
-import { accessibilityProblems, openPractice, SCHEMES, test } from "./support"
+import {
+  accessibilityProblems,
+  atRest,
+  openPractice,
+  SCHEMES,
+  test,
+} from "./support"
 
 /** The panel of the agent. The server's answers are made up here, so no model is asked. */
 const MINUTE = 60_000
@@ -239,17 +245,7 @@ async function takePicture(
   name: string
 ): Promise<void> {
   if (!process.env.E2E_PICTURES) return
-  // The panel slides in. A spinner never ends.
-  await page.evaluate(() =>
-    Promise.allSettled(
-      document
-        .getAnimations()
-        .filter((one) =>
-          Number.isFinite(one.effect?.getComputedTiming().endTime)
-        )
-        .map((one) => one.finished)
-    )
-  )
+  await atRest(page)
   await page.screenshot({
     path: `${process.env.E2E_PICTURES}/${test.info().project.name}-${colorScheme}-${name}.png`,
   })

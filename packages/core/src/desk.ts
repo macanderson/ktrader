@@ -90,6 +90,8 @@ export interface ContractView {
   score: Score
   /** Null while ktrader has no odds. */
   plan: Plan | null
+  /** Why there are no odds, in words for the owner and without a full stop. Only a model of a contract type says it: the bot passes it on. */
+  why?: string
 }
 
 /** One second of the chart. */

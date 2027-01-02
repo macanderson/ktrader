@@ -13,7 +13,7 @@ import type { MarketView } from "../engine"
 
 const MINUTE = 60_000
 
-/** After this long without the reading the turn is decided without it. */
+/** After this long without the reading the turn is decided without it. A rule that goes by a package waits longer, whether it asks or not: `trade` says why. */
 export const MINUTE_WAIT_MS = 1_000
 
 /**
@@ -22,10 +22,11 @@ export const MINUTE_WAIT_MS = 1_000
  */
 export function waitForMinute(
   { ts, minuteTs }: Pick<MarketView, "ts" | "minuteTs">,
-  turn: number
+  turn: number,
+  waitMs = MINUTE_WAIT_MS
 ): number | null {
   const minute = Math.floor(turn / MINUTE) * MINUTE
-  const until = minute + MINUTE_WAIT_MS
+  const until = minute + waitMs
   if (minuteTs == null || minuteTs >= minute || ts >= until) return null
   return until
 }
