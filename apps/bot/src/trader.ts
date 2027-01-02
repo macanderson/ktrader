@@ -4151,7 +4151,8 @@ export class Trader {
         if (planned.kind === "cancel") {
           this.cancel(look, planned.clientId)
           this.keepDecision(look, leg, before, seen, {
-            ...{ clientId: planned.clientId, kind: "cancel", qty: null },
+            ...{ clientId: planned.clientId, kind: "cancel" },
+            ...{ price: null, qty: null },
             reason: planned.reason,
           })
           continue
@@ -4263,7 +4264,8 @@ export class Trader {
         look.sends.push(request)
         this.keepDecision(look, leg, before, seen, {
           ...{ clientId: request.clientId, kind: isSale ? "sell" : "buy" },
-          ...{ qty: request.qty, reason: request.reason },
+          ...{ price: request.price, qty: request.qty },
+          reason: request.reason,
         })
       }
       // A turn that was given back after a refusal for lack of money is counted already.
@@ -4280,7 +4282,7 @@ export class Trader {
     { id, rule }: TradedLeg,
     state: RuleState,
     view: MarketView,
-    made: Pick<DecisionMade, "clientId" | "kind" | "qty" | "reason">
+    made: Pick<DecisionMade, "clientId" | "kind" | "price" | "qty" | "reason">
   ): void {
     const { decisions, live } = this.options
     if (!decisions || !live || !run || !isPaced(rule)) return

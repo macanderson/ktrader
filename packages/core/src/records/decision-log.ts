@@ -47,13 +47,22 @@ export interface SavedDecision {
   past: SavedPast
   live: SavedMarket | null
   state: RuleState
-  /** How many contracts the order was for. Null for a cancel. */
+  /** The limit of the order on the YES scale, and how many contracts it was for. Null for a cancel. */
+  price: Price | null
   qty: Qty | null
 }
 
 export type DecisionMade = Pick<
   SavedDecision,
-  "runId" | "leg" | "clientId" | "kind" | "reason" | "trigger" | "state" | "qty"
+  | "runId"
+  | "leg"
+  | "clientId"
+  | "kind"
+  | "reason"
+  | "trigger"
+  | "state"
+  | "price"
+  | "qty"
 >
 
 const levelsOf = (
