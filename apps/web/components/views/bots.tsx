@@ -154,7 +154,7 @@ const Folded = ({
   children: React.ReactNode
 }) => (
   <Collapsible>
-    <CollapsibleTrigger className="group inline-flex min-h-6 items-center gap-1 rounded-md text-ui font-medium text-soft touch-target hover:text-foreground">
+    <CollapsibleTrigger className="group inline-flex min-h-6 touch-target items-center gap-1 rounded-md text-ui font-medium text-soft hover:text-foreground">
       {words}
       <ChevronDownIcon
         aria-hidden="true"
@@ -179,7 +179,7 @@ const Away = ({ away }: Pick<Bots, "away">) => (
             <>
               <Link
                 href={botPath(bot.id)}
-                className="font-medium touch-target hover:underline"
+                className="touch-target font-medium hover:underline"
               >
                 {bot.name}
               </Link>
