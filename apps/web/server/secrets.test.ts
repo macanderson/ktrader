@@ -34,8 +34,12 @@ const OPEN = [
   "JOURNAL_KEEP_DAYS",
   "JOURNAL_LIMIT_MB",
   "KTRADER_ADDRESS",
+  // The name that an agent signs with.
+  "KTRADER_AGENT",
   "KTRADER_BALANCER",
   "KTRADER_BRANCH",
+  // Where the file of the command lies.
+  "KTRADER_CLI",
   "KTRADER_COMMIT",
   "KTRADER_JOBS",
   "KTRADER_MCP_HOST",
@@ -48,6 +52,7 @@ const OPEN = [
   "OWNER_LOCK",
   "RECORDER_SHIFT_MINUTES",
   "SHEPHERD_RESEARCH_HOURS",
+  "SHEPHERD_TAKES_TICKETS",
   "SHEPHERD_WAKE_LIMIT_USD",
   "SITE_URL",
   "SOURCE_CONTACT",

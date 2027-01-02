@@ -33,6 +33,7 @@ import {
   saveWake,
   type ShepherdWake,
 } from "./store"
+import { ticketFor } from "./ticket"
 import { think, type Think } from "./turn"
 import { begun, type DueWake, dueWake, type ShepherdState } from "./wake"
 
@@ -57,6 +58,8 @@ export interface ShepherdDid {
     day: string | null
     alarms: string[]
     research: string | null
+    /** The ticket of the factory that it was for. */
+    ticket: string | null
     tries: number
     /** As in `ShepherdWake`. */
     costUsd: number | null
@@ -100,7 +103,8 @@ export async function runShepherd(
       state,
       await readAlarms(store, clock.now()),
       clock.now(),
-      power.researchEveryHours
+      power.researchEveryHours,
+      power.takesTickets ? await ticketFor(tools, state) : null
     )
     // The checks go on naming this job until a wake ends well.
     if (!due)
@@ -126,6 +130,7 @@ export async function runShepherd(
           day: why.day,
           alarms: why.alarms.map((alarm) => alarm.id),
           research: why.research ?? null,
+          ticket: why.ticket?.id ?? null,
           ...{ tries, costUsd, countedUsd },
         },
       },
@@ -165,7 +170,8 @@ async function wakeUp(
     startedTs: now,
     endedTs: null,
     ...due,
-    brief: await readBrief(asker, clock),
+    // What is known already would spoil a ticket for new ideas or a critique.
+    brief: due.why.ticket ? [] : await readBrief(asker, clock),
     asked: [],
     report: null,
     problem: null,

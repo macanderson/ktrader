@@ -1,13 +1,13 @@
 /**
- * When the shepherd wakes: once a day, at every alarm of the watch, and for research around
- * the clock. Pure: the time, the alarms and what is stored come from outside. `job.ts` asks `dueWake` at each of its runs,
+ * When the shepherd wakes: once a day, at every alarm of the watch, for research around
+ * the clock, and for a ticket of the factory. Pure: the time, the alarms and what is stored come from outside. `job.ts` asks `dueWake` at each of its runs,
  * and `store.ts` keeps the state.
  *
- * A reason is what a wake is for: a day, an alarm or a turn of research. One wake takes the day
+ * A reason is what a wake is for: a day, an alarm, a turn of research or a ticket. One wake takes the day
  * and every alarm that there is. Research has a wake of its own, and only when neither of them
- * waits: money first, and a whole wake for one question. A reason is over once a wake for it ended well, or once `MOST_TRIES` of them did not:
+ * waits: money first, and a whole wake for one question. A ticket has one too, once nothing else waits. A reason is over once a wake for it ended well, or once `MOST_TRIES` of them did not:
  * then nothing wakes the shepherd for it again, and its job counts as failed until a later
- * wake ends well.
+ * wake ends well. Only a ticket that it never took comes again, after `TICKET_RESTS_MS`.
  */
 
 const HOUR = 3_600_000
@@ -26,6 +26,11 @@ export const MOST_TRIES = 3
 const RESEARCH_FROM_MS = HOUR / 2
 /** For how long an alarm wakes the shepherd, counted from the day that brought it. One switched on later does not work off old ones. */
 export const ALARM_LASTS_MS = 7 * DAY
+/**
+ * For how long a ticket wakes it no more that it was woken for and did not take. Then the same run of it may come again: the
+ * ticket still waits, and what was in the way may be gone. One that it took comes back as another run.
+ */
+export const TICKET_RESTS_MS = 4 * HOUR
 /** For how long it is known that a reason is over. Longer than an alarm lasts, so that none comes back. */
 const KNOWN_FOR_MS = 4 * ALARM_LASTS_MS
 /** The answer of the job after a wake whose process died. */
@@ -41,12 +46,20 @@ export interface WatchAlarm {
   text: string
 }
 
+/** A ticket of the factory that the shepherd can have. Its next run is another reason, so one that failed can come again. */
+export interface WaitingTicket {
+  id: string
+  run: number
+}
+
 export interface WhyAwake {
   /** The day that began, as "2026-12-31". Null when only alarms woke it. */
   day: string | null
   alarms: WatchAlarm[]
   /** When the turn of research began, as "2026-12-31T04:30". Missing in a wake for anything else. */
   research?: string
+  /** Missing in a wake for anything else. */
+  ticket?: WaitingTicket
 }
 
 export interface ShepherdState {
@@ -87,11 +100,26 @@ export function researchTurn(now: number, everyHours: number): string {
   return new Date(began).toISOString().slice(0, 16)
 }
 
-const reasonsOf = ({ day, alarms, research }: WhyAwake): string[] => [
+const ticketReason = ({ id, run }: WaitingTicket): string =>
+  `ticket-${id}-${run.toString()}`
+
+const reasonsOf = ({ day, alarms, research, ticket }: WhyAwake): string[] => [
   ...(day === null ? [] : [`day-${day}`]),
   ...alarms.map(({ id }) => id),
   ...(research === undefined ? [] : [`research-${research}`]),
+  ...(ticket === undefined ? [] : [ticketReason(ticket)]),
 ]
+
+/** Whether it was woken for this run of the ticket lately, and the ticket waits all the same. */
+export const isResting = (
+  { over }: Pick<ShepherdState, "over">,
+  ticket: WaitingTicket,
+  now: number
+): boolean =>
+  over.some(
+    ({ reason, ts }) =>
+      reason === ticketReason(ticket) && now - ts < TICKET_RESTS_MS
+  )
 
 /** The wake that has to begin now. Null when there is nothing to wake it for, or it is too early to try again. */
 export function dueWake(
@@ -99,7 +127,9 @@ export function dueWake(
   alarms: readonly WatchAlarm[],
   now: number,
   /** Null when research is switched off. */
-  researchEveryHours: number | null = null
+  researchEveryHours: number | null = null,
+  /** The one that waits for it now. */
+  ticket: WaitingTicket | null = null
 ): DueWake | null {
   const isOver = new Set(over.map(({ reason }) => reason))
   const day = dayOf(now)
@@ -113,6 +143,12 @@ export function dueWake(
     const turn = researchTurn(now, researchEveryHours)
     if (!isOver.has(`research-${turn}`)) why.research = turn
   }
+  if (
+    reasonsOf(why).length === 0 &&
+    ticket !== null &&
+    !isResting({ over }, ticket, now)
+  )
+    why.ticket = ticket
   const reasons = reasonsOf(why)
   if (reasons.length === 0) return null
   // A new reason starts the count anew: an alarm does not wait for the day's next try.

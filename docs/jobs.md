@@ -739,6 +739,10 @@ the web app because the shepherd works through the capabilities, and those live 
   own with one question (`RESEARCH` in `instructions.ts`), may cost as much as any other, and waits while a
   day or an alarm is not over (`dueWake`). One that did not end well is tried again like every wake, until the next
   turn begins. A turn that was missed is not made up for.
+- **A ticket of the factory is its fourth reason,** switched on by `SHEPHERD_TAKES_TICKETS=yes`. Each run of a ticket that it can do is one
+  reason, and it wakes the shepherd only when nothing else does. A run that it was woken for and did not take can wake it again after
+  `TICKET_RESTS_MS`, and until then it does not count as there for the factory. Such a wake has no brief: what is known already would spoil the
+  ticket (`docs/factory.md`, "Who works"). It costs up to the limit of a wake, and the factory counts it as a run of unknown cost.
 - **An update of the server waits for a wake** (`follow` in `apps/web/deploy/aws/ktrader-web.sh`): a restart would end it.
   `ktrader-web update` by hand does not wait.
 - **A reason to wake it** is a day, from noon UTC on, or an alarm of the watch, for a week after the
@@ -939,9 +943,15 @@ may be shown to anyone else.
 the notes for studies and the predictions of the bots on paper into hourly files, which the lake loads as its table `bot_log` (`apps/lake/sql/bot_log.sql`). So a question can join an order with the order book of its moment.
 
 - **A copy.** The bots' own documents stay what counts, and no bot reads the copy. Remove `lake/bots.json` and the
-  next run makes every file again, the same.
+  next run makes every file again, the same. A `lake/bots.json` without `logs`, from before 2 January 2027, counts as removed:
+  the first run after that makes every file again by itself. When its time is over, the next one goes on.
 - **An hour late.** An hour is copied once it is over, and looked at again for two more hours. What a bot could
   save only later goes into the first hour that is still open.
+- **A new signal log.** When a log was changed under a bot, the bot puts it aside and begins a new one at line 1
+  (`docs/bot.md`). The job reads the old one to its end, then the new one from line 1 on (`jobs/bot-records-logs.ts`), and its
+  report names the old one once in `newLogs`: `{ bot, old }`, with its folder. `old: null` means that the old log is nowhere,
+  because somebody removed it. Its lines stay in the files that have them, and those after the last copy are lost. A job that
+  begins again names every old log again.
 - **Deleted runs.** They are left out, and taken out of files that hold them already ("Run data" in `AGENTS.md`). The
   lake then loads those files again. So without the database nothing is copied.
 - **Sealed days.** Each record names its market, and the lake keeps it shut as it does any other row of that market.
@@ -1230,6 +1240,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `variables/status.json`                     | the variables            | What the last run of `packages/live/src/variables/nightly.ts` found wrong. The health check says it                                              |
 | `variables/tallies/…/<asset>/<day>.json`    | the variables            | `DayTally`: what one finished UTC day was like (`variables/tallies.ts`). Made once and never written again                                       |
 | `factory/settings.json`                     | `factory_set`            | `FactorySettings`: whether the factory is on, its workers and what it may spend                                                                  |
+| `factory/workers.json`                      | `factory_take`, shepherd | Which workers asked for a ticket in the last two hours, of which kind and for which jobs. Losing it costs no more than one critique              |
 | `factory/status.json`                       | factory                  | `FactoryStatus`: what the last run found wrong with the factory as a whole                                                                       |
 | `factory/ledger/<day>.json`                 | factory                  | `{ day, rows, links }`: the rows of the factory's ledger of one UTC day. Made once and never written again                                       |
 
@@ -1397,6 +1408,7 @@ Notes for whoever wires a page:
 | `SOURCE_CONTACT`                          | News and release dates from BLS, see "The news job"                                                    |
 | `SHEPHERD_WAKE_LIMIT_USD`                 | The shepherd, see "The shepherd's job"                                                                 |
 | `SHEPHERD_RESEARCH_HOURS`                 | Its research around the clock, see the same                                                            |
+| `SHEPHERD_TAKES_TICKETS`                  | `yes`: a ticket of the factory wakes it, see the same                                                  |
 
 To run a job by hand:
 

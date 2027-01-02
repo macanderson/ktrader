@@ -15,6 +15,9 @@ import type {
   DatasetView,
   FinishAnswer,
   FinishRequest,
+  JobRequest,
+  JobView,
+  PageResult,
   Refusal,
   RunTicket,
   StartRequest,
@@ -173,6 +176,14 @@ function pending<T>() {
   }
 }
 
+const isNotAsked = () => Promise.reject(new Error("Nobody asks for this here."))
+/** For a page that runs every test itself. */
+const NO_JOBS = {
+  setup: isNotAsked,
+  startJob: isNotAsked,
+  readJob: isNotAsked,
+}
+
 const settle = (): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve))
 
@@ -184,6 +195,7 @@ function setup({ hasWorkers = true } = {}) {
   const asked: StartRequest[] = []
   const reported: { runId: string; request: FinishRequest }[] = []
   const api: BacktestApi = {
+    ...NO_JOBS,
     start(request) {
       asked.push(request)
       return starts.ask()
@@ -959,5 +971,235 @@ describe("the checks of a result", () => {
     expect(bench.get().outcome?.checks).toEqual(CHECKS)
     expect(second.isRunning).toBe(true)
     expect(bench.get().progress).toMatchObject({ phase: "loading" })
+  })
+})
+
+describe("a run on the server", () => {
+  const START = { ...OPEN, locked: false } as JobRequest["start"]
+  const RUNNING: JobView = {
+    state: "running",
+    run: "run-1",
+    startedTs: FIRST_DAY,
+    endsBy: FIRST_DAY + 800_000,
+  }
+  const PAGE: PageResult = {
+    ticket: ticket("run-1"),
+    result: RESULT,
+    bar: triesBar(RESULT.all, 1),
+    checks: CHECKS,
+    isSaved: true,
+  }
+  const DONE: JobView = { state: "done", page: PAGE }
+  const ON_SERVER = {
+    phase: "on_server",
+    run: "run-1",
+    startedTs: RUNNING.startedTs,
+    endsBy: RUNNING.endsBy,
+  }
+
+  /** A page that waits for the server only when the test lets time pass. */
+  function jobs() {
+    const startJobs = pending<JobView>()
+    const reads = pending<JobView>()
+    const asked: (JobRequest | string)[] = []
+    const waits: (() => void)[] = []
+    let tries = 0
+    const bench = createBench({
+      setup: SETUP,
+      api: {
+        start: isNotAsked,
+        finish: isNotAsked,
+        commit: isNotAsked,
+        setup: () =>
+          Promise.resolve({
+            ok: true,
+            value: { ...SETUP, datasets: [dataset(tries)] },
+          }),
+        startJob(request) {
+          asked.push(request)
+          return startJobs.ask()
+        },
+        readJob(run) {
+          asked.push(run)
+          return reads.ask()
+        },
+      },
+      createWorker: () => {
+        throw new Error("The server runs this test.")
+      },
+      origin: () => "https://ktrader.test",
+      wait: () => new Promise<void>((resolve) => void waits.push(resolve)),
+    })
+    const say = async (reply: Reply<JobView>) => {
+      reads.answer(reply)
+      await settle()
+    }
+    return {
+      ...{ bench, asked, startJobs, say },
+      count: (now: number) => void (tries = now),
+      pass: async () => {
+        waits.shift()?.()
+        await settle()
+      },
+      begin: async () => {
+        void bench.startOnServer(START, DEFAULT_ACCOUNT)
+        startJobs.answer({ ok: true, value: RUNNING })
+        await settle()
+      },
+      tries: () => bench.get().setup.datasets[0]?.tries,
+    }
+  }
+
+  it("is asked for until it has its result, which the page then shows as one of its own", async () => {
+    const { bench, asked, startJobs, say, count, pass, tries } = jobs()
+    void bench.startOnServer(START, DEFAULT_ACCOUNT)
+    expect(bench.get().progress).toEqual({
+      ...{ phase: "starting", locked: false, isOnServer: true },
+    })
+    count(1)
+    startJobs.answer({ ok: true, value: RUNNING })
+    await settle()
+    expect(bench.get().progress).toEqual(ON_SERVER)
+    // It counts from its start.
+    expect(tries()).toBe(1)
+    await pass()
+    await say({ ok: true, value: RUNNING })
+    expect(bench.get().progress).toEqual(ON_SERVER)
+    await pass()
+    await say({ ok: true, value: DONE })
+    const { isSaved: _, ...page } = PAGE
+    expect(bench.get()).toMatchObject({
+      progress: { phase: "idle" },
+      note: null,
+    })
+    expect(bench.get().outcome).toEqual({ ...page, saved: "saved" })
+    expect(asked).toEqual([
+      { start: START, account: DEFAULT_ACCOUNT },
+      "run-1",
+      "run-1",
+    ])
+  })
+
+  it("is waited for through a break of the connection", async () => {
+    const { bench, begin, say, pass } = jobs()
+    await begin()
+    await pass()
+    await say({ ok: false, refusal: "offline" })
+    await pass()
+    await say({
+      ...{ ok: false },
+      refusal: { reason: "unreachable", error: "The server could not answer." },
+    })
+    expect(bench.get()).toMatchObject({ progress: ON_SERVER, note: null })
+    await pass()
+    await say({ ok: true, value: DONE })
+    expect(bench.get().outcome?.result).toEqual(RESULT)
+  })
+
+  it("goes on when nobody waits any more, and is opened later", async () => {
+    const { bench, begin, asked, say, pass } = jobs()
+    await begin()
+    bench.stop()
+    const { progress, note } = bench.get()
+    expect(progress).toEqual({ phase: "idle" })
+    expect(note?.kind).toBe("left")
+    expect(note && noteWords(note)).toBe(
+      "The server goes on with it. Its result will be under Rules tried, behind Open."
+    )
+    await pass()
+    expect(asked).toHaveLength(1)
+
+    void bench.open("run-1")
+    expect(bench.get()).toMatchObject({
+      ...{ progress: { phase: "opening" }, note: null },
+    })
+    await say({ ok: true, value: RUNNING })
+    expect(bench.get().progress).toEqual(ON_SERVER)
+    await pass()
+    await say({ ok: true, value: DONE })
+    expect(bench.get().outcome?.ticket.run.id).toBe("run-1")
+  })
+
+  it("takes no answer that comes after the page stopped waiting", async () => {
+    const { bench, begin, say, pass } = jobs()
+    await begin()
+    await pass()
+    bench.stop()
+    await say({ ok: true, value: DONE })
+    expect(bench.get()).toMatchObject({
+      ...{ progress: { phase: "idle" }, outcome: null, note: { kind: "left" } },
+    })
+  })
+
+  it("says why it has no result, and what that costs", async () => {
+    const wordsFor = async (reason: Refusal["reason"], error: string) => {
+      const { bench, begin, say, pass } = jobs()
+      await begin()
+      await pass()
+      await say({ ok: false, refusal: { reason, error } })
+      const { note, progress } = bench.get()
+      expect(progress).toEqual({ phase: "idle" })
+      return note && { kind: note.kind, words: noteWords(note) }
+    }
+    expect(await wordsFor("no_result", "The data lacks the odds.")).toEqual({
+      kind: "failed",
+      words:
+        "The data lacks the odds. It showed no result, so it does not count as a try.",
+    })
+    const broke = "This run broke off, and it counts as a try."
+    expect(await wordsFor("broke_off", broke)).toEqual({
+      ...{ kind: "failed", words: broke },
+    })
+  })
+
+  it("says so when it cannot be opened, and keeps the result that is there", async () => {
+    const { bench, begin, say, pass } = jobs()
+    await begin()
+    await pass()
+    await say({ ok: true, value: DONE })
+    void bench.open("run-0")
+    const error = "Only the numbers of this test were kept."
+    await say({ ok: false, refusal: { reason: "numbers_only", error } })
+    const { note, outcome } = bench.get()
+    expect(note?.kind).toBe("unopened")
+    expect(note && noteWords(note)).toBe(error)
+    expect(outcome?.result).toEqual(RESULT)
+  })
+
+  it("does not start when the server says no, also when the page had left it by then", async () => {
+    const refusal: Refusal = { reason: "no_days", error: "No open day." }
+    for (const isLeft of [false, true]) {
+      const { bench, startJobs } = jobs()
+      void bench.startOnServer(START, DEFAULT_ACCOUNT)
+      if (isLeft) bench.stop()
+      startJobs.answer({ ok: false, refusal })
+      await settle()
+      expect(bench.get()).toMatchObject({
+        progress: { phase: "idle" },
+        note: { kind: "refused", text: "No open day." },
+      })
+    }
+  })
+
+  it("runs alone: no second test starts, and none is opened", async () => {
+    const { bench, begin, asked } = jobs()
+    await begin()
+    await bench.startOnServer(START, DEFAULT_ACCOUNT)
+    await bench.start(OPEN, DEFAULT_ACCOUNT)
+    await bench.open("run-0")
+    expect(asked).toHaveLength(1)
+  })
+
+  it("can be sent to the record again when the server could not write it down", async () => {
+    const { bench, begin, say, pass } = jobs()
+    await begin()
+    await pass()
+    await say({
+      ...{ ok: true },
+      value: { state: "done", page: { ...PAGE, isSaved: false } },
+    })
+    expect(bench.get().outcome?.saved).toEqual({
+      problem: "The server could not write the result down.",
+    })
   })
 })

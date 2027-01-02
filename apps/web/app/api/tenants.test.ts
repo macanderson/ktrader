@@ -14,6 +14,7 @@ import type { WayIn } from "@ktrader/capabilities/approval"
 import { CAPABILITIES, NAMES } from "@ktrader/capabilities/registry"
 import type { CapabilityName } from "@ktrader/capabilities/registry"
 import { defaultPlan } from "@ktrader/core"
+import { DEFAULT_ACCOUNT } from "@ktrader/core/account"
 import type * as Db from "@ktrader/db"
 import {
   SHARED_AREAS,
@@ -361,6 +362,22 @@ const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
     { method: "POST", body: { conversation: ids.chat, turn: ids.turn } },
   ],
   backtest: () => [{}],
+  "backtest/jobs": () => [
+    {
+      method: "POST",
+      body: {
+        start: {
+          ...{ datasetId: DATASET, locked: false, rule: RULE },
+          ...{ reaction: { kind: "bot", delayMs: 1_000 }, from: 0, to: NOW },
+        },
+        account: DEFAULT_ACCOUNT,
+      },
+    },
+  ],
+  "backtest/jobs/[run]": (ids) => [
+    { params: { run: ids.trial } },
+    { params: { run: `../../owner/answers/${ids.trial}` } },
+  ],
   "backtest/rules": () => [
     { method: "POST", body: { name: "Mine", rule: RULE } },
   ],

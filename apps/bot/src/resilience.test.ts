@@ -1,5 +1,5 @@
 /** What the bot does when something goes wrong for a moment: it must not end its run over it, and it must come back by itself. */
-import type { OrderRequest, Position, Rule } from "@ktrader/core"
+import type { OrderRequest, Position, Rule, SignalLine } from "@ktrader/core"
 import { CONTRACT, DEFAULT_MONEY, DOLLAR } from "@ktrader/core"
 import {
   openAccount,
@@ -9,15 +9,19 @@ import {
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import type { BotHistory } from "@ktrader/db"
 import {
+  appendSignals,
   armBot,
   assignRule,
   botFolder,
+  chainSignal,
   memoryStore,
+  NO_SIGNALS,
   readBotControl,
   readBotState,
   stopBot,
 } from "@ktrader/db"
 import { NOON, windowSpec } from "@ktrader/kalshi/testing/markets"
+import { readLogs } from "@ktrader/live/jobs/bot-records-logs"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { withPosition } from "./books"
@@ -1535,6 +1539,19 @@ describe("a signal log that is put aside", () => {
     expect(await putSignalsAside(store, OWNER, 7)).toBe(true)
     expect(await namesIn(old)).toHaveLength(4)
     expect(await namesIn(LOG)).toEqual([])
+  })
+
+  it("is where the copy for the lake looks for it", async () => {
+    const store = memoryStore()
+    const line: SignalLine = {
+      ...{ kind: "stop", ts: NOON, runId: "r-1", reason: "drawdown", note: "" },
+    }
+    await appendSignals(store, OWNER, [chainSignal(NO_SIGNALS, line)])
+    await putSignalsAside(store, OWNER, 7)
+    const start = { next: 1, place: undefined, from: 0 }
+    const { lines, newLogs } = await readLogs(store, OWNER, start, [])
+    expect(lines.map(({ kept }) => kept.ts)).toEqual([NOON])
+    expect(newLogs.map(({ old }) => old)).toEqual([oldSignalsFolder(OWNER, 7)])
   })
 })
 
