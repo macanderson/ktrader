@@ -288,7 +288,7 @@ func (l *loader) see(ctx context.Context, f rawFile) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return count.Breaks, l.db.run(ctx, fmt.Sprintf("INSERT INTO lake_load.seen SELECT %s, %s, %d, %d, %d", text(f.key), text(f.etag), count.Lines, count.Blank, count.Breaks))
+	return count.Breaks, l.db.run(ctx, fmt.Sprintf("INSERT INTO lake_load.seen SELECT %s, %s, %d, %d, %d, %d", text(f.key), text(f.etag), count.Lines, count.Blank, count.Breaks, breakRule))
 }
 
 // stage puts a file's lines into the worker's `raw_lines`, numbered from 1, empty ones included.

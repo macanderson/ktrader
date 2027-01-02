@@ -139,7 +139,9 @@ var ownTables = []string{
 	// The files that a loader began to write rows of, and whether it came to their end.
 	`CREATE TABLE IF NOT EXISTS lake_load.began (src_key String, state Enum8('began' = 1, 'ended' = 2), at DateTime64(9, 'UTC')) ENGINE = MergeTree ORDER BY (src_key, at)`,
 	// What a count of a raw file found: plan.go picks the node by `breaks`.
-	`CREATE TABLE IF NOT EXISTS lake_load.seen (src_key String, etag String, lines UInt64, blank UInt64, breaks UInt64) ENGINE = MergeTree PARTITION BY ` + dayOfKey + ` ORDER BY src_key`,
+	`CREATE TABLE IF NOT EXISTS lake_load.seen (src_key String, etag String, lines UInt64, blank UInt64, breaks UInt64, rule UInt8 DEFAULT 0) ENGINE = MergeTree PARTITION BY ` + dayOfKey + ` ORDER BY src_key`,
+	// A disk of before the column.
+	`ALTER TABLE lake_load.seen ADD COLUMN IF NOT EXISTS rule UInt8 DEFAULT 0`,
 	fastFromTable,
 	marketsTable,
 	marketsShutFrom,

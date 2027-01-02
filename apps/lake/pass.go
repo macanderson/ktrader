@@ -114,7 +114,7 @@ func (l *loader) listFolder(ctx context.Context, s *source, folder, glob string)
 }
 
 func newState() unitState {
-	return unitState{done: map[string]bool{}, held: map[string]bool{}, breaks: map[string]uint64{}, filled: map[string]string{}}
+	return unitState{done: map[string]bool{}, held: map[string]bool{}, breaks: map[string]uint64{}, filled: map[string]string{}, again: map[string]bool{}}
 }
 
 // stateOf adds to `state` what the lake knows of a source's files of one day: which are loaded, and
@@ -155,13 +155,34 @@ func (l *loader) stateOf(ctx context.Context, s *source, day string, files []raw
 		Key    string `json:"src_key"`
 		Etag   string `json:"etag"`
 		Breaks uint64 `json:"breaks"`
+		Rule   uint8  `json:"rule"`
 	}
-	if err := l.db.rows(ctx, "", "SELECT src_key, etag, breaks FROM lake_load.seen WHERE _partition_id = "+partition, &seen); err != nil {
+	if err := l.db.rows(ctx, "", "SELECT src_key, etag, breaks, rule FROM lake_load.seen WHERE _partition_id = "+partition, &seen); err != nil {
 		return err
 	}
+	// The first file of each node in each stream and hour.
+	firsts := map[string]uint64{}
+	for _, f := range files {
+		name := f.node + " " + f.unit()
+		if first, found := firsts[name]; !found || f.slot() < first {
+			firsts[name] = f.slot()
+		}
+	}
 	for _, row := range seen {
-		if f, listed := byKey[row.Key]; listed && f.etag == row.Etag {
+		f, listed := byKey[row.Key]
+		switch {
+		case !listed || f.etag != row.Etag:
+		case row.Rule == breakRule:
 			state.breaks[row.Key] = row.Breaks
+			delete(state.again, row.Key)
+		case row.Breaks == 0 && firsts[f.node+" "+f.unit()] == f.slot():
+			if _, counted := state.breaks[row.Key]; !counted {
+				state.again[row.Key] = true
+			}
+		default:
+			if _, counted := state.breaks[row.Key]; !counted {
+				state.breaks[row.Key] = row.Breaks
+			}
 		}
 	}
 	return nil
@@ -416,7 +437,7 @@ func (s unitState) filledOf(files []rawFile) map[string]string {
 // deleted, so a missing one is a list that went wrong.
 func (l *loader) unit(ctx context.Context, worker int, s *source, files []rawFile, state unitState) (worked bool, err error) {
 	newestFirst(files)
-	mine := unitState{done: state.done, held: map[string]bool{}, breaks: map[string]uint64{}, filled: state.filled,
+	mine := unitState{done: state.done, held: map[string]bool{}, breaks: map[string]uint64{}, filled: state.filled, again: map[string]bool{},
 		settled: l.now().Sub(time.Unix(0, int64(files[0].ns))) > settledAfter,
 		young:   uint64(l.now().Add(-onItsWay).UnixNano()) / slotLength}
 	for _, f := range files {
@@ -425,6 +446,9 @@ func (l *loader) unit(ctx context.Context, worker int, s *source, files []rawFil
 		}
 		if n, counted := state.breaks[f.key]; counted {
 			mine.breaks[f.key] = n
+		}
+		if state.again[f.key] {
+			mine.again[f.key] = true
 		}
 	}
 	everyNode := s.everyNode(files[0].stream)
@@ -448,6 +472,7 @@ func (l *loader) unit(ctx context.Context, worker int, s *source, files []rawFil
 				}
 			}
 			mine.breaks[f.key] = n
+			delete(mine.again, f.key)
 		}
 		plan = planUnit(files, everyNode, mine)
 	}
@@ -469,8 +494,11 @@ func (l *loader) unit(ctx context.Context, worker int, s *source, files []rawFil
 	if same {
 		// Nothing came since the last look, and an hour that has passed is not read again every round.
 		keep()
-	} else if near := nearBreaks(files, plan.node, mine); plan.node != noNode && len(near) > 0 {
-		marks, err := l.marks(ctx, workDB(worker), near)
+	} else if slices.ContainsFunc(files, func(f rawFile) bool { _, counted := mine.breaks[f.key]; return !counted }) {
+		// An hour of long ago after the disk was lost: nobody knows its breaks any more, and that is not "it has none".
+		keep()
+	} else if plan.node != noNode {
+		marks, near, err := l.breaksOf(ctx, workDB(worker), files, plan.node, mine)
 		switch {
 		case err == nil:
 			fill = fillers(files, plan.node, holesOf(files[0].stream, marks), near, plan.want, mine)

@@ -175,3 +175,72 @@ func TestTheCoinsOfBeforeTheNodesStandBesideThem(t *testing.T) {
 		t.Error("the tape had nodes from its first day")
 	}
 }
+
+// Node a is away over a full hour, and node b's own break is later. Node a's first message comes a little before its next file, so
+// the hole reaches into a file with no break beside it. Each message is there once.
+func TestAHoleThatReachesFurtherThanTheBreakCopiesNothingTwice(t *testing.T) {
+	w := newWorld(t)
+	w.put("a", "ticker", 0, []string{noteAt(100, "connected")})
+	for five := 5; five < 20; five += 5 {
+		from := 60 * five
+		if five < 15 {
+			// A quiet connection: nothing until the fourth file.
+			w.put("a", "ticker", five, []string{noteAt(from+1, "saved")})
+		} else {
+			w.put("a", "ticker", five, quotesAt(3, 2, from, from+290))
+		}
+	}
+	for five := 0; five < 20; five += 5 {
+		lines := quotesAt(9, 5, 60*five, 60*five+290)
+		if five == 15 {
+			lines = append(lines, noteAt(60*five+291, "gap"), noteAt(60*five+292, "gap"))
+		}
+		w.put("b", "ticker", five, lines)
+	}
+	w.load()
+	const all = 4 * 291
+	if got, want := w.ask(secondsOfQuotes), fmt.Sprintf("%d\t%d", all, all); got != want {
+		t.Errorf("rows and different messages: %q, wanted %q", got, want)
+	}
+}
+
+// What was counted before the notes `connected` and `lacking` were breaks says 0 for the first file after an outage over
+// a full hour. That one is counted again, in an hour of long ago too.
+func TestAnOutageThatAnOlderLoaderDidNotSeeIsFilledLater(t *testing.T) {
+	w := newWorld(t)
+	w.put("a", "ticker", 0, append([]string{noteAt(100, "connected")}, quotesAt(3, 2, 102, 290)...))
+	w.put("b", "ticker", 0, append(quotesAt(9, 5, 0, 290), noteAt(291, "gap"), noteAt(292, "gap")))
+	w.load()
+	before := w.ask(secondsOfQuotes)
+	w.spoil("ALTER TABLE lake_load.seen UPDATE breaks = 0, rule = 0 WHERE src_key LIKE '%node=a/%' SETTINGS mutations_sync = 2")
+	w.spoil("ALTER TABLE lake.quotes_fast DELETE WHERE node = 'b' SETTINGS mutations_sync = 2")
+	w.spoil("ALTER TABLE lake.loaded_fast DELETE WHERE src_key LIKE '%node=b/%' SETTINGS mutations_sync = 2")
+	if got := w.ask(secondsOfQuotes); got == before {
+		t.Fatal("the made-up older lake has the filled rows")
+	}
+	w.clock = w.clock.Add(72 * time.Hour)
+	w.load()
+	if got := w.ask(secondsOfQuotes); got != before || before != "291\t291" {
+		t.Errorf("%q rows and messages, and %q at first, wanted 291 of each", got, before)
+	}
+	if w.load() {
+		t.Error("the loader found work again")
+	}
+}
+
+// The counts of the notes lie on the disk alone. Without them an old hour keeps what fills it.
+func TestALostDiskLeavesOldHoursFilled(t *testing.T) {
+	w := newWorld(t)
+	w.put("a", "ticker", 0, append(append(quotesAt(3, 2, 0, 40), noteAt(60, "disconnected"), noteAt(79, "connected")), quotesAt(4, 2, 80, 290)...))
+	w.put("b", "ticker", 0, append(quotesAt(9, 5, 0, 290), noteAt(291, "gap"), noteAt(292, "gap"), noteAt(293, "gap")))
+	w.load()
+	before := w.picture()
+	if got := w.ask(secondsOfQuotes); got != "291\t291" {
+		t.Fatalf("%q rows and messages before the disk is lost, wanted 291 of each", got)
+	}
+	w.loseTheDisk()
+	w.rebuild()
+	w.clock = w.clock.Add(72 * time.Hour)
+	w.load()
+	sameLake(t, "an old hour after the disk was lost", w.picture(), before)
+}

@@ -40,6 +40,10 @@ import (
 //	              it knows every combo (apps/tape). No sign in an hour that the hour before had the break
 var breakEvents = []string{"gap", "disconnected", "stopped", "connected", "lacking"}
 
+// breakRule is the number of that list in `lake_load.seen`. 0 had no `connected` and no `lacking`: a node that was away
+// over a full hour has nothing else in the next hour's first file, so a 0 that was counted there is counted again.
+const breakRule = 1
+
 // span is a stretch of time, both ends included, in ns since 1970.
 type span struct{ from, to uint64 }
 
@@ -170,6 +174,33 @@ func nearBreaks(files []rawFile, node string, state unitState) (near []rawFile) 
 	return near
 }
 
+// breaksOf reads the files of `node` in which its breaks can be seen, and gives those breaks. It goes on with every file that
+// a hole reaches into, until there is no other one: a message in a file that was not read would count as missing.
+func (l *loader) breaksOf(ctx context.Context, work string, files []rawFile, node string, state unitState) (marks []mark, near []rawFile, err error) {
+	read := map[string]bool{}
+	for more := nearBreaks(files, node, state); len(more) > 0; {
+		if marks, err = l.marks(ctx, work, more, len(near) == 0); err != nil {
+			return nil, nil, err
+		}
+		for _, f := range more {
+			read[f.key] = true
+		}
+		near, more = append(near, more...), nil
+		holes := holesOf(files[0].stream, marks)
+		for _, f := range files {
+			if f.node != node || read[f.key] || state.breaks[f.key] == unreadable {
+				continue
+			}
+			// The neighbours too: two nodes can receive one message on two sides of the five minutes.
+			from, to := (f.slot()-1)*slotLength, (f.slot()+2)*slotLength
+			if slices.ContainsFunc(holes, func(hole span) bool { return hole.meets(from, to) }) {
+				more = append(more, f)
+			}
+		}
+	}
+	return marks, near, nil
+}
+
 // filler is another node's file of which the lines are loaded that the picked node lacks.
 type filler struct {
 	file  rawFile
@@ -220,8 +251,9 @@ func fillers(files []rawFile, node string, holes []span, near []rawFile, whole m
 		}
 		one := filler{file: f}
 		for _, hole := range holes {
-			if hole.meets(slot*slotLength, (slot+1)*slotLength) {
-				one.holes = append(one.holes, hole)
+			// Its part in these five minutes alone, or a hole that grows would have every filler of the hour written again.
+			if from, to := slot*slotLength, (slot+1)*slotLength; hole.meets(from, to) {
+				one.holes = append(one.holes, span{max(hole.from, from), min(hole.to, to)})
 			}
 		}
 		if len(one.holes) == 0 {
@@ -270,13 +302,13 @@ func (s *source) talkOf() string {
 	return talk
 }
 
-// marks reads files of one node into the worker's table `near`, and gives its breaks in them.
-func (l *loader) marks(ctx context.Context, work string, near []rawFile) (marks []mark, err error) {
-	if len(near) == 0 {
-		return nil, nil
-	}
-	if err := l.db.run(ctx, "CREATE OR REPLACE TABLE "+work+".near"+nearTable); err != nil {
-		return nil, err
+// marks adds files of one node to the worker's table `near`, and gives the node's breaks in all that it holds then.
+// `first`: the table is made anew.
+func (l *loader) marks(ctx context.Context, work string, near []rawFile, first bool) (marks []mark, err error) {
+	if first {
+		if err := l.db.run(ctx, "CREATE OR REPLACE TABLE "+work+".near"+nearTable); err != nil {
+			return nil, err
+		}
 	}
 	s := near[0].source
 	for _, f := range near {
@@ -382,7 +414,7 @@ func (l *loader) holes(ctx context.Context, day time.Time, out io.Writer) error 
 			for i, node := range nodes {
 				spans := []span{hour}
 				if slices.Contains(nodesOf(mine), node) {
-					marks, err := l.marks(ctx, work, nearBreaks(mine, node, state))
+					marks, _, err := l.breaksOf(ctx, work, mine, node, state)
 					if err != nil {
 						return err
 					}

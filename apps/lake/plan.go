@@ -16,6 +16,8 @@ type unitState struct {
 	done   map[string]bool
 	held   map[string]bool
 	breaks map[string]uint64
+	// Counted by an older rule that missed a break (`breakRule`): counted once more, in a settled hour too.
+	again map[string]bool
 	// Loaded as a filler (fill.go), with the etag and the version that the file has now: the filler's name.
 	filled map[string]string
 	// The hour ended long ago. A node that is loaded whole then stays, and no file is read
@@ -144,6 +146,15 @@ func planUnit(files []rawFile, everyNode bool, state unitState) unitPlan {
 	case everyNode || len(nodesOf(files)) == 1:
 		want = files
 	default:
+		var again []rawFile
+		for _, f := range files {
+			if state.again[f.key] {
+				again = append(again, f)
+			}
+		}
+		if len(again) > 0 && state.settled {
+			return unitPlan{count: again}
+		}
 		// The node that most loaded files are of.
 		stay, most := noNode, 0
 		count := map[string]int{}
