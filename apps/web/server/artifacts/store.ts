@@ -6,7 +6,8 @@
  * documents of that tenant alone (`storageOf`), and each document says whose it is and is
  * checked for it. An id from somebody else's library is an id that is not there.
  */
-import { ARTIFACT_KINDS, artifactId } from "@ktrader/capabilities/artifact"
+import { artifactId } from "@ktrader/capabilities/artifact"
+import { ARTIFACT_KINDS } from "@ktrader/capabilities/artifact-kind"
 import {
   type DocumentStore,
   tenantFolder,

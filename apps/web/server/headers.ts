@@ -34,7 +34,8 @@ const CONTENT_POLICY: Readonly<Record<string, readonly string[]>> = {
   ],
   "style-src": ["'self'", "'unsafe-inline'"],
   "img-src": ["'self'", "data:", "blob:"],
-  "font-src": ["'self'"],
+  // The font of a report is part of its page: `@ktrader/reports/frame`. Its frame inherits this policy.
+  "font-src": ["'self'", "data:"],
   // The prices in the browser come straight from the two exchanges.
   "connect-src": ["'self'", "wss://ws.kraken.com", "wss://ws.bitstamp.net"],
   "worker-src": ["'self'", "blob:"],

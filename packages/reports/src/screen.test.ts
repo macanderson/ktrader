@@ -1,7 +1,7 @@
 import type { Artifact } from "@ktrader/capabilities/artifact"
 import { describe, expect, it } from "vitest"
 
-import { SANDBOX } from "./frame"
+import { SANDBOX } from "./sandbox"
 import { paperOf } from "./paper/document"
 import { previewHtml } from "./paper/preview"
 import { SAMPLE_REPORTS } from "./samples"

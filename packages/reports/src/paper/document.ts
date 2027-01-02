@@ -5,10 +5,8 @@
  *
  * The page after the cover has the number 2, as in the reader that opens the file.
  */
-import {
-  type Artifact,
-  ARTIFACT_KIND_WORDS,
-} from "@ktrader/capabilities/artifact"
+import { type Artifact } from "@ktrader/capabilities/artifact"
+import { ARTIFACT_KIND_WORDS } from "@ktrader/capabilities/artifact-kind"
 import type { Mark } from "@ktrader/charts/scene"
 
 import { logomark, MARK_HEIGHT, MARK_WIDTH, PAPER } from "../brand"

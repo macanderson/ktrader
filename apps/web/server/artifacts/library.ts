@@ -6,14 +6,13 @@
 import type {
   Artifact,
   ArtifactCard,
-  ArtifactKind,
   artifactInput,
   artifactRevision,
 } from "@ktrader/capabilities/artifact"
+import type { ArtifactKind } from "@ktrader/capabilities/artifact-kind"
 import type { z } from "zod"
 
 import type { Answer } from "../http"
-import { profileOf } from "../profile"
 
 import {
   beginningOf,
@@ -52,6 +51,8 @@ export interface Maker extends Shelf {
   now(): number
   newId(): string
   sources: Sources
+  /** Whose name stands on the title page. */
+  account(): Promise<string | null>
   /** The conversation that asks. Null for another program. */
   conversation: string | null
 }
@@ -62,24 +63,20 @@ const cardOf = (
   { title, kind, period, madeTs }: SavedArtifact
 ): ArtifactCard => ({ id, version, title, kind, period, madeTs })
 
-/** Whose name stands on the title page. A report is not lost over a name. */
-const accountOf = async (shelf: Shelf): Promise<string | null> =>
-  (await profileOf(shelf.viewer).catch(() => null))?.name.trim() || null
-
 export async function createArtifact(
-  {
-    blocks,
-    period = null,
-    cover = null,
-    ...rest
-  }: z.output<typeof artifactInput>,
+  asked: z.output<typeof artifactInput>,
   maker: Maker
 ): Promise<Answer<ArtifactCard>> {
-  const filled = await fillBlocks(blocks, maker.sources)
+  const filled = await fillBlocks(asked.blocks, maker.sources)
   if (!filled.ok) return filled
   const artifact: SavedArtifact = {
-    ...{ ...rest, period, cover, blocks: filled.value },
-    ...{ account: await accountOf(maker), madeTs: maker.now() },
+    title: asked.title,
+    kind: asked.kind,
+    period: asked.period ?? null,
+    cover: asked.cover ?? null,
+    account: await maker.account(),
+    madeTs: maker.now(),
+    blocks: filled.value,
   }
   const id = maker.newId()
   await saveVersion(maker, {
@@ -107,7 +104,8 @@ export async function reviseArtifact(
     kind: asked.kind ?? before.kind,
     period: asked.period === undefined ? before.period : asked.period,
     cover: asked.cover === undefined ? before.cover : asked.cover,
-    ...{ account: await accountOf(maker), madeTs: maker.now() },
+    account: await maker.account(),
+    madeTs: maker.now(),
     blocks: filled.value,
   }
   const number = newest + 1

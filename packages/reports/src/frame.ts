@@ -2,7 +2,7 @@
  * A page that stands by itself in a frame: what a report looks like on a screen, and the
  * pictures of its pages before it is printed.
  *
- * It is shut off from the app three times. `SANDBOX` gives the frame an origin of its own, so
+ * It is shut off from the app three times. `SANDBOX` of `sandbox.ts` gives the frame an origin of its own, so
  * it has no cookies, no storage, no session and no way into the page around it. The policy in
  * its head lets it load and ask for nothing at all. And only the one script whose hash is named
  * there runs, so words that somebody smuggled in as a script stay words. All text is escaped
@@ -13,9 +13,6 @@ import { createHash } from "node:crypto"
 import { escaped } from "@ktrader/charts/scene"
 
 import { REGULAR_WOFF2, STRONG_WOFF2 } from "./fonts/files"
-
-/** What the frame around `frameHtml` may do. Never add `allow-same-origin`. */
-export const SANDBOX = "allow-scripts allow-downloads"
 
 const policyOf = (script: string): string =>
   [

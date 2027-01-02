@@ -2,10 +2,8 @@
  * The reports of the library, for agents. `../artifacts/library.ts` does the work, for the page too.
  * The values of a report come from the other tools, called here as whoever makes the report.
  */
-import {
-  type ArtifactBlock,
-  ARTIFACT_KIND_WORDS,
-} from "@ktrader/capabilities/artifact"
+import { type ArtifactBlock } from "@ktrader/capabilities/artifact"
+import { ARTIFACT_KIND_WORDS } from "@ktrader/capabilities/artifact-kind"
 import type { Chart } from "@ktrader/capabilities/chart"
 import { chartSummary } from "@ktrader/capabilities/chart-summary"
 import {
@@ -28,6 +26,7 @@ import {
   reviseArtifact,
 } from "../artifacts/library"
 import type { Sources } from "../artifacts/fill"
+import { profileOf } from "../profile"
 
 import { detail, plan } from "./change-words"
 import {
@@ -101,6 +100,9 @@ const makerOf = (context: ChangeContext): Maker => ({
   now: context.tools.now,
   newId: context.tools.newId,
   sources: sourcesOf(context),
+  // A report is not lost over a name.
+  account: async () =>
+    (await profileOf(context.viewer).catch(() => null))?.name.trim() || null,
   conversation: context.conversation ?? null,
 })
 

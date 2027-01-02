@@ -9,26 +9,8 @@
  */
 import { z } from "zod"
 
+import { ARTIFACT_KINDS, type ArtifactKind } from "./artifact-kind"
 import type { Chart } from "./chart"
-
-export const ARTIFACT_KINDS = [
-  "performance",
-  "strategy",
-  "market",
-  "research",
-  "statement",
-  "other",
-] as const
-export type ArtifactKind = (typeof ARTIFACT_KINDS)[number]
-
-export const ARTIFACT_KIND_WORDS: Readonly<Record<ArtifactKind, string>> = {
-  performance: "Performance",
-  strategy: "Strategy",
-  market: "Market",
-  research: "Research",
-  statement: "Statement",
-  other: "Report",
-}
 
 /** The letters of all blocks of one report. About 30 pages of text. */
 export const MOST_ARTIFACT_LETTERS = 90_000

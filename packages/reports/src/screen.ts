@@ -1,9 +1,9 @@
 /** A report as it looks on a screen: one page for a sandboxed frame (`frame.ts`), light or dark. */
 import {
   type Artifact,
-  ARTIFACT_KIND_WORDS,
   type ArtifactBlock,
 } from "@ktrader/capabilities/artifact"
+import { ARTIFACT_KIND_WORDS } from "@ktrader/capabilities/artifact-kind"
 import { CHART_SCRIPT } from "@ktrader/charts/embed/script"
 import { chartHtml, inkStyle } from "@ktrader/charts/html"
 import { escaped } from "@ktrader/charts/scene"

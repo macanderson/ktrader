@@ -19,11 +19,13 @@ import { AgentChart } from "@/components/agent/chart"
 import { Composer } from "@/components/agent/composer"
 import { Log } from "@/components/agent/log"
 import { Markdown } from "@/components/agent/markdown"
+import { AgentReport } from "@/components/agent/report"
 import { AnswerActions } from "@/components/agent/sessions/answer-actions"
 import { useSessionDrawer } from "@/components/agent/sessions/drawer"
 import { ThinkingStep, ToolCall } from "@/components/agent/step"
 import { ask, readAgentSettings } from "@/lib/agent/client"
 import { type Link as ChatLink, openLink } from "@/lib/agent/link"
+import { onOpenChat } from "@/lib/agent/open-chat"
 import { type AgentSettingsShown, answering } from "@/lib/agent/provider"
 import {
   answersOf,
@@ -110,8 +112,24 @@ export function AgentPanel() {
   const [isOpen, setOpen] = React.useState(false)
   // A page that was left stays in the document, hidden. The panel must not be open when it comes back.
   React.useLayoutEffect(() => () => setOpen(false), [])
+  // A conversation that a page asks for, such as the one that a report came from.
+  const [asked, setAsked] = React.useState<string | null>(null)
+  React.useLayoutEffect(
+    () =>
+      onOpenChat((conversation) => {
+        setAsked(conversation)
+        setOpen(true)
+      }),
+    []
+  )
   return (
-    <Sheet open={isOpen} onOpenChange={setOpen}>
+    <Sheet
+      open={isOpen}
+      onOpenChange={(next) => {
+        setOpen(next)
+        if (!next) setAsked(null)
+      }}
+    >
       <SheetTrigger
         render={
           <Button
@@ -130,14 +148,19 @@ export function AgentPanel() {
         showCloseButton={false}
         className="gap-0 bg-background text-foreground data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
       >
-        <Conversation />
+        <Conversation asked={asked} />
       </SheetContent>
     </Sheet>
   )
 }
 
 /** Mounted only while the panel is open. */
-function Conversation() {
+function Conversation({
+  asked: askedFor,
+}: {
+  /** The conversation to begin with. Null for the one that this tab has. */
+  asked: string | null
+}) {
   const chat = useChat()
   const { thread, isCutOff, stopProblem } = React.useSyncExternalStore(
     chat.subscribe,
@@ -169,6 +192,12 @@ function Conversation() {
     show: chat.enter,
     startNew: chat.startNew,
   })
+  const openAsked = React.useEffectEvent((id: string) => {
+    if (id !== thread.id) void drawer.openChat(id)
+  })
+  React.useEffect(() => {
+    if (askedFor !== null) openAsked(askedFor)
+  }, [askedFor])
   const send = (text: string): void => {
     drawer.leave()
     void chat.send(text)
@@ -429,6 +458,8 @@ const Entry = React.memo(function Entry({
       return <ToolCall step={item} />
     case "chart":
       return <AgentChart chart={item.chart} />
+    case "report":
+      return <AgentReport report={item.report} />
     case "approval":
       return <Approval approval={item.approval} />
     case "cost":

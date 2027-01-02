@@ -27,12 +27,8 @@ import { FALSE_ALARM_CHOICES } from "@ktrader/core/watch/false-alarms"
 import { RESULT_SIGN_SAYS } from "@ktrader/core/watch/result-sign"
 import { z } from "zod"
 
-import {
-  ARTIFACT_KINDS,
-  artifactId,
-  artifactInput,
-  artifactRevision,
-} from "./artifact"
+import { artifactId, artifactInput, artifactRevision } from "./artifact"
+import { ARTIFACT_KINDS } from "./artifact-kind"
 import { DAYS_OF_A_BACKTEST } from "./backtest-days"
 import {
   capability,
