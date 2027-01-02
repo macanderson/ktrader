@@ -18,6 +18,7 @@ import {
   marginWords,
   needWords,
   NOT_KNOWN,
+  openNeedsWords,
   paceWords,
   tradesWords,
 } from "@/lib/lab/bench/words"
@@ -132,6 +133,9 @@ function BenchRow({
   const { expected, arrived } = leg
   const none = isWhole ? "No trades" : NOT_KNOWN
   const title = contracts === null ? name : `${name}, ${contracts}`
+  const known = needs.filter(({ have }) => have !== null)
+  // The same ones stand under many strategies, so they take one line.
+  const open = needs.filter(({ have }) => have === null)
   return (
     <article className="grid gap-3 rounded-xl border border-border p-4 text-ui">
       <header className="flex items-start justify-between gap-3">
@@ -182,9 +186,21 @@ function BenchRow({
       )}
       {needs.length > 0 && (
         <Lines title="Needs for the next state">
-          {needs.map((need) => (
+          {known.map((need) => (
             <li key={need.text}>{needWords(need)}</li>
           ))}
+          {open.length > 0 && (
+            <li>
+              {openNeedsWords(open.length)}
+              <Explain about={`what is not known of ${title}`}>
+                <ul className="grid gap-1">
+                  {open.map((need) => (
+                    <li key={need.text}>{needWords(need)}</li>
+                  ))}
+                </ul>
+              </Explain>
+            </li>
+          )}
         </Lines>
       )}
     </article>

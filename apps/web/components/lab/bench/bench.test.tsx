@@ -107,6 +107,22 @@ describe("what nobody knows", () => {
     expect(text).not.toContain("No trades")
   })
 
+  it("takes one line of a row, however many needs nobody knows", () => {
+    const open = (text: string) => ({ text, have: null, want: 1 })
+    const needs = [
+      { text: "Evidence", have: 2, want: 80 },
+      open("A"),
+      open("B"),
+    ]
+    const text = (its: BenchLegTold["needs"]) =>
+      rowsOf(shown({ ...bench, legs: [{ ...bare, needs: its }] }))
+    expect(text(needs)).toContain(
+      "|Evidence: 2 of 80|2 things that are not known yet|"
+    )
+    expect(text([open("A")])).toContain("|1 thing that is not known yet|")
+    expect(text(needs.slice(0, 1))).not.toContain("not known yet")
+  })
+
   it("has words of its own in a need, a margin and a stake", () => {
     const need = { text: "Orders filled", want: 80 }
     expect(needWords({ ...need, have: null })).toBe(

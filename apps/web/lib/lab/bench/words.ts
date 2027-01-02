@@ -59,6 +59,12 @@ export const needWords = ({ text, have, want }: BenchNeed): string => {
     : `${text}: ${figures(have)} of ${figures(want)}`
 }
 
+/** For what nobody can say yet: "3 things that are not known yet". */
+export const openNeedsWords = (things: number): string =>
+  things === 1
+    ? "1 thing that is not known yet"
+    : `${things.toString()} things that are not known yet`
+
 const MONEY_WORDS = { real: "real money", paper: "paper" } as const
 
 /** "Heron, real money: 35% of a whole stake". The two oldest bots are called after their money, so it is not said twice. */
