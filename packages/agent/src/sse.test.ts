@@ -6,7 +6,7 @@ import { readEvents } from "./sse"
 import { connectStella } from "./stella"
 import { AT_OPENROUTER } from "./testing/provider"
 
-/** As from a `fetch` of Node 22 that no longer hears its signal: it says this and then stays open. */
+/** As from a `fetch` of Node that no longer hears its signal: it says this and then stays open. */
 function deaf(said: object) {
   const seen = { isLeft: false }
   const body = new ReadableStream<Uint8Array>({

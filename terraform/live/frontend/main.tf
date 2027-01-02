@@ -21,13 +21,13 @@ provider "vercel" {
   team = "ktrader"
 }
 
-# A push to main builds the pages. apps/web/vercel.json starts no job and touches no database: the
+# The version of Node is the one of apps/web/package.json, "engines", which Vercel takes over the
+# project's own setting. A push to main builds the pages. apps/web/vercel.json starts no job and touches no database: the
 # backend does both (terraform/live/backend), and BACKEND_URL names it.
 resource "vercel_project" "ktrader" {
   name           = "ktrader"
   framework      = "nextjs"
   root_directory = "apps/web"
-  node_version   = "22.x"
   git_repository = {
     type              = "github"
     repo              = "macanderson/ktrader"

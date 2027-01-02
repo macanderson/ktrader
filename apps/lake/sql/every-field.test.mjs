@@ -10,7 +10,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import { zstdCompressSync, zstdDecompressSync } from "node:zlib"
+import { constants, zstdCompressSync, zstdDecompressSync } from "node:zlib"
 import {
   BACK,
   TABLES,
@@ -776,8 +776,10 @@ test("a file left by a crash: ClickHouse refuses it, and its decompressed text r
     const refused = count("x.cut.tsv.zst")
     assert.notEqual(refused.status, 0)
     assert.match(refused.stderr, /ZSTD stream is truncated/)
+    // Without the flush Node 26 refuses a file that ends in the middle, as ClickHouse does.
     const read = zstdDecompressSync(
-      packed.subarray(0, Math.floor((packed.length * 2) / 3))
+      packed.subarray(0, Math.floor((packed.length * 2) / 3)),
+      { finishFlush: constants.ZSTD_e_flush }
     ).toString("latin1")
     assert.ok(read.length > 0 && text.startsWith(read))
     writeFileSync(join(own, "x.tsv"), read)

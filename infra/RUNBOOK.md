@@ -8,7 +8,7 @@ them, but a first deployment always shows more. So start with staging.
 
 ## What you need
 
-- Node 22 and pnpm, and in the folder `infra`: `pnpm install --frozen-lockfile`.
+- Node (`.nvmrc`) and pnpm, and in the folder `infra`: `pnpm install --frozen-lockfile`.
 - The AWS command line, signed in to the ktrader account.
 - A domain name of yours for the stream's address, such as `stream.example.com`.
 - The three images: engine, stream and bot.
