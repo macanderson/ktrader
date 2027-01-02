@@ -65,4 +65,8 @@ ALTER DEFAULT PRIVILEGES FOR ROLE ktrader_migrator IN SCHEMA ktrader
 ALTER DEFAULT PRIVILEGES FOR ROLE ktrader_migrator IN SCHEMA ktrader
 	GRANT USAGE, SELECT ON SEQUENCES TO ktrader_runtime;
 
+-- Migration 0005 gives both logins the two roles of the tenants. They belong to the server and
+-- not to the database, so a database that is moved with pg_dump arrives without them.
+GRANT ktrader_app, ktrader_operator TO ktrader_runtime, ktrader_migrator WITH INHERIT FALSE, SET TRUE;
+
 COMMIT;
