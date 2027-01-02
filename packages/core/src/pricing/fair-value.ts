@@ -119,7 +119,7 @@ export const oddsFrom = (
  * Kalshi has sent strikes that were 10,000 times too low, which would make YES
  * look certain. Real ones were between 0.5 and 1.5 times the price.
  */
-const isPlausible = (strike: number | null, price: number): boolean =>
+export const isPlausible = (strike: number | null, price: number): boolean =>
   strike === null || (strike > price / 4 && strike < price * 4)
 
 /**

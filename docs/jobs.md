@@ -592,6 +592,11 @@ and the 21 slices: six by price, five by time left, seven coins and three by how
   recorded (`jobs/seal-lifted.ts`), the days that were made without them are made again. Until then the page and
   `lab_read` say so: `SkillRead.sealedAfter`.
 
+**To judge a new model**, score it beside the four of `learning/baselines.ts`, on the same rows: Kalshi's price, our odds
+alone, the learned share, and a logistic regression on Kalshi's log-odds that learns from days before the one each row was made on,
+with a day between. `scoreBaselines` takes the days, slices and bar from `skill.ts`. Pass `skillBoard` how many sources of
+odds are compared (`rivals`), and the bar counts them.
+
 `readSkill` in `../odds-skill.ts` adds up the newest 28 days for the Odds tab of the Lab and `lab_read`.
 
 ## The watch job

@@ -260,6 +260,12 @@ fetches a new version by itself when a merge changes the recorder, and starts it
    there says so in a sentence, for the bot's log and for the page. A market of such a
    coin, and one that nobody here knows, waits for a reason of its own (`no_model`), which stands before every reason
    that passes, so it never looks like an old price.
+
+   `fairValue` gives a 15-minute contract other tails than the hour, so the same strike at the same close
+   can have two odds. `pricing/settlement-curve.ts` has one distribution for each closing time, and every
+   contract that closes then is read from it: nothing can contradict there. A strategy version that wants
+   it has to say so. `fairValue` stays as it is for the versions that were published with it.
+
 2. `learning/trust.ts` starts from Kalshi's price and moves it part of the way towards
    those odds. How far is learned from results, anew every night and separately for five
    parts of a contract's life. Where past results do not support our odds, the price stays.
