@@ -13,6 +13,7 @@ import type { Entry } from "../rule"
 import { LEARNED_ODDS } from "../rules/learned-odds"
 import { onYesScale } from "../rules/side"
 import { CENT, CONTRACT } from "../units"
+import type { StrikeEdges } from "./position-marks"
 import { type LedgerFill, ledgerTotals, runLedger } from "./run-ledger"
 
 const BITCOIN = "KXBTC15M-26DEC281215-15"
@@ -68,11 +69,13 @@ const ledger = (
     lines = [],
     results = [],
     plans = [],
+    strikes,
   }: {
     plan?: BotPlan
     lines?: SignalLine[]
     results?: [string, Side | number][]
     plans?: [string, BotPlan][]
+    strikes?: [string, StrikeEdges][]
   } = {}
 ) =>
   runLedger({
@@ -86,13 +89,15 @@ const ledger = (
       line,
     })),
     results: new Map(results),
+    ...(strikes && { strikes: new Map(strikes) }),
   })
 
 /** The bot wants to buy, by these odds of YES. */
 const signal = (
   { clientId, ticker, book, price, qty, ts }: LedgerFill,
   side: Side,
-  yesOdds: number | null
+  yesOdds: number | null,
+  index: number | null = null
 ): SignalLine => ({
   ...{ kind: "signal", ts, runId: RUN, ticker, side },
   closeTs: 900_000,
@@ -101,7 +106,7 @@ const signal = (
   book: null,
   model: yesOdds,
   blended: null,
-  index: null,
+  index,
   order: { clientId, book, price, qty, expiresTs: null },
   refused: null,
 })
@@ -368,6 +373,65 @@ describe("the edge at the trade", () => {
     expect(trade?.edge).toBeCloseTo(9 * CENT, 6)
     // 65 cents three minutes later, for 61.
     expect(trade?.gain3m).toBeCloseTo(4 * CENT, 6)
+  })
+})
+
+describe("the coin's price at the buy", () => {
+  const STRIKE: StrikeEdges = { floor: 94_000, cap: null }
+  const seen = (bought: LedgerFill, index: number | null): SignalLine =>
+    signal(bought, "yes", 0.6, index)
+
+  it("is what the signal of the order saw, with how far that was from the strike", () => {
+    const bought = fill("yes", 1, 60)
+    const [trade] = ledger([bought], {
+      lines: [seen(bought, 94_470)],
+      strikes: [[BITCOIN, STRIKE]],
+    })
+    expect(trade).toMatchObject({
+      spot: 94_470,
+      strike: STRIKE,
+      gap: { level: 94_000, dollars: 470, share: 470 / 94_000, side: "yes" },
+    })
+  })
+
+  it("is averaged by the contracts of each order", () => {
+    const [first, second] = [
+      fill("yes", 3, 60),
+      fill("yes", 1, 62, { ts: 2_000 }),
+    ]
+    const [trade] = ledger([first, second], {
+      lines: [seen(first, 93_900), seen(second, 94_300)],
+      strikes: [[BITCOIN, STRIKE]],
+    })
+    expect(trade?.spot).toBe(94_000)
+    expect(trade?.gap).toMatchObject({ dollars: 0, side: "yes" })
+  })
+
+  it("has no distance where nobody knows the strike", () => {
+    const bought = fill("yes", 1, 60)
+    const [trade] = ledger([bought], { lines: [seen(bought, 94_470)] })
+    expect(trade).toMatchObject({ spot: 94_470, strike: null, gap: null })
+  })
+
+  it("is unknown where the log has no price, and so is the distance", () => {
+    const bought = fill("yes", 1, 60)
+    const [silent] = ledger([bought], {
+      lines: [seen(bought, null)],
+      strikes: [[BITCOIN, STRIKE]],
+    })
+    expect(silent).toMatchObject({ spot: null, strike: STRIKE, gap: null })
+    const [unlogged] = ledger([bought], { strikes: [[BITCOIN, STRIKE]] })
+    expect(unlogged).toMatchObject({ spot: null, gap: null })
+  })
+
+  it("is not the price at a sale", () => {
+    const bought = fill("yes", 1, 60)
+    const sold = fill("yes", 1, 70, { isSale: true, ts: 2_000 })
+    const [trade] = ledger([bought, sold], {
+      lines: [seen(bought, 94_470), seen(sold, 95_000)],
+      strikes: [[BITCOIN, STRIKE]],
+    })
+    expect(trade?.spot).toBe(94_470)
   })
 })
 
