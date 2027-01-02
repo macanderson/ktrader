@@ -121,7 +121,8 @@ export type BotCommand =
    * Puts a strategy on duty: `strategy` names it (`app/strategies/names.ts`). A bot that
    * is on changes over by itself, and one that is off trades it from the next start on. A
    * paper run ends with it. With `onPlan` (`planKey` in `plan-set.ts`) it is refused
-   * unless the bot still has that plan.
+   * unless the bot still has that plan. A press that is repeated because its answer was lost
+   * finds what it asks for in place, and then it is done and changes nothing.
    */
   | { kind: "assign"; strategy: string; onPlan?: string }
   /**
@@ -507,6 +508,11 @@ export type RefusalReason =
 export interface Refusal {
   reason: RefusalReason
   error: string
+  /**
+   * The bot as it stands now. Only with `plan_changed`, so that the page can show what it
+   * trades and ask again about that. Left out when it could not be read.
+   */
+  botNow?: BotReading
 }
 
 /** What comes back after a command: how it ended, and the bot as it stands now. */

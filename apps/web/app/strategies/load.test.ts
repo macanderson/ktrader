@@ -52,6 +52,7 @@ import {
   type StrategyRow,
 } from "./load"
 import { deleteStrategies, restoreStrategies } from "./deleted"
+import { heldBy, heldOnPage } from "./held"
 import { ruleOf } from "./names"
 
 const HOUR = 3_600_000
@@ -910,6 +911,94 @@ describe("a bot that trades several strategies at once", () => {
       })),
     })
     expect(await refsWith("trading")).toEqual(both)
+  })
+
+  it("lets Assign on an older page undo nothing, and says what the bot trades now", async () => {
+    const store = blobStore()
+    const tools = toolsFor("late", store, () => Promise.resolve(null))
+    const planOf = async (side: BotSide) => {
+      const read = await readBot(tools[side])
+      if (!read.ok) throw new Error(read.refusal.error)
+      return read.value.control.plan
+    }
+    const pageOf = async () => {
+      const which = { hash: bodyHash(FAVORITES) }
+      const [read] = await readStrategyResults(tools, which)
+      if (!read) throw new Error("The strategy is not listed.")
+      return read
+    }
+    for (const side of ["real", "paper"] as const) {
+      const page = await pageOf()
+      const press = (onPlan: string) =>
+        sendCommand(tools[side], {
+          ...{ kind: "assign", strategy: page.row.ref, onPlan },
+        })
+      const { viewer } = tools[side]
+      await assignSet(store, viewer, NOW, LEGS)
+      const newer = await planOf(side)
+      const refused = await press(page.onPlan[side])
+      expect(refused).toMatchObject({
+        status: 409,
+        refusal: {
+          reason: "plan_changed",
+          botNow: { control: { plan: newer } },
+        },
+      })
+      expect(await planOf(side)).toEqual(newer)
+      // The next question goes by what came with the refusal, which is what a new page reads.
+      const held = heldBy((!refused.ok && refused.refusal.botNow) || null)
+      const now = await pageOf()
+      expect(held).toEqual({
+        paperRunEnds: null,
+        strategiesOn: now.strategiesOn[side],
+        canAdd: now.canAdd[side],
+        onPlan: now.onPlan[side],
+      })
+      expect(held).toMatchObject({ strategiesOn: LEGS.length })
+      // The page as it is read now names the plan of now.
+      expect(await press((await pageOf()).onPlan[side])).toMatchObject({
+        ok: true,
+      })
+      expect(await planOf(side)).toEqual(planFor(FAVORITES))
+    }
+    expect((await readStrategiesPage(tools)).onPlan.real).toBe(
+      (await pageOf()).onPlan.real
+    )
+  })
+
+  it("lets Assign undo nothing either when the backend is too old to name the plan", async () => {
+    const store = blobStore()
+    const tools = toolsFor("older", store, () => Promise.resolve(null))
+    const { onPlan, ...older } = await readStrategiesPage(tools)
+    const press = (named: string) =>
+      sendCommand(tools.real, {
+        ...{ kind: "assign", strategy: "version:learned-odds@2" },
+        onPlan: named,
+      })
+    expect(heldOnPage("real", { ...older, onPlan }).onPlan).toBe(onPlan.real)
+    const refused = await press(heldOnPage("real", older).onPlan)
+    if (refused.ok) throw new Error("It assigned without the plan's name.")
+    expect(refused.refusal.reason).toBe("plan_changed")
+    // The next press is made for the plan that came with the refusal.
+    const told = heldBy(refused.refusal.botNow ?? null)
+    expect(await press(told.onPlan)).toMatchObject({ ok: true })
+  })
+
+  it("asks about the paper run once it was started behind the page, before a press can end it", async () => {
+    const store = blobStore()
+    const tools = toolsFor("behind", store, () => Promise.resolve(null))
+    const page = await readStrategiesPage(tools)
+    expect(page.paperRunEnds).toBeNull()
+    await startPaperRun(store, tools.paper.viewer, NOW, true)
+    const refused = await sendCommand(tools.paper, {
+      kind: "assign",
+      strategy: "version:learned-odds@2",
+      onPlan: page.onPlan.paper,
+    })
+    if (refused.ok) throw new Error("It ended the paper run.")
+    const held = heldBy(refused.refusal.botNow ?? null)
+    expect(held.paperRunEnds).toContain("This ends the paper run")
+    expect(held.onPlan).toBe((await readStrategiesPage(tools)).onPlan.paper)
   })
 
   it("proposes a better version of a strategy on duty, and moves the bot only by the press", async () => {

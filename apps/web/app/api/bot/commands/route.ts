@@ -1,16 +1,19 @@
 import { isObject, route } from "../../../../server/http"
 import { sharedLimiter } from "../../../../server/limits"
 import { systemDocuments } from "../../../../server/storage"
+import { samplesAllowed } from "../../../journal/sources"
 
 import { sendCommand, takesRiskAway } from "../service"
 import { onAskedBot } from "../tools"
 
 /** A person at the page never gives this many. */
 const COMMANDS_A_MINUTE = 30
+/** All browser tests are one account at one address. Only their server reads made-up records. */
+const TEST_COMMANDS_A_MINUTE = 1_000
 
 const often = sharedLimiter({
   name: "commands",
-  most: COMMANDS_A_MINUTE,
+  most: samplesAllowed() ? TEST_COMMANDS_A_MINUTE : COMMANDS_A_MINUTE,
   withinMs: 60_000,
   now: () => Date.now(),
   store: systemDocuments,
