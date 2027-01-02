@@ -53,6 +53,9 @@ type Entry = readonly CapabilityName[] | string
 
 /** Every address and method with the capabilities that do the same, or a sentence that says why it has none. */
 const ROUTES: Record<string, Entry> = {
+  "kalshi/key GET": ["kalshi_key_read"],
+  "kalshi/key POST":
+    "A key is typed in on the page by its owner. No agent may hold one, so it must not pass through a capability, a conversation or the log of changes.",
   "agent/settings GET": ["agent_settings_read"],
   "agent/settings POST": ["agent_settings_save"],
   "agent/sessions GET": ["session_list", "coding_list"],
@@ -67,9 +70,19 @@ const ROUTES: Record<string, Entry> = {
   "agent/sessions/[id] GET": ["conversation_read", "coding_read"],
   "agent/chat GET": "It is the agent, as it answers.",
   "agent/message POST": "It is the agent.",
+  "agent/queue POST": "It is the messages that wait for the agent.",
   "agent/stop POST": "It ends an answer of the agent itself.",
   "capabilities GET": "It is the list itself.",
   "capabilities/openapi GET": "It is the list itself, as an OpenAPI document.",
+  "artifacts GET": ["artifact_list"],
+  "artifacts POST": ["artifact_rename", "artifact_delete"],
+  "artifacts/[id] GET": ["artifact_read"],
+  "artifacts/[id]/paper GET":
+    "The pages of a report before a person prints them. artifact_read has what is on them.",
+  "artifacts/[id]/pdf GET":
+    "The same report laid out as a PDF for a person to print or keep. artifact_read has what is in it.",
+  "artifacts/[id]/picture GET":
+    "The first page of a report as a small picture for its card. artifact_read has what is on it.",
   "pages/[name] GET":
     "What a page shows, for a frontend. `pages-parity.test.ts` has each of them.",
   "capabilities/[name] POST": "It is the way in to all of them.",
@@ -98,6 +111,11 @@ const ROUTES: Record<string, Entry> = {
   "bots/summary GET": ["bots_summary"],
   "strategies/runs GET": ["strategy_runs"],
   "gap-scan POST": ["gap_scan_switch"],
+  "sharing GET": ["strategy_sharing_read"],
+  "sharing POST": ["strategy_share"],
+  "shared GET": ["shared_strategies_list"],
+  "shared/start POST": ["shared_strategy_start"],
+  "shared/stop POST": ["shared_strategy_stop"],
   "jobs/health GET": ["system_health"],
   "kalshi/check GET": ["kalshi_check"],
   "recorder/health GET": ["system_health"],
@@ -106,7 +124,12 @@ const ROUTES: Record<string, Entry> = {
     "The same statement laid out as a PDF for a person to keep. account_statement has its numbers.",
   "session GET": "It says who is signed in to a browser.",
   "session POST": "Signing in takes the owner's key.",
+  "session/code POST": "It signs a browser in.",
   "session/csp POST": "Browsers report blocked content here.",
+  "session/email POST": "It sends a stranger the link that signs them in.",
+  "session/everywhere POST":
+    "It ends the sessions of browsers, and an agent has none.",
+  "session/link POST": "It signs a browser in.",
   "session/sign-out POST": "It ends a browser's session.",
   "settings GET": ["settings_read"],
   "settings POST": ["settings_save"],
@@ -116,6 +139,16 @@ const ROUTES: Record<string, Entry> = {
   "strategies/restore POST": ["strategy_restore"],
   "stream GET": ["market_read", "signals_now"],
   "trading GET": ["trading_overview"],
+  "users GET": ["users_list"],
+  "users POST": [
+    "user_add",
+    "user_invite_again",
+    "user_rename",
+    "user_switch_off",
+    "user_switch_on",
+  ],
+  "users/own-address POST":
+    "It opens the owner's own account: whoever could change it through an agent could sign in as the owner.",
 }
 
 interface Found {

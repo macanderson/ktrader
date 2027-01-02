@@ -95,6 +95,7 @@ export function testTools(
     coding: null,
     issues: null,
     studies: null,
+    users: null,
     waitUntil: (work) => void goingOn.push(work),
     cutOffTs: () => clock.now + 800_000,
   }

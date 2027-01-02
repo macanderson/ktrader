@@ -129,6 +129,20 @@ export function ReportsIcon(props: React.SVGProps<SVGSVGElement>) {
   )
 }
 
+/** The library of reports: two sheets one behind the other, and the slab of the k. */
+export function LibraryIcon(props: React.SVGProps<SVGSVGElement>) {
+  return (
+    <Frame {...props}>
+      <path d="M8 7h12v14H8zM5 17H4V3h12v1" />
+      <path
+        fill="currentColor"
+        stroke="none"
+        d="M10.800 17.500L15.600 11h2.600L13.400 17.500Z"
+      />
+    </Frame>
+  )
+}
+
 export function LabIcon(props: React.SVGProps<SVGSVGElement>) {
   return (
     <Frame {...props}>

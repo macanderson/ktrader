@@ -5,7 +5,10 @@
  */
 import { type Effort, isEffort, isModelName } from "@ktrader/agent/provider"
 import type { ApprovalCard } from "@ktrader/capabilities/approval"
+import type { ArtifactCard } from "@ktrader/capabilities/artifact"
 import type { Chart } from "@ktrader/capabilities/chart"
+
+import type { QueueShown } from "./queue"
 
 export interface Said {
   /** `event`: what happened in between, in ktrader's own words, such as a chart that was drawn. */
@@ -45,6 +48,11 @@ export interface ToolStep {
 export interface MessageAsked extends TurnAsked {
   /** Made up by the page once for each message, and the same when it is sent again: then it is still one message. */
   id: string
+  /**
+   * `queued`: written while an answer ran, and it waits for the end of that. `now`: it interrupts.
+   * Left out: no answer ran, or Stop was pressed.
+   */
+  when?: "queued" | "now"
 }
 
 export interface StopAsked {
@@ -64,6 +72,8 @@ export type TurnSent =
   /** Something that the owner has to know in the middle of an answer. */
   | { type: "notice"; text: string }
   | { type: "chart"; chart: Chart }
+  /** A report that was made or changed: it is in the library. */
+  | { type: "report"; report: ArtifactCard }
   /** A change that the agent made. */
   | { type: "approval"; approval: ApprovalCard }
   /** The agent asks the owner something, and the conversation waits for the next message. */
@@ -93,6 +103,8 @@ export type ChatSent =
     }
   /** A message of the owner, from this page or another. */
   | { type: "asked"; id: string; text: string }
+  /** The messages that wait. It has no place: the newest one counts. */
+  | ({ type: "queue" } & QueueShown)
   /** The server has no such conversation. Nothing follows. */
   | { type: "none" }
   /** The page has all that is saved, or the server is still there. */
@@ -165,10 +177,13 @@ export const isTurnAsked = (value: unknown): value is TurnAsked => {
   )
 }
 
-export const isMessageAsked = (value: unknown): value is MessageAsked =>
-  isTurnAsked(value) &&
-  isChatId(value.conversation) &&
-  isChatId((value as Partial<MessageAsked>).id)
+export const isMessageAsked = (value: unknown): value is MessageAsked => {
+  if (!isTurnAsked(value) || !isChatId(value.conversation)) return false
+  const { id, when } = value as Partial<MessageAsked>
+  return (
+    isChatId(id) && (when === undefined || when === "queued" || when === "now")
+  )
+}
 
 export const isStopAsked = (value: unknown): value is StopAsked => {
   if (typeof value !== "object" || value === null) return false

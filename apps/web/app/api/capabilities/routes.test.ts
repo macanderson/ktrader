@@ -121,6 +121,11 @@ it("lets only a page of the app talk as the owner, also with nobody locked out",
   expect((await talk(post(MESSAGE), named(""))).status).toBe(403)
 })
 
+/** What is shared with users is for users, so the super user has none of it. */
+const THE_OWNERS = NAMES.filter(
+  (name) => CAPABILITIES[name].needs !== "shared_strategies"
+)
+
 /** The names that each door lists for the token. */
 async function listed() {
   const ask = async (get: typeof list) => {
@@ -143,7 +148,7 @@ async function listed() {
 }
 
 it("lists every capability for the token, the same at each door", async () => {
-  const every = [...NAMES]
+  const every = THE_OWNERS
   expect(await listed()).toEqual({ http: every, mcp: every, openapi: every })
 })
 
@@ -168,7 +173,9 @@ it("lists at no door what the account's features leave out", async () => {
     role: "member",
     accountId: "someones",
   })
-  const open = NAMES.filter((name) => CAPABILITIES[name].needs === "signed_in")
+  const open = NAMES.filter((name) =>
+    ["signed_in", "shared_strategies"].includes(CAPABILITIES[name].needs)
+  )
   expect(await listed()).toEqual({ http: open, mcp: open, openapi: open })
 })
 
@@ -270,7 +277,7 @@ it("keeps what is locked from every program: not listed, not done, and written d
   })
   for (const names of Object.values(await listed())) {
     expect(names).not.toContain("own_price_save")
-    expect(names).toHaveLength(NAMES.length - 1)
+    expect(names).toHaveLength(THE_OWNERS.length - 1)
   }
   const note = {
     ticker: "KXBTC15M-26DEC281500-00",

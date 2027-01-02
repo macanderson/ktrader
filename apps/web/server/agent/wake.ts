@@ -16,6 +16,8 @@ export const wake = (name: string): void => void bus().emit(name)
 export interface Listener {
   /** Resolves when `name` was woken since the last wait, after `ms`, or when `signal` aborts. */
   wait(ms: number, signal: AbortSignal): Promise<void>
+  /** Whether `name` was woken since this was last asked. */
+  takeWoken(): boolean
   close(): void
 }
 
@@ -40,6 +42,11 @@ export function listen(name: string): Listener {
           signal.addEventListener("abort", go, { once: true })
         }).finally(() => signal.removeEventListener("abort", go))
       isWoken = false
+    },
+    takeWoken() {
+      const was = isWoken
+      isWoken = false
+      return was
     },
     close: () => void bus().off(name, hear),
   }

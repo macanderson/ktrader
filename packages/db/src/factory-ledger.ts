@@ -30,7 +30,7 @@ import { unlessMissing } from "./refusals"
 import { chunks, ROWS_AT_ONCE } from "./rows"
 import { factoryLedger, factoryLinks } from "./schema"
 
-/** The database has no ledger yet: migration 0021 has not run. */
+/** The database has no ledger yet: migration 0024 has not run. */
 export const NO_FACTORY_LEDGER = "no_factory_ledger"
 export type NoFactoryLedger = typeof NO_FACTORY_LEDGER
 

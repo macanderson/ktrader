@@ -4,6 +4,7 @@
  * caller of `run` is `carry.ts`.
  */
 import type { Approval, WayIn } from "@ktrader/capabilities/approval"
+import type { ArtifactCard } from "@ktrader/capabilities/artifact"
 import type {
   CapabilityName,
   InputOf,
@@ -14,6 +15,7 @@ import type { Viewer } from "@ktrader/db"
 
 import type { Answer } from "../http"
 import type { AgentGiver } from "../record/giver"
+import type { AskedWords } from "./asked-words"
 import type { Tools } from "./tools"
 import type { WebVisit } from "./web"
 
@@ -24,6 +26,8 @@ export interface Context {
   over?: AbortSignal
   /** What one answer in the chat may still do on the web. A program that calls by itself has none. */
   web?: WebVisit
+  /** What the owner wrote in the chat, for the changes that only their own words may cause. */
+  words?: AskedWords
 }
 /** Whoever makes a change says how it was asked for, so that it is told later. */
 export interface ChangeContext extends Context {
@@ -32,6 +36,10 @@ export interface ChangeContext extends Context {
   agentId?: string
   /** The entry of this change in the log of changes. `carry.ts` adds it before it calls `run`. */
   change?: string
+  /** The conversation in the app, or the wake of the shepherd. Null or left out for the other ways. */
+  conversation?: string | null
+  /** Hears of a report that was made, so that the chat can show it. */
+  onReport?(card: ArtifactCard): void
 }
 
 /** The agent that makes a change, as the record of commands and changes keeps it. */

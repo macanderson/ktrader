@@ -70,8 +70,8 @@ export const chatKey = (account: string): string => `${PREFIX}${account}.chat`
 const UNNAMED = "ktrader.settings"
 const UNNAMED_UNSAVED = "ktrader.settings.unsaved"
 const UNNAMED_CHAT = "ktrader-agent"
-/** They can only be this account's: it was the only one. */
-const FIRST_ACCOUNT = "owner"
+/** They can only be this account's: it was the only one. It is the super user's. */
+export const FIRST_ACCOUNT = "owner"
 
 /**
  * Makes the browser's storage hold the settings, or the conversation, of `account` and of

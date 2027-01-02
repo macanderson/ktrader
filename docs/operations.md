@@ -240,6 +240,23 @@ server ran out of memory. The bots trade on with the weights that they have.
 The web app is down. The bot does not need it. Look at Vercel's status page and at the
 last deployment, and go back to the one before when that one broke it.
 
+## The lock for saved Kalshi keys
+
+People can save a Kalshi key of their own in the settings (`docs/tenants.md`, "A person's own Kalshi key"). Until the lock is
+set the page checks a key and keeps none. The lock is a pair of X25519 keys. Make it once, on your own machine:
+
+```bash
+node -e 'const c=require("node:crypto"),k=c.generateKeyPairSync("x25519",{publicKeyEncoding:{type:"spki",format:"pem"},privateKeyEncoding:{type:"pkcs8",format:"pem"}}),b=t=>Buffer.from(t).toString("base64");require("node:fs").writeFileSync("vault-private.txt",b(k.privateKey),{mode:0o600,flag:"wx"});console.log(b(k.publicKey))'
+```
+
+1. What it prints is the public half. Set it as `VAULT_PUBLIC_KEY` wherever the web app answers `/api`: the parameter
+   `/ktrader/web/VAULT_PUBLIC_KEY`, and the same in Vercel's settings. Then start the web app again.
+2. The file `vault-private.txt` is the private half. Put its content into the parameter `/ktrader/bot/VAULT_PRIVATE_KEY`, a
+   `SecureString`, in the console and not with a command. Then delete the file. Nothing reads it yet.
+3. Never give the private half to the web app, to Vercel or to the database. Whoever has it and a copy of the database can open every saved key.
+
+With another lock, the keys that are saved already no longer open, and everybody has to add theirs again. So does a lost private half.
+
 ## What needs a person from time to time
 
 | What                                             | How often          | How                                                                     |

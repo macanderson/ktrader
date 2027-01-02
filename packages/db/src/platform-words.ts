@@ -23,6 +23,8 @@ export type SubscriptionState =
   "trialing" | "active" | "past_due" | "paused" | "ended"
 
 export type ConnectionState = "active" | "failing" | "revoked"
+/** What Kalshi takes: https://docs.kalshi.com/getting_started/api_keys */
+export type KeyType = "ed25519" | "rsa"
 
 /** A bot that was put away keeps its history, because statements refer to it. */
 export type BotPlace = "active" | "archived"

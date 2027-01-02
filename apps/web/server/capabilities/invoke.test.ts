@@ -397,6 +397,16 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     /No database/,
   ],
   factory_write: [{ lines: [{}] }, /No database/],
+  // `server/sharing/sharing.test.ts` has users and a database for these. The owner has other bots.
+  strategy_share: [
+    {
+      ...{ strategy: "above-98@1", isForAll: true },
+      ...{ name: "Calm river", explanation: "It waits." },
+    },
+    /No database/,
+  ],
+  shared_strategy_start: [{ id: "none" }, /does not include/],
+  shared_strategy_stop: [{}, /does not include/],
   backtest_look: [{ ruleId: "gone", dataset: "gone" }, /no saved rule/],
   candidate_write: [
     {
@@ -466,6 +476,25 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     },
     /No database/,
   ],
+  // `artifacts.test.ts` makes some.
+  artifact_create: [
+    {
+      ...{ title: "A report", kind: "other" },
+      blocks: [
+        {
+          ...{ type: "figures", source: { tool: "bot_start" } },
+          items: [{ label: "A number", field: "n" }],
+        },
+      ],
+    },
+    /^Block 1: /,
+  ],
+  artifact_revise: [
+    { id: "gone", blocks: [{ type: "text", text: "Words." }] },
+    /no report with this id/,
+  ],
+  artifact_rename: [{ id: "gone", title: "New" }, /no report with this id/],
+  artifact_delete: [{ id: "gone" }, /no report with this id/],
   // `coding.test.ts` has a server for them.
   coding_start: [{ title: "Fix it", task: "Fix it." }, /no server/],
   coding_send: [{ id: "abcd1234", text: "Go on." }, /no server/],
@@ -491,6 +520,15 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     { repository: "macanderson/ktrader-data", number: 1, body: "Done." },
     /no way to GitHub/,
   ],
+  // `users.test.ts` has users, and a chat in which the owner asks.
+  user_add: [
+    { firstName: "Ruth", email: "ruth@example.com" },
+    /Only the super user/,
+  ],
+  user_invite_again: [{ id: "gone" }, /Only the super user/],
+  user_rename: [{ id: "gone", firstName: "Ruth" }, /Only the super user/],
+  user_switch_off: [{ id: "gone" }, /Only the super user/],
+  user_switch_on: [{ id: "gone" }, /Only the super user/],
 }
 
 describe("every capability", () => {
@@ -515,6 +553,7 @@ describe("every capability", () => {
   )
 
   const INPUTS: Partial<Record<CapabilityName, object>> = {
+    artifact_read: { id: "gone" },
     market_read: { ticker: "KXBTC15M-26DEC281430-30" },
     strategy_read: { strategy: "saved:none" },
     bot_status: { bot: "real" },

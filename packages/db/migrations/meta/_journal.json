@@ -152,8 +152,29 @@
     {
       "idx": 21,
       "version": "7",
-      "when": 1798884404726,
-      "tag": "0021_factory_ledger",
+      "when": 1798870107598,
+      "tag": "0021_sign_in",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798870130207,
+      "tag": "0022_kalshi_key_facts",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798870246646,
+      "tag": "0023_strategy_offers",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798888041662,
+      "tag": "0024_factory_ledger",
       "breakpoints": true
     }
   ]

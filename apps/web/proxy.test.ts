@@ -122,7 +122,13 @@ describe("a frontend", () => {
               )
               const kind = routeClassOf(new URL(SITE + asked).pathname)
               const mayPass =
-                (["program", "health", "session", "sign_in"].includes(kind) ||
+                ([
+                  "program",
+                  "health",
+                  "session",
+                  "sign_in",
+                  "sign_in_link",
+                ].includes(kind) ||
                   // The widgets only read.
                   (kind === "widget" && ["GET", "HEAD"].includes(method))) &&
                 !(mcpHost !== undefined && asked === "/api/mcp")

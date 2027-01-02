@@ -244,7 +244,14 @@ const hashOf = ({ sql: text }: Migration): string =>
  * nobody but the owner has either, and nothing of the owner's asks for it.
  * 0020 lets a tenant read what markets paid. Until it is there a member's record of a bot
  * cannot be read. The owner's can: it is read without that role.
- * 0021 makes the ledger of the factory. Until it is there its loop does nothing and says so
+ * 0021 makes the links that sign somebody in by mail. Until it is there nobody but the owner
+ * comes in, with the access key, and a session of theirs counts (`server/owner-sessions.ts` of the
+ * web app).
+ * 0022 writes down what kind of Kalshi key somebody saved. Until it is there the settings cannot
+ * show or save one, and no bot, price or job asks for it.
+ * 0023 makes what the super user shared with users. Until it is there nothing is shared, and
+ * nothing of the owner's asks for it but the page that shares.
+ * 0024 makes the ledger of the factory. Until it is there its loop does nothing and says so
  * (`factory-ledger.ts`).
  */
 const CAN_WAIT: ReadonlySet<string> = new Set([
@@ -263,7 +270,10 @@ const CAN_WAIT: ReadonlySet<string> = new Set([
   "0018_prediction_spot",
   "0019_tenants",
   "0020_shared_market",
-  "0021_factory_ledger",
+  "0021_sign_in",
+  "0022_kalshi_key_facts",
+  "0023_strategy_offers",
+  "0024_factory_ledger",
 ])
 
 /** Rejects unless the database has what this code needs. One query, and it only reads. */

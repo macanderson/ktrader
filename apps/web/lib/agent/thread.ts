@@ -4,6 +4,7 @@
  * `panel.tsx` keeps a copy in the tab's own storage, with the place up to which it has read.
  */
 import type { ApprovalCard } from "@ktrader/capabilities/approval"
+import type { ArtifactCard } from "@ktrader/capabilities/artifact"
 import type { Chart } from "@ktrader/capabilities/chart"
 
 import {
@@ -17,6 +18,7 @@ import {
   type Transcript,
 } from "./conversation"
 import type { Picked } from "./provider"
+import type { QueueShown } from "./queue"
 import type { BranchPoint } from "./sessions"
 
 export type Item =
@@ -26,6 +28,7 @@ export type Item =
   | { kind: "agent"; text: string; thinking?: string }
   | ({ kind: "tool" } & ToolStep)
   | { kind: "chart"; chart: Chart }
+  | { kind: "report"; report: ArtifactCard }
   | { kind: "approval"; approval: ApprovalCard }
   | { kind: "cost"; costUsd: number | null; models: string[] }
 
@@ -41,6 +44,10 @@ export interface Thread {
   running?: string
   /** A message that the server has not confirmed. */
   pending?: Pending
+  /** The messages that wait for the end of the answer, as the server has them. */
+  queue?: QueueShown
+  /** Those on their way into the queue, in order. */
+  outbox?: Pending[]
   /** Nobody chose this one: the page shows the newest conversation of the account in its place. */
   isFresh?: boolean
   /** The conversation that it was branched from. */
@@ -55,16 +62,42 @@ export interface Pending {
   text: string
   /** Why it did not arrive. Missing while it is on its way. */
   problem?: string
+  /** What `MessageAsked` says. */
+  when?: "queued" | "now"
 }
 
 /** A message is on its way. Until it has arrived, this page is the only one that knows of it. */
-export const isSending = ({ pending }: Thread): boolean =>
-  pending !== undefined && pending.problem === undefined
-/** An answer runs, or a message is on its way. */
-export const isAnswering = (thread: Thread): boolean =>
-  thread.running !== undefined || isSending(thread)
+export const isSending = ({ pending, outbox = [] }: Thread): boolean =>
+  [pending, ...outbox].some((one) => one && one.problem === undefined)
+/** An answer runs, or the message that begins one is on its way. */
+export const isAnswering = ({ running, pending }: Thread): boolean =>
+  running !== undefined ||
+  (pending !== undefined && pending.problem === undefined)
 
 export const START: Place = { turn: 0, parts: 0 }
+
+/** With what the server says of the queue, unless this page knows of something newer. */
+export function withQueue(thread: Thread, queue: QueueShown | null): Thread {
+  if (!queue || (thread.queue && thread.queue.rev >= queue.rev)) return thread
+  const { rev, held, items } = queue
+  const waiting = new Set(items.map(({ id }) => id))
+  return withoutSent({ ...thread, queue: { rev, held, items } }, (id) =>
+    waiting.has(id)
+  )
+}
+
+/** Without the messages that are not on their way any more. */
+export function withoutSent(
+  { outbox, pending, ...rest }: Thread,
+  isThere: (id: string) => boolean
+): Thread {
+  const left = outbox?.filter(({ id }) => !isThere(id)) ?? []
+  return {
+    ...rest,
+    ...(left.length > 0 && { outbox: left }),
+    ...(pending && !isThere(pending.id) && { pending }),
+  }
+}
 
 const add = (thread: Thread, ...items: Item[]): Thread => ({
   ...thread,
@@ -96,15 +129,28 @@ export function receive(thread: Thread, sent: ChatSent): Thread {
         place: START,
         ...(sent.from && { from: sent.from }),
         ...(thread.picked && { picked: thread.picked }),
-        ...(thread.pending &&
-          thread.id === sent.id && { pending: thread.pending }),
+        ...(thread.id === sent.id && {
+          ...(thread.pending && { pending: thread.pending }),
+          ...(thread.outbox && { outbox: thread.outbox }),
+        }),
       }
+    case "queue":
+      return withQueue(thread, sent)
     case "asked": {
-      const { pending, ...rest } = ask(thread, sent.text, sent.id)
+      const { queue, ...rest } = withoutSent(
+        ask(thread, sent.text, sent.id),
+        (id) => id === sent.id
+      )
       return {
         ...rest,
         running: sent.id,
-        ...(pending && pending.id !== sent.id && { pending }),
+        // It left the queue, also when the newest list is still on its way.
+        ...(queue && {
+          queue: {
+            ...queue,
+            items: queue.items.filter(({ id }) => id !== sent.id),
+          },
+        }),
       }
     }
     case "notice":
@@ -158,6 +204,8 @@ export function receive(thread: Thread, sent: ChatSent): Thread {
     }
     case "chart":
       return add(thread, { kind: "chart", chart: sent.chart })
+    case "report":
+      return add(thread, { kind: "report", report: sent.report })
     case "approval":
       return withCard(thread, sent.approval)
     case "question":
@@ -263,6 +311,13 @@ export const historyOf = (
           return [
             { role: "event", text: `A chart was drawn: ${item.chart.title}` },
           ]
+        case "report":
+          return [
+            {
+              role: "event",
+              text: `The report "${item.report.title}" is in the library. Its id is ${item.report.id}, version ${item.report.version}.`,
+            },
+          ]
         // An answer that broke off did not tell of them in its own words.
         case "approval":
           return item.approval.outcome
@@ -366,7 +421,7 @@ export function parseThread(text: string | null): Thread | null {
   try {
     const thread = JSON.parse(text) as Partial<Thread>
     const { id, items, picked, place, running, pending } = thread
-    const { isFresh, from, earlier } = thread
+    const { queue, outbox, isFresh, from, earlier } = thread
     if (typeof id !== "string" || id === "" || !Array.isArray(items))
       return null
     const read =
@@ -378,6 +433,8 @@ export function parseThread(text: string | null): Thread | null {
       ...(read && { place: read }),
       ...(read && typeof running === "string" && { running }),
       ...(pending && { pending }),
+      ...(queue && Array.isArray(queue.items) && { queue }),
+      ...(Array.isArray(outbox) && { outbox }),
       ...(isFresh && { isFresh }),
       ...(from && { from }),
       ...(earlier && { earlier }),
