@@ -5,7 +5,7 @@
 import { cookies } from "next/headers"
 
 import { SAMPLE_COOKIE } from "@/app/journal/sources"
-import { requireOwnerPage } from "@/app/owner"
+import { requireSessionPage } from "@/app/owner"
 import { BACKEND_NAME, backendAddress } from "@/lib/backend/address"
 import { ACCESS_KEY_NAME } from "@/lib/owner/lock"
 import { SESSION_COOKIE } from "@/lib/owner/session"
@@ -31,14 +31,14 @@ const LONGEST_MS = 60_000
 const PASSED_ON = [SESSION_COOKIE, SAMPLE_COOKIE]
 
 /**
- * The reading `name` for the owner only: anybody else is sent to the sign-in page.
+ * The reading `name` for whoever is signed in: anybody else is sent to the sign-in page.
  * Call `await connection()` first.
  */
 export async function pageReading<N extends ReadingName>(
   name: N,
   asked: Asked<N>
 ): Promise<Read<Told<N>>> {
-  await requireOwnerPage()
+  await requireSessionPage()
   const backend = backendAddress()
   if (backend !== null) return askBackend(backend, name, asked)
   const { read } = READINGS[name] as unknown as {

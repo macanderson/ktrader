@@ -83,7 +83,7 @@ import {
 import { tradedParts } from "@ktrader/core/strategy/traded-parts"
 import { engineGap } from "@ktrader/core/strategy/version"
 import { PRICE_ONE } from "@ktrader/core/units"
-import type { BotRun, Db, DeletedRun, DocumentStore } from "@ktrader/db"
+import type { BotRun, Db, DeletedRun, DocumentStore, Viewer } from "@ktrader/db"
 import {
   armBot,
   assignRule,
@@ -95,6 +95,7 @@ import {
   clearBotOrder,
   deleteWholeRun,
   getRun,
+  isSuperUser,
   listDeletedRuns,
   listEquity,
   listLegTallies,
@@ -242,6 +243,20 @@ export const NOT_ALLOWED = no(
   "not_allowed",
   "This account may not use the bot."
 )
+/**
+ * The bot's server runs the bots of the super user's tenant and of nobody else
+ * (`apps/bot/src/start.ts`). So a member's bot is never made, started or changed: a command that
+ * nothing carries out would look like one that was. Null when this tenant's bots run. A stop
+ * always passes.
+ */
+export const serverProblem = (viewer: Viewer): Answer<never> | null =>
+  isSuperUser(viewer)
+    ? null
+    : no(
+        409,
+        "no_server",
+        "The server of the bots does not run bots for this account yet, so nothing was changed and no order is placed."
+      )
 export const NO_FILE_STORAGE = no(
   503,
   "no_file_storage",
@@ -1505,6 +1520,8 @@ export async function sendCommand(
   // The bot's program runs only what is in use, so nothing would come of the command.
   if (tools.isAway && !TAKES_RISK_AWAY[command.kind])
     return no(409, "bad_bot", PUT_AWAY_BOT)
+  const unserved = serverProblem(viewer)
+  if (unserved && !TAKES_RISK_AWAY[command.kind]) return unserved
   if (store.kind === "memory") return NO_FILE_STORAGE
   const now = tools.now()
   const entry: CommandEntry = {

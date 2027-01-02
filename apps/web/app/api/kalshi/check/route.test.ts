@@ -26,7 +26,11 @@ vi.mock("@ktrader/db/viewer", async (original) => ({
 vi.mock("@ktrader/kalshi/check", () => ({ checkConnection }))
 
 const owner: Viewer = { userId: "owner", role: "owner" }
-const member: Viewer = { userId: "someone", role: "member" }
+const member: Viewer = {
+  userId: "someone",
+  role: "member",
+  accountId: "someones",
+}
 const report: ConnectionReport = {
   signedRequest: { ok: true, status: 200, ms: 1, tier: null, error: null },
   permissions: null,

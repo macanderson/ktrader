@@ -53,6 +53,7 @@ import { saveBooksCheck } from "@ktrader/db/books-check"
 import { ensureSchema } from "@ktrader/db/client"
 import { MIGRATIONS } from "@ktrader/db/migrations"
 import { copyPayouts } from "@ktrader/db/payouts"
+import { addTenant } from "@ktrader/db/testing/accounts"
 import { openTestDatabase } from "@ktrader/db/testing/database"
 import { describe, expect, it } from "vitest"
 
@@ -88,7 +89,11 @@ const HOUR = 60 * MINUTE
 const NOW = Date.UTC(2026, 11, 28, 19, 22, 30)
 
 const owner: Viewer = { userId: "owner", role: "owner" }
-const member: Viewer = { userId: "someone", role: "member" }
+const member: Viewer = {
+  userId: "someone",
+  role: "member",
+  accountId: "someones",
+}
 /** The same owner, about the bot with real money. */
 const REAL: BotOwner = { ...owner, side: "real" }
 
@@ -3011,11 +3016,11 @@ describe("the history", () => {
         orders: [order(1, { clientId: "run-0-0001", reason: "An older run" })],
       })
       // Somebody else's run is nobody else's business.
-      await saveBotHistory(
-        database.db,
-        { userId: "other", role: "owner" },
-        { run: { ...run, id: "run-9" }, orders: [order(1)] }
-      )
+      await addTenant(database.db, member)
+      await saveBotHistory(database.db, member, {
+        run: { ...run, id: "run-9" },
+        orders: [order(1)],
+      })
       const tools = bench(owner, blobStore(), database.db)
       await writeBotStatus(tools.store, owner, STATUS)
 

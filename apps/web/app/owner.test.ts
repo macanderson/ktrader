@@ -75,7 +75,10 @@ describe.each<[string, Record<string, string>]>([
     expect(await owner.ownerRefusal()).toBeNull()
     expect(await owner.requireOwner()).toBeNull()
     expect(await owner.requireOwnerOrJob()).toBeNull()
-    await expect(owner.requireOwnerPage()).resolves.toBeUndefined()
+    await expect(owner.requireUserPage()).resolves.toMatchObject({
+      userId: "owner",
+      role: "owner",
+    })
     expect(cookies).not.toHaveBeenCalled()
     expect(headers).not.toHaveBeenCalled()
   })
@@ -91,7 +94,10 @@ describe("locked with a key", () => {
     expect(await owner.ownerRefusal()).toBeNull()
     expect(await owner.requireOwner()).toBeNull()
     expect(await owner.requireOwnerOrJob()).toBeNull()
-    await expect(owner.requireOwnerPage()).resolves.toBeUndefined()
+    await expect(owner.requireUserPage()).resolves.toMatchObject({
+      userId: "owner",
+      role: "owner",
+    })
   })
 
   it.each([
@@ -115,7 +121,7 @@ describe("locked with a key", () => {
       error:
         "You are signed out. Sign in again, then repeat what you were doing.",
     })
-    await expect(owner.requireOwnerPage()).rejects.toThrow(
+    await expect(owner.requireUserPage()).rejects.toThrow(
       "redirect to /sign-in"
     )
   })
@@ -155,7 +161,7 @@ describe("the secret of the scheduled jobs", () => {
     carry(null, `Bearer ${MADE_UP_JOB_SECRET}`)
     expect(await owner.requireOwnerOrJob()).toBeNull()
     expect((await owner.requireOwner())?.status).toBe(401)
-    await expect(owner.requireOwnerPage()).rejects.toThrow("redirect")
+    await expect(owner.requireUserPage()).rejects.toThrow("redirect")
   })
 
   it("is refused when it is wrong, missing or not set", async () => {
@@ -232,7 +238,7 @@ describe.each<[string, Record<string, string>, boolean]>([
       onVercel ? "on Vercel, then deploy again" : "then restart the server"
     )
     expect(answer.error).not.toContain("OWNER_LOCK")
-    await expect(owner.requireOwnerPage()).rejects.toThrow(
+    await expect(owner.requireUserPage()).rejects.toThrow(
       "redirect to /sign-in"
     )
     // No cookie can be right, so none is looked at.
@@ -312,16 +318,22 @@ describe("what an account includes", () => {
     expect(await owner.requireViewerPage("journal")).toMatchObject({
       userId: "owner",
     })
-    expect(await owner.viewerWith("real_money")).not.toBeNull()
+    expect(await owner.requireViewerPage("real_money")).not.toBeNull()
+    expect(await owner.requireViewerPage("system")).not.toBeNull()
   })
 
   it("leaves out what the account does not have, and tells that from a stranger", async () => {
     vi.doMock("@ktrader/db", async (original) => ({
       ...(await original<typeof Db>()),
-      getViewer: () => Promise.resolve({ userId: "someone", role: "member" }),
+      getViewer: () =>
+        Promise.resolve({
+          userId: "someone",
+          role: "member",
+          accountId: "someones",
+        }),
     }))
     const owner = await startedWith({})
-    for (const feature of ["live", "journal", "real_money"] as const)
+    for (const feature of ["live", "journal", "real_money", "system"] as const)
       expect(await owner.requireViewerPage(feature), feature).toBeNull()
     expect(await owner.requireViewerPage("signed_in")).toMatchObject({
       userId: "someone",

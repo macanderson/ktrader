@@ -27,7 +27,11 @@ const PRIVATE_KEY = generateKeyPairSync("rsa", { modulusLength: 2048 })
 const SECOND_TOKEN = "vercel_blob_rw_second_notarealtoken"
 const SECRET = "a-long-secret-for-the-scheduler"
 const owner: Viewer = { userId: "owner", role: "owner" }
-const member: Viewer = { userId: "someone", role: "member" }
+const member: Viewer = {
+  userId: "someone",
+  role: "member",
+  accountId: "someones",
+}
 
 const ALL_SET = {
   CRON_SECRET: SECRET,

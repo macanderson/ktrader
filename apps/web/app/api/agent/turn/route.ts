@@ -1,5 +1,4 @@
 import { connectStella } from "@ktrader/agent/stella"
-import { getDocuments } from "@ktrader/db"
 
 import { senderOf } from "../../../../lib/owner/sender"
 import { isTurnAsked } from "../../../../lib/agent/conversation"
@@ -11,6 +10,7 @@ import { no } from "../../../../server/capabilities/handler"
 import { openTools } from "../../../../server/capabilities/tools"
 import { route } from "../../../../server/http"
 import { sharedLimiter } from "../../../../server/limits"
+import { systemDocuments } from "../../../../server/storage"
 import { waitUntil } from "../../../../server/running"
 
 export const maxDuration = 300
@@ -23,7 +23,7 @@ const often = sharedLimiter({
   most: 20,
   withinMs: 60_000,
   now: () => Date.now(),
-  store: getDocuments,
+  store: systemDocuments,
 })
 
 /**

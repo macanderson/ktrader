@@ -12,9 +12,15 @@ import { cacheLife } from "next/cache"
 
 import { scoresFromDatabase } from "@/app/lab/load"
 
+import { systemStorage } from "@/server/storage"
+
 import type { Show } from "./address"
 import { journalFromDatabase } from "./load"
-import { openSources } from "./sources"
+import { openSources, type Permanent } from "./sources"
+
+/** The signals of ktrader itself. They are no tenant's, and the cache does not know who asks. */
+const signals = async (sample: string | null): Promise<Permanent> =>
+  openSources(sample, (await systemStorage()).viewer)
 
 /** The Journal page. Null when no database is connected. */
 export async function cachedJournal(
@@ -25,7 +31,7 @@ export async function cachedJournal(
   choice: ContractChoice
 ): Promise<JournalPage | null> {
   "use cache"
-  const page = await journalFromDatabase(await openSources(sample), quarter, {
+  const page = await journalFromDatabase(await signals(sample), quarter, {
     show,
     before,
     choice,
@@ -43,5 +49,5 @@ export async function cachedScores(
 ): Promise<Scores | null> {
   "use cache"
   cacheLife({ stale: 60, revalidate: 900, expire: 3600 })
-  return scoresFromDatabase(await openSources(sample), quarter)
+  return scoresFromDatabase(await signals(sample), quarter)
 }

@@ -331,7 +331,11 @@ describe("readBotsSummary", () => {
   })
 
   it("is for nobody without a bot", async () => {
-    const viewer = { ...tools.viewer, role: "member" as const }
+    const viewer = {
+      ...tools.viewer,
+      role: "member" as const,
+      accountId: "someones",
+    }
     const answer = await readBotsSummary({ ...tools, viewer }, kalshi())
     expect(answer).toMatchObject({ ok: false, status: 403 })
   })

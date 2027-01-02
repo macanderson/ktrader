@@ -1,74 +1,127 @@
 /**
- * The owner check, close to the data. The proxy turns strangers away first.
- * This is the second line: every route handler that serves the owner and every
- * reader behind a page asks here before it reads or writes, so a mistake in
- * the proxy's list does not open the data.
+ * Who is asking, close to the data. The proxy turns strangers away first. This is the
+ * second line: every route handler and every reader behind a page asks here before it reads
+ * or writes, so a mistake in the proxy's list does not open the data.
  *
- * `getViewer()` in `@ktrader/db` still says who the owner is, for the jobs and
- * the bot. This says whether the request at hand comes from them.
+ * Whoever asks is a `Viewer`, and that decides the tenant (`packages/db/src/tenant.ts`). It
+ * comes from the signed session alone. A member's row is read each time, so an account that
+ * was closed ends its sessions at once. The jobs, the programs and the widgets show a token
+ * that stands for the super user.
  *
  * Being signed in is not enough: a page or a route also names the feature that
  * the account has to include. A route does so through `route` in
- * `server/http.ts`, a page through `requireViewerPage`. The checks without a
- * feature are for the routes and readers that have not moved yet, which
- * `api/owner-check.test.ts` lists.
+ * `server/http.ts`, a page through `requireViewerPage`. What is the super user's alone asks
+ * for the feature `system`.
  */
-import { can, getViewer } from "@ktrader/db"
-import type { Feature, Viewer } from "@ktrader/db"
+import { getViewer } from "@ktrader/db"
+import type { Viewer } from "@ktrader/db"
 import { cookies, headers } from "next/headers"
 import { redirect } from "next/navigation"
 
+import { backendAddress } from "../lib/backend/address"
 import { SIGN_IN_PATH } from "../lib/owner/gate"
 import { deploymentLock } from "../lib/owner/deployment"
-import { refusalFor } from "../lib/owner/lock"
+import { NOT_THE_OWNER, noKey, SIGNED_OUT } from "../lib/owner/lock"
 import type { LockState, OwnerRefusal } from "../lib/owner/lock"
 import {
   carriesAgentToken,
   carriesJobSecret,
   carriesWidgetToken,
+  readSession,
   SESSION_COOKIE,
-  verifySession,
 } from "../lib/owner/session"
-import type { ProgramDoor } from "../lib/owner/session"
+import type { ProgramDoor, Session } from "../lib/owner/session"
+import { type Access, mayUse } from "../server/capabilities/access"
+import { logError } from "../server/log"
+import { memberNow } from "../server/storage"
+
+export type { Access }
 
 const HEADERS = { "Cache-Control": "no-store" }
 
+/** What the session of the request at hand says, or why there is none. It looks nobody up. */
+async function sessionHere(): Promise<Session | OwnerRefusal> {
+  const lock = deploymentLock()
+  if (lock.state === "open") return { who: "owner" }
+  if (lock.state === "no_key") return noKey(lock.onVercel)
+  // The cookie is only read when there is a lock.
+  const cookie = (await cookies()).get(SESSION_COOKIE)?.value
+  return (await readSession(lock.key, cookie, Date.now())) ?? SIGNED_OUT
+}
+
+/** Who a session stands for now. Null for a member who has no account any more. Rejects when the database does not answer. */
+export const viewerOf = async (session: Session): Promise<Viewer | null> =>
+  session.who === "owner" ? getViewer() : memberNow(session)
+
 /**
  * Why the request at hand is not the owner's. Null when it is: the app is not
- * locked, or the request carries a session that this deployment's key signed.
- * The cookie is only read when there is a lock.
+ * locked, or the request carries a session of theirs that this deployment's key signed.
  */
 export async function ownerRefusal(): Promise<OwnerRefusal | null> {
-  const lock = deploymentLock()
-  if (lock.state !== "locked") return refusalFor(lock, false)
-  const cookie = (await cookies()).get(SESSION_COOKIE)?.value
-  return refusalFor(lock, await verifySession(lock.key, cookie, Date.now()))
+  const session = await sessionHere()
+  if ("reason" in session) return session
+  return session.who === "owner" ? null : NOT_THE_OWNER
 }
 
 /** How this deployment is locked. For what the page shows, never for a decision about data. */
 export const lockState = (): LockState => deploymentLock().state
 
-/** What an account has to include. `signed_in` is for what everybody with an account may do. */
-export type Access = Feature | "signed_in"
+const refuse = (refusal: OwnerRefusal): Response =>
+  Response.json(refusal, {
+    status: refusal.reason === NOT_THE_OWNER.reason ? 403 : 401,
+    headers: HEADERS,
+  })
 
-/**
- * Who is asking, or null when their account does not include `feature`. It
- * does not look at the session: ask `requireOwner` or `requireViewerPage`.
- */
-export async function viewerWith(feature: Access): Promise<Viewer | null> {
-  const viewer = await getViewer()
-  return feature === "signed_in" || can(viewer, feature) ? viewer : null
+const NO_ANSWER = {
+  reason: "unreachable",
+  error: "The storage did not answer. Try again in a moment.",
 }
 
-/** The name of the account that is asking. For the log only: it says nothing about what they may do. */
-export const askingAccount = async (): Promise<string> =>
-  (await getViewer()).userId
-
-const refuse = (refusal: OwnerRefusal): Response =>
-  Response.json(refusal, { status: 401, headers: HEADERS })
+/** Which tokens stand for the super user at an address, beside the session. */
+export interface Doors {
+  /** The owner's own programs, with a token for this door (`carriesAgentToken`): the CLI, and other agents over MCP. */
+  programs?: ProgramDoor
+  /** The widgets on the owner's phone and Mac, with `KTRADER_WIDGET_TOKEN`. */
+  widgets?: boolean
+}
 
 /**
- * For a route handler: null when the owner is asking, and otherwise the
+ * For a route handler: the session, or the answer to send in place of the data. A session
+ * counts first, and a header is only read without one. `viewerOf` says who that is.
+ */
+export async function requireSession({
+  programs,
+  widgets,
+}: Doors = {}): Promise<Session | Response> {
+  const session = await sessionHere()
+  if (!("reason" in session)) return session
+  if (!programs && !widgets) return refuse(session)
+  const authorization = (await headers()).get("authorization")
+  const isKnown =
+    (programs !== undefined &&
+      (await carriesAgentToken(authorization, process.env, programs))) ||
+    (widgets === true && (await carriesWidgetToken(authorization, process.env)))
+  return isKnown ? { who: "owner" } : refuse(session)
+}
+
+/** The answer to a session whose member has no account any more. */
+export const signedOut = (): Response => refuse(SIGNED_OUT)
+
+/** For a route handler without `route` of `server/http.ts`: who is asking, or the answer to send in place of the data. */
+export async function requireUser(): Promise<Viewer | Response> {
+  const session = await requireSession()
+  if (session instanceof Response) return session
+  try {
+    return (await viewerOf(session)) ?? signedOut()
+  } catch (error) {
+    // Only a member is looked up, and what the database said is for the log.
+    logError("looking up who is signed in", error)
+    return Response.json(NO_ANSWER, { status: 503, headers: HEADERS })
+  }
+}
+
+/**
+ * For a route handler of the super user alone: null when they are asking, and otherwise the
  * answer to send in place of the data.
  *
  *   return (await requireOwner()) ?? answer(...)
@@ -84,48 +137,27 @@ export async function requireOwner(): Promise<Response | null> {
  * the owner's session is not there.
  */
 export async function requireOwnerOrJob(): Promise<Response | null> {
-  const refusal = await ownerRefusal()
-  if (refusal === null) return null
+  const stranger = await requireOwner()
+  if (stranger === null) return null
   const authorization = (await headers()).get("authorization")
-  return (await carriesJobSecret(authorization, process.env))
-    ? null
-    : refuse(refusal)
+  return (await carriesJobSecret(authorization, process.env)) ? null : stranger
 }
 
 /**
- * The same for the capabilities, which the owner's own programs may also use with
- * their token (`carriesAgentToken`): the CLI, and other agents over MCP.
+ * For a page that reads nothing itself: sends whoever has no session to the sign-in page. Call
+ * it after `connection()`.
  */
-export async function requireOwnerOrProgram(
-  door: ProgramDoor
-): Promise<Response | null> {
-  const refusal = await ownerRefusal()
-  if (refusal === null) return null
-  const authorization = (await headers()).get("authorization")
-  return (await carriesAgentToken(authorization, process.env, door))
-    ? null
-    : refuse(refusal)
+export async function requireSessionPage(): Promise<Session> {
+  const session = await sessionHere()
+  if ("reason" in session) redirect(SIGN_IN_PATH)
+  return session
 }
 
-/**
- * The same for the summary of the bots, which the widgets on the owner's phone and Mac ask
- * for with `KTRADER_WIDGET_TOKEN`.
- */
-export async function requireOwnerOrWidget(): Promise<Response | null> {
-  const refusal = await ownerRefusal()
-  if (refusal === null) return null
-  const authorization = (await headers()).get("authorization")
-  return (await carriesWidgetToken(authorization, process.env))
-    ? null
-    : refuse(refusal)
-}
-
-/**
- * For a page and the readers behind it: comes back for the owner and sends
- * anybody else to the sign-in page. Call it after `connection()`.
- */
-export async function requireOwnerPage(): Promise<void> {
-  if ((await ownerRefusal()) !== null) redirect(SIGN_IN_PATH)
+/** For the readers behind a page: the same, and comes back with whoever is signed in. */
+export async function requireUserPage(): Promise<Viewer> {
+  const viewer = await viewerOf(await requireSessionPage())
+  if (viewer === null) redirect(SIGN_IN_PATH)
+  return viewer
 }
 
 /**
@@ -136,6 +168,14 @@ export async function requireOwnerPage(): Promise<void> {
 export async function requireViewerPage(
   feature: Access
 ): Promise<Viewer | null> {
-  await requireOwnerPage()
-  return viewerWith(feature)
+  const viewer = await requireUserPage()
+  return mayUse(viewer, feature) ? viewer : null
+}
+
+/** Whether somebody is signed in already. For the sign-in page, which then leads on. */
+export async function isSignedIn(): Promise<boolean> {
+  const session = await sessionHere()
+  if ("reason" in session) return false
+  // A frontend cannot look a member up. Its backend refuses one who has no account any more.
+  return backendAddress() !== null || (await viewerOf(session)) !== null
 }

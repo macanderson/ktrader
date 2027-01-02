@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
 
 import type { CodingServer } from "@ktrader/agent/sessions"
-import { getDb, getDocuments } from "@ktrader/db"
+import { isSuperUser } from "@ktrader/db"
 import type { Db, DocumentStore, Viewer } from "@ktrader/db"
 import { askArxiv } from "@ktrader/feeds/arxiv/search"
 import { KalshiRest } from "@ktrader/kalshi/rest"
@@ -23,6 +23,7 @@ import type { BacktestTools } from "../../lib/backtest/server/service"
 
 import type { Answer } from "../http"
 import { getDeadline, waitUntil } from "../running"
+import { storageOf } from "../storage"
 
 import { codingServer } from "./coding"
 import { startJob } from "./job"
@@ -68,24 +69,30 @@ const LONGEST_MS = 800_000
 const rest = new KalshiRest({ fetch: countedFetch("capabilities") })
 const history = createMinuteHistories(rest)
 
+const refuseCheck = (): Promise<Response> =>
+  Promise.reject(new Error("Only the super user may see how the system does."))
+
+/** For one tenant: what belongs to another is out of reach of every handler. */
 export function openTools(viewer: Viewer): Tools {
   const now = (): number => Date.now()
+  const { store, openDb } = storageOf(viewer)
+  const isOwner = isSuperUser(viewer)
   // Whoever comes in through a capability is an agent, also with the owner's own rights.
   const bot = async (side: BotSide): Promise<BotTools> => ({
     ...(await botTools(side, viewer)),
     caller: "agent",
   })
   return {
-    store: getDocuments(),
-    openDb: getDb,
+    store,
+    openDb,
     now,
     newId: randomUUID,
     env: process.env,
     bot,
     listedBot: (id) => onList(id, bot),
     backtest: {
-      store: getDocuments(),
-      database: getDb,
+      store,
+      database: openDb,
       viewer,
       caller: "agent",
       now,
@@ -96,14 +103,17 @@ export function openTools(viewer: Viewer): Tools {
     arxiv: (address) => askArxiv(address),
     askProvider: fetch,
     wait: (ms) => sleep(ms),
-    checks: {
-      jobs: () => deployedJobsHealth(() => Promise.resolve(viewer)),
-      recorder: deployedRecorderHealth,
-      kalshi: deployedCheck,
-    },
+    // How the system does is the super user's alone: `system` in `registry.ts`, and here again.
+    checks: isOwner
+      ? {
+          jobs: () => deployedJobsHealth(() => Promise.resolve(viewer)),
+          recorder: deployedRecorderHealth,
+          kalshi: deployedCheck,
+        }
+      : { jobs: refuseCheck, recorder: refuseCheck, kalshi: refuseCheck },
     startJob,
-    coding: codingServer(process.env),
-    studies: studiesOf(process.env),
+    coding: isOwner ? codingServer(process.env) : null,
+    studies: isOwner ? studiesOf(process.env) : null,
     waitUntil,
     cutOffTs: () => getDeadline()?.getTime() ?? now() + LONGEST_MS,
   }

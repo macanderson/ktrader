@@ -112,7 +112,11 @@ describe("a change", () => {
 
   it("is not open to another account", async () => {
     const warned = vi.spyOn(console, "warn").mockReturnValue()
-    const viewer = { userId: "someone", role: "member" as const }
+    const viewer = {
+      userId: "someone",
+      role: "member" as const,
+      accountId: "someones",
+    }
     const answer = await invoke(
       "bot_start",
       { bot: "real" },
@@ -218,7 +222,11 @@ describe("a change to what is saved", () => {
   })
 
   it("is not open to another account", async () => {
-    const viewer = { userId: "someone", role: "member" as const }
+    const viewer = {
+      userId: "someone",
+      role: "member" as const,
+      accountId: "someones",
+    }
     expect(
       (await invoke("own_price_save", NOTE, { ...asker, viewer })).ok
     ).toBe(false)

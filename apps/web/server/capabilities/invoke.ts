@@ -13,7 +13,7 @@ import {
 } from "@ktrader/capabilities/registry"
 import { whyOf } from "@ktrader/capabilities/why"
 
-import type { Answer } from "../http"
+import { accountOf, type Answer } from "../http"
 import { logCall, logError, logRefusal } from "../log"
 
 import { mayUse } from "./access"
@@ -63,7 +63,7 @@ export async function invoke(
     logCall({
       capability: isCapabilityName(name) ? name : null,
       via: asker.via,
-      account: asker.viewer.userId,
+      account: accountOf(asker.viewer),
       outcome,
     })
   }
@@ -79,7 +79,7 @@ async function answerTo(
   const { needs, input } = CAPABILITIES[name]
   if (!mayUse(asker.viewer, needs)) {
     // These ways in ask a route for `signed_in` only, so the line of a refused change is written here.
-    if (isChange(name)) logRefusal("not_allowed", asker.viewer.userId)
+    if (isChange(name)) logRefusal("not_allowed", accountOf(asker.viewer))
     return no(
       403,
       "not_allowed",

@@ -52,9 +52,21 @@ export type Feature =
   | "practice_bot"
   /** Letting the bot spend real money. */
   | "real_money"
+  /**
+   * The super user's alone: research, experiments, strategies that are not shared, coding
+   * sessions, scheduled jobs, Shepherd, and how the system does. Never give it to a member.
+   */
+  | "system"
 
 const ALLOWED: Record<Viewer["role"], readonly Feature[]> = {
-  owner: ["live", "journal", "backtest", "practice_bot", "real_money"],
+  owner: [
+    "live",
+    "journal",
+    "backtest",
+    "practice_bot",
+    "real_money",
+    "system",
+  ],
   // Kalshi, Kraken and Bitstamp allow their data for the account holder's own use only.
   member: [],
 }

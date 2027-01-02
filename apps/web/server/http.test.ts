@@ -29,7 +29,11 @@ vi.mock("@ktrader/db", async (original) => ({
 
 const SITE = "https://ktrader.test"
 const owner: Viewer = { userId: "owner", role: "owner" }
-const member: Viewer = { userId: "someone", role: "member" }
+const member: Viewer = {
+  userId: "someone",
+  role: "member",
+  accountId: "someones",
+}
 
 const post = (body: BodyInit, headers: Record<string, string> = {}): Request =>
   new Request(`${SITE}/api/thing?run=7`, {
@@ -147,7 +151,7 @@ describe("route", () => {
           method: "POST",
           requestId: null,
           reason: "not_allowed",
-          account: "someone",
+          account: "someones",
         },
       ]
     )

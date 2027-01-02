@@ -12,7 +12,7 @@ import {
 import type { CapabilityName } from "@ktrader/capabilities/registry"
 import type { WayIn } from "@ktrader/capabilities/approval"
 import { callProblem, type Capability } from "@ktrader/core/platform/capability"
-import { botIdOf, type BotOwner, type Viewer } from "@ktrader/db"
+import { botIdOf, type BotOwner, tenantOf, type Viewer } from "@ktrader/db"
 
 import type { Answer } from "../http"
 
@@ -40,11 +40,13 @@ export function agentProblem(
   }: { viewer: Viewer; via: WayIn; agentId?: string }
 ): Answer<never> | null {
   const capability = declared(name)
+  const accountId = tenantOf(viewer)
   const problem = callProblem(
-    { kind: "agent", accountId: viewer.userId, agentId },
+    { kind: "agent", accountId, agentId },
     capability,
     {
-      accountId: viewer.userId,
+      // The bot came from the list of this tenant. Another's is never read.
+      accountId: bot ? tenantOf(bot) : accountId,
       bot: bot && { id: botIdOf(bot) },
     }
   )
