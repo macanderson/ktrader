@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -33,6 +34,7 @@ type settings struct {
 	from, to                               time.Time
 	tokens, candleDays                     int
 	onlyCandles                            bool
+	leaveOut                               []string
 }
 
 func readSettings(env func(string) string) (settings, error) {
@@ -79,6 +81,11 @@ func readSettings(env func(string) string) (settings, error) {
 	default:
 		problems = append(problems, errors.New("PAST_ONLY_CANDLES must be yes or no"))
 	}
+	for _, prefix := range strings.Split(text("PAST_CANDLE_LEAVE_OUT", ""), ",") {
+		if prefix = strings.TrimSpace(prefix); prefix != "" {
+			s.leaveOut = append(s.leaveOut, prefix)
+		}
+	}
 	if (s.bucket == "") == (s.folder == "") {
 		problems = append(problems, errors.New("set PAST_BUCKET, or PAST_FOLDER for a trial on the disk, and not both"))
 	}
@@ -95,6 +102,25 @@ func readSettings(env func(string) string) (settings, error) {
 		problems = append(problems, errors.New("PAST_TO must be later than PAST_FROM, which must be set with it"))
 	}
 	return s, errors.Join(problems...)
+}
+
+// touchEachMinute renews a file's time, at most once a minute. A walk stores nothing until its hour
+// or day is whole, and the file shows in the meantime that Kalshi answers it
+// (terraform/live/past/heartbeat.sh reads it).
+func touchEachMinute(path string) func() {
+	var last time.Time
+	return func() {
+		if now := time.Now(); now.Sub(last) >= time.Minute {
+			last = now
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				log.Print(err)
+			} else if err := os.WriteFile(path, nil, 0o600); err != nil {
+				log.Print(err)
+			} else if err := os.Chtimes(path, now, now); err != nil {
+				log.Print(err)
+			}
+		}
+	}
 }
 
 func main() {
@@ -128,12 +154,13 @@ func main() {
 			Base: s.url, HTTP: &http.Client{Timeout: 2 * time.Minute}, Tokens: float64(s.tokens),
 			Now: time.Now, Sleep: past.SleepFor, Log: log.Printf,
 		},
-		Store: store, Dir: s.dir, Name: s.name, From: s.from, To: s.to, CandleDays: s.candleDays, OnlyCandles: s.onlyCandles,
+		Store: store, Dir: s.dir, Name: s.name, From: s.from, To: s.to, CandleDays: s.candleDays, OnlyCandles: s.onlyCandles, LeaveOut: s.leaveOut,
 		BatchReach: 40 * 24 * time.Hour, Behind: time.Hour, PageSize: 1000,
 		Now: time.Now, Sleep: past.SleepFor, Log: log.Printf,
 	}
 	switch command {
 	case "run":
+		walk.Kalshi.Answered = touchEachMinute(filepath.Join(s.dir, "answered"))
 		err := walk.Run(ctx)
 		if err != nil && ctx.Err() == nil {
 			// systemd starts it again, and it goes on with the hour that failed.

@@ -1,8 +1,12 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestAWalkForCandlesAloneNeedsItsDays(t *testing.T) {
@@ -30,5 +34,35 @@ func TestAWalkForCandlesAloneNeedsItsDays(t *testing.T) {
 		if _, err := read(change); err == nil || !strings.Contains(err.Error(), "PAST_ONLY_CANDLES") {
 			t.Errorf("%v: %v", change, err)
 		}
+	}
+}
+
+func TestTheMarketsToLeaveOutAreAList(t *testing.T) {
+	for given, want := range map[string][]string{"": nil, "KXMADEUP": {"KXMADEUP"}, " KXMADEUP-, ,KXOTHER": {"KXMADEUP-", "KXOTHER"}} {
+		s, err := readSettings(func(name string) string {
+			return map[string]string{"PAST_FOLDER": "/made-up", "PAST_DIR": "/made-up", "PAST_CANDLE_LEAVE_OUT": given}[name]
+		})
+		if err != nil || !slices.Equal(s.leaveOut, want) {
+			t.Errorf("%q: %q, %v", given, s.leaveOut, err)
+		}
+	}
+}
+
+func TestAnAnswerRenewsTheTimeOfTheFileOnceAMinute(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "walk", "answered")
+	answered := touchEachMinute(path)
+	answered()
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	answered()
+	if info, err := os.Stat(path); err != nil || !info.ModTime().Equal(old) {
+		t.Errorf("the second answer of a minute wrote again: %v", err)
+	}
+	// A new start of the program.
+	touchEachMinute(path)()
+	if info, err := os.Stat(path); err != nil || time.Since(info.ModTime()) > time.Minute {
+		t.Errorf("the file is still old: %v", err)
 	}
 }

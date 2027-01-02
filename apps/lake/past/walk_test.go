@@ -625,3 +625,18 @@ func TestEndedSaysWhetherAnythingIsLeftBeforeTo(t *testing.T) {
 		}
 	}
 }
+
+// A day of candles is stored at once, after hours. Until then only the answers show that the walk goes on.
+func TestEachAnswerIsToldAndNoRefusalIs(t *testing.T) {
+	s, from, to := twoDays(t)
+	walk, _, _ := newWalk(t, s, to.Add(30*day), from, to)
+	told := 0
+	walk.Kalshi.Answered = func() { told++ }
+	s.refuse = []refusal{{status: 429}, {status: 503}}
+	if err := walk.Run(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if told == 0 || told != len(s.asked)-2 {
+		t.Errorf("%d answers told of %d requests, of which 2 were refused", told, len(s.asked))
+	}
+}

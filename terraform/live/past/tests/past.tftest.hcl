@@ -39,9 +39,13 @@ run "the_walks_leave_out_no_day_and_take_none_twice" {
 run "the_units_are_given_the_walks" {
   command = plan
   assert {
+    condition     = alltrue([for walk in values(var.walks) : contains(walk.leave_out, "KXMVE") if walk.candles])
+    error_message = "A walk for candles leaves out the combos (KXMVE). With them one busy day takes days, and the year never ends."
+  }
+  assert {
     condition = alltrue(flatten([
       for name, walk in var.walks : [
-        for line in ["PAST_NAME=${name}", "PAST_FROM=${walk.from}", "PAST_TO=${walk.to}", "PAST_TOKENS=${walk.tokens}", "PAST_AFTER=${join(",", walk.after)}"] :
+        for line in ["PAST_NAME=${name}", "PAST_FROM=${walk.from}", "PAST_TO=${walk.to}", "PAST_TOKENS=${walk.tokens}", "PAST_CANDLE_LEAVE_OUT=${join(",", walk.leave_out)}\n", "PAST_AFTER=${join(",", walk.after)}"] :
         strcontains(split("\nX\n", split("/etc/ktrader-past/${name}.env <<'X'\n", aws_instance.past.user_data)[1])[0], line)
       ]
     ]))

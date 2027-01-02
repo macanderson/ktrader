@@ -32,6 +32,7 @@ chmod +x "$folder"/bin/*
 export PATH="$folder/bin:$PATH" IS=$folder/is PAST_SETTINGS=$folder/settings
 for name in one two; do
   printf '%s\n' "AWS_REGION=us-east-2" "PAST_DIR=$folder/$name" "PAST_NAME=$name" \
+    "PAST_ONLY_CANDLES=$([[ $name == two ]] && echo yes || echo no)" \
     "PAST_AFTER=$([[ $name == two ]] && echo one)" >"$folder/settings/$name.env"
 done
 
@@ -61,6 +62,10 @@ echo activating/start-pre >"$IS/two.unit"
 [[ $(sent) == Heartbeat ]] || fail "A walk that began and one that waits for it are well."
 touch --date "2 days ago" "$folder/one/begun"
 [[ -z $(sent) ]] || fail "A walk that stored nothing for two days stands still."
+grep -q "one has had no answer from Kalshi for 48 hours" "$folder/said" || fail "The log does not say what is wrong."
+touch "$folder/one/answered"
+[[ -z $(sent) ]] || fail "A walk for trades that gets answers and stored nothing for two days stands still."
+grep -q "one gets answers and has stored nothing for 48 hours" "$folder/said" || fail "The log does not say what is wrong."
 date --utc --date "1 hour ago" +%FT%TZ >"$IS/one.updated"
 [[ $(sent) == Heartbeat ]] || fail "A walk that stored something an hour ago is well."
 date --utc --date "2 days ago" +%FT%TZ >"$IS/one.updated"
@@ -77,6 +82,19 @@ wait "$second" || fail "The second walk did not begin when the first had ended."
 [[ -e $folder/two/begun ]] || fail "The second walk has no time of its start."
 echo active/running >"$IS/two.unit"
 [[ $(sent) == Heartbeat ]] || fail "A walk that has ended is no fault, and the other one still runs."
+# A day of candles that takes 30 hours.
+date --utc --date "30 hours ago" +%FT%TZ | tee "$IS/two.updated" | xargs -I{} touch --date {} "$folder/two/begun"
+touch --date "2 hours ago" "$folder/two/answered"
+[[ $(sent) == Heartbeat ]] || fail "A walk for candles that gets answers and has been at one day for 30 hours is well."
+touch --date "4 hours ago" "$folder/two/answered"
+[[ -z $(sent) ]] || fail "Kalshi has not answered the walk for candles for four hours."
+touch "$folder/two/answered"
+date --utc --date "4 days ago" +%FT%TZ | tee "$IS/two.updated" | xargs -I{} touch --date {} "$folder/two/begun"
+[[ -z $(sent) ]] || fail "A walk for candles that asks for four days and stores nothing stands still."
+# A new start keeps both times.
+touch "$folder/two/past-1.tsv.zst"
+waits two
+[[ -e $folder/two/answered && ! -e $folder/two/past-1.tsv.zst ]] || fail "A start has to keep the time of the last answer."
 touch "$IS/two.ended"
 echo inactive/dead >"$IS/two.unit"
 [[ $(sent) == "Heartbeat Finished" ]] || fail "The end of all walks has to be told."

@@ -57,6 +57,8 @@ variable "walks" {
     tokens  = number
     candles = bool
     after   = list(string)
+    # Beginnings of tickers whose candles are not asked.
+    leave_out = optional(list(string), [])
   }))
   default = {
     "trades-2021" = { from = "2021-06-01", to = "2025-12-01", tokens = 16, candles = false, after = [] }
@@ -64,11 +66,12 @@ variable "walks" {
     "trades-2606" = { from = "2026-06-15", to = "2026-09-15", tokens = 36, candles = false, after = [] }
     "trades-2609" = { from = "2026-09-15", to = "2026-11-01", tokens = 36, candles = false, after = [] }
     "trades-2611" = { from = "2026-11-01", to = "2026-12-06", tokens = 36, candles = false, after = [] }
-    # Candles are asked market by market, for the markets with a stored trade. See README.md before you add the
-    # year before: how long a day takes was never measured.
+    # Candles are asked market by market, for the markets with a stored trade. KXMVE are the combos: nine of ten
+    # markets of a day of October 2026, with a few trades each. With them one such day takes days (README.md,
+    # "How long it takes"). Their trades are stored all the same.
     "candles-2512" = {
       from  = "2025-12-01", to = "2026-12-06", tokens = 160, candles = true,
-      after = ["trades-2021", "trades-2512", "trades-2606", "trades-2609", "trades-2611"]
+      after = ["trades-2021", "trades-2512", "trades-2606", "trades-2609", "trades-2611"], leave_out = ["KXMVE"]
     }
   }
 }

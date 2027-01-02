@@ -46,6 +46,9 @@ type Walk struct {
 	// Other walks stored the trades of [From, To), so only the candles are asked. Needs both
 	// days. An hour without a file of trades ends the run with an error.
 	OnlyCandles bool
+	// No candles are asked for a market whose ticker begins with one of these. The day's note
+	// names them, and the check compares the other markets.
+	LeaveOut []string
 	// Up to this age the batch of the live endpoint is asked first, beyond it the archive.
 	// The batch was seen to reach back 45 to 57 days (research/README.md).
 	BatchReach time.Duration

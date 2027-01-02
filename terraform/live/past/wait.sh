@@ -10,8 +10,8 @@ ended() ( # The other walk's settings, for this question alone.
   ktrader-past ended
 )
 mkdir -p "$PAST_DIR"
-# Parts of files that a crash left. Every whole one is in the bucket.
-find "$PAST_DIR" -maxdepth 1 -type f ! -name begun -delete
+# Parts of files that a crash left. Every whole one is in the bucket. heartbeat.sh reads the other two.
+find "$PAST_DIR" -maxdepth 1 -type f ! -name begun ! -name answered -delete
 for other in ${PAST_AFTER//,/ }; do
   until ended "$other"; do sleep "${PAST_ASK_AGAIN:-300}"; done
 done

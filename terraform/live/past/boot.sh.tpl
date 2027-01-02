@@ -39,6 +39,7 @@ PAST_TO=${walk.to}
 PAST_TOKENS=${walk.tokens}
 PAST_CANDLE_DAYS=${walk.candles ? 730 : 0}
 PAST_ONLY_CANDLES=${walk.candles ? "yes" : "no"}
+PAST_CANDLE_LEAVE_OUT=${join(",", walk.leave_out)}
 PAST_AFTER=${join(",", walk.after)}
 X
 %{ endfor ~}
