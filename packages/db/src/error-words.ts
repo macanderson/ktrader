@@ -2,6 +2,9 @@
  * The message of an error without the data that it was about. For every text that goes into a
  * document, an answer, a log or a page: whoever reads that may not know the rows of a table.
  * `sentenceOf` of `@ktrader/live`, `logError` of the web app and `reasonOf` of the bot use it.
+ *
+ * It imports nothing: Next.js builds `apps/web/instrumentation.ts` for a runtime without Node too,
+ * so `package.json` opens this file there, and the rest of the package stays closed.
  */
 
 /** Postgres's codes for a value it cannot use. Its message then quotes the value. */
