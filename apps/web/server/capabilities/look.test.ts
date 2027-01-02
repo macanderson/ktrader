@@ -166,7 +166,7 @@ it("holds the prices of real money against those of its twin on paper", async ()
   await trade("paper", 80)
   await trade("real", 81)
   const { against, ...rest } = await looked({ bot: "real", against: "paper" })
-  // Neither has a pace of its own, so nobody reads the turns of both.
+  // Neither says itself when it decides, so nobody reads the turns of both.
   expect(rest).not.toHaveProperty("windowByWindow")
   expect(against).toMatchObject({
     paidMoreThanTheOther: { centsAContract: 1, from: 2, days: 1 },
@@ -208,6 +208,32 @@ it("holds the two paces of one rule side by side by the window, also where only 
     theOther: { windowsBought: 1, stakeDollarsAWindow: 8, madeDollars: 2 },
     madeMoreThanTheOther: { centsAWindow: 50 },
   })
+})
+
+it("holds a rule that waits for its minute against the same one that does not, by the window", async () => {
+  const waits = findVersion("learned-odds@14")!.rule
+  await trade("paper", 80, [ETHER], RULE)
+  await trade("real", 79, [ETHER], waits)
+  for (const side of ["real", "paper"] as const)
+    await turnHourOf({ ...OWNER, side }, BEGAN + 14 * MINUTE).save(
+      tools.store,
+      mergeTurns({ runs: {} }, [
+        {
+          ...{ runId: "r", leg: null, ticker: ETHER, outcome: "fair" },
+          turn: BEGAN + 14 * MINUTE,
+        },
+      ])
+    )
+  for (const [bot, against, paid] of [
+    ["real", "paper", 79],
+    ["paper", "real", 80],
+  ] as const) {
+    const { windowByWindow } = await looked({ bot, against })
+    expect(windowByWindow).toMatchObject({
+      ...{ windows: 1, bothBought: 1 },
+      thisBot: { windowsBought: 1, paidCentsAContract: paid },
+    })
+  }
 })
 
 it("keeps the price after a signal from an agent where it is sealed, and of a series of no coin from everybody", async () => {

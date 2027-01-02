@@ -18,6 +18,9 @@ const [ENTRIES, EXITS] = [
   "pace-exits-by-change",
 ] as const
 
+/** Whether a turn should wait for the minute that its odds rest on (`packages/core/src/live/minute-wait.ts`). */
+const WAITING = "waits-for-the-minute"
+
 /** From before a reason was asked for (1 January 2027). Add none here. */
 const WITHOUT_REASON = {
   "learned-odds@1": "2026-12-29T22:41:54Z",
@@ -91,6 +94,15 @@ const WITH_REASON: Readonly<Record<string, Published & Why>> = {
       "Smaller losses at its line than pace-test@3, and some windows sold that would have won. The test says which weighs more.",
     expectedPercentADay: null,
     experiment: EXITS,
+  },
+  "learned-odds@14": {
+    at: "2027-01-02T22:00:00Z",
+    reason:
+      "A bot can decide a minute before the index price that ends it has arrived. This is learned-odds@12 and waits for that price, one second at most.",
+    expected:
+      "Odds as fresh as in the tests, for an order that goes out a moment later. Nobody knows which weighs more, and only trades on the same windows as learned-odds@12 can tell.",
+    expectedPercentADay: null,
+    experiment: WAITING,
   },
 }
 
