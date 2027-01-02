@@ -312,6 +312,19 @@ describe("what a run leaves behind", () => {
     ])
   })
 
+  it("writes down what a good run could not read", async () => {
+    await call(
+      cronJob("bench-moves", 60, (tools) =>
+        Promise.resolve({ ...report(tools), unread: ["the bots"] })
+      ),
+      `Bearer ${SECRET}`
+    )
+    expect((await readRuns(store))["bench-moves"]).toEqual({
+      ...{ lastTs: NOW, goodTs: NOW, failed: null },
+      unread: [{ what: "the bots", sinceTs: NOW }],
+    })
+  })
+
   it("logs a job that breaks and one that never stops, once each", async () => {
     await call(
       cronJob("news", 60, () => Promise.reject(new Error("Broken."))),

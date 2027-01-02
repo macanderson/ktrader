@@ -114,7 +114,7 @@ export const legOf = (
 }
 
 /** The two bots from before the list, as the owner's own job has them and not as an agent. */
-export const botsOfOwner = async (
+const botsOfOwner = async (
   tools: TestTools
 ): Promise<Record<BotSide, BotTools>> => ({
   paper: { ...(await tools.bot("paper")), caller: "person" },

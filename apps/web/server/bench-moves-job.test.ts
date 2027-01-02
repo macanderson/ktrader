@@ -82,7 +82,7 @@ async function expectTheSame(): Promise<StrategyBench> {
 it("writes where each leg stands the first time, and then what moved", async () => {
   const { heron } = await makeBothTell()
   const began = await look()
-  expect(began.did).toEqual({ state: "looked", unread: [] })
+  expect(began).toMatchObject({ did: { state: "looked" }, unread: [] })
   expect(told(await log())).toEqual([
     [WITH_MONEY.id, ETHER, null, "live"],
     [ON_PAPER.id, SOLANA, null, "paper"],
@@ -113,6 +113,57 @@ it("writes where each leg stands the first time, and then what moved", async () 
     ...{ candidate: 1, numbers: { needs: barAt(1) } },
   })
   await expectTheSame()
+})
+
+it("moves nothing back when another run saw more while this one read the bench", async () => {
+  const { heron } = await makeBothTell()
+  await look()
+  const first = told(await log())
+  const { tools } = world
+  const { documents } = await tools.store.list("")
+  const old = new Map(
+    await Promise.all(
+      documents.map(
+        async ({ name }) => [name, await tools.store.read(name)] as const
+      )
+    )
+  )
+  await ask("bot_stop", { bot: heron })
+  // This run reads the bench as it was. Once it has begun to, the other one runs from beginning to end.
+  let other: Promise<unknown> | undefined
+  const store = {
+    ...tools.store,
+    read: async (name: string) => {
+      other ??= look()
+      await other
+      return old.get(name) ?? null
+    },
+  }
+  await lookAtBench({
+    ...{ ...tools, store },
+    bot: async (side) => ({ ...(await tools.bot(side)), store }),
+  })
+  expect(other).toBeDefined()
+  expect(told(await log())).toEqual([
+    [WITH_MONEY.id, ETHER, "live", "idle"],
+    ...first,
+  ])
+  await expectTheSame()
+})
+
+it("gives a row the time after the bench was read, so it tells of nothing that is younger", async () => {
+  await makeBothTell()
+  const { store, clock } = world.tools
+  const read = store.read.bind(store)
+  vi.spyOn(store, "read").mockImplementation((name) => {
+    clock.now += 1_000
+    return read(name)
+  })
+  const began = clock.now
+  await lookAtBench(world.tools)
+  const ended = clock.now
+  expect(ended).toBeGreaterThan(began)
+  expect((await log()).map(({ at }) => at)).toEqual([ended, ended])
 })
 
 it("waits for the stake of a bot with real money that was just started", async () => {
@@ -185,8 +236,8 @@ it("writes nothing that a silent storage only seems to say", async () => {
   vi.spyOn(console, "error").mockReturnValue(undefined)
   for (const part of ["", "control.json", "status.json", "candidates"]) {
     down((name) => name.includes(part))
-    const { did, left, failed } = await look()
-    expect(did.unread.length, part).toBeGreaterThan(0)
+    const { unread, left, failed } = await look()
+    expect(unread?.length, part).toBeGreaterThan(0)
     expect(left).toContain("The next run looks again.")
     expect(failed).toBeUndefined()
     expect(await log(), part).toEqual(before)
@@ -205,11 +256,13 @@ it("does nothing where nothing would outlive it, or where it would write is not 
     "no_file_storage"
   )
   const none = { ...tools, openDb: () => Promise.resolve(null) }
-  const { did, missing } = await lookAtBench(none)
+  const { did, missing, unread } = await lookAtBench(none)
   expect({ did, missing }).toEqual({
-    did: { state: "no_database", unread: [] },
+    did: { state: "no_database" },
     missing: ["database"],
   })
+  // It did not look, which is not the same as having read everything.
+  expect(unread).toBeUndefined()
   expect(await log()).toEqual([])
 })
 

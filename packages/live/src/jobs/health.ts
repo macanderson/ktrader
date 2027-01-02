@@ -2,8 +2,9 @@
  * Whether the scheduled jobs do their work: which one is late, and why. For
  * `/api/jobs/health`, which somebody outside Vercel can ask every few minutes.
  *
- * A job is late in two ways. No run of it ended well for too long, or its runs end
- * well and what they are there for falls behind all the same. What the bot's server
+ * A job is late in two ways. No run of it ended well for too long (a new one has that
+ * long for its first: `known-jobs.ts`), or its runs end well and what they are there for
+ * falls behind all the same. What the bot's server
  * learned in place of a job counts as behind (`standInFrom` of `Freshness`), and so
  * does learning that goes on and takes in no finished market (`isUntaught`).
  *
@@ -57,6 +58,7 @@ import type { Freshness } from "./readers"
 import type { Missing } from "./report"
 import { sumOfDay } from "./last-day"
 import { NONE_GIVEN_UP, readResultsState } from "./results"
+import { readKnownJobs } from "./known-jobs"
 import type { GivenUp } from "./results"
 import { JOBS, NO_REQUESTS, readRuns } from "./runs"
 import type { JobName, JobRun, KalshiCounts } from "./runs"
@@ -127,6 +129,12 @@ const LEARNING_LATE_MS = 6 * HOUR
  * by then the next one has to be on it for this long, or a stop would go unsaid.
  */
 const RESULTS_LATE_MS = 2 * HOUR
+/**
+ * For how long a job may go without something that it reads (`JobReport.unread`) while its runs end
+ * well. A store that is silent for an hour is no news. A document that is damaged, or that this
+ * version cannot read, stays so until somebody mends it.
+ */
+const UNREAD_LATE_MS = DAY
 /** A day of hourly contracts takes a run of its own, and the bulk readers take turns. */
 const DAYS_LATE_MS = 12 * HOUR
 
@@ -344,13 +352,15 @@ export async function jobsHealth({
       news: [],
     }
 
-  const [runs, journal, freshness, results, manifests] = await Promise.all([
-    readRuns(store),
-    readJournalState(store),
-    loadFreshness(store),
-    readResultsState(store),
-    listDatasets(store),
-  ])
+  const [runs, known, journal, freshness, results, manifests] =
+    await Promise.all([
+      readRuns(store),
+      readKnownJobs(store),
+      readJournalState(store),
+      loadFreshness(store),
+      readResultsState(store),
+      listDatasets(store),
+    ])
   const incomplete = incompleteDays(manifests)
   const late = new Set<JobName>()
   const problems: string[] = []
@@ -359,12 +369,15 @@ export async function jobsHealth({
     problems.push(why)
   }
 
+  // A job that is not known yet is new: the next run of any job that ends writes it down. Where
+  // no run of any job ever ended, all of them are late.
+  const newTs = JOBS.some((job) => runs[job] !== null) ? now : 0
   const jobs = Object.fromEntries(
     JOBS.map((job) => {
       const run = runs[job]
       const lateAfterMs = LATE_AFTER_MS[job]
-      const isOld =
-        !elsewhere.includes(job) && now - (run?.goodTs ?? 0) > lateAfterMs
+      const sinceTs = run?.goodTs ?? known[job] ?? newTs
+      const isOld = !elsewhere.includes(job) && now - sinceTs > lateAfterMs
       if (isOld)
         markLate(
           job,
@@ -376,6 +389,12 @@ export async function jobsHealth({
                 : `Its last good run ended at ${when(run.goodTs)}.`
           }${run?.failed ? ` The last one failed: ${run.failed}` : ""}`
         )
+      for (const { what, sinceTs } of run?.unread ?? [])
+        if (now - sinceTs > UNREAD_LATE_MS)
+          markLate(
+            job,
+            `The ${job} job could not read all of ${what} since ${when(sinceTs)}, so what it writes down has gaps.`
+          )
       const kalshi = sumOfDay(run?.kalshi ?? [], now, NO_REQUESTS)
       return [
         job,

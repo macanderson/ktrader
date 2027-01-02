@@ -56,6 +56,8 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
     left: string | null
     /** Why the job did not do its main task. Not there when it did. */
     failed?: string
+    /** What a good run could not read, in words. Not there when it did not look or never says. */
+    unread?: string[]
   }
   ```
 
@@ -97,7 +99,8 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
   and the whole report. A failed run is logged as an error. Whoever calls
   without the secret leaves no line.
 - **The last good run.** Every run writes `jobs/runs/<job>.json`: when it ended, when
-  one last ended well, and why the last one failed. See "Are the jobs well?" below.
+  one last ended well, why the last one failed, and since when something could not be read. It also
+  adds a job that is new to `jobs/known.json`. See "Are the jobs well?" below.
 
 - **Nothing has to be connected.** Without the Blob store the minute and news jobs
   keep what they write in memory, where it lasts as long as the process. The
@@ -957,7 +960,8 @@ and forth has a row each time, stands in `packages/core/src/bench/moves.ts`.
 
 - **It changes nothing else.** No bot, stake, setting, order or document. Its test compares every other table and every document.
 - **What is not known moves nothing.** A source that does not answer is in `unread`, and a leg that it could move waits for the next
-  run. So a time in the log is when the job saw the change, up to an hour after it, or longer after an outage.
+  run. After a day of that the job is late. The alarm names the source, such as the bots with real money, and never which rule in it
+  could not be read. The stake of a bot with real money that has not said yet that its run trades the leg is not known either. So a time in the log is when the job saw the change, up to an hour after it, or longer after an outage.
 - **The first row of a leg** has no state before it: the log saw it there first and does not know since when it stood there.
 - **No move by hand.** There is no capability `bench_move`: a state is worked out from what is stored, so it moves when the bot, the
   candidate or the version behind it does.
@@ -1105,6 +1109,11 @@ interface JobsHealth {
   (news), 30 minutes (record), an hour (history, factory), two and a half hours (pack) or three
   hours (archive, bench-moves, books, bot-records, candidates, nights, repair, scores, search, shepherd, track, underlying-values, watch). Kalshi's weekly maintenance takes two hours. No odds can be
   written down in it, so the minute job is late then.
+- A job that is new has as long for its first good run, from the moment that it is known: when the first run
+  of any job ends in the new version (`known-jobs.ts`), a minute after the deploy at the latest. One that never
+  runs is late after that. Where no run of any job ever ended, all of them are late.
+- It is late as well when its runs count as good and something that it reads has not come for more than a day
+  (`unread` of its report, `UNREAD_LATE_MS`), such as a damaged document. So far the bench-moves job says what it could not read.
 - It is also late when its runs end well and its work falls behind all the same:
   learning by more than six hours, the journal's copy by more than one, finished days
   of the datasets or the archive by more than twelve, a coin's night by more than three, and
@@ -1220,7 +1229,8 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `bot/<userId>/books-check.json`             | books                    | `BooksCheck`: the days on paper, both sides of each difference. Under `real/` those with real money. The newest 400. Cash: per bot               |
 | `underlyings/<id>/<yyyy-mm-dd>.json.gz`     | underlying-values        | `UnderlyingDay`, gzip: `{ source, closed, events, without, seconds, minutes }`. A saved value never changes                                      |
 | `jobs/underlying-values.json`               | underlying-values        | `UnderlyingsKept`: `{ pausedUntil, kept }`, how far it has come with each underlying                                                             |
-| `jobs/runs/<job>.json`                      | every job                | `JobRun`: `{ lastTs, goodTs, failed, kalshi }`                                                                                                   |
+| `jobs/runs/<job>.json`                      | every job                | `JobRun`: `{ lastTs, goodTs, failed, kalshi, unread }`                                                                                           |
+| `jobs/known.json`                           | every job                | `KnownJobs`: when each job was first known, by its name                                                                                          |
 | `jobs/leases/kalshi.json`                   | bulk readers             | `{ holder, until, wantedUntil, line }`: who reads Kalshi's past right now, and who waits                                                         |
 | `jobs/earlier-datasets.json`                | history                  | `FilledDay` by dataset: `{ coin, to, failures }`, the earlier day that is next                                                                   |
 | `jobs/leases/<job>.json`                    | minute, history, archive | `{ holder, until }` under `learning`, `history` and `archive`: which run of the job is at work                                                   |

@@ -36,16 +36,25 @@ export interface BenchMovesTools extends JobTools {
   bots: () => Promise<Record<BotSide, BotTools>>
 }
 
+/**
+ * How many rows were written is not said here or in the log of the run: it could tell an agent how
+ * a candidate on sealed markets stands (`@ktrader/live/bench-moves-sealed`).
+ */
 export interface BenchMovesDid {
   /** `no_log`: the database is from before the table. `not_written`: it takes no rows now. */
   state: "looked" | "no_file_storage" | "no_database" | "no_log" | "not_written"
-  /**
-   * What of the bench could not be read. A leg that it could move has no new row.
-   *
-   * How many rows were written is not said here or in the log of the run: it could tell an agent
-   * how a candidate on sealed markets stands (`@ktrader/live/bench-moves-sealed`).
-   */
-  unread: BenchSource[]
+}
+
+/**
+ * What of the bench could not be read, for the report. It names a source and never what in it: a
+ * rule of the judge that cannot be read may be one on sealed markets.
+ */
+const SOURCE_WORDS: Readonly<Record<BenchSource, string>> = {
+  real_bots: "the bots with real money",
+  paper_bots: "the bots on paper",
+  judge: "the candidates and their tests",
+  versions: "the versions of the strategies",
+  trades: "the trades of the bots",
 }
 
 const SOME_UNREAD =
@@ -83,22 +92,23 @@ export async function runBenchMoves(
   const startedTs = clock.now()
   const ends = (
     state: BenchMovesDid["state"],
-    unread: BenchSource[] = [],
+    unread?: readonly BenchSource[],
     {
       missing = [],
       failed = null,
     }: { missing?: "database"[]; failed?: string | null } = {}
   ): JobReport<BenchMovesDid> =>
     reportOf(BENCH_MOVES, tools, startedTs, {
-      did: { state, unread },
-      left: unread.length > 0 ? SOME_UNREAD : null,
+      did: { state },
+      left: unread?.length ? SOME_UNREAD : null,
+      unread: unread?.map((source) => SOURCE_WORDS[source]),
       ...{ missing, failed },
     })
 
   // An empty store answers every question with "nothing there", and every leg would be gone.
   if (store.kind === "memory") return ends("no_file_storage")
   const db = await tools.openDb()
-  if (!db) return ends("no_database", [], { missing: ["database"] })
+  if (!db) return ends("no_database", undefined, { missing: ["database"] })
   const bots = await tools.bots()
   const { viewer } = bots.paper
   // Before the bench: of two runs at once, the one that read an older bench then finds its place taken.

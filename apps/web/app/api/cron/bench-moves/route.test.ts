@@ -1,42 +1,57 @@
 /**
- * A run of the bench-moves job whose rows the database refuses, started as the scheduler does it.
- * Two worlds: in one the judge said yes to a candidate on sealed markets since the last run, in the
- * other it did not. Whatever an agent can ask for after the run has to be the same in both,
- * letter for letter. Every bot and number is made up.
+ * The address of the bench-moves job, called as the scheduler does it, and what an agent and the
+ * owner learn of a run afterwards. The seal is on. In this order:
+ *
+ * 1. whose eyes it looks with
+ * 2. rows that the database refuses, in two worlds: in one the judge said yes to a candidate on
+ *    sealed markets since the last run, in the other it did not. Whatever an agent can ask for
+ *    after the run has to be the same in both, letter for letter.
+ * 3. a part of the bench that stays unread, and the alarm for it
+ *
+ * What the job writes: `server/bench-moves-job.test.ts`. Every bot and number is made up.
  */
 import { listBenchMoves, NO_BENCH_LOG } from "@ktrader/db"
-import type { DocumentStore } from "@ktrader/db"
+import type * as DbModule from "@ktrader/db"
+import type { Db, DocumentStore } from "@ktrader/db"
 import { sql } from "drizzle-orm"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { cronJob } from "../app/api/cron/cron"
-import { createHealth } from "../app/api/jobs/health/health"
-import { runBenchMoves } from "./bench-moves-job"
-import { startJob } from "./capabilities/job"
+import type { StrategyBench } from "../../../../server/capabilities/bench"
+import { startJob } from "../../../../server/capabilities/job"
 import {
   barAt,
   benchWorld,
   BITCOIN,
-  botsOfOwner,
   ETHER,
   JUDGED,
   runOf,
   WITH_MONEY,
-} from "./testing/bench"
-import { OWNER } from "./testing/tools"
+} from "../../../../server/testing/bench"
+import { OWNER } from "../../../../server/testing/tools"
+import { createHealth } from "../../jobs/health/health"
+import { GET } from "./route"
 
+const opened = vi.hoisted(() => ({
+  db: (): Promise<unknown> => Promise.resolve(null),
+}))
+vi.mock("@ktrader/db", async (original) => ({
+  ...(await original<typeof DbModule>()),
+  getDb: () => opened.db() as Promise<Db | null>,
+}))
 vi.mock("@ktrader/live/jobs/seal-lifted", () => ({ JANUARY_TEST_RESULT: null }))
 vi.mock("next/server", () => ({ connection: () => Promise.resolve() }))
 
 const HOUR = 3_600_000
 const SECRET = "a-made-up-secret-for-the-scheduler"
-const { world, ask, says, makeBot, writeDown, judge } = benchWorld()
+const { world, ask, asPerson, says, makeBot, writeDown, judge, fileOf } =
+  benchWorld()
 
 const lines: string[] = []
 beforeEach(() => {
   // PGlite needs its timers.
   vi.useFakeTimers({ toFake: ["Date"] })
   vi.stubEnv("CRON_SECRET", SECRET)
+  opened.db = () => world.tools.openDb()
   lines.length = 0
   for (const part of ["log", "error", "warn", "info"] as const)
     vi.spyOn(console, part).mockImplementation((line: unknown) => {
@@ -74,16 +89,8 @@ async function refuse(when = "true"): Promise<void> {
   )
 }
 
-/** The address of the job, as `app/api/cron/bench-moves/route.ts` has it, on the storage of the test. */
-const handler = cronJob("bench-moves", 300, (tools) =>
-  runBenchMoves({
-    ...tools,
-    openDb: world.tools.openDb,
-    bots: () => botsOfOwner(world.tools),
-  })
-)
 const call = (): Promise<Response> =>
-  handler(
+  GET(
     new Request("https://ktrader.test/api/cron/bench-moves", {
       headers: { authorization: `Bearer ${SECRET}` },
     })
@@ -102,16 +109,14 @@ const LEFT = [
   [BITCOIN, null, "candidate"],
 ]
 
-/** One world from its beginning to the run that is refused, and all that an agent can learn after it. */
-async function told(
-  wealth: number,
-  refused: string | undefined
-): Promise<{ agent: string[]; status: number; log: unknown[] }> {
+const later = (hours = 1): void => {
+  world.tools.clock.now += hours * HOUR
+  vi.setSystemTime(world.tools.clock.now)
+}
+
+/** A bot with real money that trades, and a candidate on sealed markets that the judge has. One run has seen both. */
+async function began(): Promise<{ heron: string }> {
   connect(world.tools.store)
-  const later = (): void => {
-    world.tools.clock.now += HOUR
-    vi.setSystemTime(world.tools.clock.now)
-  }
   const heron = await makeBot("Heron", WITH_MONEY, ETHER, {
     ...{ money: "real", series: ETHER, sharePercent: 40 },
   })
@@ -121,7 +126,21 @@ async function told(
   later()
   expect((await call()).status).toBe(200)
   expect(await log()).toEqual(LEFT)
+  world.tools.checks.jobs = createHealth({
+    store: () => world.tools.store,
+    viewer: () => Promise.resolve(OWNER),
+    env: { DATABASE_URL: "made up" },
+    now: world.tools.now,
+  })
+  return { heron }
+}
 
+/** One world from its beginning to the run that is refused, and all that an agent can learn after it. */
+async function told(
+  wealth: number,
+  refused: string | undefined
+): Promise<{ agent: string[]; status: number; log: unknown[] }> {
+  const { heron } = await began()
   // A leg on open markets moves in both worlds.
   await ask("bot_stop", { bot: heron })
   await judge(wealth)
@@ -130,12 +149,6 @@ async function told(
   lines.length = 0
   const answer = await call()
   const agent = [answer.status.toString(), await answer.text(), ...lines]
-  world.tools.checks.jobs = createHealth({
-    store: () => world.tools.store,
-    viewer: () => Promise.resolve(OWNER),
-    env: { DATABASE_URL: "made up" },
-    now: world.tools.now,
-  })
   world.tools.startJob = (job) =>
     startJob(job, { CRON_SECRET: SECRET }, () => call())
   for (const [name, input] of [
@@ -152,6 +165,19 @@ async function told(
     )
   return { agent, status: answer.status, log: await log() }
 }
+
+it("looks as the owner's own job, so the log has what no agent may hear", async () => {
+  await began()
+  await judge(barAt(1))
+  later()
+  expect((await call()).status).toBe(200)
+  expect(await log()).toEqual([[BITCOIN, "candidate", "ready"], ...LEFT])
+  expect((await asPerson()).moves?.[0]?.to).toBe("ready")
+  const { moves } = (await ask("bench_read", { most: 500 })) as StrategyBench
+  expect(moves?.map(({ series, to }) => [series, to])).toEqual([
+    [ETHER, "live"],
+  ])
+})
 
 describe("tells an agent nothing of what moved", () => {
   /** The same as `beforeEach` of `benchWorld`, for the second world of a test. */
@@ -180,5 +206,51 @@ describe("tells an agent nothing of what moved", () => {
     const open = [ETHER, "live", "idle"]
     expect(moved.log).toEqual([open, ...LEFT])
     expect(still.log).toEqual(moved.log)
+  })
+})
+
+describe("speaks up when a part of the bench stays unread for a day", () => {
+  const problems = async (): Promise<string[]> => {
+    const { jobs } = (await ask("system_health", {})) as {
+      jobs: { problems: string[] }
+    }
+    return jobs.problems.filter((one) => one.includes("bench-moves"))
+  }
+  /** Runs for a day and an hour. All of them count as good. */
+  const aDay = async (): Promise<void> => {
+    for (const hours of [1, 12, 13]) {
+      expect(await problems()).toEqual([])
+      later(hours)
+      expect((await call()).status).toBe(200)
+    }
+  }
+
+  it("for a bot with real money whose commands are damaged", async () => {
+    const { heron } = await began()
+    const bot = { id: heron, side: "real" } as const
+    await world.tools.store.write(fileOf(bot, "control.json"), "not json")
+    await aDay()
+    expect(await problems()).toEqual([
+      expect.stringMatching(
+        /^The bench-moves job could not read all of the bots with real money since .* UTC, so what it writes down has gaps\.$/
+      ),
+    ])
+  })
+
+  it("for a rule of the judge that this version cannot read, and not for which", async () => {
+    await began()
+    const name = "watch/candidates.json"
+    const saved = await world.tools.store.read(name)
+    const list = JSON.parse(new TextDecoder().decode(saved?.body)) as {
+      entries: { body: object }[]
+    }
+    for (const entry of list.entries) entry.body = { schema: 9_999 }
+    await world.tools.store.write(name, JSON.stringify(list))
+    await aDay()
+    const [problem, ...others] = await problems()
+    expect(others).toEqual([])
+    expect(problem).toMatch(
+      /^The bench-moves job could not read all of the candidates and their tests since .* UTC, so what it writes down has gaps\.$/
+    )
   })
 })
