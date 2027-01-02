@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
 
+import type { IssueServer } from "@ktrader/agent/issues"
 import type { CodingServer } from "@ktrader/agent/sessions"
 import { getDb, getDocuments } from "@ktrader/db"
 import type { Db, DocumentStore, Viewer } from "@ktrader/db"
@@ -25,6 +26,7 @@ import type { Answer } from "../http"
 import { getDeadline, waitUntil } from "../running"
 
 import { codingServer } from "./coding"
+import { issueServer } from "./issues"
 import { startJob } from "./job"
 import { type Studies, studiesOf } from "./study-runs"
 
@@ -52,6 +54,8 @@ export interface Tools {
   startJob: typeof startJob
   /** Stella's server, for the coding sessions. Null when this deployment has none. */
   coding: CodingServer | null
+  /** Stella's server, which asks GitHub for the issues. Null when this deployment has none. */
+  issues: IssueServer | null
   /** Starts runs of the Study workflow. Null without `LAB_GITHUB_TOKEN`. */
   studies: Studies | null
   /** Keeps this function alive for work that goes on after its answer. */
@@ -103,6 +107,7 @@ export function openTools(viewer: Viewer): Tools {
     },
     startJob,
     coding: codingServer(process.env),
+    issues: issueServer(process.env),
     studies: studiesOf(process.env),
     waitUntil,
     cutOffTs: () => getDeadline()?.getTime() ?? now() + LONGEST_MS,

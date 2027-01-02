@@ -15,6 +15,7 @@ import { experimentChanges } from "./experiments"
 import { experimentImport } from "./experiments-import"
 import { experimentReaders } from "./experiments-read"
 import type { Changes, Readers } from "./handler"
+import { issueChanges, issueReaders } from "./issues"
 import { readOverview } from "./lab-overview"
 import { marketReaders } from "./market"
 import { readRecord } from "./record-read"
@@ -37,6 +38,7 @@ export const READERS: Readers = {
   lab_overview: readOverview,
   ...changeReaders,
   ...codingReaders,
+  ...issueReaders,
   ...botListReaders,
   arxiv_search: searchArxiv,
   ...webReaders,
@@ -56,5 +58,6 @@ export const CHANGES: Changes = {
   ...runChanges,
   ...strategyRecordChanges,
   ...codingChanges,
+  ...issueChanges,
   ...botListChanges,
 }
