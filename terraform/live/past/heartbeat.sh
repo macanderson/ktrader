@@ -6,8 +6,9 @@ set -euo pipefail
 settings=${PAST_SETTINGS:-/etc/ktrader-past}
 # Kalshi's weekly pause takes two hours. The program renews the file `answered` with its answers.
 quiet=$((3 * 3600))
-# A walk stores an hour of trades or a day of candles at once, and a day of candles takes hours (README.md, "How
-# long it takes"). This second limit finds a walk that asks the same over and over and cannot store it.
+# A walk stores an hour of trades or a day of candles at once, and a day of candles takes hours ("How long
+# candles take" in apps/lake/past/README.md). This second limit finds a walk that asks the same over and over and
+# cannot store it.
 still_trades=$((24 * 3600))
 still_candles=$((72 * 3600))
 beat() {
