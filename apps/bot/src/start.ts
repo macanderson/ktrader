@@ -724,7 +724,11 @@ export async function runBot(
       let allotment: Allotment | null = null
       const turns = new TurnLog({ store, viewer: owner })
       turnLogs.set(bot.id, turns)
-      const study = new StudyLog({ store, viewer: owner, now: clock.now })
+      const study = new StudyLog({
+        store,
+        viewer: owner,
+        now: () => clock.now(),
+      })
       studyLogs.set(bot.id, study)
       return new Trader({
         store,

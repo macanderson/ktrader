@@ -164,6 +164,8 @@ import {
   latenessOf,
   speedReport,
 } from "@ktrader/core/records/speed"
+import { turnInput } from "@ktrader/core/records/study-log"
+import type { TurnNote } from "@ktrader/core/records/study-log"
 import {
   countLeg,
   countRun,
@@ -171,8 +173,6 @@ import {
   turnReport,
 } from "@ktrader/core/records/turn-counts"
 import type { CountKey, TurnOutcome } from "@ktrader/core/records/turn-counts"
-import { turnInput } from "@ktrader/core/records/study-log"
-import type { TurnNote } from "@ktrader/core/records/study-log"
 import type { Account, FeesOf } from "@ktrader/core/risk/account"
 import {
   drawdown,
@@ -624,7 +624,6 @@ const OF_THE_BOT: ReadonlySet<News["kind"]> = new Set([
   "saved history",
 ])
 
-/** One look: the copy of the state it works on, and what it wants done once that copy is saved. */
 /** A decision of one strategy about one market: what it saw, and what the rule remembered of the market before it. */
 interface Judged {
   leg: TradedLeg
@@ -632,6 +631,7 @@ interface Judged {
   before: RuleState
 }
 
+/** One look: the copy of the state it works on, and what it wants done once that copy is saved. */
 interface Look {
   now: number
   draft: Books

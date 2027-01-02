@@ -6,7 +6,6 @@
  * 3. a whole process on paper: what is in the store in the end
  */
 import type {
-  LostNote,
   OrderNote,
   StudyLine,
   TurnNote,
@@ -96,7 +95,7 @@ describe("StudyLog", () => {
     for (let n = 0; n < MOST_LINES + 3; n++) log.add(turn(DAY + n))
     await log.close()
     const [lost, oldest] = await readStudyLog(store, OWNER, ALL)
-    expect(lost).toEqual({ kind: "lost", ts: DAY, lines: 3 } as LostNote)
+    expect(lost).toEqual({ kind: "lost", ts: DAY, lines: 3 })
     expect(oldest).toEqual(turn(DAY + 3))
   })
 

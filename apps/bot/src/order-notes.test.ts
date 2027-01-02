@@ -278,8 +278,9 @@ describe("the place in the line of an order that waits", () => {
     await other.goTo(700)
     other.log.close("another bot")
     expect(other.notes).toEqual([])
+    other.tell("canceled")
     other.log.close("real")
-    expect(other.notes).toMatchObject([{ status: "resting", overTs: null }])
+    expect(other.notes).toMatchObject([{ status: "canceled" }])
     expect(other.notes[0]?.queue).toHaveLength(2)
     await other.goTo(5_000)
     expect(other.asked).toHaveLength(2)
@@ -373,7 +374,7 @@ describe("an order on paper", () => {
     )
     const log = new OrderNotes({
       clock: {
-        ...{ now: () => desk.now, every: systemClock.every },
+        ...{ ...systemClock, now: () => desk.now },
         // The end of a note waits for time that the bench does not have.
         after: (_ms, run) => systemClock.after(0, run),
       },

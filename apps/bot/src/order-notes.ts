@@ -99,6 +99,10 @@ export class OrderNotes {
   constructor(private readonly options: OrderNotesOptions) {}
 
   hear(event: LiveEvent, now: number): void {
+    quietly(() => this.look(event, now))
+  }
+
+  private look(event: LiveEvent, now: number): void {
     switch (event.type) {
       case "hello":
         // What was seen before it is out of date. The markets and their books come again.
@@ -123,7 +127,10 @@ export class OrderNotes {
             this.see(quote.ticker, { heardTs: now, quote })
         }
         return
-      default:
+      case "bye":
+      case "health":
+      case "index":
+      case "prints":
         return
     }
   }
@@ -253,6 +260,8 @@ export class OrderNotes {
   /** The order is over. One that waited is asked about once more, and then its note is complete. */
   private askLast(one: Followed): void {
     const { request, order } = one
+    // `close` gave its note away meanwhile.
+    if (this.followed.get(request.clientId) !== one) return
     // An order that took all it wanted was never in a line, and one that was turned down never got there.
     if (
       !asksExchange(one) ||
@@ -312,9 +321,9 @@ export class OrderNotes {
     const { tif, postOnly, reduceOnly, expiresTs } = request
     if (!this.followed.delete(clientId)) return
     one.stopWaiting()
-    // The gateway turned it down itself, so there was no order.
-    if (gateway.reachOf?.(clientId) === "kept") return
     quietly(() => {
+      // The gateway turned it down itself, so there was no order.
+      if (gateway.reachOf?.(clientId) === "kept") return
       one.keep({
         ...{ kind: "order", ts: one.sentTs, runId: null, mode: gateway.mode },
         ...{ clientId, orderId: order?.orderId ?? null },
