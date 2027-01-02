@@ -107,6 +107,6 @@ it("writes down whatever a bot is told", () => {
   for (const { name, effect } of listAll())
     if (name.startsWith("bot_") && effect === "read")
       expect(name).toMatch(
-        /^bot_(status|history|report|activity|ledger|delays|capture|review)$/
+        /^bot_(status|history|report|activity|ledger|positions|delays|capture|review)$/
       )
 })

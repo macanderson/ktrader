@@ -37,6 +37,7 @@ import { GET as getAccounts } from "./bot/accounts/route"
 import { GET as getBotActivity } from "./bot/activity/route"
 import { POST as postCommand } from "./bot/commands/route"
 import { GET as getBotHistory } from "./bot/history/route"
+import { GET as getBotMarks } from "./bot/marks/route"
 import { GET as getBotReport } from "./bot/report/route"
 import { GET as getBotWatch } from "./bot/watch/route"
 import { POST as postOwnPrice } from "./bot/own-trades/route"
@@ -145,6 +146,7 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
   ["GET /api/bot/accounts", () => getAccounts()],
   ["GET /api/bot/activity", () => getBotActivity()],
   ["GET /api/bot/history", () => getBotHistory(get("/api/bot/history"))],
+  ["GET /api/bot/marks", () => getBotMarks(get("/api/bot/marks"))],
   ["GET /api/bot/report", () => getBotReport(get("/api/bot/report"))],
   ["GET /api/bot/watch", () => getBotWatch(get("/api/bot/watch"))],
   [
