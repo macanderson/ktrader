@@ -561,11 +561,18 @@ forms too: how an experiment on the sealed weeks ends cannot be written down the
 
 `/lab/bench` shows every leg, a strategy version on one series, with its state, its evidence and what it needs for the next
 state. `packages/core/src/bench/leg-state.ts` has the rule and `apps/web/server/capabilities/bench-legs.ts` says where each fact
-comes from. The state is worked out as somebody asks: nothing stores it and no bot goes by it. What nobody works out is null and
+comes from. The state is worked out as somebody asks: no bot goes by it. What nobody works out is null and
 "not known", never 0. So is every count and need that rests on a source in `unread` (`packages/core/src/bench/states.ts` says
 which), and a leg that the source could move says so. A bot is on, off or, while its commands cannot be read, neither: `isOn` is
 null. A silent bot keeps the stake of its last report, with the time of it. An agent hears nothing of how a trial on sealed markets stands, and nothing of another trial that would
 tell it (`packages/live/src/candidate-sealed.ts`).
+
+When a leg moves, the table `bench_moves` has it: from where, to where, when, the condition with its numbers, and the experiment, the
+candidate and the bots behind it. The job `bench-moves` looks once an hour (`docs/jobs.md`), and rows are only added.
+`bench_read` tells the last ten that fit the question, and `since` for each leg. `from` null is where the log first saw a leg and no
+move. There is no `bench_move` by hand: whoever wants another state changes the bot, the candidate or the version behind it.
+An agent is not told a row that could tell how a trial on sealed markets stands, nor how many there are
+(`packages/live/src/bench-moves-sealed.ts`).
 
 `/lab/gaps` shows the gap scanner, which trades on paper alone, and `gap_scan_switch` switches it on and off
 (docs/gap-scan.md). `system_health` tells under `jobs.gapScan` whether it does what its switch says.

@@ -1354,7 +1354,7 @@ Notes for whoever wires a page:
     and names the days under `sealedDaysLeftOut`; `backtest_look` is refused and the rule keeps
     its look; results, K scores and journal entries that rest on them are withheld.
     So is the trial of a candidate on those markets, with what the other trials would tell of it
-    (`candidate-sealed.ts`).
+    (`candidate-sealed.ts`). The same goes for the log of moves of the bench (`bench-moves-sealed.ts`).
     What the bots saw offered in the order books of those markets is sealed too, and that holds for
     every test, also a person's and a nightly one: `book-offers.ts` leaves it out, so that the page and
     a program get the same result. Until the seal is lifted, a test on Bitcoin's 15 minutes cuts no order
