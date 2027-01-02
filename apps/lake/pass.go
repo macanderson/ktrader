@@ -456,6 +456,11 @@ var loaderSettings = map[string]string{
 	// Types on one line, so that the columns of a table can be compared as text.
 	"print_pretty_type_names": "0",
 	"log_comment":             "the loader, apps/lake",
+	// No bloom filters. Every file is sorted by ticker and has a page index, so they find nothing
+	// that the sort order does not, and they were 11 to 36 percent of a file's bytes.
+	"output_format_parquet_write_bloom_filter": "0",
+	// The codec is ClickHouse's own, zstd. README.md, "How the Parquet is written", has the levels tried.
+	"output_format_compression_level": "9",
 }
 
 // round is one turn of `lake load`: the newest hours, now and then both days, one day of the backlog.
