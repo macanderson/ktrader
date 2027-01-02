@@ -3,25 +3,23 @@
 import { Button } from "@ktrader/ui/components/button"
 import {
   Sheet,
+  SheetClose,
   SheetContent,
-  SheetDescription,
   SheetHeader,
   SheetTitle,
   SheetTrigger,
 } from "@ktrader/ui/components/sheet"
-import {
-  KaiMark,
-  KaiName,
-  LoadingMark,
-  LoadingSteps,
-} from "@ktrader/ui/kit/brand"
-import { CheckIcon, CircleHelpIcon, SquarePenIcon, XIcon } from "lucide-react"
+import { BrandMark, LoadingMark } from "@ktrader/ui/kit/brand"
+import { SquarePenIcon, XIcon } from "lucide-react"
 import Link from "next/link"
 import * as React from "react"
 
 import { Approval } from "@/components/agent/approval"
 import { AgentChart } from "@/components/agent/chart"
 import { Composer } from "@/components/agent/composer"
+import { Log } from "@/components/agent/log"
+import { Markdown } from "@/components/agent/markdown"
+import { ThinkingStep, ToolCall } from "@/components/agent/step"
 import { ask, readAgentSettings } from "@/lib/agent/client"
 import { type Link as ChatLink, openLink } from "@/lib/agent/link"
 import { type AgentSettingsShown, answering } from "@/lib/agent/provider"
@@ -120,13 +118,14 @@ export function AgentPanel() {
         }
       >
         {/* The button makes an svg without a `size-` class 16 by 16. */}
-        <KaiMark className="size-5 sm:hidden" />
-        <span aria-hidden="true" className="max-sm:hidden">
-          <KaiName className="size-auto h-4" />
-        </span>
-        <span className="sr-only">{"kAI, the agent"}</span>
+        <BrandMark className="size-5 sm:size-4" />
+        <span className="max-sm:sr-only">K Agent</span>
       </SheetTrigger>
-      <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
+      {/* The page's own colour, so that the white answers stand out from it. */}
+      <SheetContent
+        showCloseButton={false}
+        className="gap-0 bg-background text-foreground data-[side=right]:w-full data-[side=right]:sm:max-w-xl"
+      >
         <Conversation />
       </SheetContent>
     </Sheet>
@@ -145,14 +144,10 @@ function Conversation() {
   const [settings, setSettings] = React.useState<AgentSettingsShown | null>(
     null
   )
-  const end = React.useRef<HTMLDivElement>(null)
 
   const items = thread.items.length + (pending ? 1 : 0)
   const last = thread.items.at(-1)
   const length = last && "text" in last ? last.text.length : 0
-  React.useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" })
-  }, [items, length])
 
   React.useEffect(() => {
     // Without them the message still goes out, and the server says what is wrong.
@@ -163,40 +158,45 @@ function Conversation() {
 
   return (
     <>
-      <SheetHeader className="border-b pr-24">
-        <SheetTitle>
-          <KaiName className="mb-1.5" />
-          <span className="sr-only">, the agent of ktrader</span>
+      <SheetHeader className="h-13 shrink-0 flex-row items-center gap-1 border-b py-0 pr-2 pl-4">
+        <SheetTitle className="mr-auto flex items-center gap-2.5 text-base headline">
+          <BrandMark className="h-5" />K Agent
         </SheetTitle>
-        <SheetDescription>
-          It can look at everything and run ktrader for you. It cannot send
-          money away.
-        </SheetDescription>
         {items > 0 && (
           <Button
             variant="ghost"
-            size="icon-sm"
+            size="icon"
             aria-label="Start a new conversation"
-            className="absolute top-3 right-12"
+            className="touch-target"
             disabled={isBusy}
             onClick={() => chat.startNew()}
           >
             <SquarePenIcon aria-hidden="true" />
           </Button>
         )}
+        <SheetClose
+          render={
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Close"
+              className="touch-target"
+            />
+          }
+        >
+          <XIcon aria-hidden="true" />
+        </SheetClose>
       </SheetHeader>
-      <div
-        role="log"
-        aria-label="Conversation"
-        aria-busy={isBusy}
-        className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-4"
+      <Log
+        isBusy={isBusy}
+        asked={
+          thread.items.filter(({ kind }) => kind === "user").length +
+          (pending ? 1 : 0)
+        }
+        grown={`${items} ${length} ${pending?.problem} ${stopProblem} ${isCutOff}`}
       >
         {items === 0 && (
           <div className="my-auto flex flex-col gap-2">
-            <p className="text-muted-foreground">
-              Ask about prices, results, strategies, or the bots, or tell it
-              what to change.
-            </p>
             {IDEAS.map((idea) => (
               <Button
                 key={idea}
@@ -211,7 +211,11 @@ function Conversation() {
         )}
         {thread.items.map((item, index) => (
           // Nothing in a conversation changes places.
-          <Entry key={index} item={item} />
+          <Entry
+            key={index}
+            item={item}
+            isRunning={isBusy && index === items - 1}
+          />
         ))}
         {pending && <Entry item={{ kind: "user", text: pending.text }} />}
         {pending?.problem !== undefined && (
@@ -236,20 +240,20 @@ function Conversation() {
         {isCutOff && (
           <p role="status" className="text-ui text-muted-foreground">
             {isBusy
-              ? "No connection. The agent goes on, and its answer shows here once the connection is back."
+              ? "No connection. K Agent goes on, and its answer shows here once the connection is back."
               : "No connection. Trying again."}
           </p>
         )}
         {isBusy &&
-          last?.kind !== "tool" &&
-          !(last && length > 0 && last.kind === "agent") && (
+          (pending ||
+            (last?.kind !== "tool" &&
+              !(last?.kind === "agent" && (length > 0 || last.thinking)))) && (
             <p className="flex items-center gap-2 text-ui text-muted-foreground">
               <LoadingMark className="h-6" />
               Thinking
             </p>
           )}
-        <div ref={end} />
-      </div>
+      </Log>
       {settings && <Missing settings={settings} />}
       <Composer
         settings={settings}
@@ -270,8 +274,8 @@ function Missing({ settings }: { settings: AgentSettingsShown }) {
   return (
     <p className="mx-3 mb-3 rounded-lg bg-warn-wash px-3 py-2 text-ui">
       {needsKey
-        ? "The agent needs the key of a model provider. "
-        : "The agent's own server is not connected yet. "}
+        ? "K Agent needs the key of a model provider. "
+        : "The server of K Agent is not connected yet. "}
       <Link
         href={settingsPath("agent")}
         className="font-medium underline underline-offset-3"
@@ -282,25 +286,37 @@ function Missing({ settings }: { settings: AgentSettingsShown }) {
   )
 }
 
-const TOOL_ICONS = { done: CheckIcon, failed: XIcon, unknown: CircleHelpIcon }
-const TOOL_WORDS = {
-  started: "",
-  done: "",
-  failed: ", did not work",
-  unknown: ", outcome unknown",
-}
-
-function Entry({ item }: { item: Item }) {
+/** What did not change is not drawn again while an answer comes in. */
+const Entry = React.memo(function Entry({
+  item,
+  isRunning = false,
+}: {
+  item: Item
+  /** More of it may still come. */
+  isRunning?: boolean
+}) {
   switch (item.kind) {
     case "user":
       return (
-        <p className="max-w-[85%] self-end rounded-xl bg-muted px-3 py-2 break-words whitespace-pre-wrap">
+        <p className="max-w-[85%] self-end rounded-xl bg-raised px-3 py-2 break-words whitespace-pre-wrap">
           {item.text}
         </p>
       )
     case "agent":
-      return item.text === "" ? null : (
-        <p className="break-words whitespace-pre-wrap">{item.text}</p>
+      return (
+        <>
+          {item.thinking && (
+            <ThinkingStep
+              text={item.thinking}
+              isRunning={isRunning && item.text === ""}
+            />
+          )}
+          {item.text !== "" && (
+            <div className="paper max-w-full self-start rounded-xl border bg-card px-3.5 py-2.5 text-foreground">
+              <Markdown text={item.text} isRunning={isRunning} />
+            </div>
+          )}
+        </>
       )
     case "problem":
       return (
@@ -311,20 +327,8 @@ function Entry({ item }: { item: Item }) {
     // For the model alone.
     case "event":
       return null
-    case "tool": {
-      const Icon = item.state === "started" ? null : TOOL_ICONS[item.state]
-      return (
-        <p className="-my-1 flex items-center gap-1.5 text-xs text-muted-foreground">
-          {Icon ? (
-            <Icon aria-hidden="true" className="size-3.5 shrink-0" />
-          ) : (
-            <LoadingSteps />
-          )}
-          {item.title}
-          {TOOL_WORDS[item.state]}
-        </p>
-      )
-    }
+    case "tool":
+      return <ToolCall step={item} />
     case "chart":
       return <AgentChart chart={item.chart} />
     case "approval":
@@ -340,4 +344,4 @@ function Entry({ item }: { item: Item }) {
         </p>
       )
   }
-}
+})

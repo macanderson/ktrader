@@ -190,6 +190,17 @@ it("says why when the agent's server cannot be reached", async () => {
   quiet.mockRestore()
 })
 
+it("sends the page each step with its input, its output and its time", async () => {
+  const { sent } = await say(ORDER, [START, { text: "It is on." }])
+  const steps = sent.filter((event) => event.type === "tool")
+  expect(steps).toMatchObject([
+    { state: "started", isChange: true },
+    { state: "done", ms: expect.any(Number) as number },
+  ])
+  expect(JSON.parse(steps[0]?.input ?? "")).toMatchObject({ bot: "real" })
+  expect(JSON.parse(steps[1]?.output ?? "")).toHaveProperty("done")
+})
+
 it("searches the web for what ktrader does not know, answers with links and counts the cost", async () => {
   const url = "https://example.com/feed"
   Object.assign(tools, {

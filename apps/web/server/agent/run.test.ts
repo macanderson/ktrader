@@ -277,6 +277,44 @@ it("goes on in the middle with no gaps and no doubles, and two tabs show the sam
   expect(web.lists.at(-2) ?? web.lists.at(-1)).not.toBe("0.0")
 })
 
+it("saves what it thought and each step without secrets, and another tab shows them too", async () => {
+  const secret = `ghp_${"a1".repeat(12)}`
+  const late = gate()
+  const { runner } = server([
+    { say: { ...LOOK, thought: `I use ${secret} and look.` } },
+    { say: { text: "It is off." }, after: late.opened },
+  ])
+  const web = api(runner)
+  const one = page(web.ask)
+  await one.link.send(`Look with ${secret}`)
+  const step = {
+    kind: "tool",
+    state: "done",
+    input: '{"bot":"real"}',
+    output: expect.stringContaining("{") as string,
+    ms: expect.any(Number) as number,
+  }
+  await vi.waitFor(() => expect(one.items()[2]).toMatchObject(step))
+  // In the middle of the answer.
+  const two = page(web.ask)
+  await vi.waitFor(() => expect(two.items()).toEqual(one.items()))
+  late.open()
+  for (const { link, items } of [one, two]) {
+    await vi.waitFor(() => expect(isAnswering(link.get().thread)).toBe(false))
+    expect(items()[1]).toEqual({
+      kind: "agent",
+      text: "",
+      thinking: "I use [hidden] and look.",
+    })
+    expect(items()[2]).toMatchObject(step)
+  }
+  const { id } = one.kept.thread
+  const turn = (await chats().loadChat(id))?.turns[0]?.id ?? ""
+  const { events } = await saved({ chat: id, turn })
+  expect(JSON.stringify(events)).toContain("I use [hidden] and look.")
+  expect(JSON.stringify(events)).not.toContain(secret)
+})
+
 it("answers a message once, however often and at once it is sent", async () => {
   const { runner, asked } = server([{ say: NOTE }, { say: { text: "Noted." } }])
   const begun = await Promise.all([begin(), begin(), begin()])
@@ -427,6 +465,23 @@ it("never makes a change again when the server died in the middle of it", async 
   expect(JSON.stringify(answer.events)).toContain("not known whether")
   expect(JSON.stringify(asked[0]?.messages)).toContain("OUTCOME UNKNOWN")
   expect(JSON.stringify(asked[1]?.messages)).toContain("Not done.")
+})
+
+it("says of a change that was shown and never begun that it did not happen", async () => {
+  await died({
+    calls: [],
+    events: [{ ...startShown, input: "{}", isChange: true }],
+  })
+  const { runner } = server([{ say: { text: "It is off." } }])
+  await runAnswer(KEY, runner)
+  const { events } = await saved()
+  expect(events[1]).toEqual({
+    ...startShown,
+    isChange: true,
+    state: "failed",
+    output: expect.stringContaining("did not happen") as string,
+  })
+  expect(events.some(({ type }) => type === "notice")).toBe(false)
 })
 
 it("lets the agent make the change after it has looked", async () => {

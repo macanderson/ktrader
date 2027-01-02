@@ -284,7 +284,7 @@ export function openLink({
         } catch (error) {
           if (!mayPass(error) || tries === STOP_TRIES)
             return show({
-              stopProblem: `The agent was not stopped. ${wordsOf(error)}`,
+              stopProblem: `K Agent was not stopped. ${wordsOf(error)}`,
             })
           await sleep(pauseMs * 2 ** tries)
         }

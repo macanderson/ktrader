@@ -39,7 +39,7 @@ export const POST = route(
       return no(
         403,
         "not_a_page",
-        "Only the owner can talk to the agent, on ktrader's own pages."
+        "Only the owner can talk to K Agent, on ktrader's own pages."
       )
     const runner = deployedRunner(viewer)
     // Whoever has no key yet hears it at once, and nothing is saved.
@@ -51,7 +51,7 @@ export const POST = route(
       return no(
         409,
         "busy",
-        "The agent still answers the message before. Wait for it, or press Stop."
+        "K Agent still answers the message before. Wait for it, or press Stop."
       )
     goOn({ chat: body.conversation, turn: body.id }, runner)
     return yes({ conversation: body.conversation, turn: body.id })

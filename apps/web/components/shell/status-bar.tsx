@@ -42,11 +42,11 @@ const ONE_LINE_FROM_XL = {
   end: "xl:ml-auto",
   line: cn(SECOND_LINE, "xl:order-none xl:min-h-0 xl:basis-auto xl:border-t-0"),
 }
-/** With the price, the clock and the rule in it, it takes a wider screen. */
+/** With the price, the clock and the rule in it, it takes a wider screen. Once every feed is named, the parts move closer. */
 const ONE_LINE_FROM_2XL: typeof ONE_LINE_FROM_XL = {
-  row: "2xl:flex-nowrap",
-  start: "2xl:flex-none 2xl:basis-auto",
-  end: "2xl:ml-auto",
+  row: "2xl:flex-nowrap min-[120rem]:gap-x-4",
+  start: "2xl:flex-none 2xl:basis-auto min-[120rem]:gap-x-4",
+  end: "2xl:ml-auto min-[120rem]:gap-x-4",
   line: cn(
     SECOND_LINE,
     "2xl:order-none 2xl:min-h-0 2xl:basis-auto 2xl:border-t-0"
@@ -210,7 +210,7 @@ function FeedStatus() {
           </span>
         )}
       </p>
-      <ul className="hidden items-center gap-6 min-[120rem]:flex">
+      <ul className="hidden items-center gap-4 min-[120rem]:flex">
         {feeds.map((feed) => (
           <li key={feed.id}>
             <FeedBadge feed={feed} />
