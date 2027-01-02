@@ -36,6 +36,8 @@ export interface BenchExpected {
 }
 
 export interface FoundLeg extends Omit<NamedRule, "givenUp"> {
+  /** `bodyHash` of the rule. With the series it is the leg, in the log of moves too. */
+  hash: string
   /** Null for a version without a leg. */
   series: string | null
   evidence: BenchEvidence
@@ -118,6 +120,7 @@ export async function benchLegsOf(
         : [
             {
               ...about,
+              hash,
               series: null,
               evidence: { bots: [], candidate: null, givenUp },
               expected: null,
@@ -129,6 +132,7 @@ export async function benchLegsOf(
       const traded = row?.coins.find(on)?.traded
       return {
         ...about,
+        hash,
         rule: about.rule ?? rule,
         series,
         evidence: {

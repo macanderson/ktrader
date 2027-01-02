@@ -2393,6 +2393,7 @@ export const CAPABILITIES = {
         "scores",
         "track",
         "bot-records",
+        "bench-moves",
         "watch",
         "candidates",
         "factory",

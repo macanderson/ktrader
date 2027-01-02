@@ -19,6 +19,7 @@ with its report.
 | `/api/cron/scores`            | at 27 and 57 past      | 800 s | Tests every strategy, and our setups, on the saved days   |
 | `/api/cron/track`             | at 31 past every hour  | 120 s | Writes down how each strategy does against its test       |
 | `/api/cron/bot-records`       | at 33 past every hour  | 300 s | Copies what the bots write down for the lake              |
+| `/api/cron/bench-moves`       | at 35 past every hour  | 300 s | Writes down which strategies moved on the bench           |
 | `/api/cron/statements`        | at 41 past every hour  | 300 s | Keeps each tenant's account at Kalshi for its statements  |
 | `/api/cron/watch`             | at 4 and 34 past       | 800 s | Gives the signs of the watch the bots' rounds and days    |
 | `/api/cron/candidates`        | at 19 and 49 past      | 800 s | Judges the candidate rules on the days saved since        |
@@ -72,6 +73,7 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
   | books             | the books with real money, those on paper or the cash could not be compared                      |
   | track             | the database or the store did not answer                                                         |
   | bot-records       | the database or the store did not answer, or the list of the bots is damaged                     |
+  | bench-moves       | the database did not answer. A silent store of documents only leaves rows for the next run       |
   | statements        | an account at Kalshi with a key could not be read and kept, also when others were                |
   | scores            | something went wrong before a single strategy or setup was tested                                |
   | watch             | a sign could not be fed, also when others were                                                   |
@@ -143,12 +145,13 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
   job. A run that Vercel kills is in neither. Not counted are the
   live prices of a page and of the minute job's desk, the exchange's state and schedule that the
   news job reads, and the check of the key (`kalshi_check`).
-- **Postgres.** Seven jobs touch it by their schedule. The minute job does it through `flushJournal`,
+- **Postgres.** Eight jobs touch it by their schedule. The minute job does it through `flushJournal`,
   which does something once per quarter of an hour. The repair job runs a minute
   after that, once an hour, the books job two minutes later, and the watch job four minutes after
   the copy, twice an hour. The watch asks it only when a round of a bot
   has closed since. The track job reads the bots' runs and trades at minute 31 of every hour, a
-  minute after the copy of the half hour. The bot-records job asks which runs were deleted two minutes later. The scores job reads which runs were deleted
+  minute after the copy of the half hour. The bot-records job asks which runs were deleted two minutes later, and the bench-moves job
+  reads the bench and its log two minutes after that. The scores job reads which runs were deleted
   (`book-offers.ts`), at minutes 27 and 57, but only when a test is due. Those are the minutes right
   before a copy. The shepherd can read it too, through the capabilities.
 - **Waiting for a result.** Three hours, everywhere: `RESULT_WAIT_MS` in
@@ -946,6 +949,20 @@ the notes for studies into hourly files, which the lake loads as its table `bot_
   lake then loads those files again. So without the database nothing is copied.
 - **Sealed days.** Each record names its market, and the lake keeps it shut as it does any other row of that market.
 
+## The bench-moves job
+
+`runBenchMoves` in `apps/web/server/bench-moves-job.ts` looks at the bench of the owner (`/lab/bench`) as the owner sees it, and
+adds a row to `bench_moves` for each leg that stands elsewhere than its newest row says. What a move is, and why a leg that goes back
+and forth has a row each time, stands in `packages/core/src/bench/moves.ts`.
+
+- **It changes nothing else.** No bot, stake, setting, order or document. Its test compares every other table and every document.
+- **What is not known moves nothing.** A source that does not answer is in `unread`, and a leg that it could move waits for the next
+  run. So a time in the log is when the job saw the change, up to an hour after it, or longer after an outage.
+- **The first row of a leg** has no state before it: the log saw it there first and does not know since when it stood there.
+- **No move by hand.** There is no capability `bench_move`: a state is worked out from what is stored, so it moves when the bot, the
+  candidate or the version behind it does.
+- **The report names no number of rows.** It could tell an agent how a candidate on sealed markets stands.
+
 ## The statements job
 
 `runStatements` in `apps/web/server/statement-job.ts` keeps what is new in each tenant's account at Kalshi: fills,
@@ -1083,7 +1100,7 @@ interface JobsHealth {
 
 - A job is late when no run of it has ended well for 10 minutes (minute), 15 minutes
   (news), 30 minutes (record), an hour (history, factory), two and a half hours (pack) or three
-  hours (archive, books, bot-records, candidates, nights, repair, scores, search, shepherd, track, underlying-values, watch). Kalshi's weekly maintenance takes two hours. No odds can be
+  hours (archive, bench-moves, books, bot-records, candidates, nights, repair, scores, search, shepherd, track, underlying-values, watch). Kalshi's weekly maintenance takes two hours. No odds can be
   written down in it, so the minute job is late then.
 - It is also late when its runs end well and its work falls behind all the same:
   learning by more than six hours, the journal's copy by more than one, finished days

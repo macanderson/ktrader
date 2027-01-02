@@ -33,10 +33,13 @@ import {
   candidateTestsDocument,
   startCandidateTests,
 } from "@ktrader/live/candidate-tests"
+import { systemClock } from "@ktrader/live/clock"
+import type { JobReport } from "@ktrader/live/jobs/report"
 import { saveFirstDays } from "@ktrader/live/testing/candidate-days"
 import { afterAll, beforeAll, beforeEach } from "vitest"
 
 import { readLabBench } from "../../lib/lab/bench/load"
+import { type BenchMovesDid, runBenchMoves } from "../bench-moves-job"
 import type { BenchLegTold, StrategyBench } from "../capabilities/bench"
 import type { Asker } from "../capabilities/invoke"
 
@@ -106,6 +109,26 @@ export const legOf = (
   const leg = legs.find((one) => one.version === id && one.series === on)
   if (!leg) throw new Error(`The bench has no leg of ${id} on ${on}.`)
   return leg
+}
+
+/** The job that writes the log of moves, for the owner and at the time of the test's clock. */
+export const lookAtBench = async (
+  tools: TestTools
+): Promise<JobReport<BenchMovesDid>> => {
+  const bots = async (side: "paper" | "real") => ({
+    ...(await tools.bot(side)),
+    caller: "person" as const,
+  })
+  return runBenchMoves({
+    store: tools.store,
+    clock: { ...systemClock, now: tools.now },
+    deadline: Infinity,
+    openDb: tools.openDb,
+    bots: async () => ({
+      paper: await bots("paper"),
+      real: await bots("real"),
+    }),
+  })
 }
 
 interface BotId {

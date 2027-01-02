@@ -15,6 +15,7 @@ import type { HourCounts } from "./last-day"
 /** Every address under /api/cron. */
 export const JOBS = [
   "archive",
+  "bench-moves",
   "books",
   "bot-records",
   "candidates",
