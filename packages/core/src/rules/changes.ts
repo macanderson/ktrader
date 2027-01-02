@@ -10,7 +10,10 @@ export interface RuleChange {
   to: string
 }
 
-/** The size is left out: it is no part of a strategy. Empty for two rules that read the same. */
+/**
+ * The size is left out: it is no part of a strategy. Empty for two rules that read the same,
+ * such as two that buy once and differ in the pause between purchases.
+ */
 export function ruleChanges(before: Rule, after: Rule): RuleChange[] {
   const partsOf = (rule: Rule) =>
     new Map(

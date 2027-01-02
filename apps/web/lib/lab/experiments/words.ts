@@ -6,6 +6,7 @@ import type {
   ExperimentVariation,
   ExperimentVerdict,
 } from "@ktrader/core/experiments"
+import type { ExperimentStrategyRole } from "@ktrader/core/strategy/record"
 
 import type { AskedStatus } from "./address"
 
@@ -23,6 +24,13 @@ export const STATUS_WORDS: Readonly<Record<AskedStatus, string>> = {
   ...VERDICT_WORDS,
   abandoned: "Abandoned",
   repeated: "Refused as a repeat",
+}
+
+/** What an experiment has to do with a version of a strategy. */
+export const ROLE_WORDS: Readonly<Record<ExperimentStrategyRole, string>> = {
+  tests: "Tests this version",
+  produced: "Led to this version",
+  argues_against: "Speaks against this version",
 }
 
 /** What came of an experiment: "A candidate: sample-late". */

@@ -17,7 +17,11 @@ import {
   withdrawStrategyVersion,
 } from "./strategies"
 import { FROM_CATALOG, takeStrategyCatalog } from "./strategy-catalog"
-import { startOver, openTestDatabase, type TestDatabase } from "./testing/database"
+import {
+  startOver,
+  openTestDatabase,
+  type TestDatabase,
+} from "./testing/database"
 import { experimentWish, NOW, versionWish } from "./testing/samples"
 import type { Viewer } from "./viewer"
 
@@ -63,9 +67,9 @@ it("keeps every id, number, hash and rule of the catalog, and a version trades w
       }))
     )
     for (const { body, contentHash } of one?.versions ?? [])
-      expect(
-        bodyHash(toRule(body, { kind: "contracts", contracts: 3 }))
-      ).toBe(contentHash)
+      expect(bodyHash(toRule(body, { kind: "contracts", contracts: 3 }))).toBe(
+        contentHash
+      )
   }
 })
 
@@ -138,7 +142,5 @@ it("links an experiment to the version that it said came out of it, once", async
   expect(await take([sample("snap-back")])).toMatchObject({ linked: 0 })
   expect(
     await listExperimentStrategies(db, owner, { strategyId: "snap-back" })
-  ).toEqual([
-    { experimentId: "a", versionId: "snap-back@1", role: "produced" },
-  ])
+  ).toEqual([{ experimentId: "a", versionId: "snap-back@1", role: "produced" }])
 })

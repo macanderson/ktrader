@@ -11,7 +11,8 @@ import {
   practiceResults,
 } from "@/lib/lab/experiments/practice"
 import {
-  type LabStrategy,
+  type LabStrategyWhole,
+  type LabVersionWhole,
   readLabStrategies,
   readLabStrategy,
 } from "@/lib/lab/strategies/load"
@@ -53,7 +54,10 @@ const hrefs = (page: string): string[] =>
   [...page.matchAll(/href="([^"]*)"/g)].map(([, href]) => href ?? "")
 
 const viewer: Viewer = { userId: "owner", role: "owner" }
-const tools = { viewer, store: memoryStore() }
+const tools = {
+  ...{ viewer, store: memoryStore(), caller: "person" as const },
+  openDb: () => Promise.resolve(null),
+}
 
 beforeEach(() => {
   pageReading.mockReset()
@@ -326,6 +330,25 @@ describe("the experiments", () => {
   })
 })
 
+const sampleVersion = (
+  n: number,
+  more: Partial<LabVersionWhole> = {}
+): LabVersionWhole => ({
+  ...{ id: `sample@${n}`, n, name: `Sample ${n}`, note: "A sample." },
+  ...{ rule: "Buys a sample.", isDeleted: false, isInCode: true },
+  ...{ changes: [], published: null, withdrawn: null, experiments: [] },
+  ...more,
+})
+const sampleStrategy = (
+  id: string,
+  versions: LabVersionWhole[],
+  more: Partial<LabStrategyWhole> = {}
+): LabStrategyWhole => ({
+  ...{ id, name: id, note: "A sample.", markets: ["Samples"] },
+  ...{ payer: null, retired: null, versions },
+  ...more,
+})
+
 describe("the strategies", () => {
   it("are those of the catalog, and practice goes along", async () => {
     told({ sample: null, ...(await readLabStrategies(tools)) })
@@ -348,15 +371,66 @@ describe("the strategies", () => {
     await expect(LabStrategyDetail(one("nobody"))).rejects.toThrow("not found")
   })
 
+  it("tell the history of each version, and lead to its experiments", async () => {
+    const found = sampleStrategy(
+      "sample",
+      [
+        sampleVersion(2, {
+          isInCode: false,
+          ...{ published: "2026-11-02", withdrawn: "2026-11-05" },
+          changes: [
+            { part: "Sells", from: "Never.", to: "At 50¢." },
+            { part: "Only with", from: "", to: "A sample filter." },
+          ],
+          experiments: [
+            {
+              ...{ id: "sample-exit", title: "A sample exit", role: "tests" },
+              ...{ status: "done", verdict: "fails", result: "It lost." },
+            },
+            { id: "sample-gone" },
+          ],
+        }),
+        sampleVersion(1),
+      ],
+      {
+        payer: "Sample traders.",
+        retired: { day: "2026-11-06", why: "A sample reason." },
+      }
+    )
+    told({ sample: null, found, problems: [] })
+    const page = await html(LabStrategyDetail(one("sample")))
+    for (const words of [
+      "Published Nov 2, 2026, withdrawn Nov 5, 2026",
+      "New since version 1",
+      "Before: Never.",
+      "Before: nothing",
+      "A sample exit",
+      "Did not hold up",
+      "Tests this version. It lost.",
+      "Bots cannot trade it yet",
+      "Sample traders.",
+      "Given up on Nov 6, 2026. A sample reason.",
+    ])
+      expect(page).toContain(words)
+    expect(page.match(/New since/g)).toHaveLength(1)
+    expect(hrefs(page)).toEqual([
+      "/lab/strategies",
+      "/lab/experiments/sample-exit",
+      "/lab/experiments/sample-gone",
+      "/strategies/sample@1",
+    ])
+    const practice = await html(
+      LabStrategyDetail(one("sample", { practice: "" }))
+    )
+    expect(practice).not.toContain("sample-exit")
+  })
+
   it("say in words which versions the owner deleted", async () => {
-    const version = (n: number, isDeleted: boolean) => ({
-      ...{ id: `sample@${n}`, n, name: `Sample ${n}`, note: "A sample." },
-      ...{ rule: "Buys a sample.", isDeleted },
-    })
-    const strategy = (id: string, isDeleted: boolean): LabStrategy => ({
-      ...{ id, name: id, note: "A sample.", markets: ["Samples"] },
-      versions: [version(2, true), version(1, isDeleted)],
-    })
+    const strategy = (id: string, isDeleted: boolean) =>
+      sampleStrategy(id, [
+        sampleVersion(2, { isDeleted: true }),
+        sampleVersion(1, { isDeleted }),
+      ])
     const part = strategy("part", false)
     const gone = strategy("gone", true)
     told({ sample: null, strategies: [part, gone], problems: ["A problem."] })

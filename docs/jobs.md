@@ -541,6 +541,12 @@ trade.
 
 No bot reads these documents, and the job changes nothing that a bot wrote.
 
+It also takes the strategies that are new in the code into the store of the Lab (`takeStrategyCatalog`,
+`packages/db/src/strategy-catalog.ts`). `did.catalog` names them. Where the store has another rule under the
+same id, `left` says which, and somebody has to give the version in the code another number. When only this
+part breaks, `left` says so too, the run counts as a good one, and the next run tries again. Bots read the
+code and never this store.
+
 ## The watch job
 
 `runWatch` in `jobs/watch.ts`. It feeds two kinds of sign, first the ones that read the bots

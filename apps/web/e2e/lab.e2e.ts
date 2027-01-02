@@ -321,6 +321,10 @@ test("the strategies are those of the catalog, each with its versions", async ({
   await expect(
     one.getByRole("link", { name: "Tests and runs of version 1", exact: true })
   ).toHaveAttribute("href", "/strategies/learned-odds@1")
+  // Every version but the first says what is new in it.
+  await expect(one.getByRole("heading", { name: /^New since/ })).toHaveCount(
+    (versions?.length ?? 0) - 1
+  )
   await looksRight(page, "lab-strategy")
 })
 
