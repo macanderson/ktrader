@@ -151,7 +151,7 @@ export function LibraryView() {
           label="Search"
           value={typed}
           onChange={setTyped}
-          placeholder="Words in a report"
+          placeholder="Name, time or first words"
           maxLength={100}
           className="max-md:col-span-2"
         />

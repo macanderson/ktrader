@@ -61,8 +61,13 @@ export function paginate(pieces: readonly Piece[], room: number): Filled[] {
     if (lower && fits(lower)) group = lower
     else if (!fits(group)) {
       turn()
+      const isLonger = (some: readonly Piece[]) =>
+        heightOf(some) + (some[0]?.repeat?.height ?? 0) > room
+      // A chart as high as a page goes lower for the heading that it belongs to.
+      const shorter = isLonger(group) ? lowered(group) : null
+      if (shorter && !isLonger(shorter)) group = shorter
       // What belongs together and is longer than a page goes on by itself, piece by piece.
-      if (heightOf(group) + (first.repeat?.height ?? 0) > room) {
+      if (isLonger(group)) {
         for (const piece of group) {
           if (y > 0 && y + piece.gap + piece.height > room) turn()
           place(piece)

@@ -42,8 +42,10 @@ describe("the headers of every answer", () => {
     expect(policy).toContain("frame-ancestors 'none'")
     expect(policy).toContain("object-src 'none'")
     expect(policy).toContain(`report-uri ${REPORT_PATH}`)
-    // Unless it was built with `CONTENT_POLICY=block`, it only reports.
-    expect(headers.get("content-security-policy")).toBeNull()
+    // Unless it was built with `CONTENT_POLICY=block`, it only reports, all but the frames.
+    expect(headers.get("content-security-policy")).toBe(
+      path.startsWith("/api/") ? null : "frame-src 'self'"
+    )
   })
 
   it("lets a page talk to this site and the two exchanges, and to nobody else", async () => {
@@ -83,6 +85,9 @@ describe("the headers of every answer", () => {
     const policy = blocks.get("content-security-policy")
     expect(policy).toContain(`report-uri ${REPORT_PATH}`)
     expect(policy).toBe(reports.get("content-security-policy-report-only"))
+    // `default-src` of the whole policy holds the frames then.
+    const { FRAME_HEADERS } = await import("./server/headers")
+    expect(FRAME_HEADERS).toEqual([])
     await expect(headersWith("on")).rejects.toThrow(/"report" nor "block"/)
   })
 

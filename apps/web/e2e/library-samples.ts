@@ -32,7 +32,8 @@ export interface FakeLibrary {
 
 const put = (shelf: Shelf, id: string, number: number, artifact: Artifact) =>
   saveVersion(shelf, {
-    ...{ id, number, artifact, begins: beginningOf(artifact.blocks) },
+    ...{ id, artifact, begins: beginningOf(artifact.blocks) },
+    after: number === 1 ? null : number - 1,
     conversation: id === "long" ? TALK : null,
   })
 

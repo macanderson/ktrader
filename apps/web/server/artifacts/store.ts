@@ -118,57 +118,72 @@ export async function readVersion(
   return value?.artifact ?? null
 }
 
+/** A version that nobody finished leaves its number used. More of them in a row mean something else. */
+const MOST_TRIES = 20
+
 /**
  * Saves a version and then names it in the list, so that the list never names one that is not
- * there. False when somebody else wrote this version first.
+ * there. Null when somebody else changed or deleted the report since `after`, and nothing is
+ * saved then. Otherwise its number: one that a save wrote and never came to name is passed
+ * over, because a version is never written again.
  */
 export async function saveVersion(
   shelf: Shelf,
   {
     id,
-    number,
+    after,
     artifact,
+    keepsTitle = false,
     conversation,
     begins,
   }: {
     id: string
-    number: number
+    /** The newest version that it was made from. Null for a new report. */
+    after: number | null
     artifact: SavedArtifact
+    /** The name in the list stays, also one that it got while this version was made. */
+    keepsTitle?: boolean
     conversation: string | null
     begins: string
   }
-): Promise<boolean> {
+): Promise<number | null> {
   const { store, viewer } = shelf
-  const isNew = await jsonDocument<Version>(
-    versionName(viewer, id, number),
-    parseWith(version)
-  ).replace(store, { owner: tenantOf(viewer), artifact }, null)
-  if (isNew === null) return false
+  const isNewest = (one: LibraryEntry | null | undefined): boolean =>
+    (one?.versions.at(-1)?.version ?? null) === after
+  const write = (number: number): Promise<string | null> =>
+    jsonDocument<Version>(
+      versionName(viewer, id, number),
+      parseWith(version)
+    ).replace(store, { owner: tenantOf(viewer), artifact }, null)
+  const first = (after ?? 0) + 1
+  let number = first
+  while ((await write(number)) === null) {
+    if (!isNewest(await findEntry(shelf, id))) return null
+    if (number === first + MOST_TRIES)
+      throw new Error("No number is free for a new version of a report.")
+    number += 1
+  }
   const { title, kind, period, madeTs } = artifact
   let isListed = true
   await changeLibrary(shelf, (all) => {
     const before = all.find((one) => one.id === id)
-    // Deleted in the meantime: a new version does not bring it back.
-    isListed = before !== undefined || number === 1
+    // Deleted or changed in the meantime: this version does not bring it back or hide the other.
+    isListed = isNewest(before)
     if (!isListed) return all
-    const rest = all.filter((one) => one.id !== id)
-    const versions = (before?.versions ?? []).filter(
-      (one) => one.version !== number
-    )
     return [
-      ...rest,
+      ...all.filter((one) => one.id !== id),
       {
-        ...{ id, title, kind, period, begins, updatedTs: madeTs },
+        ...{ id, kind, period, begins, updatedTs: madeTs },
+        title: keepsTitle ? (before?.title ?? title) : title,
         createdTs: before?.createdTs ?? madeTs,
-        versions: [...versions, { version: number, madeTs }].toSorted(
-          (a, b) => a.version - b.version
-        ),
+        versions: [...(before?.versions ?? []), { version: number, madeTs }],
         conversation: before?.conversation ?? conversation,
       },
     ]
   })
-  if (!isListed) await store.remove([versionName(viewer, id, number)])
-  return isListed
+  if (isListed) return number
+  await store.remove([versionName(viewer, id, number)])
+  return null
 }
 
 /** False when there is none with this id. */

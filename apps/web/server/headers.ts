@@ -1,6 +1,7 @@
 /**
  * The headers that every answer carries, pages and data alike. `next.config.ts`
- * sends them, and nothing else sets any of the four.
+ * sends them. Nothing else sets any of the four, but for the picture of a report, which adds a
+ * stricter policy of its own (`reportPicture` in `artifacts/answers.ts`).
  */
 
 /** The address that takes a browser's reports about the policy. */
@@ -13,8 +14,10 @@ export const REPORT_PATH = "/api/session/csp"
  */
 const POLICY_NAME = "CONTENT_POLICY"
 
+const BLOCKS = "Content-Security-Policy"
+
 function policyHeader(said: string): string {
-  if (said === "block") return "Content-Security-Policy"
+  if (said === "block") return BLOCKS
   if (said === "" || said === "report")
     return "Content-Security-Policy-Report-Only"
   throw new Error(
@@ -48,11 +51,13 @@ const CONTENT_POLICY: Readonly<Record<string, readonly string[]>> = {
   "report-uri": [REPORT_PATH],
 }
 
+const HEADER = policyHeader(process.env[POLICY_NAME]?.trim() ?? "")
+
 const TWO_YEARS = 2 * 365 * 24 * 60 * 60
 
 export const SECURITY_HEADERS: readonly { key: string; value: string }[] = [
   {
-    key: policyHeader(process.env[POLICY_NAME]?.trim() ?? ""),
+    key: HEADER,
     value: Object.entries(CONTENT_POLICY)
       .map(([name, sources]) => [name, ...sources].join(" "))
       .join("; "),
@@ -62,3 +67,11 @@ export const SECURITY_HEADERS: readonly { key: string; value: string }[] = [
   { key: "Referrer-Policy", value: "same-origin" },
   { key: "Strict-Transport-Security", value: `max-age=${TWO_YEARS}` },
 ]
+
+/**
+ * For pages, and it always stops: a frame of this site never goes to another one. The sandbox and
+ * the policy of a report (`@ktrader/reports/frame`) do not hold its frame back from that, and an
+ * address can carry what stands in the report. `CONTENT_POLICY` holds it back once it blocks.
+ */
+export const FRAME_HEADERS: typeof SECURITY_HEADERS =
+  HEADER === BLOCKS ? [] : [{ key: BLOCKS, value: "frame-src 'self'" }]

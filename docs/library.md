@@ -16,6 +16,9 @@ as a PDF. In the code a report is an `artifact`, because "report" is already a b
 
 - **An old report never changes.** A version holds its values and the data of its charts, and is never written again. Below each
   table, each row of figures and each chart stands what was read and when. What the agent worked out itself says so.
+- **The seal holds.** The tools are asked as an agent, so a report has nothing of the sealed weeks, and the line below a block says
+  that they are left out, as it says what could not be read.
+- **A save that broke off** leaves a version that the list does not name. The next one takes the number after it.
 - **A change is a new version.** `artifact_revise` names the whole report: `keep` leaves a block with its old numbers, `again`
   reads them anew. A new name holds for all versions.
 - **No HTML.** An agent cannot send any. Every look a report needs is a block of the template.
@@ -42,7 +45,8 @@ that somebody passes on, or guesses, answers 404 to another tenant and 401 to a 
 ## Isolation
 
 A report is shown in a frame with `srcDoc` and `SANDBOX`. It has an origin of its own, so no cookie, no storage, no session, no
-way into the page around it, and its policy lets it ask for nothing. Nothing in the app listens to a message from it. The frame
+way into the page around it, and its policy lets it ask for nothing. Neither stops a frame from going to another address, so
+every page sends `frame-src 'self'`, which always blocks (`FRAME_HEADERS`). Nothing in the app listens to a message from it. The frame
 inherits the policy of the app, which is why `font-src` has `data:` (`apps/web/server/headers.ts`).
 `apps/web/e2e/library.e2e.ts` runs a hostile script in such a frame.
 
