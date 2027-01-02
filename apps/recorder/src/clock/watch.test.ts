@@ -91,7 +91,7 @@ describe("the clock on the tape", () => {
       stepUs: 0,
     })
     expect(test.watch.status()).toEqual({
-      problems: [],
+      warnings: [],
       health: {
         measuredTs: START + 3 * MINUTE,
         offsetUs: -1.311,
@@ -105,7 +105,7 @@ describe("the clock on the tape", () => {
     })
   })
 
-  it("is unknown and never zero when nobody answers, and a problem after three minutes", async () => {
+  it("is unknown and never zero when nobody answers, and a warning after three minutes", async () => {
     const test = watch()
     await test.watch.start()
     test.chronyd.says = null
@@ -117,22 +117,22 @@ describe("the clock on the tape", () => {
       source: null,
       why: "chronyd did not answer",
     })
-    expect(test.watch.status().problems).toEqual([])
+    expect(test.watch.status().warnings).toEqual([])
     await test.pass(2 * MINUTE + SECOND)
-    const { health, problems } = test.watch.status()
+    const { health, warnings } = test.watch.status()
     // The last one that was known, which is old by now.
     expect(health).toMatchObject({
       measuredTs: START,
       offsetUs: -1.311,
       unknown: "chronyd did not answer",
     })
-    expect(problems).toEqual([expect.stringContaining("more than 3 minutes")])
+    expect(warnings).toEqual([expect.stringContaining("more than 3 minutes")])
     test.chronyd.says = {}
     await test.pass(MINUTE)
-    expect(test.watch.status().problems).toEqual([])
+    expect(test.watch.status().warnings).toEqual([])
   })
 
-  it("is unknown and a problem at once when chronyd follows no source", async () => {
+  it("is unknown and a warning at once when chronyd follows no source", async () => {
     const test = watch()
     test.chronyd.says = {
       offsetUs: null,
@@ -147,21 +147,21 @@ describe("the clock on the tape", () => {
       synchronised: false,
       why: "chronyd follows no time source",
     })
-    expect(test.watch.status().problems).toEqual([
+    expect(test.watch.status().warnings).toEqual([
       expect.stringContaining("follows no time source"),
     ])
   })
 
   it.each([6_000, -6_000])(
-    "is a problem when it may be off by more than 10 ms, such as by %d us",
+    "is a warning when it may be off by more than 10 ms, such as by %d us",
     async (offsetUs) => {
       const test = watch()
       test.chronyd.says = { offsetUs, errorUs: 3_900 }
       await test.watch.start()
-      expect(test.watch.status().problems).toEqual([])
+      expect(test.watch.status().warnings).toEqual([])
       test.chronyd.says = { offsetUs, errorUs: 4_100 }
       await test.pass(MINUTE)
-      expect(test.watch.status().problems).toEqual([
+      expect(test.watch.status().warnings).toEqual([
         expect.stringContaining("more than 10 ms"),
       ])
     }
@@ -189,7 +189,7 @@ describe("the clock on the tape", () => {
       await test.pass(8 * SECOND)
       expect(test.lines).toHaveLength(3)
       expect(test.lines[2]).toMatchObject({ stepUs: 0, offsetUs: by * 1_000 })
-      expect(test.watch.status().problems).toHaveLength(1)
+      expect(test.watch.status().warnings).toHaveLength(1)
     }
   )
 

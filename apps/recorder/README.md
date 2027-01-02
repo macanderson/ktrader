@@ -501,9 +501,10 @@ counts as a server that is down.
 A problem that lasts is also written to the log, once, and so is the moment
 everything is fine again.
 
-`warnings` names what will be a problem soon and is none yet: a disk that gets full
-(`RECORDER_LOW_FREE_MB`, or full within a week at the pace of the last day). `ok` stays true, so
-an update is not taken back for it. "The disk" in `docs/recorder-on-aws.md` says how to
+`warnings` names what somebody has to look at while the recording is whole: a disk that gets full
+(`RECORDER_LOW_FREE_MB`, or full within a week at the pace of the last day), and a clock that is
+off. `ok` stays true, so an update is not taken back for it. `system_health` and the log show
+warnings like problems. "The disk" in `docs/recorder-on-aws.md` says how to
 make it larger. `hours` in the stored report names the hours of today and yesterday that lie in the
 store, for each stream: `system_health` looks there for hours that are missing.
 
@@ -516,7 +517,7 @@ During Kalshi's weekly maintenance (Thursdays, 3:00 to 5:00 AM in New York) the
 connection is down. Health says that this is expected, and the gap's cause is
 `maintenance`.
 
-The clock is a problem in three cases. It does not stop the recording.
+The clock is a warning in three cases. It does not stop the recording, and no other version mends it.
 
 - It follows no time source.
 - Nobody could say for three minutes how far it is off: three measurements in a row.

@@ -423,7 +423,7 @@ export class Recorder {
     const spot = this.spot.status()
     const copies = this.archive.status()
     const clock = this.clockWatch?.status()
-    const problems: string[] = [...(clock?.problems ?? [])]
+    const problems: string[] = []
     if (this.stopping.signal.aborted) problems.push("The recorder is stopping.")
     if (this.paused === "disk full")
       problems.push(
@@ -454,7 +454,7 @@ export class Recorder {
       startedTs: this.startedTs,
       recording: this.paused === null && !this.stopping.signal.aborted,
       problems,
-      warnings: full === null ? [] : [full],
+      warnings: [...(clock?.warnings ?? []), ...(full === null ? [] : [full])],
       notes: [
         ...(inMaintenance(now)
           ? ["Kalshi is down for its weekly maintenance. That is expected."]

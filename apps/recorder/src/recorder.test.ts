@@ -662,9 +662,10 @@ describe("health", () => {
 
 describe("the recorder's clock on the tape", () => {
   /** A recorder whose clock can be asked. */
-  async function runWithClock() {
+  async function runWithClock(says: Partial<typeof TRACKING> | null = {}) {
     const at = { now: (): number => START }
     const source = testClockSource(() => at.now())
+    source.says = says && { ...TRACKING, ...says }
     const test = await run({}, { clockSource: source.clockSource })
     at.now = () => test.clock.now()
     return { ...test, source }
@@ -724,7 +725,7 @@ describe("the recorder's clock on the tape", () => {
     ).toEqual([null, null])
   })
 
-  it("writes unknown when nobody can say, tells a step at once, and makes a problem of it", async () => {
+  it("writes unknown when nobody can say, tells a step at once, and warns of it", async () => {
     const test = await runWithClock()
     await flowing(test)
     test.source.says = null
@@ -745,12 +746,34 @@ describe("the recorder's clock on the tape", () => {
       () =>
         test.recorder
           .health()
-          .problems.some((problem) =>
-            problem.includes("server's clock is off")
+          .warnings.some((warning) =>
+            warning.includes("server's clock is off")
           ),
-      "the problem"
+      "the warning"
     )
+    expect(test.recorder.health().problems.join(" ")).not.toContain("clock")
   })
+
+  // `comes_up` in deploy/aws/ktrader-recorder.sh asks for `recording` and `ok`.
+  it.each([
+    [
+      "follows no time source",
+      { offsetUs: null, errorUs: null, synchronised: false, source: null },
+    ],
+    ["may be off by more than 10 ms", { offsetUs: 20_000 }],
+  ])(
+    "stays ok when the clock %s, so that an update is not taken back for it",
+    async (says, tracking) => {
+      const test = await runWithClock(tracking)
+      await flowing(test)
+      expect(test.recorder.health()).toMatchObject({
+        ok: true,
+        recording: true,
+        problems: [],
+        warnings: [expect.stringContaining(says)],
+      })
+    }
+  )
 
   it("says when each message arrived to the microsecond, and only messages", async () => {
     const test = await runWithClock()

@@ -122,23 +122,28 @@ export class ClockWatch {
     return latest && { ...latest, stepUs: latest.stepUs === null ? null : 0 }
   }
 
-  status(): { health: ClockHealth; problems: string[] } {
+  /**
+   * Gives warnings and never problems: a clock that is off does not stop the recording, and a
+   * problem would make the server take back an update that records as it should (`comes_up` in
+   * deploy/aws/ktrader-recorder.sh). The version before runs on the same clock.
+   */
+  status(): { health: ClockHealth; warnings: string[] } {
     const nowUs = this.look().monoUs
     const { latest, known, lastStep } = this
-    const problems: string[] = []
+    const warnings: string[] = []
     if (latest?.synchronised === false)
-      problems.push(
+      warnings.push(
         "The server's clock follows no time source, so nobody knows how far the times of the recording are off. Look at: chronyc tracking."
       )
     else if (nowUs - (known?.monoUs ?? this.startUs) > STALE_US)
-      problems.push(
+      warnings.push(
         `For more than ${STALE_US / EVERY_US} minutes nobody could say how far the server's clock is off: ${latest?.why ?? "no answer yet"}. Look at: systemctl status chronyd.`
       )
     else if (
       known &&
       Math.abs(known.offsetUs ?? 0) + (known.errorUs ?? 0) > LARGE_US
     )
-      problems.push(
+      warnings.push(
         `The server's clock may be off by more than ${LARGE_US / 1_000} ms. Look at: chronyc tracking and chronyc sources.`
       )
     return {
@@ -152,7 +157,7 @@ export class ClockWatch {
         unknown: latest?.why ?? null,
         lastStep,
       },
-      problems,
+      warnings,
     }
   }
 
