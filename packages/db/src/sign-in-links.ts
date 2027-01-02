@@ -155,7 +155,8 @@ async function signedIn(
 const ofUser = ({ accountId, userId }: UserRef) =>
   and(eq(signInLinks.accountId, accountId), eq(signInLinks.userId, userId))
 
-async function callOffLinks(
+/** Ends every link of somebody that is on its way, and every code. */
+export async function callOffLinks(
   { db }: OperatorScope,
   user: UserRef,
   now: number

@@ -13,6 +13,7 @@ import {
 } from "@ktrader/db"
 import { signInLinks } from "@ktrader/db/schema"
 import { OWNER_ACCOUNT } from "@ktrader/db/schema-base"
+import { addSignInLink, pressSignInLink } from "@ktrader/db/sign-in-links"
 import {
   findUserByEmail,
   listUsers,
@@ -321,6 +322,34 @@ it("keeps the super user's own address, which nobody else can have", async () =>
   expect(list.users.some(({ email }) => email === "me@example.com")).toBe(false)
   await saveOwnAddress(tools, "")
   expect((await readUsers(tools)).ownEmail).toBeNull()
+})
+
+it("ends a link that is on its way to the super user when their address changes or goes", async () => {
+  await saveOwnAddress(tools, "wrong@example.com")
+  const sha = (letter: string) => letter.repeat(64)
+  const owner = { accountId: OWNER_ACCOUNT, userId: "owner" }
+  const press = (linkHash: string) =>
+    tools.asOperator("press", (scope) =>
+      pressSignInLink(
+        scope,
+        {
+          ...{ linkHash, browserHash: sha("b") },
+          code: { hash: sha("c"), expiresTs: now + 1_000 },
+        },
+        now
+      )
+    )
+  for (const [letter, next] of [
+    ["1", "right@example.com"],
+    ["2", ""],
+  ] as const) {
+    const link = { linkHash: sha(letter), browserHash: sha("b") }
+    await tools.asOperator("add a link", (scope) =>
+      addSignInLink(scope, { ...owner, ...link, expiresTs: now + 1_000 }, now)
+    )
+    await saveOwnAddress(tools, next)
+    expect(await press(link.linkHash)).toEqual({ kind: "over" })
+  }
 })
 
 it("signs one person out everywhere and nobody else", async () => {

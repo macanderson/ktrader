@@ -830,7 +830,8 @@ open route, `packages/db/src/sign-in-links.ts` the rows, and `apps/web/app/sign-
 - **Limits** within 15 minutes: five mails to one address, and twenty tries of each step from one network address.
 - **Not in the log:** an address, a link, a code or the text of a mail. An error of the database or of SES is named by its kind.
 - **The owner** signs in by mail too once an address is saved in Settings, "Users", "Your email address". It is no environment variable and no
-  capability. The access key goes on working beside it, also without mail and without a database.
+  capability. Changing it calls off the links that went to the one before. The access key goes on working beside it, also without mail and without a
+  database. While nobody can say whether a member's session stands, the sign-in page shows its form, so the owner gets in from that browser too.
 
 **The users.** The page Settings, "Users" adds people, sends an invitation again, corrects a name and switches somebody off or on
 (`server/users/service.ts`, `/api/users`). It is the super user's alone. A new user has an empty tenant and nothing else. The invitation holds no

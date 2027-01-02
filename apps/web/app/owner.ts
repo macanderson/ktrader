@@ -186,10 +186,10 @@ export async function requireViewerPage(
 }
 
 /**
- * Whether the backend takes the session of this request. A frontend has no database to look it up in. One that does not
- * answer says nothing against it: the page after this one then shows that there is no answer.
+ * Whether the backend takes the session of this request. A frontend has no database to look it up in. Null when it
+ * does not say: it is down, or its database is.
  */
-async function backendAccepts(backend: string): Promise<boolean> {
+async function backendAccepts(backend: string): Promise<boolean | null> {
   const cookie = (await cookies()).get(SESSION_COOKIE)?.value ?? ""
   try {
     const { status } = await fetch(new URL(SESSION_PATH, backend), {
@@ -198,20 +198,32 @@ async function backendAccepts(backend: string): Promise<boolean> {
       signal: AbortSignal.timeout(BACKEND_MS),
       headers: { Cookie: `${SESSION_COOKIE}=${cookie}` },
     })
-    return status !== 401
+    return status === 401 ? false : status < 500 || null
   } catch (error) {
     logError("asking the backend whether a session still stands", error)
-    return true
+    return null
   }
 }
 const BACKEND_MS = 10_000
 
-/** Whether somebody is signed in already. For the sign-in page, which then leads on. */
+/**
+ * Whether somebody is signed in already. For the sign-in page, which then leads on. While nobody can say so, an
+ * owner's session counts and a member's does not: in a browser where a member was signed in, the owner still finds
+ * the field for the access key, which needs no database.
+ */
 export async function isSignedIn(): Promise<boolean> {
   const session = await sessionHere()
   if ("reason" in session) return false
   const backend = backendAddress()
-  return backend === null
-    ? (await viewerOf(session)) !== null
-    : backendAccepts(backend)
+  const stands =
+    backend === null
+      ? await viewerOf(session).then(
+          (viewer) => viewer !== null,
+          (error: unknown) => {
+            logError("looking up who is signed in", error)
+            return null
+          }
+        )
+      : await backendAccepts(backend)
+  return stands ?? session.who === "owner"
 }

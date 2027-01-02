@@ -15,7 +15,11 @@ import {
 } from "@ktrader/db"
 import { renameAccount, setAccountState } from "@ktrader/db/accounts"
 import { OWNER_ACCOUNT } from "@ktrader/db/schema-base"
-import { endSessions, noteInvited } from "@ktrader/db/sign-in-links"
+import {
+  callOffLinks,
+  endSessions,
+  noteInvited,
+} from "@ktrader/db/sign-in-links"
 import { tenantOf } from "@ktrader/db/tenant"
 import {
   createTenant,
@@ -407,9 +411,11 @@ export async function saveOwnAddress(
     async (scope) => {
       const found = email === null ? null : await findUserByEmail(scope, email)
       if (found && found.accountId !== OWNER_ACCOUNT) return TAKEN
+      const owner = { accountId: OWNER_ACCOUNT, userId: tools.viewer.userId }
+      // A link that went to the address of before opens nothing any more: that one could have been wrong.
+      await callOffLinks(scope, owner, tools.now())
       await saveUserProfile(scope, {
-        accountId: OWNER_ACCOUNT,
-        userId: tools.viewer.userId,
+        ...owner,
         email,
         firstName,
         lastName: rest.join(" "),

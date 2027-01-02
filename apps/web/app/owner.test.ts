@@ -434,6 +434,8 @@ describe("a member who is signed in", () => {
     const answer = await owner.requireUser()
     expect((answer as Response).status).toBe(503)
     expect(quiet).toHaveBeenCalled()
+    // And the sign-in page shows its form, so the owner gets in with the access key in this browser too.
+    expect(await owner.isSignedIn()).toBe(false)
     quiet.mockRestore()
   })
 
@@ -443,7 +445,30 @@ describe("a member who is signed in", () => {
       ...{ who: "member", ...WHO },
       sinceTs: NOW,
     })
+    const backend = vi.spyOn(globalThis, "fetch")
+    backend.mockResolvedValue(new Response("{}"))
     expect(await owner.isSignedIn()).toBe(true)
+    backend.mockResolvedValue(new Response("{}", { status: 401 }))
+    expect(await owner.isSignedIn()).toBe(false)
     expect(lookUp).not.toHaveBeenCalled()
+    backend.mockRestore()
+  })
+
+  it("does not keep the owner from the access key at a frontend whose backend cannot say who they are", async () => {
+    const quiet = vi.spyOn(console, "error").mockReturnValue()
+    const owner = await started({ BACKEND_URL: "https://backend.test" })
+    const backend = vi.spyOn(globalThis, "fetch")
+    for (const down of [
+      () => Promise.reject(new TypeError("fetch failed")),
+      () => Promise.resolve(new Response("{}", { status: 503 })),
+    ]) {
+      backend.mockImplementation(down)
+      carry(await makeMemberSession(MADE_UP_KEY, WHO, NOW + SESSION_MS))
+      expect(await owner.isSignedIn()).toBe(false)
+      carry(await makeSession(MADE_UP_KEY, NOW + SESSION_MS))
+      expect(await owner.isSignedIn()).toBe(true)
+    }
+    backend.mockRestore()
+    quiet.mockRestore()
   })
 })
