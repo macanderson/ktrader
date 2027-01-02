@@ -229,10 +229,12 @@ func (l *loader) shape(ctx context.Context) error {
 	return l.db.run(ctx, "INSERT INTO lake_load.shape VALUES "+strings.Join(asked, ", "))
 }
 
+const rawLinesTable = " (src_key String, src_line UInt32, node String, line String) ENGINE = Memory"
+
 // frames makes `raw_lines` and each source's views over it in a database. The functions of ../sql belong
 // to the whole server: `functions` says whether to make them too.
 func (l *loader) frames(ctx context.Context, database string, functions bool) error {
-	if err := l.db.run(ctx, "CREATE TABLE IF NOT EXISTS "+database+".raw_lines (src_key String, src_line UInt32, node String, line String) ENGINE = Memory"); err != nil {
+	if err := l.db.run(ctx, "CREATE TABLE IF NOT EXISTS "+database+".raw_lines"+rawLinesTable); err != nil {
 		return err
 	}
 	done := map[string]bool{}

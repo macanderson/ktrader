@@ -89,6 +89,12 @@ type source struct {
 	holdsSQL string
 	// The recorders that write the same streams. Empty: the key has no `node=`.
 	nodes []string
+	// Files of the time before the source had nodes: their key has no `node=`, and they stand beside the nodes'
+	// files as those of a node without a name.
+	bare bool
+	// For a source with nodes, SQL over `{body}`, a frame: what is the same for one message on every node, and 1 for
+	// an answer to a recorder's command (fill.go). Empty: the whole frame, and none.
+	content, talk string
 	// What the column `node` says for a source without nodes.
 	label string
 	// The files of ../sql that make the functions and views over `raw_lines` that the tables' files
@@ -375,10 +381,21 @@ func sources(set settings) []*source {
 			name: "tape", bucket: set.tapeBucket, prefix: "tape/v1/", nodes: set.nodes,
 			frames: []string{"frames"}, tables: tapeTables(), feeds: tapeFeeds, since: set.since, live: true, conversion: 4, sorts: 4,
 			all: func(stream string) bool { return stream == "trades" },
+			// `sid`, `seq` and `sending_ts_ms` stand beside `msg`.
+			content: "JSONExtractString({body}, 'type'), JSONExtractRaw({body}, 'msg')",
+			talk: `JSONExtractString({body}, 'type') IN ('subscribed', 'unsubscribed', 'ok', 'error',
+    'cfbenchmarks_value_indexlist', 'cfbenchmarks_value_5hz_indexlist')`,
 		},
 		{
-			name: "coins", bucket: set.marketBucket, prefix: "live/v1/",
-			frames: []string{"frames", "under_frames"}, tables: coinTables(), since: set.since, live: true, conversion: 1,
+			name: "coins", bucket: set.marketBucket, prefix: "live/v1/", nodes: set.nodes, bare: true,
+			frames: []string{"frames", "under_frames"}, tables: coinTables(), since: set.since, live: true,
+			// Coinbase came after the first files. No row of an older file changed with it, so this stays 1.
+			conversion: 1,
+			// An exchange numbers the frames of one connection (`sequence_num`), or sends the same to all. The stamp of
+			// a frame of Coinbase's futures is the connection's own too.
+			content: "if(JSONHas({body}, 'sequence_num'), concat(JSONExtractString({body}, 'channel'), JSONExtractRaw({body}, 'events')), {body})",
+			talk: `JSONHas({body}, 'method') OR startsWith(JSONExtractString({body}, 'event'), 'bts:')
+    OR JSONExtractString({body}, 'type') IN ('subscriptions', 'error') OR JSONExtractString({body}, 'channel') IN ('subscriptions', 'status')`,
 			feeds: func(string) []string { return names(coinTables()) },
 		},
 		{
@@ -453,7 +470,7 @@ func (s *source) parse(key string) (rawFile, bool) {
 		return rawFile{}, false
 	}
 	parts := keyForm.FindStringSubmatch(rest)
-	if parts == nil || (parts[1] == "") != (len(s.nodes) == 0) {
+	if parts == nil || (parts[1] == "" && len(s.nodes) > 0 && !s.bare) || (parts[1] != "" && len(s.nodes) == 0) {
 		return rawFile{}, false
 	}
 	if _, err := time.Parse(time.DateOnly, parts[2]); err != nil {
@@ -479,10 +496,10 @@ func (f rawFile) label() string {
 func (f rawFile) slot() uint64 { return f.ns / slotLength }
 
 // unit names the stream and hour that a file belongs to: one node is picked for each. Two sources
-// can have a stream of the same name, so one without nodes says which it is.
+// can have a stream of the same name, so one that is not the tape says which it is.
 func (f rawFile) unit() string {
 	stream := f.stream
-	if f.node == "" {
+	if len(f.source.nodes) == 0 || f.source.bare {
 		stream = f.source.name + "/" + stream
 	}
 	return fmt.Sprintf("%s %02d %s", f.day, f.hour, stream)

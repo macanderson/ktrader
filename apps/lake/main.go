@@ -4,6 +4,7 @@
 //	lake load           goes on for ever: the newest files first, then the backlog
 //	lake rebuild        makes the tables anew from the Parquet in the bucket
 //	lake check <date>   a UTC day: raw lines against rows, ends with 1 when they differ
+//	lake holes <date>   a UTC day: when each recorder was away, ends with 1 when all were at once
 //	lake health         one JSON object, ends with 0 when all is well
 //
 //	LAKE_SEALED         the list of the series that are kept shut, a file of macanderson/ktrader-data.
@@ -15,7 +16,8 @@
 //	LAKE_LOCK           the file whose lock `load` and `rebuild` hold, so that one of them runs: lock.go
 //
 // Files: main.go the commands and settings. sources.go where raw files lie and which tables a
-// stream feeds. plan.go which node's files are loaded. seal.go which rows are kept shut, hidden.go which
+// stream feeds. plan.go which node's files are loaded, fill.go
+// what it lacks and another has. seal.go which rows are kept shut, hidden.go which
 // nobody reads until they are sorted again.
 // twins.go the same for Polymarket's markets, by Kalshi's twins of them.
 // tables.go the databases, tables and views. window.go which days lie on the fast disk. load.go a file's way into the lake, step by step,
@@ -250,18 +252,21 @@ func command(ctx context.Context, args []string, out io.Writer) error {
 		return l.run(ctx)
 	case args[0] == "rebuild" && len(args) == 1:
 		return l.rebuild(ctx)
-	case args[0] == "check" && len(args) == 2:
+	case (args[0] == "check" || args[0] == "holes") && len(args) == 2:
 		day, err := time.Parse(time.DateOnly, args[1])
 		if err != nil {
 			return wrongUse
 		}
 		l.db.name = reads + strconv.Itoa(os.Getpid())
+		if args[0] == "holes" {
+			return l.holes(ctx, day, out)
+		}
 		return l.check(ctx, day, out)
 	}
 	return wrongUse
 }
 
-var wrongUse = errors.New("lake load | rebuild | check <UTC day, like 2026-12-31> | health")
+var wrongUse = errors.New("lake load | rebuild | check <UTC day, like 2026-12-31> | holes <UTC day> | health")
 
 // The check found a difference. It has said which.
 var differs = errors.New("raw lines and rows differ")
@@ -281,7 +286,7 @@ func main() {
 }
 
 // exit gives the number that the program ends with, and what it says last.
-// 0 well, or stopped as asked. 1 the check differs, health is not well, or the command failed.
+// 0 well, or stopped as asked. 1 the check differs, messages are lost, health is not well, or the command failed.
 // 2 a wrong command. 75 another loader or rebuild runs. 78 a wrong setting: systemd does not start the program again then.
 func exit(ctx context.Context, err error) (code int, said string) {
 	var setting wrongSetting
@@ -295,7 +300,7 @@ func exit(ctx context.Context, err error) (code int, said string) {
 		return 78, "lake: a wrong setting: " + setting.said
 	case errors.As(err, &other):
 		return 75, "lake: " + other.said
-	case errors.Is(err, differs), errors.Is(err, unwell):
+	case errors.Is(err, differs), errors.Is(err, lost), errors.Is(err, unwell):
 		return 1, ""
 	}
 	return 1, "lake: " + err.Error()

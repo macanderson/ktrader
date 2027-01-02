@@ -1,6 +1,7 @@
 // Which files of one stream and hour are loaded. The contract: one node for each stream and
 // hour, the one with fewer `gap` and `disconnected` notes, and the other's file where one is
-// missing. No ClickHouse in here: plan_test.go tries every rule.
+// missing. What the picked node lacks inside a file comes from the other one line by line: fill.go.
+// No ClickHouse in here: plan_test.go tries every rule.
 //
 // Read more widely than the contract's words, which name two notes: a break is every sign that
 // a node was away. So `stopped` counts as well (load.go, `countSQL`), and `pick` says what else.
@@ -15,6 +16,8 @@ type unitState struct {
 	done   map[string]bool
 	held   map[string]bool
 	breaks map[string]uint64
+	// Loaded as a filler (fill.go), with the etag and the version that the file has now: the filler's name.
+	filled map[string]string
 	// The hour ended long ago. A node that is loaded whole then stays, and no file is read
 	// again to count its notes: reading old raw files costs money.
 	settled bool
@@ -34,7 +37,13 @@ type unitPlan struct {
 	load  []rawFile
 	// Keys that are loaded and are not wanted (any more).
 	unload []string
+	// The node that was picked, and the keys of all files that are wanted whole. `noNode`: there was nothing to pick.
+	node string
+	want map[string]bool
 }
+
+// noNode is no name of a node: the files from before a recorder had nodes are those of the node "".
+const noNode = "?"
 
 // wanted gives the files to load when `node` is picked: all of its files, and for each
 // five-minute slot that it has no file of, the files of the first other node that has one.
@@ -90,7 +99,7 @@ func pick(files []rawFile, breaks map[string]uint64, stay string, young func(slo
 			slots[f.slot()] = true
 		}
 	}
-	best, bestScore := "", uint64(0)
+	best, bestScore := noNode, uint64(0)
 	for _, node := range nodesOf(files) {
 		score := uint64(0)
 		has := map[uint64]bool{}
@@ -107,7 +116,7 @@ func pick(files []rawFile, breaks map[string]uint64, stay string, young func(slo
 			}
 		}
 		score += uint64(len(slots) - len(has))
-		if best == "" || score < bestScore || (score == bestScore && node == stay) {
+		if best == noNode || score < bestScore || (score == bestScore && node == stay) {
 			best, bestScore = node, score
 		}
 	}
@@ -130,24 +139,31 @@ func sameKeys(files []rawFile, keys map[string]bool) bool {
 // `everyNode`: the stream is loaded from every node (`source.everyNode`).
 func planUnit(files []rawFile, everyNode bool, state unitState) unitPlan {
 	var want []rawFile
+	node := noNode
 	switch {
 	case everyNode || len(nodesOf(files)) == 1:
 		want = files
 	default:
 		// The node that most loaded files are of.
-		stay, most := "", 0
+		stay, most := noNode, 0
 		count := map[string]int{}
 		for _, f := range files {
-			if state.held[f.key] {
+			if _, filler := state.filled[f.key]; state.held[f.key] && !filler {
 				count[f.node]++
 				if count[f.node] > most || (count[f.node] == most && f.node < stay) {
 					stay, most = f.node, count[f.node]
 				}
 			}
 		}
-		if state.settled && stay != "" {
-			if kept := wanted(files, stay, state.isYoung); sameKeys(kept, state.held) {
-				want = kept
+		if state.settled && stay != noNode {
+			whole := map[string]bool{}
+			for key := range state.held {
+				if _, filler := state.filled[key]; !filler {
+					whole[key] = true
+				}
+			}
+			if kept := wanted(files, stay, state.isYoung); sameKeys(kept, whole) {
+				want, node = kept, stay
 				break
 			}
 		}
@@ -160,10 +176,11 @@ func planUnit(files []rawFile, everyNode bool, state unitState) unitPlan {
 		if len(count2) > 0 {
 			return unitPlan{count: count2}
 		}
-		want = wanted(files, pick(files, state.breaks, stay, state.isYoung), state.isYoung)
+		node = pick(files, state.breaks, stay, state.isYoung)
+		want = wanted(files, node, state.isYoung)
 	}
-	plan := unitPlan{}
 	keep := map[string]bool{}
+	plan := unitPlan{node: node, want: keep}
 	for _, f := range want {
 		keep[f.key] = true
 		if !state.done[f.key] {

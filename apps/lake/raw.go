@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -75,7 +76,7 @@ func countLines(lines [][]byte) (count fileCount) {
 			Type  string `json:"type"`
 			Event string `json:"event"`
 		}
-		if json.Unmarshal(frame, &note) == nil && note.Type == "tape" && (note.Event == "gap" || note.Event == "disconnected" || note.Event == "stopped") {
+		if json.Unmarshal(frame, &note) == nil && note.Type == "tape" && slices.Contains(breakEvents, note.Event) {
 			count.Breaks++
 		}
 	}

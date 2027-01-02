@@ -235,8 +235,9 @@ func TestARecorderThatCrashedOrWasStoppedHasABreak(t *testing.T) {
 		[]byte("1893456000001000003\t{\"type\":\"tape\",\"event\":\"connected\"}"),
 		[]byte("1893456000002000003\t{\"type\":\"tape\",\"event\":\"stopped\"}"),
 	}
-	if count := countLines(lines); count.Breaks != 1 {
-		t.Errorf("a file with `stopped` counts %d breaks, wanted 1", count.Breaks)
+	// `connected` counts too: at the top of an hour it is all that is left of a break in the hour before.
+	if count := countLines(lines); count.Breaks != 2 {
+		t.Errorf("a file with `connected` and `stopped` counts %d breaks, wanted 2", count.Breaks)
 	}
 }
 
@@ -244,7 +245,7 @@ func TestARecorderThatCrashedOrWasStoppedHasABreak(t *testing.T) {
 // there (`countSQL`) and not as a cut one.
 func TestAClosedFileWithStoppedHasABreak(t *testing.T) {
 	w := newWorld(t)
-	for event, want := range map[string]uint64{"stopped": 1, "gap": 1, "disconnected": 1, "connected": 0} {
+	for event, want := range map[string]uint64{"stopped": 1, "gap": 1, "disconnected": 1, "connected": 1, "lacking": 1, "saved": 0, "whole": 0, "clock": 0} {
 		f := w.put("a", "ticker", 0, append(madeUp(t, "ticker", 0, 0), "", note(1, 0, event)))
 		without := w.put("a", "ticker", 5, madeUp(t, "ticker", 5, 0))
 		count, err := w.loader().countRaw(context.Background(), f)
