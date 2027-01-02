@@ -13,6 +13,7 @@ import {
   accessibilityProblems,
   SCHEMES,
   seen,
+  showKey,
   watched as test,
 } from "./support"
 
@@ -50,16 +51,6 @@ async function openUserMenu(page: Page): Promise<void> {
   await expect(async () => {
     if (!(await settings.isVisible())) await userMenu(page).click()
     await expect(settings).toBeVisible({ timeout: 2_000 })
-  }).toPass()
-}
-
-/** Goes from the field for an address to the one for the key. A click before the scripts have started does nothing. */
-async function showKey(page: Page): Promise<void> {
-  const way = page.getByRole("button", { name: "Use the access key" })
-  await expect(field(page).or(mailField(page))).toBeVisible()
-  await expect(async () => {
-    if (!(await field(page).isVisible())) await way.click({ timeout: 2_000 })
-    await expect(field(page)).toBeVisible({ timeout: 2_000 })
   }).toPass()
 }
 
