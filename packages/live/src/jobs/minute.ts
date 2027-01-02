@@ -14,6 +14,7 @@ import { DOLLAR } from "@ktrader/core"
 import { FEATURE_VERSION } from "@ktrader/core/learning/features"
 import { createEngine } from "@ktrader/core/live/engine"
 import type { Engine, EngineSettings } from "@ktrader/core/live/engine"
+import { ENGINE_VERSION } from "@ktrader/core/pricing/engine-version"
 import { buildPrediction } from "@ktrader/core/records/prediction"
 import type { Db, FlushReport, Minute } from "@ktrader/db"
 import { flushJournal, notePayouts, recordMinute } from "@ktrader/db"
@@ -49,11 +50,7 @@ const END_MARGIN_MS = 10 * SECOND
 /** Copying a quarter of an hour into the database is not started with less time than this. */
 const FLUSH_NEEDS_MS = 15 * SECOND
 
-/**
- * Says which odds a prediction came from. Change it whenever the way the engine
- * works out odds changes, so that old and new predictions can be told apart.
- */
-export const MODEL_VERSION = "engine-1"
+export { ENGINE_VERSION as MODEL_VERSION }
 
 /**
  * The journal is one for everybody, so its predictions use one set of settings
@@ -332,7 +329,7 @@ export function predictionsOf(
       spot,
       features,
       featureVersion: FEATURE_VERSION,
-      modelVersion: MODEL_VERSION,
+      modelVersion: ENGINE_VERSION,
     })
     return prediction ? [prediction] : []
   })

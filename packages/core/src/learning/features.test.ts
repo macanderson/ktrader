@@ -5,7 +5,12 @@ import type { MarketSpec } from "../market"
 import { MODELLED_COINS, modelOf } from "../pricing/volatility-coins"
 import { createRandom } from "../testing/random"
 import { CENT, DOLLAR } from "../units"
-import { buildFeatures, FEATURE_VERSION, FEATURES } from "./features"
+import {
+  buildFeatures,
+  FEATURE_VERSION,
+  FEATURES,
+  livelinessOf,
+} from "./features"
 import type { FeatureInputs, FeatureName } from "./features"
 
 const NONE = { yes: 0, no: 0, orders: 0 }
@@ -199,5 +204,23 @@ describe("the volatility of a coin", () => {
     expect(unknown.volatility).toBe(0)
     expect({ ...unknown, volatility: known.volatility }).toEqual(known)
     expect(known).toEqual(named())
+  })
+})
+
+describe("how far the coin moved", () => {
+  const kept = (volatility: number) =>
+    FEATURES.map((name) => (name === "volatility" ? volatility : 0))
+
+  it("comes back as the multiple of an ordinary day that it was", () => {
+    for (const ratio of [0.2, 2 / 3, 1.5, 3])
+      expect(
+        livelinessOf(kept(Math.tanh(Math.log(ratio))), FEATURE_VERSION)
+      ).toBeCloseTo(ratio, 10)
+  })
+
+  it("is unknown where nobody knew it, and in features of another version", () => {
+    expect(livelinessOf(kept(0), FEATURE_VERSION)).toBeNull()
+    expect(livelinessOf([], FEATURE_VERSION)).toBeNull()
+    expect(livelinessOf(kept(0.5), FEATURE_VERSION + 1)).toBeNull()
   })
 })

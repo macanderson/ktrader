@@ -43,7 +43,7 @@ export interface SavedDecision {
   reason: string
   /** The event that the look answered, and how long before the look it came. Null when nothing was heard. */
   trigger: { type: string; agoMs: number } | null
-  view: Omit<MarketView, "past" | "live">
+  view: Omit<MarketView, "past" | "live" | "basis">
   past: SavedPast
   live: SavedMarket | null
   state: RuleState
@@ -72,9 +72,12 @@ const levelsOf = (
 
 export function savedDecision(
   rule: Rule,
-  { past, live, ...view }: MarketView,
+  seen: MarketView,
   made: DecisionMade
 ): SavedDecision {
+  const { past, live, ...view } = seen
+  // It stands in the record of the prediction (`prediction-row.ts`), and no rule reads it.
+  delete view.basis
   const { entry } = rule
   const moments = [0, ...("seconds" in entry ? [entry.seconds] : [])]
   return {

@@ -39,6 +39,25 @@ export interface LiveMarket {
   ages: { book: number | null; prints: number | null; index: number | null }
 }
 
+/**
+ * What ktrader's own odds of one contract were made from, and what made them the blended ones. With the
+ * facts of the contract it is enough to make both again: `rebuiltOdds` in `records/prediction-row.ts`.
+ * It is for the record of a prediction. No rule reads it.
+ */
+export interface OddsBasis {
+  /** Where the average that settles it is expected to land, and one standard deviation of that: `AverageForecast`. */
+  mean: number
+  sd: number
+  /** Kalshi's implied odds that ours were blended with. Null without a fresh price on both sides. */
+  market: number | null
+  /** The share of the gap between both odds that counts: `Combined.share`. 0 also where nothing was blended. */
+  share: number
+  /** `Combined.error`. Null where nothing was blended. */
+  error: number | null
+  /** How far the coin moves now, as a multiple of its ordinary day: 1 is ordinary. Null for a coin without numbers. */
+  liveliness: number | null
+}
+
 /** Everything a rule may use at one moment. All of it was known at `ts`. */
 export interface MarketView {
   ts: number
@@ -77,6 +96,8 @@ export interface MarketView {
   /** Odds of YES, 0 to 1. Null when there is no answer yet. */
   model: number | null
   blended: number | null
+  /** What the engine's own odds rest on, also while it trusts them too little to show them as `model`. Null without any, and left out where nobody says it. */
+  basis?: OddsBasis | null
   /** The previous window's move in standard deviations, signed. Null for the hourly markets. */
   lastWindowSd: number | null
   /** Inside the quiet time around a scheduled event. */
