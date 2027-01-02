@@ -494,14 +494,18 @@ func (l *loader) unit(ctx context.Context, worker int, s *source, files []rawFil
 	if same {
 		// Nothing came since the last look, and an hour that has passed is not read again every round.
 		keep()
-	} else if slices.ContainsFunc(files, func(f rawFile) bool { _, counted := mine.breaks[f.key]; return !counted }) {
-		// An hour of long ago after the disk was lost: nobody knows its breaks any more, and that is not "it has none".
+	} else if slices.ContainsFunc(files, func(f rawFile) bool {
+		n, counted := mine.breaks[f.key]
+		return !counted || n == unreadable && f.node == plan.node
+	}) {
+		// An hour of long ago after the disk was lost: nobody knows its breaks any more, and that is not "it has none". Or a
+		// file of the picked node that cannot be read now: what it has would count as missing.
 		keep()
 	} else if plan.node != noNode {
-		marks, near, err := l.breaksOf(ctx, workDB(worker), files, plan.node, mine)
+		breaks, near, err := l.breaksOf(ctx, workDB(worker), files, plan.node, mine)
 		switch {
 		case err == nil:
-			fill = fillers(files, plan.node, holesOf(files[0].stream, marks), spansOf(marks), near, plan.want, mine)
+			fill = fillers(files, plan.node, breaks.holes, breaks.away, near, plan.want, mine)
 		case killed(ctx, err):
 			return false, err
 		default:
@@ -531,7 +535,8 @@ func (l *loader) unit(ctx context.Context, worker int, s *source, files []rawFil
 			// It is wanted all the same: no other node has these five minutes.
 			continue
 		}
-		if err := l.loadFile(ctx, worker, filler{file: f}, state.held[f.key]); err != nil {
+		_, counted := mine.breaks[f.key]
+		if err := l.loadFile(ctx, worker, filler{file: f, uncounted: !counted && len(s.nodes) > 1 && !everyNode}, state.held[f.key]); err != nil {
 			if killed(ctx, err) {
 				return worked, err
 			}

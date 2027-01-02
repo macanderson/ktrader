@@ -146,9 +146,10 @@ func planUnit(files []rawFile, everyNode bool, state unitState) unitPlan {
 	case everyNode || len(nodesOf(files)) == 1:
 		want = files
 	default:
+		// In an hour of long ago also a file that came late. When none is counted the disk was lost, and then none is read.
 		var again []rawFile
 		for _, f := range files {
-			if state.again[f.key] {
+			if _, counted := state.breaks[f.key]; state.again[f.key] || (!counted && len(state.breaks) > 0) {
 				again = append(again, f)
 			}
 		}

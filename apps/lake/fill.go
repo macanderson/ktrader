@@ -178,30 +178,46 @@ func nearBreaks(files []rawFile, node string, state unitState) (near []rawFile) 
 
 // breaksOf reads the files of `node` in which its breaks can be seen, and gives those breaks. It goes on with every file that
 // a hole reaches into, until there is no other one: a message in a file that was not read would count as missing.
-func (l *loader) breaksOf(ctx context.Context, work string, files []rawFile, node string, state unitState) (marks []mark, near []rawFile, err error) {
+func (l *loader) breaksOf(ctx context.Context, work string, files []rawFile, node string, state unitState) (found breaks, near []rawFile, err error) {
+	s, stream := files[0].source, files[0].stream
 	read := map[string]bool{}
 	for more := nearBreaks(files, node, state); len(more) > 0; {
-		if marks, err = l.marks(ctx, work, more, len(near) == 0); err != nil {
-			return nil, nil, err
+		if err := l.compareWith(ctx, work, more, len(near) == 0); err != nil {
+			return breaks{}, nil, err
+		}
+		marks, err := l.marks(ctx, work, "1")
+		if err != nil {
+			return breaks{}, nil, err
+		}
+		found = breaks{holes: holesOf(stream, marks), away: spansOf(marks)}
+		if s.packs != nil && s.packs(stream) {
+			// A connection that gives its heartbeat and no book is away as far as the book goes.
+			if marks, err = l.marks(ctx, work, "packed"); err != nil {
+				return breaks{}, nil, err
+			}
+			found.away = spansOf(marks)
+			found.holes = joined(append(found.holes, found.away...))
 		}
 		for _, f := range more {
 			read[f.key] = true
 		}
 		near, more = append(near, more...), nil
-		holes := holesOf(files[0].stream, marks)
 		for _, f := range files {
 			if f.node != node || read[f.key] || state.breaks[f.key] == unreadable {
 				continue
 			}
 			// The neighbours too: two nodes can receive one message on two sides of the five minutes.
 			from, to := (f.slot()-1)*slotLength, (f.slot()+2)*slotLength
-			if slices.ContainsFunc(holes, func(hole span) bool { return hole.meets(from, to) }) {
+			if slices.ContainsFunc(found.holes, func(hole span) bool { return hole.meets(from, to) }) {
 				more = append(more, f)
 			}
 		}
 	}
-	return marks, near, nil
+	return found, near, nil
 }
+
+// breaks of a node: where the other node's messages are compared, and when this one was away for what cannot be compared.
+type breaks struct{ holes, away []span }
 
 // filler is another node's file of which the lines are loaded that the picked node lacks.
 type filler struct {
@@ -211,6 +227,8 @@ type filler struct {
 	away []span
 	// Ends the file's version: another hole, or another file to compare with, gives another one.
 	name string
+	// Nobody counted the notes of this file yet, and loading it does.
+	uncounted bool
 }
 
 // fillers gives the files that reach into a hole, one node for each five minutes: the one with the fewest breaks.
@@ -286,7 +304,7 @@ const (
 	lineAt    = `toUInt64OrZero(substring(line, 1, greatest(position(line, '\t'), 1) - 1))`
 	lineBody  = `substring(line, position(line, '\t') + 1)`
 	lineNote  = `if(position(line, '"type":"tape"') > 0 AND JSONExtractString(` + lineBody + `, 'type') = 'tape', JSONExtractString(` + lineBody + `, 'event'), '')`
-	nearTable = ` (recv UInt64, event String, content UInt128) ENGINE = Memory`
+	nearTable = ` (recv UInt64, event String, content UInt128, packed UInt8) ENGINE = Memory`
 )
 
 // contentOf is SQL over `line`: a number that is the same for one message on every node.
@@ -315,32 +333,37 @@ func (s *source) talkOf() string {
 	return talk
 }
 
-// marks adds files of one node to the worker's table `near`, and gives the node's breaks in all that it holds then.
-// `first`: the table is made anew.
-func (l *loader) marks(ctx context.Context, work string, near []rawFile, first bool) (marks []mark, err error) {
+// compareWith adds files of one node to the worker's table `near`. `first`: the table is made anew.
+func (l *loader) compareWith(ctx context.Context, work string, near []rawFile, first bool) error {
 	if first {
 		if err := l.db.run(ctx, "CREATE OR REPLACE TABLE "+work+".near"+nearTable); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	s := near[0].source
 	for _, f := range near {
 		if _, err := l.stage(ctx, work, f); err != nil {
-			return nil, err
+			return err
 		}
-		statements := []string{fmt.Sprintf("INSERT INTO %[1]s.near SELECT %[2]s, %[3]s, if(%[4]s, 0, %[5]s) FROM %[1]s.raw_lines WHERE line != '' AND %[2]s != 0 AND (%[3]s != '' OR NOT (%[4]s))",
-			work, lineAt, lineNote, s.talkOf(), s.contentOf())}
+		statements := []string{fmt.Sprintf("INSERT INTO %[1]s.near SELECT %[2]s, %[3]s, if(%[4]s, 0, %[5]s), %[6]s FROM %[1]s.raw_lines WHERE line != '' AND %[2]s != 0 AND (%[3]s != '' OR NOT (%[4]s))",
+			work, lineAt, lineNote, s.talkOf(), s.contentOf(), s.packedOf())}
 		if f.cut {
 			// A moment after the last message, or that one would count as the first after the crash.
-			statements = append(statements, fmt.Sprintf("INSERT INTO %[1]s.near SELECT max(%[2]s) + 1, '%[3]s', 0 FROM %[1]s.raw_lines HAVING count() > 0", work, lineAt, cutMark))
+			statements = append(statements, fmt.Sprintf("INSERT INTO %[1]s.near SELECT max(%[2]s) + 1, '%[3]s', 0, 0 FROM %[1]s.raw_lines HAVING count() > 0", work, lineAt, cutMark))
 		}
 		for _, statement := range statements {
 			if err := l.db.run(ctx, statement); err != nil {
-				return nil, err
+				return err
 			}
 		}
 	}
-	heard := fmt.Sprintf("(SELECT 1 AS one, recv FROM %s.near WHERE event = '')", work)
+	return nil
+}
+
+// marks gives the node's breaks in the files that `near` holds, each with the last frame before it and the first one after it.
+// `which` is SQL for the frames that count.
+func (l *loader) marks(ctx context.Context, work, which string) (marks []mark, err error) {
+	heard := fmt.Sprintf("(SELECT 1 AS one, recv FROM %s.near WHERE event = '' AND %s)", work, which)
 	err = l.db.rows(ctx, "", fmt.Sprintf(`SELECT notes.event AS event, notes.recv AS at, before.recv AS before, after.recv AS after
 FROM (SELECT 1 AS one, event, recv FROM %[1]s.near WHERE event IN (%[2]s)) AS notes
 ASOF LEFT JOIN %[3]s AS before ON before.one = notes.one AND before.recv <= notes.recv
@@ -432,11 +455,11 @@ func (l *loader) holes(ctx context.Context, day time.Time, out io.Writer) error 
 			for i, node := range nodes {
 				spans := []span{hour}
 				if slices.Contains(nodesOf(mine), node) {
-					marks, _, err := l.breaksOf(ctx, work, mine, node, state)
+					found, _, err := l.breaksOf(ctx, work, mine, node, state)
 					if err != nil {
 						return err
 					}
-					spans = shared(spansOf(marks), []span{hour})
+					spans = shared(found.away, []span{hour})
 				}
 				if len(spans) > 0 {
 					said = append(said, fmt.Sprintf("  node %s was away or lacked books: %s", orNone(node), clock(spans)))

@@ -98,6 +98,8 @@ type source struct {
 	// 1 for a frame that the sender packs for each connection by itself, so that no two nodes have the same one. It is
 	// taken from another node only for the time between two messages of the picked one.
 	packed string
+	// Which streams have such frames.
+	packs func(stream string) bool
 	// What the column `node` says for a source without nodes.
 	label string
 	// The files of ../sql that make the functions and views over `raw_lines` that the tables' files
@@ -400,6 +402,7 @@ func sources(set settings) []*source {
 			// Measured on 2 January 2027 with two connections at once: of Kraken, Bitstamp and the trades of Coinbase each
 			// frame came on both, and nearly none of Coinbase's book.
 			packed: "JSONExtractString({body}, 'channel') = 'l2_data' OR (JSONExtractString({body}, 'type') IN ('snapshot', 'l2update') AND JSONHas({body}, 'product_id'))",
+			packs:  func(stream string) bool { return strings.HasPrefix(stream, "coinbase-") },
 			talk: `JSONHas({body}, 'method') OR startsWith(JSONExtractString({body}, 'event'), 'bts:')
     OR JSONExtractString({body}, 'type') IN ('subscriptions', 'error') OR JSONExtractString({body}, 'channel') IN ('subscriptions', 'status')`,
 			feeds: func(string) []string { return names(coinTables()) },

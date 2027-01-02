@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -271,5 +272,44 @@ func TestABookThatIsPackedForEachConnectionFillsTheGapAlone(t *testing.T) {
 		if got := w.ask("SELECT count(), uniqExact(intDiv(recv_ns, 1000000000)), countIf(node = 'b') FROM lake." + c.table); got != c.want {
 			t.Errorf("%s: %q rows, seconds and rows of node b, wanted %q", c.table, got, c.want)
 		}
+	}
+}
+
+// Node a is back and hears heartbeats, and its book comes half a minute later. That time is filled as well.
+func TestABookThatComesLaterThanTheConnectionIsFilledUntilThen(t *testing.T) {
+	w := newWorld(t)
+	w.only = nil
+	lines := func(from, to int, form string) (all []string) {
+		for second := from; second <= to; second++ {
+			all = append(all, at(0, second, strings.ReplaceAll(form, "SECOND", fmt.Sprint(second))))
+		}
+		return all
+	}
+	const when = `"time":"2030-01-01T00:00:00.000000Z"}`
+	beat := `{"type":"heartbeat","product_id":"BTC-USD","sequence":SECOND,"last_trade_id":1,` + when
+	book := func(node int) string {
+		return fmt.Sprintf(`{"type":"l2update","product_id":"BTC-USD","changes":[["buy","90.01","SECOND.%d"]],`, node) + when
+	}
+	put := func(node string, parts ...[]string) {
+		w.putMarket(fmt.Sprintf("live/v1/node=%s/date=2030-01-01/hour=00/stream=coinbase-BTC/%d.tsv.zst", node, testdataStart+7), slices.Concat(parts...))
+	}
+	put("a", lines(0, 40, book(1)), []string{noteAt(60, "disconnected"), noteAt(79, "connected")}, lines(80, 110, beat), lines(111, 290, book(1)))
+	put("b", lines(0, 290, book(2)), []string{noteAt(291, "gap"), noteAt(292, "gap"), noteAt(293, "gap")})
+	w.load()
+	if got := w.ask("SELECT count(), uniqExact(recv_ns) FROM lake.under_book"); got != "291\t291" {
+		t.Errorf("%q rows and seconds of the book, wanted 291 of each", got)
+	}
+}
+
+// Node b was down and sent its files days later. They fill what node a lacks, also when node a had the hour for itself until then.
+func TestAFileThatComesAfterDaysStillFillsTheHour(t *testing.T) {
+	w := newWorld(t)
+	w.put("a", "ticker", 0, append(append(quotesAt(3, 2, 0, 40), noteAt(60, "disconnected"), noteAt(79, "connected")), quotesAt(4, 2, 80, 290)...))
+	w.load()
+	w.clock = w.clock.Add(72 * time.Hour)
+	w.put("b", "ticker", 0, append(quotesAt(9, 5, 0, 290), noteAt(291, "gap"), noteAt(292, "gap"), noteAt(293, "gap")))
+	w.load()
+	if got := w.ask(secondsOfQuotes); got != "291\t291" {
+		t.Errorf("%q rows and messages, wanted 291 of each", got)
 	}
 }

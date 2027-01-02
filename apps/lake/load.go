@@ -288,7 +288,12 @@ func (l *loader) see(ctx context.Context, f rawFile) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return count.Breaks, l.db.run(ctx, fmt.Sprintf("INSERT INTO lake_load.seen SELECT %s, %s, %d, %d, %d, %d", text(f.key), text(f.etag), count.Lines, count.Blank, count.Breaks, breakRule))
+	return count.Breaks, l.remember(ctx, f, count)
+}
+
+func (l *loader) remember(ctx context.Context, f rawFile, count fileCount) error {
+	return l.db.run(ctx, fmt.Sprintf("INSERT INTO lake_load.seen (src_key, etag, lines, blank, breaks, rule) SELECT %s, %s, %d, %d, %d, %d",
+		text(f.key), text(f.etag), count.Lines, count.Blank, count.Breaks, breakRule))
 }
 
 // stage puts a file's lines into the worker's `raw_lines`, numbered from 1, empty ones included.
@@ -360,6 +365,16 @@ func (l *loader) loadFile(ctx context.Context, worker int, one filler, held bool
 	count, err := l.stage(ctx, work, f)
 	if err != nil {
 		return err
+	}
+	if one.uncounted {
+		// For the day when the other node's file comes after all.
+		var counts []fileCount
+		if err := l.db.rows(ctx, "", countSQL+work+".raw_lines", &counts); err != nil {
+			return err
+		}
+		if err := l.remember(ctx, f, counts[0]); err != nil {
+			return err
+		}
 	}
 	version := ""
 	if one.name != "" {
