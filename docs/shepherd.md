@@ -196,7 +196,7 @@ Rules that every use of the watch keeps:
 - **The sign on the fall of the gap is the one that keeps the owner's number on days that move by themselves.**
   `fall-sign.ts` in the core and `packages/live/src/fall-signs.ts`, one for each gap sign, whose days it reads. It asks
   how far the gap fell in the last days and not which place a day has, so a level that moves by itself
-  rarely reaches its line. The price: it sees a fall to half and misses most smaller ones. It is on trial while the gap
+  rarely reaches its line. The price: it sees a fall to half and misses many smaller ones. It is on trial while the gap
   sign holds. When that one has failed, it takes its place from that moment on, messages and all.
 - **The sign on signals a day is on trial.** `packages/live/src/signal-days.ts`: in how many windows a day a strategy
   wants to buy, for each bot, strategy and 15-minute series that has a gap sign. It has no part in the owner's number
