@@ -163,6 +163,11 @@ answered, and it is up to date with `main`. Do not wait for a yes and do not ask
 Never skip, weaken or work around a check to get there. What a person does by hand, such
 as a click in an outside account, goes into an issue and does not hold up the merge.
 
+A draft is for work that is not finished, never a place to wait. As soon as the work is done,
+mark it ready yourself (`gh pr ready <number>`), and merge it when the lines above hold. Before
+you end a session, look at every open pull request of yours: merge it, or write into it what it
+still lacks.
+
 **The one thing to be sure of: a merge never changes what a running bot does.** This holds
 for real money and for paper alike.
 
@@ -219,7 +224,10 @@ cannot show it, do not merge.
   private `macanderson/ktrader-data`, subagents included, and never less than every
   4 minutes (the owner's decision of 30 December 2026). When it says that your work is not
   safe, fix that first. Still commit after each step ("WIP:" is fine), read the diff, and
-  push. Keep one handoff note for what the code does not show: what is done, what comes
+  push each commit to GitHub at once, a new branch with its first one: what is only on your
+  machine is seen by nobody. The copy of the program does not stand in for a push. One
+  exception: a push starts the checks again, so while a finished pull request waits for its
+  last ones, merge it first and push what comes next after that. Keep one handoff note for what the code does not show: what is done, what comes
   next, and a prompt that another agent can start from. Notes go to the branch `handoff` of
   `macanderson/ktrader-data`, never into this repository. `HOW.md` there shows the form.
   Copy this rule into the prompt of every agent you start. `docs/progress.md` has the rest.
