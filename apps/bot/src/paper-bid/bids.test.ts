@@ -2,7 +2,8 @@ import type { Book, Print } from "@ktrader/core"
 import { describe, expect, it } from "vitest"
 
 import { ON_THE_WAY, PaperBids } from "./bids"
-import type { BidLine, Wanted } from "./bids"
+import type { Wanted } from "./bids"
+import type { BidLine } from "./records"
 
 const T = 1_000_000
 const ticker = "KXETHD-27JAN0517-T3000"
@@ -140,16 +141,6 @@ describe("PaperBids", () => {
     expect(fills()).toEqual([])
   })
 
-  it("counts an offer that came down to it, and does not call it a fill", () => {
-    const { bids, fills, ended } = setUp()
-    bids.hearBook(book([[4000, 100]], [[4100, 800]]))
-    bids.close(LATER)
-    expect(fills()).toEqual([])
-    expect(ended()).toEqual([
-      expect.objectContaining({ offered: 800, filled: 0, reason: "stopped" }),
-    ])
-  })
-
   it("is refused when it would trade at once", () => {
     const { lines, trade } = setUp(wanted(), book([[4000, 1]], [[4100, 1]]))
     trade(4000, 500, LATER)
@@ -211,6 +202,123 @@ describe("PaperBids", () => {
         isIncomplete: true,
       }),
       expect.objectContaining({ type: "placed", qty: 200 }),
+    ])
+  })
+})
+
+describe("an offer that comes down to our bid", () => {
+  const offers = (...asks: [number, number][]) => ({
+    ...book([[4000, 100]], asks),
+    ts: LATER,
+  })
+  const NONE = offers([4800, 5000])
+
+  it("is a fill of a third kind, apart from the strict count", () => {
+    const { bids, fills, ended, lines } = setUp()
+    bids.hearBook(offers([4100, 800]))
+    bids.close(LATER)
+    expect(fills()).toEqual([[800, "offered"]])
+    expect(lines[1]).toMatchObject({ offerPrice: 4100, price: 4100, form: 2 })
+    expect(ended()).toEqual([
+      expect.objectContaining({
+        offered: 800,
+        filled: 0,
+        filledWithOffers: 800,
+      }),
+    ])
+  })
+
+  it("adds up several offers, up to what the bid has open", () => {
+    const { bids, fills } = setUp()
+    bids.hearBook(offers([4100, 300], [4800, 5000]))
+    const two = { ...offers([4050, 200], [4100, 300]), bids: [] }
+    bids.hearBook(two)
+    bids.hearBook({ ...offers([4050, 900], [4100, 900]), bids: [] })
+    expect(fills()).toEqual([
+      [300, "offered"],
+      [200, "offered"],
+      [500, "offered"],
+    ])
+  })
+
+  it("is not sold twice when it is made smaller, taken away and sent again", () => {
+    const { bids, fills } = setUp()
+    for (const now of [
+      offers([4100, 600]),
+      offers([4100, 200]),
+      NONE,
+      offers([4100, 600]),
+      offers([4100, 700]),
+    ])
+      bids.hearBook(now)
+    expect(fills()).toEqual([
+      [600, "offered"],
+      [100, "offered"],
+    ])
+  })
+
+  it("takes nothing from the trades, and each contract of a bid counts once with offers", () => {
+    const { bids, trade, lines, ended } = setUp()
+    bids.hearBook(offers([4100, 800]))
+    // A buyer takes the offer: its contracts were ours already, and this trade fills no bid.
+    trade(4100, 800, LATER + 1, { taker: "yes" })
+    trade(4000, 500, LATER + 2)
+    bids.close(LATER + 3)
+    expect(lines[2]).toMatchObject({
+      by: "through",
+      qty: 500,
+      withOffered: 200,
+    })
+    expect(ended()).toEqual([
+      expect.objectContaining({ filled: 500, filledWithOffers: 1000 }),
+    ])
+  })
+
+  it("fills nothing when it was there before the bid arrived", () => {
+    const refused = setUp(wanted(), offers([4100, 800]))
+    refused.bids.hearBook(offers([4100, 900]))
+    expect(refused.fills()).toEqual([])
+
+    const { bids, fills } = setUp()
+    bids.hearBook({ ...offers([4100, 800]), ts: T + ON_THE_WAY })
+    bids.hearBook(offers([4100, 800]))
+    expect(fills()).toEqual([])
+  })
+
+  it("fills nothing from a book that is sent anew, or after a hole", () => {
+    const anew = setUp()
+    anew.bids.hearBook(offers([4100, 800]), true)
+    anew.bids.hearBook(offers([4100, 800]))
+    expect(anew.fills()).toEqual([])
+
+    const holed = setUp()
+    holed.bids.pull("missed_messages", LATER)
+    holed.bids.hearBook(offers([4100, 800]))
+    expect(holed.fills()).toEqual([])
+  })
+
+  it("still counts while the cancel is on its way", () => {
+    const { bids, of, fills } = setUp()
+    bids.want(of, "narrow", LATER)
+    bids.hearBook({ ...offers([4100, 100]), ts: LATER + ON_THE_WAY })
+    bids.hearBook({ ...offers([4100, 900]), ts: LATER + ON_THE_WAY + 1 })
+    expect(fills()).toEqual([[100, "offered"]])
+  })
+
+  it("keeps both counts over a restart", () => {
+    const first = setUp()
+    first.bids.hearBook(offers([4100, 700]))
+    first.trade(4000, 200, LATER + 1)
+    const more: BidLine[] = []
+    const next = new PaperBids((line) => more.push(line))
+    next.restore(first.lines, LATER + 2)
+    next.want(first.of, wanted(), LATER + 2)
+    next.tick(LATER + 2 + ON_THE_WAY, () => USUAL)
+    next.hearBook({ ...offers([4100, 900]), ts: LATER + 60_000 })
+    expect(more).toEqual([
+      expect.objectContaining({ filled: 200, filledWithOffers: 900 }),
+      expect.objectContaining({ type: "placed", qty: 800 }),
+      expect.objectContaining({ by: "offered", qty: 100 }),
     ])
   })
 })

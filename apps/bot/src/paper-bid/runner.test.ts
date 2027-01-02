@@ -3,9 +3,9 @@ import type { Clock } from "@ktrader/live/clock"
 import { describe, expect, it } from "vitest"
 
 import { PaperBids } from "./bids"
-import type { BidLine } from "./bids"
 import { LOOK_BACK, MINUTE, QUARTER } from "./forecast"
 import type { Model } from "./forecast"
+import type { BidLine } from "./records"
 import { PaperBidRunner } from "./runner"
 
 const CLOSE = Date.parse("2027-01-05T22:00:00Z")

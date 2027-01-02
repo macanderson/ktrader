@@ -6,8 +6,8 @@ import { systemClock } from "@ktrader/live/clock"
 import { afterEach, expect, it, vi } from "vitest"
 
 import { PaperBids } from "./bids"
-import type { BidLine } from "./bids"
 import { LOOK_BACK, MINUTE, QUARTER } from "./forecast"
+import type { BidLine } from "./records"
 import { PaperBidRunner } from "./runner"
 
 const CLOSE = Date.parse("2027-01-05T22:00:00Z")

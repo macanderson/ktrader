@@ -5,15 +5,17 @@
  */
 import type { Book, MarketSpec, Price } from "@ktrader/core"
 import { CENT } from "@ktrader/core"
+import { LiveBook } from "@ktrader/core/flow/orderbook"
 import type { MarketEvent } from "@ktrader/core/variables/events"
 import type { SocketEvent, SocketStatus } from "@ktrader/kalshi/socket"
 import { formatEvent } from "@ktrader/kalshi/tickers"
 import type { Clock } from "@ktrader/live/clock"
 
-import type { BidLine, PaperBids } from "./bids"
+import type { PaperBids } from "./bids"
 import { chanceAbove, MINUTE, swingAt } from "./forecast"
 import type { Model } from "./forecast"
 import type { PricesAt } from "./prices"
+import type { BidLine } from "./records"
 import { bidFor, isBidTime, nextClose } from "./rule"
 
 const SECOND = 1_000
@@ -73,6 +75,8 @@ const isLevel = (spec: MarketSpec): boolean =>
 export class PaperBidRunner {
   private readonly coins: Followed[]
   private readonly taped = new Set<string>()
+  /** Of our own, because the socket hands its books out only a few times a second. */
+  private readonly books = new Map<string, LiveBook>()
   private bids: PaperBids
   private closeTs = 0
   private minuteTs = 0
@@ -104,7 +108,6 @@ export class PaperBidRunner {
 
   /** For `onEvent` of the socket. */
   onEvent(event: SocketEvent): void {
-    if (event.type === "book") this.bids.hearBook(event.book)
     if (event.type !== "market") return
     const spec = this.coins
       .map(({ levels }) => levels.get(event.ticker))
@@ -115,16 +118,29 @@ export class PaperBidRunner {
       this.bids.pull("not_trading", this.now(), (one) => one === event.ticker)
   }
 
-  /** For `onMarketEvent` of the socket: every trade, and every hole. */
+  /** For `onMarketEvent` of the socket: every change of a book, every trade, and every hole. */
   onMarketEvent(event: MarketEvent): void {
     if (event.type === "print") this.bids.hearTrade(event.print)
+    else if (event.type === "book") {
+      const { ticker, bids, asks, ts, seenTs } = event
+      const book = new LiveBook(ticker, bids, asks, ts ?? seenTs)
+      this.books.set(ticker, book)
+      this.bids.hearBook(book.read(), true)
+    } else if (event.type === "change") {
+      const { ticker, side, price, delta, ts } = event
+      const book = this.books.get(ticker)
+      if (!book) return
+      if (book.change(side, price, delta, ts)) this.bids.hearBook(book.read())
+      else this.books.delete(ticker)
+    } else if (event.type === "end") this.books.delete(event.ticker)
     else if (event.type === "complete")
       for (const ticker of event.tickers ?? this.tickers())
         this.taped.add(ticker)
     else if (event.type === "gap") {
       const missed = new Set(event.tickers ?? this.tickers())
-      if (event.stream === "trades")
-        for (const ticker of missed) this.taped.delete(ticker)
+      for (const ticker of missed)
+        if (event.stream === "trades") this.taped.delete(ticker)
+        else this.books.delete(ticker)
       this.bids.pull("missed_messages", this.now(), (one) => missed.has(one))
     }
   }

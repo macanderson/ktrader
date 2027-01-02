@@ -13,9 +13,9 @@ import { KalshiSocket } from "@ktrader/kalshi/socket"
 import { systemClock } from "@ktrader/live/clock"
 
 import { PaperBids } from "./bids"
-import type { BidLine } from "./bids"
 import { modelFrom } from "./forecast"
 import { BitstampPrices } from "./prices"
+import type { BidLine } from "./records"
 import { PaperBidRunner } from "./runner"
 
 const say = (message: string): void => {

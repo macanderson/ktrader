@@ -1,89 +1,32 @@
 /**
  * Our bids on paper, and what the real tape would have filled of them. Pure.
  *
- * A bid is filled by public trades alone, and only by those that had to reach it:
+ * The strict count is filled by public trades alone, and only by those that had to reach it:
  * - A trade at a worse price for its sender than ours came past us, so we had it first.
  * - A trade at exactly our price first serves the contracts that stood there before us.
  *   What is left over is ours. Whoever joined later stands behind us.
  *
  * Nobody can see whether a contract that leaves our price stood ahead of us or behind,
  * so `ahead` falls by trades alone. That can only count too few fills.
+ *
+ * A third kind, `offered`, is an offer that comes down to our price or below while the bid
+ * stands: with our bid in the book its sender would have traded with us. It is counted beside
+ * the strict count and takes nothing from it, so there are two counts of what is filled:
+ * strict (`filled`), and with offers (`filledWithOffers`: offers first come, then what a trade
+ * brings of what is still open). Of offers only the growth over the most ever offered to a bid
+ * counts: one that is made smaller, taken away or sent again is not sold to us twice.
  */
 import { opposite } from "@ktrader/core"
 import type { Book, Price, Print, Qty, Side } from "@ktrader/core"
 
-import { MOST } from "./rule"
-import type { NoBid } from "./rule"
+import { FORM } from "./records"
+import type { BidEvent, BidLine, EndReason } from "./records"
+import { isCrossed, keyOf, MOST, offeredTo } from "./rule"
 
 /** An order and a cancel need this long to the exchange. Trades until then still count. */
 export const ON_THE_WAY = 500
 /** A trade can be told this much later than it was made. */
 const LATE_TRADE = 3_000
-
-export type EndReason =
-  | NoBid
-  | "moved"
-  | "filled"
-  | "stale_data"
-  | "missed_messages"
-  | "not_trading"
-  | "closing"
-  | "stopped"
-  /** The program ended without a word. What traded afterwards is not known. */
-  | "restart"
-
-/** Prices named `bid`, `ask` and `tradePrice` are YES prices, `price` is that of `side`. */
-export type BidLine =
-  | {
-      type: "placed" | "refused"
-      id: string
-      ticker: string
-      side: Side
-      price: Price
-      qty: Qty
-      /** When it reached the book, by Kalshi's clock. */
-      ts: number
-      /** The minute it was judged by, and the best prices at its end. */
-      minuteTs: number
-      minuteBid: Price | null
-      minuteAsk: Price | null
-      /** Our chance that `side` wins. */
-      value: number
-      /** The best prices when it reached the book. A refused one met an offer. */
-      bid: Price | null
-      ask: Price | null
-      /** Contracts that stood at our price before us. */
-      ahead: Qty
-      /** The bid that this one takes the place of. */
-      replaces: string | null
-    }
-  | {
-      type: "fill"
-      id: string
-      ticker: string
-      side: Side
-      ts: number
-      tradeId: string
-      tradePrice: Price
-      price: Price
-      qty: Qty
-      by: "through" | "at_price"
-    }
-  | {
-      type: "ended"
-      id: string
-      ts: number
-      reason: EndReason
-      /** What stood ahead of us and was not traded. This and the next three are null after a restart: nobody counted to the end. */
-      ahead: Qty | null
-      tradedAt: Qty | null
-      tradedThrough: Qty | null
-      /** The most that others offered at our price or below. They would have sold to us, yet no trade shows it, so it is no fill. */
-      offered: Qty | null
-      filled: Qty
-      /** Trades may be missing: the line to Kalshi had a hole. */
-      isIncomplete: boolean
-    }
 
 export interface Wanted {
   ticker: string
@@ -106,11 +49,9 @@ interface OpenBid extends Wanted {
   tradedThrough: Qty
   offered: Qty
   filled: Qty
+  filledWithOffers: Qty
   isIncomplete: boolean
 }
-
-const keyOf = ({ ticker, side }: { ticker: string; side: Side }): string =>
-  `${ticker} ${side}`
 
 export class PaperBids {
   private open: OpenBid[] = []
@@ -120,8 +61,14 @@ export class PaperBids {
   >()
   /** Filled of each side of each level. An event has one close, so this is a day's. */
   private readonly filled = new Map<string, Qty>()
+  private readonly filledWithOffers = new Map<string, Qty>()
+  private readonly write: (event: BidEvent) => void
 
-  constructor(private readonly write: (line: BidLine) => void) {}
+  constructor(write: (line: BidLine) => void) {
+    this.write = (event) => {
+      write({ ...event, form: FORM })
+    }
+  }
 
   /** Goes on from the lines of an earlier start: the limit of a day holds over it. */
   restore(lines: readonly BidLine[], now: number): void {
@@ -129,10 +76,27 @@ export class PaperBids {
     for (const line of lines) {
       if (line.type === "placed") left.add(line.id)
       else if (line.type === "ended") left.delete(line.id)
-      else if (line.type === "fill") this.count(keyOf(line), line.qty)
+      else if (line.type !== "fill") continue
+      else if (line.by === "offered")
+        this.count(this.filledWithOffers, keyOf(line), line.qty)
+      else {
+        this.count(this.filled, keyOf(line), line.qty)
+        // A line of form 1 had no offers to take from it.
+        const part = line.withOffered ?? line.qty
+        this.count(this.filledWithOffers, keyOf(line), part)
+      }
     }
     for (const id of left) {
-      const fills = lines.filter((x) => x.type === "fill" && x.id === id)
+      let filled = 0
+      let filledWithOffers = 0
+      for (const x of lines) {
+        if (x.type !== "fill" || x.id !== id) continue
+        if (x.by === "offered") filledWithOffers += x.qty
+        else {
+          filled += x.qty
+          filledWithOffers += x.withOffered ?? x.qty
+        }
+      }
       this.write({
         type: "ended",
         id,
@@ -142,10 +106,8 @@ export class PaperBids {
         tradedAt: null,
         tradedThrough: null,
         offered: null,
-        filled: fills.reduce(
-          (sum, x) => sum + (x.type === "fill" ? x.qty : 0),
-          0
-        ),
+        filled,
+        filledWithOffers,
         isIncomplete: true,
       })
     }
@@ -222,8 +184,11 @@ export class PaperBids {
       } else bid.tradedThrough += print.qty
       const qty = Math.min(reaches, bid.qty - bid.filled, this.room(keyOf(bid)))
       if (qty <= 0) continue
+      const withOffered = Math.max(0, Math.min(reaches, this.openWith(bid)))
       bid.filled += qty
-      this.count(keyOf(bid), qty)
+      this.count(this.filled, keyOf(bid), qty)
+      bid.filledWithOffers += withOffered
+      this.count(this.filledWithOffers, keyOf(bid), withOffered)
       this.write({
         type: "fill",
         id: bid.id,
@@ -235,15 +200,46 @@ export class PaperBids {
         price: bid.price,
         qty,
         by: paid === bid.price ? "at_price" : "through",
+        withOffered,
       })
       if (bid.filled === bid.qty) this.end(bid, "filled", print.ts)
     }
   }
 
-  hearBook(book: Book): void {
-    for (const bid of this.standing())
-      if (bid.ticker === book.ticker)
-        bid.offered = Math.max(bid.offered, offeredTo(bid, book))
+  /**
+   * For the book after every change. `isAnew` marks a whole book as Kalshi sent it: nobody
+   * can say when what is new in it came, so it fills nothing.
+   */
+  hearBook(book: Book, isAnew = false): void {
+    // One side of a crossed book is already gone, and the next change says which.
+    if (isCrossed(book)) return
+    for (const bid of this.open) {
+      // A bid with a hole ended where the hole began.
+      if (bid.ticker !== book.ticker || bid.isIncomplete) continue
+      if (book.ts > bid.untilTs) continue
+      const offered = offeredTo(bid, book)
+      const more = offered - bid.offered
+      if (more <= 0) continue
+      bid.offered = offered
+      // One from before the bid arrived would have had it refused, or would have been taken.
+      if (isAnew || book.ts <= bid.fromTs) continue
+      const qty = Math.min(more, this.openWith(bid))
+      const best = bid.side === "yes" ? book.asks[0] : book.bids[0]
+      if (qty <= 0 || !best) continue
+      bid.filledWithOffers += qty
+      this.count(this.filledWithOffers, keyOf(bid), qty)
+      this.write({
+        type: "fill",
+        id: bid.id,
+        ticker: bid.ticker,
+        side: bid.side,
+        ts: book.ts,
+        offerPrice: best.price,
+        price: bid.price,
+        qty,
+        by: "offered",
+      })
+    }
   }
 
   /** Writes down everything at once. For the end of the program. */
@@ -260,8 +256,14 @@ export class PaperBids {
     return MOST - (this.filled.get(key) ?? 0)
   }
 
-  private count(key: string, qty: Qty): void {
-    this.filled.set(key, (this.filled.get(key) ?? 0) + qty)
+  /** What is still open of a bid when offers count too. */
+  private openWith(bid: OpenBid): Qty {
+    const ofDay = MOST - (this.filledWithOffers.get(keyOf(bid)) ?? 0)
+    return Math.min(bid.qty - bid.filledWithOffers, ofDay)
+  }
+
+  private count(of: Map<string, Qty>, key: string, qty: Qty): void {
+    of.set(key, (of.get(key) ?? 0) + qty)
   }
 
   private end(bid: OpenBid, reason: EndReason, ts: number): void {
@@ -314,6 +316,7 @@ export class PaperBids {
       tradedThrough: 0,
       offered: 0,
       filled: 0,
+      filledWithOffers: 0,
       isIncomplete: false,
     })
   }
@@ -333,19 +336,8 @@ export class PaperBids {
         tradedThrough: bid.tradedThrough,
         offered: bid.offered,
         filled: bid.filled,
+        filledWithOffers: bid.filledWithOffers,
         isIncomplete: bid.isIncomplete,
       })
   }
-}
-
-/** Contracts of others that a bid would trade with at once. */
-function offeredTo(
-  { side, price }: { side: Side; price: Price },
-  book: Book
-): Qty {
-  const meets =
-    side === "yes"
-      ? book.asks.filter((level) => level.price <= price)
-      : book.bids.filter((level) => level.price >= opposite(price))
-  return meets.reduce((sum, level) => sum + level.qty, 0)
 }

@@ -1,6 +1,6 @@
 /** When the experiment own-bid-in-front-in-wide-5-pm-books bids, and at what price. Pure. */
 import { CENT, opposite, PRICE_ONE, qtyFromContracts } from "@ktrader/core"
-import type { Price, Side } from "@ktrader/core"
+import type { Book, Price, Qty, Side } from "@ktrader/core"
 import { fromNewYork, newYork } from "@ktrader/core/time"
 
 const HOUR = 3_600_000
@@ -49,3 +49,21 @@ export function nextClose(ts: number): number {
 
 export const isBidTime = (ts: number, closeTs: number): boolean =>
   ts >= closeTs - 24 * HOUR && ts < closeTs - HOUR
+
+export const keyOf = (of: { ticker: string; side: Side }): string =>
+  `${of.ticker} ${of.side}`
+
+export const isCrossed = ({ bids, asks }: Book): boolean =>
+  !!bids[0] && !!asks[0] && bids[0].price >= asks[0].price
+
+/** Contracts of others that a bid would trade with at once. */
+export function offeredTo(
+  { side, price }: { side: Side; price: Price },
+  book: Book
+): Qty {
+  const meets =
+    side === "yes"
+      ? book.asks.filter((level) => level.price <= price)
+      : book.bids.filter((level) => level.price >= opposite(price))
+  return meets.reduce((sum, level) => sum + level.qty, 0)
+}
