@@ -60,6 +60,16 @@ export function createSessionStore({
   /** Null while the server decides how many rows a group begins with. */
   let rows: Record<string, number> | null = null
   let poll: Poll<SessionsShown> | null = null
+  /** How many times the list is being asked for right now. */
+  let asking = 0
+  const readList = async () => {
+    asking++
+    try {
+      return await read(query())
+    } finally {
+      asking--
+    }
+  }
   const listeners = new Set<() => void>()
   const set = (next: Partial<SessionListState>): void => {
     state = { ...state, ...next }
@@ -88,7 +98,7 @@ export function createSessionStore({
     },
     /** Begins to ask. Returns what ends it. */
     start(everyMs: number): () => void {
-      const mine = createPoll({ ask: () => read(query()), everyMs, ...seen })
+      const mine = createPoll({ ask: readList, everyMs, ...seen })
       poll = mine
       const forget = mine.subscribe(() => {
         const { value, problem } = mine.get()
@@ -143,17 +153,18 @@ export function createSessionStore({
       const cursor = state.shown?.groups.find(({ id }) => id === group)?.next
       if (!cursor || state.loading !== null) return
       set({ loading: group })
-      const { view } = state
+      const { view, isArchivedShown } = state
       const reply = await read(query({ group, cursor }))
       // They belong to another choice than the one that is shown now.
-      if (state.view !== view || state.shown === null)
-        return set({ loading: null })
+      const isSame =
+        state.view === view && state.isArchivedShown === isArchivedShown
+      if (!isSame || state.shown === null) return set({ loading: null })
       if (!reply.ok) return set({ loading: null, problem: problemOf(reply) })
       const shown = withMore(state.shown, reply.value)
       rows = rowsShown(shown, state.view)
       set({ shown, loading: null, problem: null })
-      // An answer that was asked for before holds fewer rows, and would take these away again.
-      poll?.again()
+      // An answer that is on its way holds fewer rows, and would take these away again.
+      if (asking > 0) poll?.again()
     },
   }
 }

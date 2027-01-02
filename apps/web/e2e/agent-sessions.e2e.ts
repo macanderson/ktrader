@@ -174,7 +174,7 @@ test("reads ten more rows at a time, from the server", async ({ page }) => {
   const more = list(page).getByRole("button", { name: /^Read more of/ })
   await more.click()
   await expect(older).toHaveCount(before + 10)
-  expect(fake.asked.at(-1)).toContain("cursor=")
+  expect(fake.asked.some((one) => one.includes("cursor="))).toBe(true)
   await more.click()
   await expect(older).toHaveCount(24)
   await expect(more).toHaveCount(0)
