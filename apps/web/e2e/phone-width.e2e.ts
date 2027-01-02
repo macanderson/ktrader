@@ -1,7 +1,13 @@
 import { expect } from "@playwright/test"
 import type { Locator, Page } from "@playwright/test"
 
-import { expectNoSidewaysScroll, main, openSample } from "./news-flow.support"
+import {
+  boxOf,
+  expectNoSidewaysScroll,
+  main,
+  openSample,
+  panel,
+} from "./news-flow.support"
 import { openPractice, seen, statusBar, test, UP_DOWN } from "./support"
 
 /**
@@ -62,3 +68,33 @@ for (const sample of ["flow", "journal", "bot"])
     expect(await cutWords(main(page))).toEqual([])
     await expectNoSidewaysScroll(page)
   })
+
+test("the footer of the Lab's odds comes after everything else", async ({
+  page,
+}) => {
+  await openSample(page, "lab")
+  const last = await boxOf(panel(page, "Whose odds are best?"))
+  const footer = await boxOf(seen(main(page).locator("footer")))
+  expect(footer.y).toBeGreaterThanOrEqual(last.y + last.height)
+})
+
+test("the event strip stays close to the call, also in the grid of a contract's page", async ({
+  page,
+}) => {
+  await openSample(page, "up-down")
+  const strip = seen(
+    main(page).getByRole("complementary", { name: "Next event" })
+  )
+  await expect(strip).toBeVisible()
+  const gap = await strip.evaluate((element) => {
+    // The sample has no grid around it, the page does: `grid gap-8` in `views/contract.tsx`.
+    const around = element.parentElement?.parentElement
+    const next = element.nextElementSibling
+    if (!around || !next) throw new Error("Nothing follows the strip.")
+    around.style.cssText = "display: grid; gap: 32px"
+    return (
+      next.getBoundingClientRect().top - element.getBoundingClientRect().bottom
+    )
+  })
+  expect(gap).toBeCloseTo(16)
+})
