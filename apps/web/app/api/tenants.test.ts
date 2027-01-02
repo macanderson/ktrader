@@ -264,21 +264,26 @@ async function textOf(response: Response): Promise<string> {
 
 const RULE = defaultPlan().rule
 const run = (ids: Ids) => `?bot=paper&run=${ids.run}`
-const A_TURN = {
-  conversation: "talk",
+const aMessage = (ids: Ids) => ({
+  ...{ conversation: ids.chat, id: ids.turn },
   message: "What did the others trade?",
   history: [],
-}
+})
+const DECEMBER = "?from=2026-12-01&to=2026-12-31&manual=1&balances=1"
 
 /** What is asked of each route, with the ids of somebody. Null: see the tests further down. */
 const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
+  "agent/chat": (ids) => [{}, { query: `?conversation=${ids.chat}` }],
+  "agent/message": (ids) => [{ method: "POST", body: aMessage(ids) }],
   "agent/settings": () => [
     {},
     { method: "POST", body: { kind: "test", id: "server:anthropic" } },
     { method: "POST", body: { kind: "remove", id: "server:anthropic" } },
     { method: "POST", body: { kind: "order", ids: ["server:anthropic"] } },
   ],
-  "agent/turn": () => [{ method: "POST", body: A_TURN }],
+  "agent/stop": (ids) => [
+    { method: "POST", body: { conversation: ids.chat, turn: ids.turn } },
+  ],
   backtest: () => [{}],
   "backtest/rules": () => [
     { method: "POST", body: { name: "Mine", rule: RULE } },
@@ -325,6 +330,7 @@ const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
     { query: `?bot=${ids.bot}&run=${ids.realRun}` },
     { query: "?bot=real&check=all" },
   ],
+  "bot/marks": (ids) => [{ query: "?bot=real" }, { query: `?bot=${ids.bot}` }],
   "bot/own-trades": (ids) => [
     {
       method: "POST",
@@ -377,6 +383,8 @@ const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
   ],
   // Each reading has a test of its own below.
   "pages/[name]": null,
+  "reports/statement": () => [{}, { query: DECEMBER }],
+  "reports/statement/pdf": () => [{}, { query: DECEMBER }],
   "session/csp": () => [{ method: "POST", body: { "csp-report": {} } }],
   session: () => [{}],
   "session/sign-out": () => [{ method: "POST" }],
@@ -508,6 +516,29 @@ describe("every route", () => {
     }
   })
 
+  it("shows a person their own conversation with the agent, and nobody else's", async () => {
+    const { GET } = await load("agent/chat")
+    const { POST } = await load("agent/stop")
+    if (!GET || !POST) throw new Error("The routes of the chat are gone.")
+    const shown = async (query: string) =>
+      textOf(await send(GET, { query: `?${query}` }))
+    for (const person of PEOPLE) {
+      await signIn(person)
+      const own = `Told ${person.mark}`
+      expect(await shown("")).toContain(own)
+      expect(await shown(`conversation=${idsOf(person).chat}`)).toContain(own)
+      for (const other of PEOPLE.filter((one) => one !== person)) {
+        const { chat: conversation, turn } = idsOf(other)
+        expect(await shown(`conversation=${conversation}`)).toContain(
+          '"type":"none"'
+        )
+        const body = { conversation, turn }
+        const answer = await send(POST, { method: "POST", body })
+        expect(answer.status).toBe(404)
+      }
+    }
+  })
+
   it.each(CASES(SYSTEM_ROUTES))(
     "%s turns %s away and reads nothing",
     async (path, mark) => {
@@ -615,6 +646,7 @@ const MARKETS = [{ series: "KXBTC15M" }]
 
 /** The inputs of each capability that a member may have. The others are the super user's. */
 const INPUTS: Partial<Record<CapabilityName, (ids: Ids) => object[]>> = {
+  account_statement: () => [{}, { manual: true, balances: true }],
   accounts_read: nothing,
   agent_settings_read: nothing,
   agent_settings_save: () => [{ effort: "high" }],
@@ -643,6 +675,7 @@ const INPUTS: Partial<Record<CapabilityName, (ids: Ids) => object[]>> = {
   })),
   bot_ledger: ofBots((ids) => ({ run: ids.realRun })),
   bot_move: () => [{ commit: "b".repeat(40) }],
+  bot_positions: ofBots(),
   bot_put_away: (ids) => [{ bot: ids.bot }],
   bot_rename: ofBots(() => ({ name: "Mine" })),
   bot_report: ofBots(),

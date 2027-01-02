@@ -1,17 +1,26 @@
 import { askModel } from "@ktrader/agent/ask"
 import { connectStella } from "@ktrader/agent/stella"
 import { type FakeEngine, fakeEngine } from "@ktrader/agent/testing/engine"
+import { openPurse } from "@ktrader/agent/purse"
 import { fakeOpenAi, type Said as Answer } from "@ktrader/agent/testing/openai"
 import { AT_OPENROUTER } from "@ktrader/agent/testing/provider"
 import type { ApprovalCard } from "@ktrader/capabilities/approval"
+import { NAMES } from "@ktrader/capabilities/registry"
 import { readBotControl, readOwnTrades, writeBotStatus } from "@ktrader/db"
+import type { Viewer } from "@ktrader/db"
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest"
 
 import { botStatus, OWNER, type TestTools, testTools } from "../testing/tools"
 import { withWhy } from "../testing/invoke"
 
 import type { Said, TurnSent } from "../../lib/agent/conversation"
-import { answerMessage } from "./turn"
+import { answerMessage, type CallBook } from "./turn"
+
+/** Lets every call through. `run.test.ts` has the real one. */
+const NO_BOOK: CallBook = {
+  begin: () => Promise.resolve(null),
+  end: () => Promise.resolve(),
+}
 
 const REAL = { ...OWNER, side: "real" } as const
 let engine: FakeEngine
@@ -30,12 +39,17 @@ const isOn = async (): Promise<boolean> =>
   (await readBotControl(tools.store, REAL)).control.enabled
 
 /** Sends one message, with a model that answers as told. */
-async function say(message: string, answers: Answer[], history: Said[] = []) {
+async function say(
+  message: string,
+  answers: Answer[],
+  history: Said[] = [],
+  viewer: Viewer = OWNER
+) {
   const router = fakeOpenAi((_, count) => answers[count - 1] ?? { text: "" })
   const sent: TurnSent[] = []
   await answerMessage(
     { conversation: "talk", message, history },
-    { viewer: OWNER, tools },
+    { viewer, tools },
     {
       stella: connectStella(engine),
       askers: [
@@ -48,7 +62,9 @@ async function say(message: string, answers: Answer[], history: Said[] = []) {
           }),
         },
       ],
-      limitUsd: 1,
+      purse: openPurse(1),
+      book: NO_BOOK,
+      soFar: null,
       send: (event) => sent.push(event),
       signal: new AbortController().signal,
     }
@@ -163,7 +179,9 @@ it("says why when the agent's server cannot be reached", async () => {
           ask: askModel({ provider: AT_OPENROUTER, key: "key" }),
         },
       ],
-      limitUsd: 1,
+      purse: openPurse(1),
+      book: NO_BOOK,
+      soFar: null,
       send: (event) => sent.push(event),
       signal: new AbortController().signal,
     }
@@ -210,4 +228,19 @@ it("searches the web for what ktrader does not know, answers with links and coun
   expect(sent).toHaveLength(1)
   expect(sent[0]).toContain(search)
   expect(sent[0]).not.toContain("5000")
+})
+
+it("tells the agent of a member of no tool that is the super user's alone", async () => {
+  const offeredTo = async (viewer: Viewer): Promise<string[]> => {
+    const { asked } = await say("Hello", [{ text: "Hello." }], [], viewer)
+    const offered = asked[0]?.tools as { function: { name: string } }[]
+    return offered.map(({ function: { name } }) => name)
+  }
+  // The owner's agent has them all.
+  expect(await offeredTo(OWNER)).toEqual([...NAMES])
+  const anna: Viewer = { accountId: "anna", userId: "user-a", role: "member" }
+  const names = await offeredTo(anna)
+  expect(names).toContain("settings_read")
+  for (const name of ["issue_create", "issues_list", "coding_start"])
+    expect(names).not.toContain(name)
 })

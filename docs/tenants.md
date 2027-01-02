@@ -23,9 +23,10 @@ const { store, openDb } = storageOf(viewer) // apps/web/server/storage.ts
 - **Documents.** `store` takes names that begin with `<area>/<tenant>/` for the areas of `TENANT_AREAS`, and reads
   `SHARED_AREAS`. Any other name throws `NotYoursError`, for a member. So an area that nobody listed is the super user's alone.
 - **Keys.** `environmentVault().find(viewer, …)` gives the keys of the environment to the owner only. There is no fallback. The model
-  keys of the server's environment follow the same rule (`server/agent/credentials.ts`).
+  keys of the server's environment follow the same rule (`server/agent/credentials.ts`). `readKeyOf(viewer)` (`server/read-key.ts`) gives
+  the key for the statement of an account at Kalshi. `readKey` of `app/api/cron/cron.ts` is the owner's, for jobs alone.
 - **Features.** `can(viewer, feature)` says what somebody may use. `system` is the super user's alone: research, experiments,
-  strategies that nobody was given, coding sessions, jobs, Shepherd and health. A capability that `needs: "system"` is neither
+  strategies that nobody was given, coding sessions, GitHub issues, jobs, Shepherd and health. A capability that `needs: "system"` is neither
   listed for a member's agent nor carried out for it.
 
 ## What is whose
@@ -45,9 +46,11 @@ const { store, openDb } = storageOf(viewer) // apps/web/server/storage.ts
 | Products, prices, gates, source rights, signals for sale                                                                                                                                      | The platform's (`platform.md`) | Row-level security and grants                                         |
 | The browser's own storage: theme, layout, choices, chats                                                                                                                                      | The signed-in user's           | `lib/settings/who.ts` tells the browser whose they are                |
 
-**Caches** (`"use cache"`) hold only what is the same for everybody, and open it with `systemStorage()`. **Limits** on how often
+**Caches** (`"use cache"`) hold only what is the same for everybody, and open it with `systemStorage()`. What a process keeps of a
+tenant, such as the ledger of `app/reports/load.ts`, has `tenantOf(viewer)` in its key. **Limits** on how often
 somebody asks count by tenant. **Logs** name the tenant in `account` and hold no content. **Jobs** work for the system and the
-owner's tenant, and a member's session starts none.
+owner's tenant, and a member's session starts none. An answer of the agent whose server is gone goes on by itself in the owner's
+tenant alone. A member's goes on as soon as they look at the conversation.
 
 ## A share of a strategy
 

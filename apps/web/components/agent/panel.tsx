@@ -15,28 +15,24 @@ import {
   LoadingMark,
   LoadingSteps,
 } from "@ktrader/ui/kit/brand"
-import { CheckIcon, SquarePenIcon, XIcon } from "lucide-react"
+import { CheckIcon, CircleHelpIcon, SquarePenIcon, XIcon } from "lucide-react"
 import Link from "next/link"
 import * as React from "react"
 
 import { Approval } from "@/components/agent/approval"
 import { AgentChart } from "@/components/agent/chart"
 import { Composer } from "@/components/agent/composer"
-import { readAgentSettings, sendMessage, wordsOf } from "@/lib/agent/client"
+import { ask, readAgentSettings } from "@/lib/agent/client"
+import { type Link as ChatLink, openLink } from "@/lib/agent/link"
 import { type AgentSettingsShown, answering } from "@/lib/agent/provider"
 import {
-  ask,
-  finished,
-  historyOf,
+  isAnswering,
   type Item,
   parseThread,
-  receive,
-  say,
   type Thread,
 } from "@/lib/agent/thread"
 import { settingsPath } from "@/lib/settings/registry"
-
-const STORED = "ktrader-agent"
+import { accountHere, chatKey, keepOnly } from "@/lib/settings/who"
 
 const IDEAS = [
   "How are both bots doing today?",
@@ -45,7 +41,67 @@ const IDEAS = [
   "Is everything running?",
 ]
 
-const newThread = (): Thread => ({ id: crypto.randomUUID(), items: [] })
+/** A tab that has no conversation yet shows the newest one of the account. */
+const newThread = (): Thread => ({
+  id: crypto.randomUUID(),
+  items: [],
+  isFresh: true,
+})
+
+/** The copy of this tab for whoever the page was served for: nobody finds that of another who used the tab before. */
+function tabCopy(): { thread: Thread | null; keep(thread: Thread): void } {
+  const account = accountHere()
+  const place = account === null ? null : chatKey(account)
+  let thread: Thread | null = null
+  try {
+    keepOnly(sessionStorage, account)
+    if (place !== null) thread = parseThread(sessionStorage.getItem(place))
+  } catch {
+    // The tab's storage is shut. The server has the conversation.
+  }
+  return {
+    thread,
+    keep(next) {
+      // Somebody else can have signed in since, in another tab.
+      if (place === null || accountHere() !== account) return
+      try {
+        sessionStorage.setItem(place, JSON.stringify(next))
+      } catch {
+        // The tab's storage is full or shut. The server has the conversation.
+      }
+    },
+  }
+}
+
+/** The conversation of this tab, followed while the panel is open. The answer never depends on it. */
+function useChat(): ChatLink {
+  const [chat] = React.useState(() => {
+    const { thread, keep } = tabCopy()
+    return openLink({
+      ask,
+      thread: thread ?? newThread(),
+      keep,
+      newId: () => crypto.randomUUID(),
+    })
+  })
+  React.useEffect(() => {
+    // A browser lets a hidden tab sleep, and cuts its connections.
+    const wakeUp = (): void => {
+      if (document.visibilityState === "visible") chat.wakeUp()
+    }
+    chat.open()
+    document.addEventListener("visibilitychange", wakeUp)
+    window.addEventListener("pageshow", wakeUp)
+    window.addEventListener("online", wakeUp)
+    return () => {
+      document.removeEventListener("visibilitychange", wakeUp)
+      window.removeEventListener("pageshow", wakeUp)
+      window.removeEventListener("online", wakeUp)
+      chat.close()
+    }
+  }, [chat])
+  return chat
+}
 
 /** The agent, one button away on every page. */
 export function AgentPanel() {
@@ -79,66 +135,31 @@ export function AgentPanel() {
 
 /** Mounted only while the panel is open. */
 function Conversation() {
-  const [thread, setThread] = React.useState<Thread>(
-    () => parseThread(sessionStorage.getItem(STORED)) ?? newThread()
+  const chat = useChat()
+  const { thread, isCutOff, stopProblem } = React.useSyncExternalStore(
+    chat.subscribe,
+    chat.get
   )
+  const { pending } = thread
+  const isBusy = isAnswering(thread)
   const [settings, setSettings] = React.useState<AgentSettingsShown | null>(
     null
   )
-  const [isBusy, setBusy] = React.useState(false)
-  const turn = React.useRef<AbortController | null>(null)
   const end = React.useRef<HTMLDivElement>(null)
 
-  React.useEffect(() => {
-    try {
-      sessionStorage.setItem(STORED, JSON.stringify(thread))
-    } catch {
-      // The tab's storage is full or shut. The conversation then ends with the panel.
-    }
-  }, [thread])
-
-  const items = thread.items.length
+  const items = thread.items.length + (pending ? 1 : 0)
   const last = thread.items.at(-1)
   const length = last && "text" in last ? last.text.length : 0
   React.useEffect(() => {
     end.current?.scrollIntoView({ block: "end" })
   }, [items, length])
 
-  React.useEffect(() => () => turn.current?.abort(), [])
-
   React.useEffect(() => {
     // Without them the message still goes out, and the server says what is wrong.
     readAgentSettings().then(setSettings, () => undefined)
   }, [])
 
-  async function send(text: string): Promise<void> {
-    const message = text.trim()
-    if (message === "" || isBusy) return
-    const stop = new AbortController()
-    turn.current = stop
-    setBusy(true)
-    setThread((before) => ask(before, message))
-    try {
-      await sendMessage(
-        {
-          conversation: thread.id,
-          message,
-          history: historyOf(thread),
-          ...thread.picked,
-        },
-        (sent) => setThread((before) => receive(before, sent)),
-        stop.signal
-      )
-    } catch (error) {
-      setThread((before) =>
-        stop.signal.aborted
-          ? finished(before)
-          : say(finished(before), "problem", wordsOf(error))
-      )
-    } finally {
-      setBusy(false)
-    }
-  }
+  const send = (text: string): void => void chat.send(text)
 
   return (
     <>
@@ -158,7 +179,7 @@ function Conversation() {
             aria-label="Start a new conversation"
             className="absolute top-3 right-12"
             disabled={isBusy}
-            onClick={() => setThread(newThread())}
+            onClick={() => chat.startNew()}
           >
             <SquarePenIcon aria-hidden="true" />
           </Button>
@@ -181,7 +202,7 @@ function Conversation() {
                 key={idea}
                 variant="outline"
                 className="h-auto min-h-9 justify-start py-2 text-left whitespace-normal pointer-coarse:min-h-11"
-                onClick={() => void send(idea)}
+                onClick={() => send(idea)}
               >
                 {idea}
               </Button>
@@ -192,6 +213,33 @@ function Conversation() {
           // Nothing in a conversation changes places.
           <Entry key={index} item={item} />
         ))}
+        {pending && <Entry item={{ kind: "user", text: pending.text }} />}
+        {pending?.problem !== undefined && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center gap-2 rounded-lg bg-warn-wash px-3 py-2 text-ui"
+          >
+            {pending.problem}
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={isBusy}
+              onClick={() => void chat.sendAgain()}
+            >
+              Try again
+            </Button>
+          </div>
+        )}
+        {stopProblem !== null && (
+          <Entry item={{ kind: "problem", text: stopProblem }} />
+        )}
+        {isCutOff && (
+          <p role="status" className="text-ui text-muted-foreground">
+            {isBusy
+              ? "No connection. The agent goes on, and its answer shows here once the connection is back."
+              : "No connection. Trying again."}
+          </p>
+        )}
         {isBusy &&
           last?.kind !== "tool" &&
           !(last && length > 0 && last.kind === "agent") && (
@@ -206,10 +254,10 @@ function Conversation() {
       <Composer
         settings={settings}
         picked={thread.picked ?? {}}
-        onPick={(picked) => setThread((before) => ({ ...before, picked }))}
+        onPick={chat.pick}
         isBusy={isBusy}
-        onSend={(text) => void send(text)}
-        onStop={() => turn.current?.abort()}
+        onSend={send}
+        onStop={() => void chat.stop()}
       />
     </>
   )
@@ -234,8 +282,13 @@ function Missing({ settings }: { settings: AgentSettingsShown }) {
   )
 }
 
-const TOOL_ICONS = { done: CheckIcon, failed: XIcon }
-const TOOL_WORDS = { started: "", done: "", failed: ", did not work" }
+const TOOL_ICONS = { done: CheckIcon, failed: XIcon, unknown: CircleHelpIcon }
+const TOOL_WORDS = {
+  started: "",
+  done: "",
+  failed: ", did not work",
+  unknown: ", outcome unknown",
+}
 
 function Entry({ item }: { item: Item }) {
   switch (item.kind) {

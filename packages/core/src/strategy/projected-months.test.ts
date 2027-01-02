@@ -58,6 +58,7 @@ const trade = (
     ...{ held: qty, end: "held", closeTs: ts, result: "yes", fees: 0 },
     ...{ payout: 0, pnl: cents * CENT * qty },
     ...{ odds: null, edge: null, gain3m: null },
+    ...{ spot: null, strike: null, gap: null },
     ...more,
   }
 }

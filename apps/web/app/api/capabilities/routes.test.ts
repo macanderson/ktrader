@@ -25,7 +25,7 @@ import {
 import type { Limiter } from "../../../server/limits"
 import { botStatus } from "../../../server/testing/tools"
 import { readCommands } from "../bot/audit"
-import { POST as talk } from "../agent/turn/route"
+import { POST as talk } from "../agent/message/route"
 import { POST as mcp } from "../mcp/route"
 
 import { POST as use } from "./[name]/route"
@@ -104,7 +104,12 @@ it("answers nobody without a session or the token", async () => {
   ).toBe(401)
 })
 
-const MESSAGE = { conversation: "c", message: "Start the bot", history: [] }
+const MESSAGE = {
+  id: "m",
+  conversation: "c",
+  message: "Start the bot",
+  history: [],
+}
 
 it("never lets the token talk as the owner", async () => {
   expect((await talk(post(MESSAGE, BEARER), named(""))).status).toBe(401)

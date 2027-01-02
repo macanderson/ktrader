@@ -1,0 +1,175 @@
+import { generateKeyPairSync } from "node:crypto"
+
+import type { Viewer } from "@ktrader/db"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+import { sampleLedger } from "../../e2e/reports-samples"
+import { readKeyOf } from "../../server/read-key"
+import { storageOf } from "../../server/storage"
+
+import { askedStatement, statementQuery } from "./api"
+import { forgetLedger, readStatement, type StatementTools } from "./load"
+import { statementTools } from "./tools"
+
+/** 1 January 2027, 9 PM in New York. */
+const NOW = Date.UTC(2027, 0, 2, 2)
+const viewer: Viewer = { userId: "owner", role: "owner" }
+
+const tools = (more: Partial<StatementTools> = {}): StatementTools => ({
+  viewer,
+  openDb: () => Promise.resolve(null),
+  now: () => NOW,
+  key: () => Promise.resolve({ credentials: null }),
+  sample: sampleLedger("reports-account", NOW),
+  ...more,
+})
+
+const DEFAULT = { from: null, to: null, manual: false, balances: false }
+
+beforeEach(forgetLedger)
+
+describe("the statement as the page and the agent read it", () => {
+  it("is by default without the trades placed by hand and without any cash", async () => {
+    const answer = await readStatement(tools(), DEFAULT)
+    if (answer.state !== "ready") throw new Error(answer.state)
+    const { statement } = answer
+    expect(statement.cash).toBeNull()
+    expect(statement.ledger).toBeNull()
+    expect(statement.confirms.every(({ balance }) => balance === null)).toBe(
+      true
+    )
+    expect(statement.trades.some(({ by }) => by === "manual")).toBe(false)
+    expect(statement.leftOut.trades).toBeGreaterThan(0)
+    expect(answer.today).toBe("2027-01-01")
+    expect(statement.period.to).toBe("2027-01-01")
+  })
+
+  it("shows all of it when both are asked for", async () => {
+    const answer = await readStatement(tools(), {
+      ...DEFAULT,
+      manual: true,
+      balances: true,
+    })
+    if (answer.state !== "ready") throw new Error(answer.state)
+    const { statement } = answer
+    expect(statement.trades.some(({ by }) => by === "manual")).toBe(true)
+    expect(statement.leftOut.trades).toBe(0)
+    expect(statement.cash?.deposits).toBeGreaterThan(0)
+    expect(statement.ledger?.some(({ kind }) => kind === "withdrawal")).toBe(
+      true
+    )
+  })
+
+  it("never ends after today, and never begins after its end", async () => {
+    const answer = await readStatement(tools(), {
+      ...DEFAULT,
+      from: "2027-02-01",
+      to: "2027-03-01",
+    })
+    if (answer.state !== "ready") throw new Error(answer.state)
+    expect(answer.statement.period).toEqual({
+      ...{ from: "2027-01-01", to: "2027-01-01" },
+    })
+  })
+
+  it("says that the key is missing, and asks again the next time", async () => {
+    let asked = 0
+    const none = tools({
+      sample: undefined,
+      key: () => {
+        asked += 1
+        return Promise.resolve({ credentials: null })
+      },
+    })
+    expect((await readStatement(none, DEFAULT)).state).toBe("no_key")
+    expect((await readStatement(none, DEFAULT)).state).toBe("no_key")
+    expect(asked).toBe(2)
+  })
+})
+
+describe("the statement of a member", () => {
+  const anna: Viewer = { accountId: "anna", userId: "user-a", role: "member" }
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2_048,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  })
+  const reached = vi.fn(() => Promise.reject(new Error("Nobody is asked.")))
+
+  beforeEach(() => {
+    reached.mockClear()
+    vi.stubGlobal("fetch", reached)
+    vi.stubEnv("KALSHI_API_KEY_ID", "the-owners-key")
+    vi.stubEnv("KALSHI_PRIVATE_KEY", privateKey)
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+  })
+
+  it("is not read with the key of the environment, which is the owner's", async () => {
+    expect((await readKeyOf(viewer)).credentials).not.toBeNull()
+    expect((await readKeyOf(anna)).credentials).toBeNull()
+    const answer = await readStatement(
+      await statementTools(storageOf(anna)),
+      DEFAULT
+    )
+    expect(answer).toEqual({
+      state: "no_key",
+      problem:
+        "Your account at Kalshi is not connected to ktrader, so there is no statement of it.",
+    })
+    expect(reached).not.toHaveBeenCalled()
+  })
+
+  it("is not the one that is kept for the owner", async () => {
+    const asked: string[] = []
+    const read = (who: Viewer) =>
+      readStatement(
+        tools({
+          viewer: who,
+          sample: undefined,
+          key: () => {
+            asked.push(who.userId)
+            // The owner's reading goes on, so it is kept.
+            return who === viewer
+              ? new Promise(() => undefined)
+              : readKeyOf(who)
+          },
+        }),
+        DEFAULT
+      )
+    void read(viewer)
+    void read(viewer)
+    expect((await read(anna)).state).toBe("no_key")
+    void read(viewer)
+    expect(asked).toEqual(["owner", "user-a"])
+  })
+})
+
+describe("the address of a statement", () => {
+  it("carries a choice there and back", () => {
+    const ask = {
+      ...{ from: "2026-12-01", to: "2026-12-31" },
+      ...{ manual: true, balances: false },
+    }
+    expect(statementQuery(ask)).toBe("?from=2026-12-01&to=2026-12-31&manual=1")
+    expect(
+      askedStatement(new URLSearchParams(statementQuery(ask).slice(1)))
+    ).toEqual(ask)
+  })
+
+  it("is the owner's default when it says nothing", () => {
+    expect(statementQuery(DEFAULT)).toBe("")
+    expect(askedStatement(new URLSearchParams())).toEqual(DEFAULT)
+  })
+
+  it("refuses a day that is none and days the wrong way round", () => {
+    expect(askedStatement(new URLSearchParams("from=tomorrow"))).toEqual({
+      problem: "There is no day tomorrow.",
+    })
+    expect(
+      askedStatement(new URLSearchParams("from=2026-12-31&to=2026-12-01"))
+    ).toHaveProperty("problem")
+  })
+})

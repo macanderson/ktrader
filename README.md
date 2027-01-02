@@ -233,6 +233,7 @@ up most:
 | [Platform](docs/platform.md)         | The design for many customers                         |
 | [Bot](docs/bot.md)                   | Settings, limits, commands and what the tests prove   |
 | [Agent](docs/agent.md)               | The in-app agent, MCP, the command line and its rules |
+| [Reports](docs/reports.md)           | The statement of the account at Kalshi, and its PDF   |
 | [Scheduled jobs](docs/jobs.md)       | The scheduled jobs and when they run                  |
 | [Running it](docs/operations.md)     | What watches what, and what to do when it fails       |
 | [After a loss](docs/restore.md)      | How the database and the documents come back          |

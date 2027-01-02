@@ -5,7 +5,13 @@ import type { TurnOutcome, Undecided } from "@ktrader/core/records/turn-counts"
 import { turnPause } from "@ktrader/core/rule"
 import { marketKey } from "@ktrader/core/rules/ladder"
 import type { EntrySizer } from "@ktrader/core/rules/signal"
-import { judgeTurn, sinceTurn, TURN_MS } from "@ktrader/core/sim/rule-engine"
+import {
+  buysAtChanges,
+  isTurnOpen,
+  judgedAt,
+  judgeTurn,
+  sinceTurn,
+} from "@ktrader/core/sim/rule-engine"
 import type { RuleState } from "@ktrader/core/sim/rule-engine"
 import { emptyTurn, turnReading } from "@ktrader/core/sim/turn-reading"
 import type { RuledOut, TurnReading } from "@ktrader/core/sim/turn-reading"
@@ -25,6 +31,8 @@ interface Seen {
   isTold: boolean
   /** Why it was not decided, going by the last look in time. */
   why: Undecided | RuledOut
+  /** What a rule that buys at every change saw at the last look that it could decide on. Its turn stays open then, and this is told when it is over. */
+  looked?: MarketView
 }
 
 /** What the bot itself waited for at a look: the rule decided nothing, or went by what there was once the wait was over. */
@@ -69,6 +77,17 @@ function undecidedTurn(
   }
 }
 
+/** Whether a rule had all that it goes by at a look, and only found nothing to buy. */
+const canDecide = (
+  { entry, maxEntries }: Rule,
+  { entries }: RuleState,
+  view: MarketView
+): boolean =>
+  entries < maxEntries &&
+  view.orders.length === 0 &&
+  (view.bid !== null || view.ask !== null) &&
+  (entry.kind !== "edge" || view[entry.odds] !== null)
+
 export class TurnTracer {
   /** By `marketKey`. */
   private readonly seen = new Map<string, Seen>()
@@ -93,9 +112,13 @@ export class TurnTracer {
     const market = marketKey(rule, spec)
     const late = sinceTurn(rule.every * 1_000, spec.closeTs, ts)
     const turn = ts - late
-    const note = (isTold: boolean, why: Seen["why"] = "not_seen"): void => {
+    const note = (
+      isTold: boolean,
+      why: Seen["why"] = "not_seen",
+      looked?: MarketView
+    ): void => {
       this.seen.delete(market)
-      this.seen.set(market, { turn, isTold, why })
+      this.seen.set(market, { turn, isTold, why, ...(looked && { looked }) })
       const [oldest] = this.seen.keys()
       if (this.seen.size > MOST_MARKETS && oldest !== undefined)
         this.seen.delete(oldest)
@@ -103,7 +126,7 @@ export class TurnTracer {
     // A decision only ever sets it later. A turn that bid first and bought nothing sets it back when it is over.
     if (after.pausedUntil > before.pausedUntil) {
       note(true)
-      const judged = judgeTurn(rule, view, turn, sizeOf)
+      const judged = judgeTurn(rule, view, judgedAt(rule, view), sizeOf)
       // The wait was over, and the rule went by a price that is too old, or by the other strikes of the hour.
       // That it buys nothing there says nothing about the price that nobody knows. An order that it wants is
       // checked before it goes.
@@ -133,17 +156,38 @@ export class TurnTracer {
       }
     }
     // Decided by an earlier process, or under way when this one came.
-    if (ts < after.pausedUntil || (!last && late > TURN_MS)) {
+    const isOpen = isTurnOpen(rule, late)
+    if (ts < after.pausedUntil || (!last && !isOpen)) {
       note(true)
       return null
     }
-    if (late <= TURN_MS) {
+    if (isOpen) {
+      if (
+        buysAtChanges(rule) &&
+        waiting === null &&
+        canDecide(rule, after, view)
+      ) {
+        note(false, "not_seen", view)
+        return null
+      }
+      // What it saw before still says more than why it sees nothing now.
+      if (last?.turn === turn && last.looked) return null
       const known = waiting?.view ?? view
       note(false, whyUndecided(rule, after, known, turn, waiting?.why))
       return null
     }
     note(true)
     const wasSeen = last?.turn === turn
+    if (wasSeen && last.looked) {
+      const { looked } = last
+      const judged = judgeTurn(rule, looked, judgedAt(rule, looked), sizeOf)
+      const reading = turnReading(rule, looked, turn, judged)
+      return {
+        words: turnWords(rule, looked, turn, judged),
+        reading,
+        outcome: outcomeOf(reading),
+      }
+    }
     // Prices and orders of now say nothing about a turn that is over. The time, the news and the purchases still do.
     const unseen = { ...withoutPrices(view), orders: [] }
     const why = wasSeen

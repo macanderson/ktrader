@@ -17,6 +17,7 @@ import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
 import { PageHeader } from "@/components/page-header"
 import { RowsSkeleton } from "@/components/rows-skeleton"
+import type { PositionMarks } from "@/app/bot/marks"
 import type { BotBusy, BotData, BotHandlers } from "@/components/bot/data"
 import { ContractChoiceBar } from "@/components/contract-choice"
 import { HistoryTab } from "@/components/bot/history"
@@ -59,6 +60,7 @@ export function BotView({
   liveLog,
   report,
   watch,
+  marks = null,
 }: {
   data: BotData | null
   /** The moment the page is looked at, by the clock of the server that read the status. */
@@ -85,6 +87,8 @@ export function BotView({
   report?: React.ReactNode
   /** How the signs of the watch stand. */
   watch?: React.ReactNode
+  /** What the server read of the markets that the bot holds: both sides, the book and the coin. */
+  marks?: PositionMarks | null
 }) {
   if (!data || !handlers || !onTab || !onAskedRun)
     return (
@@ -154,6 +158,7 @@ export function BotView({
             <OpenTrades
               now={now}
               isKnown={reading.status !== null}
+              marks={marks}
               record={history?.record ?? null}
               failed={failed}
               clearOrders={<ClearOrders {...told} />}

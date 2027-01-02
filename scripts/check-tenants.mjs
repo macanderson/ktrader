@@ -13,8 +13,11 @@ import { readFileSync } from "node:fs"
 import { execFileSync } from "node:child_process"
 import { fileURLToPath } from "node:url"
 
-/** What opens everything there is, or answers for the owner whoever asks. */
-const OPENS = ["getDb", "getDocuments", "getViewer", "environmentVault"]
+/** What opens everything there is, or answers for the owner whoever asks. `readKey` is that of the jobs (`app/api/cron/cron.ts`). */
+const OPENS = [
+  ...["getDb", "getDocuments", "getViewer", "environmentVault"],
+  "readKey",
+]
 
 /**
  * Who may, and why. The scheduled jobs of `app/api/cron` and what they alone use may too: they
@@ -23,6 +26,8 @@ const OPENS = ["getDb", "getDocuments", "getViewer", "environmentVault"]
 const OPENERS = {
   "apps/web/server/storage.ts":
     "The one way from a signed-in person to storage.",
+  "apps/web/server/read-key.ts":
+    "The key of whoever asks, which is none for a member.",
   "apps/web/app/owner.ts": "Says who is asking.",
   "apps/web/proxy.ts": "Names the account of the owner's own session.",
   "apps/web/app/api/jobs/health/route.ts": "The super user's, or a job's.",
@@ -32,6 +37,8 @@ const OPENERS = {
   "apps/web/app/api/stream/route.ts":
     "Prices of the market, read once for everybody with the key of the system.",
   "apps/web/server/shepherd/job.ts": "A job of the super user.",
+  "apps/web/instrumentation.ts":
+    "Starts a job of the super user: their own answers of the agent that broke off.",
 }
 const JOBS = "apps/web/app/api/cron/"
 

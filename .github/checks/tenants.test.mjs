@@ -17,6 +17,7 @@ test("a page or a route that opens the stores itself fails", () => {
     'import { getDocuments as open } from "@ktrader/db"',
     'import * as all from "@ktrader/db"\nconst who = await all.getViewer()',
     'import { environmentVault } from "@ktrader/db/viewer"',
+    'import { readKey } from "../cron/cron"',
   ]) {
     assert.equal(problemsOf("apps/web/app/api/new/route.ts", source).length, 1)
     assert.deepEqual(problemsOf("apps/web/server/storage.ts", source), [])
