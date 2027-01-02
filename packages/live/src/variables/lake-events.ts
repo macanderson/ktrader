@@ -12,8 +12,8 @@
  * - Each row as the line of `JSONEachRow` that the lake sent, read by `parseLakeRow`. The lake writes numbers of
  *   64 bits and decimals as numbers, and another client may quote them: both are read to the last digit.
  *
- * `lake/*-rows.sql` are those questions, and `lake-rows.ts` puts their answers together. `apps/lake/sql/variables.test.mjs`
- * runs them on a real ClickHouse, and `parity.test.ts` and `facts-parity.test.ts` read what came out.
+ * `lake/*-rows.sql` are those questions, and `lake-rows.ts` puts their answers together. `apps/lake/sql/variables*.test.mjs`
+ * run them on a real ClickHouse, and `parity.test.ts` and `facts-parity.test.ts` read what came out.
  */
 import type { MarketEvent } from "@ktrader/core/variables/events"
 import { indexTickFrom } from "@ktrader/kalshi/normalize"

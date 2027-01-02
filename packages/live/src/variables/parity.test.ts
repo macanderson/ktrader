@@ -24,7 +24,7 @@ import { beforeAll, describe, expect, it } from "vitest"
 
 import { parseLakeRow } from "./lake-events"
 import type { LakeRow } from "./lake-events"
-import { playToBot, sorted, tableOfBot } from "./made-up-bot"
+import { playToBot, sorted, tableOfBot } from "./testing/made-up-bot"
 import { linesOf, rowsOf, tapeOf } from "./made-up-hour"
 import type { Holes } from "./made-up-hour"
 import { fillSecondTable, rawColumn } from "./second-table"

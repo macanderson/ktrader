@@ -23,7 +23,7 @@ import { beforeAll, describe, expect, it } from "vitest"
 
 import { arrivedNs, createLakeReader, parseLakeRow } from "./lake-events"
 import type { LakeRow } from "./lake-events"
-import { playToBot, sorted, tableOfBot } from "./made-up-bot"
+import { playToBot, sorted, tableOfBot } from "./testing/made-up-bot"
 import { linesOf, rowsOf, tapeOf } from "./made-up-hour"
 import type { Holes, News, Step } from "./made-up-hour"
 import {
@@ -325,7 +325,7 @@ describe("the rows of a contract's life and minutes as the lake writes them", ()
     const ours = rowsOf(steps).filter(
       ({ src_key, ticker }) =>
         String(src_key).includes("stream=life") &&
-        !String(ticker ?? "").startsWith("KXSOL")
+        !(typeof ticker === "string" && ticker.startsWith("KXSOL"))
     )
     const own = candles.filter(({ ticker }) => ticker === OWN)
     const events = eventsOf(rows)

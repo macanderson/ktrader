@@ -1,6 +1,6 @@
 /**
  * The bot's side of the parity tests: messages to the socket that a bot has, what it hears of them, and the table that it
- * would write. The lab's side is `fillSecondTable` over `rowsOf` in `made-up-hour.ts`.
+ * would write. The lab's side is `fillSecondTable` over `rowsOf` in `../made-up-hour.ts`.
  */
 import { generateKeyPairSync } from "node:crypto"
 
@@ -15,9 +15,9 @@ import { ScriptLine } from "@ktrader/kalshi/testing/script-line"
 import { StepClock } from "@ktrader/kalshi/testing/step-clock"
 import { closeOf } from "@ktrader/kalshi/tickers"
 
-import type { Step } from "./made-up-hour"
-import { toTableRow } from "./second-table"
-import type { TableRow } from "./second-table"
+import type { Step } from "../made-up-hour"
+import { toTableRow } from "../second-table"
+import type { TableRow } from "../second-table"
 
 /**
  * The socket calls `lose` where the line broke, and does not pass on yet which facts are gone. Here that is done for it:
