@@ -5,7 +5,7 @@ import type { ChatSent } from "./conversation"
 import { openLink } from "./link"
 
 it("reads the answer that there is no chat to its end", async () => {
-  // e2e/agent.e2e.ts cannot tell: Chrome may call such a request cancelled all the same.
+  // A browser test cannot tell: Chrome may call such a request cancelled all the same.
   const line = `data: ${JSON.stringify({ type: "none" } satisfies ChatSent)}\n\n`
   const seen: string[] = []
   const body = new ReadableStream<Uint8Array>(

@@ -6,8 +6,8 @@ import type { SessionRow, SessionStatus } from "../lib/agent/sessions"
 import { type FakeSessions, fakeSessions, placeOf } from "./agent-sessions"
 import {
   accessibilityProblems,
-  buttons,
   atRest,
+  buttons,
   openPractice,
   SCHEMES,
   test,

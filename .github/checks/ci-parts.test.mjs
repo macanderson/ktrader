@@ -17,7 +17,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { describe, it } from "node:test"
 import { promisify } from "node:util"
 
@@ -789,6 +789,26 @@ describe("no test file", () => {
     const line = '  node --test "apps/lake/sql/*.test.mjs"\n'
     assert.ok(SCRIPTS.includes(line))
     assert.deepEqual(forgotten(SCRIPTS.replace(line, "")), ["apps/lake"])
+  })
+
+  it("in shell is left without a script that runs it", () => {
+    const tests = tracked.filter((file) =>
+      /^terraform\/.*\/tests\/[^/]+\.sh$/.test(file)
+    )
+    assert.ok(tests.length > 1)
+    const beside = (/** @type {string} */ test) =>
+      tests
+        .filter((one) => one !== test && dirname(one) === dirname(test))
+        .map((one) => readFileSync(join(ROOT, one), "utf8"))
+    assert.deepEqual(
+      tests.filter(
+        (test) =>
+          !SCRIPTS.includes(test) &&
+          !beside(test).some((text) => text.includes(basename(test)))
+      ),
+      [],
+      "Nothing runs these. Name them in a script of .github/checks, such as tape.sh."
+    )
   })
 
   it("of the research programs has a name that pytest does not find", () => {

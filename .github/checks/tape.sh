@@ -17,19 +17,16 @@ tf() {
     -w "/repo/terraform/$1" hashicorp/terraform:1.17.2 "${@:2}"
 }
 tf . fmt -check -recursive -diff
-for root in live/platform live/stella live/data live/market live/backend live/frontend \
-  live/lake live/studies live/cost; do
+for folder in terraform/live/*; do
+  root=${folder#terraform/}
   tf "$root" init -backend=false -input=false -lockfile=readonly
   tf "$root" validate
   tf "$root" test
 done
 
 echo "== The scripts of the servers"
-shellcheck terraform/run.sh terraform/live/platform/*.sh terraform/live/cost/*.sh \
-  terraform/live/data/server/*.sh terraform/live/data/tests/*.sh \
-  terraform/live/lake/*.sh terraform/live/lake/server/*.sh terraform/live/lake/tests/*.sh \
-  terraform/live/studies/machine/*.sh apps/stella/deploy/*.sh \
-  apps/lake/door/*.sh apps/lake/ask/*.sh apps/lake/ask/lake
+shopt -s globstar
+shellcheck terraform/**/*.sh apps/stella/deploy/*.sh apps/lake/**/*.sh apps/lake/ask/lake
 
 echo "== The owner hears of a recorder that stops"
 bash .github/checks/tape-alarm.sh

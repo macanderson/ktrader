@@ -1,7 +1,7 @@
 import type { ApprovalCard } from "@ktrader/capabilities/approval"
 import type { Chart } from "@ktrader/capabilities/chart"
 import { expect } from "@playwright/test"
-import type { Page, Request } from "@playwright/test"
+import type { Page } from "@playwright/test"
 
 import {
   type ChatSent,
@@ -19,7 +19,13 @@ import type {
 } from "../lib/agent/provider"
 import { PROVIDER_NAMES } from "../lib/agent/provider"
 import { fakeSessions } from "./agent-sessions"
-import { accessibilityProblems, openPractice, SCHEMES, test } from "./support"
+import {
+  accessibilityProblems,
+  atRest,
+  openPractice,
+  SCHEMES,
+  test,
+} from "./support"
 
 /** The panel of the agent. The server's answers are made up here, so no model is asked. */
 const MINUTE = 60_000
@@ -239,17 +245,7 @@ async function takePicture(
   name: string
 ): Promise<void> {
   if (!process.env.E2E_PICTURES) return
-  // The panel slides in. A spinner never ends.
-  await page.evaluate(() =>
-    Promise.allSettled(
-      document
-        .getAnimations()
-        .filter((one) =>
-          Number.isFinite(one.effect?.getComputedTiming().endTime)
-        )
-        .map((one) => one.finished)
-    )
-  )
+  await atRest(page)
   await page.screenshot({
     path: `${process.env.E2E_PICTURES}/${test.info().project.name}-${colorScheme}-${name}.png`,
   })
@@ -657,31 +653,13 @@ test("has one model and nothing to pick with another provider", async ({
   await expect(page.getByRole("combobox")).toHaveCount(0)
 })
 
-test("leads to its settings while it has no key", async ({
-  page,
-  problems,
-}) => {
-  // This server has none, so nothing is made up here. Its answer about the chat is so short that
-  // Chrome may call the request cancelled after the page has read it to its end, above all on a
-  // busy machine. That it reads to the end is in lib/agent/link.test.ts.
-  const isChat = (request: Request) =>
-    new URL(request.url()).pathname === "/api/agent/chat"
-  // Leaving the page before the answer is there would cancel it too.
-  const answered = Promise.race([
-    page.waitForEvent("requestfinished", isChat),
-    page.waitForEvent("requestfailed", isChat),
-  ])
+test("leads to its settings while it has no key", async ({ page }) => {
+  // This server has none, so nothing is made up here.
   await openPractice(page, "/")
   await openAgent(page)
   await expect(
     page.getByText("needs the key of a model provider")
   ).toBeVisible()
-  const request = await answered
-  expect((await request.response())?.status()).toBe(200)
-  const cancelled = problems.indexOf(
-    `request failed: ${request.url()} net::ERR_ABORTED`
-  )
-  if (cancelled >= 0) problems.splice(cancelled, 1)
   await page.getByRole("link", { name: "Open its settings" }).click()
   await page.waitForURL("**/settings/agent")
   await expect(page.getByLabel("API key", { exact: true })).toBeVisible()
