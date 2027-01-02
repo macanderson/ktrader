@@ -9,6 +9,7 @@ import {
   NOON,
   TEST_SETTINGS,
 } from "@ktrader/core/variables/testing"
+import type { VariableSettings } from "@ktrader/core/variables/settings"
 import { memoryStore } from "@ktrader/db"
 import type { DocumentStore } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
@@ -90,12 +91,14 @@ function madeUpLake(
 async function setUp({
   assets = [market, index],
   counted = { [one ?? ""]: "verified", [two ?? ""]: "verified" },
+  variables = TEST_SETTINGS,
 }: {
+  variables?: VariableSettings
   assets?: TalliedAsset[]
   counted?: Record<string, string>
 } = {}): Promise<DocumentStore> {
   const store = memoryStore()
-  await keepRegistry(store, { variables: TEST_SETTINGS, assets }, 1)
+  await keepRegistry(store, { variables, assets }, 1)
   await store.write(
     "lake/health.json",
     JSON.stringify({
@@ -144,6 +147,46 @@ describe("the nightly job", () => {
       expect(missing).toEqual([three])
     }
     expect(await tallyProblems(store, MORNING)).toEqual([])
+  })
+
+  it("reads an index beside those that it is measured against, and from its longest span before midnight on", async () => {
+    const variables = {
+      ...TEST_SETTINGS,
+      indexSpansSeconds: [60, 7_200],
+      leadingIndexes: ["LEADI"],
+    }
+    const store = await setUp({ variables })
+    const spans: [string, number][] = []
+    const both: Lake = {
+      ...madeUpLake().lake,
+      async *rows({ asset, of }, from, until) {
+        spans.push([asset, (FIRST * DAY_MS - from) / 3_600_000])
+        for await (const row of madeUpLake().lake.rows(
+          { asset, of },
+          from,
+          until
+        ))
+          yield of === "index" ? { ...row, index_id: asset } : row
+      },
+    }
+    expect(await keep(store, both, MORNING, 1)).toEqual({
+      made: [`KXETH15M ${one}`, `TESTI ${one}`],
+      problems: [],
+    })
+    expect(new Map(spans)).toEqual(
+      new Map([
+        ["KXETH15M", 1],
+        ["TESTI", 2],
+        ["LEADI", 2],
+      ])
+    )
+    const { tallies } = await readTallies(
+      ...([store, createRegistry(variables), index, MORNING - DAY_MS] as const)
+    )
+    const hours = Object.values(tallies[0]?.hours ?? {})
+    const columns = new Set(hours.flatMap((means) => Object.keys(means)))
+    expect(columns).toContain("move_of_leadi_5s_v1")
+    expect(columns).toContain("index_swing_60s_v1")
   })
 
   it("reads nothing again that it has, and goes on where the last run stopped", async () => {

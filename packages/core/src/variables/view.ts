@@ -42,6 +42,19 @@ export interface LastTrades {
   lastPrice: number
 }
 
+/** What a variable may read of an order. The class, the direction and the time to the close are not known here. */
+export type SeenOrder = Pick<
+  ParentOrder,
+  "ts" | "taker" | "qty" | "worstPrice" | "prints" | "sweep"
+>
+
+/** The newest orders first, for as long as somebody asks. */
+export interface OrdersBack {
+  orders: Iterable<SeenOrder>
+  /** No trade is missing as far back as was asked for. Otherwise there may have been more before the last of them. */
+  isWhole: boolean
+}
+
 export interface View {
   top(ago: number): Top | null
   /** After `from` seconds ago, up to and including `to` seconds ago. */
@@ -49,7 +62,21 @@ export interface View {
   orders(from: number, to: number): OrderSums | null
   /** The last orders up to `to` seconds ago that hold `qty` contracts, none older than `reach` seconds before that. */
   lastTrades(qty: Qty, to: number, reach: number): LastTrades | null
+  /** The same orders one by one, oldest first. */
+  orderList(from: number, to: number): readonly SeenOrder[] | null
+  /** Those up to `to` seconds ago, none older than `reach` seconds before that and none from before a gap. */
+  ordersBack(to: number, reach: number): OrdersBack
+  /** Contracts of block trades, which are in none of the others. */
+  blockQty(from: number, to: number): Qty | null
+  /** How many seconds ago a time of the exchange was. */
+  secondsSince(ts: number): number
   index(ago: number): number | null
+  /** The index every `step` seconds from `from` seconds ago to `to` seconds ago, the oldest first. */
+  indexPath(from: number, to: number, step: number): readonly (number | null)[]
+  /** How many seconds ago the newest reading was that is at least `ago` seconds old. */
+  indexAge(ago: number): number | null
+  /** Another index, by its id. */
+  indexOf(id: string, ago: number): number | null
   /** The usual size of a variable at this hour, from the past days. */
   usual(variable: string): number | null
 }
@@ -64,6 +91,7 @@ export interface Seen {
   /** Since when no trade is missing. Infinity while some may be. */
   tradesSince: number
   index: IndexHistory
+  indexOf: (id: string) => IndexHistory | null
 }
 
 export class TooFreshError extends Error {
@@ -122,10 +150,12 @@ function tradesOf(qty: Qty, back: Iterable<ParentOrder>): LastTrades | null {
 
 /** Makes the views of one second. Variables that ask for the same share the work. */
 export function viewsOf(seen: Seen): (name: string, inputs: Inputs) => View {
-  const { t, hour, past, book, trades, tradesSince, index } = seen
+  const { t, hour, past, book, trades, tradesSince, index, indexOf } = seen
   const at = (ago: number): number => t - Math.round(ago * 1_000)
   const orderSums = new Map<string, OrderSums | null>()
   const lastTrades = new Map<string, LastTrades | null>()
+  const orderLists = new Map<string, readonly SeenOrder[] | null>()
+  const paths = new Map<string, readonly (number | null)[]>()
 
   return (name, inputs) => {
     const check = (stream: Stream, ago: number): void => {
@@ -173,9 +203,54 @@ export function viewsOf(seen: Seen): (name: string, inputs: Inputs) => View {
         }
         return last
       },
+      orderList(from, to) {
+        check("trades", to)
+        const key = `${from} ${to}`
+        let list = orderLists.get(key)
+        if (list === undefined) {
+          list =
+            tradesSince <= at(from) ? trades.between(at(from), at(to)) : null
+          orderLists.set(key, list)
+        }
+        return list
+      },
+      ordersBack(to, reach) {
+        check("trades", to)
+        const from = at(to + reach)
+        return {
+          orders: trades.back(Math.max(from, tradesSince), at(to)),
+          isWhole: tradesSince <= from,
+        }
+      },
+      blockQty(from, to) {
+        check("trades", to)
+        return tradesSince <= at(from)
+          ? trades.blockQty(at(from), at(to))
+          : null
+      },
+      secondsSince: (ts) => (t - ts) / 1_000,
       index(ago) {
         check("index", ago)
         return index.at(at(ago))
+      },
+      indexPath(from, to, step) {
+        check("index", to)
+        const key = `${from} ${to} ${step}`
+        let path = paths.get(key)
+        if (!path) {
+          path = index.path(at(from), step * 1_000, (from - to) / step + 1)
+          paths.set(key, path)
+        }
+        return path
+      },
+      indexAge(ago) {
+        check("index", ago)
+        const ts = index.lastTs(at(ago), t)
+        return ts === null ? null : (t - ts) / 1_000
+      },
+      indexOf(id, ago) {
+        check("index", ago)
+        return indexOf(id)?.at(at(ago)) ?? null
       },
       usual: (variable) => past.usual(variable, hour),
     }

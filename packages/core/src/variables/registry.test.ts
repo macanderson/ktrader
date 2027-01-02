@@ -5,10 +5,19 @@ import { columnOf, createRegistry, registryOf } from "./registry"
 import type { Registry, Variable } from "./registry"
 import { createSeconds } from "./seconds"
 import {
+  change,
+  complete,
+  ms,
+  seen,
+  trade,
+  valuesOf,
+  whole,
+} from "./testing.by-hand"
+import {
   columnsOf,
-  inOrder,
   laterReads,
   madeUpMarket,
+  MORE_SETTINGS,
   neverCloses,
   NOON,
   pastDay,
@@ -18,7 +27,7 @@ import {
 import { TooFreshError } from "./view"
 
 const DAY = 86_400_000
-const registry = createRegistry(TEST_SETTINGS)
+const registry = createRegistry(MORE_SETTINGS)
 const events = madeUpMarket({ seed: 1, seconds: 200 })
 /** The two days before, at the same hour. A bar has a size from the first and a usual speed from the second. */
 const [twoAgo, yesterday] = [3, 2].map((seed) =>
@@ -126,8 +135,13 @@ describe("no variable reads what a bot does not have yet", () => {
  */
 it("makes a registry again from the columns that it had, whatever was added since", () => {
   const columns = registry.variables.map(columnOf)
-  expect(createRegistry(TEST_SETTINGS, columns).id).toBe(registry.id)
-  const older = columns.filter((column) => !column.startsWith("index_"))
+  expect(createRegistry(MORE_SETTINGS, columns).id).toBe(registry.id)
+  // The 116 of the first registry. Whatever was added since stands behind them.
+  const first = columns.slice(0, 116)
+  expect(createRegistry(TEST_SETTINGS, first).id).toMatchInlineSnapshot(
+    `"ages 0.5/0.5/1; spans 1,5,15,60; big 0.95; small 0.5; past 7 days 600 s late; counts from the first change or trade to the last before the close; bars 15x1,3,10; reach 600; variables 116 f7312b0c"`
+  )
+  const older = first.filter((column) => !column.startsWith("index_"))
   const again = createRegistry(TEST_SETTINGS, older)
   expect(again.variables.map(columnOf)).toEqual(older)
   expect(again.id).toMatchInlineSnapshot(
@@ -135,81 +149,8 @@ it("makes a registry again from the columns that it had, whatever was added sinc
   )
 })
 
-/** What the variables say at `NOON` plus `at` seconds, by column. */
-function valuesAt(some: readonly MarketEvent[], at: number, given = registry) {
-  const seconds = createSeconds({
-    registry: given,
-    tallies: () => [],
-    closeOf: neverCloses,
-  })
-  for (const event of inOrder(some)) seconds.hear(event)
-  seconds.advance(NOON + at * 1_000 + 1)
-  const row = (of: string, kind: "market" | "index") =>
-    seconds.columns[kind].map((column, i) => [
-      column.replace(/_v1$/, ""),
-      seconds.latest(of)?.raw[i] ?? null,
-    ])
-  return Object.fromEntries([
-    ...row(TICKER, "market"),
-    ...row("TESTI", "index"),
-  ]) as Record<string, number | null>
-}
-
-/** Seconds after noon. Everything arrives a tenth of a second after it happened. */
-const ms = (seconds: number): number => NOON + Math.round(seconds * 1_000)
-const seen = (seconds: number) => ({ seenTs: ms(seconds) + 100 })
-const whole = (at: number, bid = 1_000, ask = 2_000): MarketEvent => ({
-  type: "book",
-  ticker: TICKER,
-  ts: ms(at),
-  bids: [
-    [4_500, bid],
-    [4_400, 900],
-  ],
-  asks: [
-    [4_700, ask],
-    [4_800, 700],
-  ],
-  ...seen(at),
-})
-const change = (
-  at: number,
-  side: "bid" | "ask",
-  price: number,
-  delta: number
-): MarketEvent => ({
-  type: "change",
-  ticker: TICKER,
-  ts: ms(at),
-  side,
-  price,
-  delta,
-  ...seen(at),
-})
-let trades = 0
-const trade = (
-  at: number,
-  taker: "yes" | "no",
-  price: number,
-  qty: number
-): MarketEvent => ({
-  type: "print",
-  print: {
-    id: `t${String(++trades).padStart(5, "0")}`,
-    ticker: TICKER,
-    ts: ms(at),
-    price,
-    qty,
-    taker,
-    block: false,
-  },
-  ...seen(at),
-})
-const complete: MarketEvent = {
-  type: "complete",
-  tickers: null,
-  seenTs: NOON,
-}
+const valuesAt = (some: readonly MarketEvent[], at: number) =>
+  valuesOf(registry, some, at)
 
 describe("the first variables, counted by hand", () => {
   it("volume and spread at the best prices", () => {
@@ -374,20 +315,22 @@ describe("the registry", () => {
   it("has an id that changes with every setting, every name and every version", () => {
     const ids = [
       registry,
-      createRegistry({ ...TEST_SETTINGS, bigAbove: 0.9 }),
+      createRegistry({ ...MORE_SETTINGS, bigAbove: 0.9 }),
       createRegistry({
-        ...TEST_SETTINGS,
-        ageSeconds: { ...TEST_SETTINGS.ageSeconds, index: 2 },
+        ...MORE_SETTINGS,
+        ageSeconds: { ...MORE_SETTINGS.ageSeconds, index: 2 },
       }),
-      registryOf(TEST_SETTINGS, registry.variables.slice(1)),
-      registryOf(TEST_SETTINGS, [
+      createRegistry({ ...MORE_SETTINGS, indexSpansSeconds: [30, 90] }),
+      createRegistry({ ...MORE_SETTINGS, leadingIndexes: ["OTHERI"] }),
+      registryOf(MORE_SETTINGS, registry.variables.slice(1)),
+      registryOf(MORE_SETTINGS, [
         ...registry.variables.slice(1),
         { ...honest, version: 2 },
       ]),
-      registryOf(TEST_SETTINGS, [...registry.variables.slice(1), honest]),
+      registryOf(MORE_SETTINGS, [...registry.variables.slice(1), honest]),
     ].map(({ id }) => id)
     expect(new Set(ids).size).toBe(ids.length)
-    expect(createRegistry(TEST_SETTINGS).id).toBe(registry.id)
+    expect(createRegistry(MORE_SETTINGS).id).toBe(registry.id)
   })
 
   it("refuses two of one name and version, and one that does not say what it reads", () => {

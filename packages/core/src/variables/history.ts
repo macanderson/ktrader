@@ -173,6 +173,8 @@ function isSame(a: LiveBook, b: LiveBook): boolean {
 export class TradeHistory {
   /** Oldest first. Some arrive late, so they are put where their time says. */
   private orders: ParentOrder[] = []
+  /** Trades that were agreed off the book. They are no orders and are kept apart. */
+  private blocks: Pick<Print, "id" | "ts" | "qty">[] = []
   private readonly grouper: ReturnType<typeof createOrderGrouper>
 
   constructor(
@@ -205,6 +207,23 @@ export class TradeHistory {
     return change
   }
 
+  /** A block trade. False for one that is known: two nodes record the same one. */
+  addBlock({ id, ts, qty }: Print, seenTs: number): boolean {
+    if (this.blocks.some((one) => one.id === id)) return false
+    const from = seenTs - this.keepMs
+    this.blocks = this.blocks.filter((one) => one.ts > from)
+    this.blocks.push({ id, ts, qty })
+    return true
+  }
+
+  /** Contracts of block trades after `from`, up to and including `to`. */
+  blockQty(from: number, to: number): Qty {
+    return this.blocks.reduce(
+      (sum, { ts, qty }) => (ts > from && ts <= to ? sum + qty : sum),
+      0
+    )
+  }
+
   /** After `from`, up to and including `to`. */
   between(from: number, to: number): readonly ParentOrder[] {
     return this.orders.slice(
@@ -227,24 +246,66 @@ export class TradeHistory {
 const INDEX_EVERY = 1_000
 
 export class IndexHistory {
-  private readings: { ts: number; value: number }[] = []
+  /** Two lists and not one of pairs: a day of readings is walked through every second, and this is many times as fast. */
+  private times: number[] = []
+  private values: number[] = []
 
   constructor(private readonly keepMs: number) {}
 
   /** False for a second reading of the same moment: the first one counts. */
   add(ts: number, value: number, seenTs: number): boolean {
-    const at = lastWhere(this.readings, (one) => one.ts <= ts)
-    if (this.readings[at]?.ts === ts) return false
-    this.readings.splice(at + 1, 0, { ts, value })
+    const at = lastWhere(this.times, (one) => one <= ts)
+    if (this.times[at] === ts) return false
+    this.times.splice(at + 1, 0, ts)
+    this.values.splice(at + 1, 0, value)
     const from = seenTs - this.keepMs
-    const first = lastWhere(this.readings, (one) => one.ts <= from)
-    if (first > 1_000) this.readings = this.readings.slice(first)
+    const first = lastWhere(this.times, (one) => one <= from)
+    if (first > 1_000) {
+      this.times = this.times.slice(first)
+      this.values = this.values.slice(first)
+    }
     return true
   }
 
   at(ts: number): number | null {
-    const one = this.readings[lastWhere(this.readings, (r) => r.ts <= ts)]
-    return one && one.ts > ts - INDEX_EVERY ? one.value : null
+    return this.valueAt(
+      lastWhere(this.times, (one) => one <= ts),
+      ts
+    )
+  }
+
+  /** What `at` gives for `count` moments, each `stepMs` after the one before. Costs little more than one search. */
+  path(from: number, stepMs: number, count: number): (number | null)[] {
+    const { times, values: known } = this
+    let i = lastWhere(times, (one) => one <= from)
+    const places = Math.round(stepMs / INDEX_EVERY)
+    const values: (number | null)[] = []
+    for (let n = 0; n < count; n++) {
+      const ts = from + n * stepMs
+      // One reading a second, so the next one is about as many places on. From there it is found step by step.
+      if (n > 0) i = Math.min(i + places, times.length - 1)
+      while (i >= 0 && (times[i] ?? 0) > ts) i--
+      while ((times[i + 1] ?? Infinity) <= ts) i++
+      // `valueAt`, written out: it is the one line that a day of readings waits for.
+      const at = times[i]
+      const isFresh = at !== undefined && at > ts - INDEX_EVERY
+      values.push(isFresh ? (known[i] ?? null) : null)
+    }
+    return values
+  }
+
+  /** The time of the newest reading up to `ts`. Null when at `now` it is older than what is remembered. */
+  lastTs(ts: number, now: number): number | null {
+    const last = this.times[lastWhere(this.times, (one) => one <= ts)]
+    return last !== undefined && last > now - this.keepMs ? last : null
+  }
+
+  /** The reading at this place, unless it is too old to stand for `ts`. */
+  private valueAt(place: number, ts: number): number | null {
+    const at = this.times[place]
+    return at !== undefined && at > ts - INDEX_EVERY
+      ? (this.values[place] ?? null)
+      : null
   }
 }
 

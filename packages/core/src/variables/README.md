@@ -4,21 +4,22 @@ A variable is one number about a market or an index for each second, read agains
 past. The same code works it out over recorded days and over live events. A variable is no strategy:
 nothing trades on one until a new strategy version reads it and somebody chooses that version.
 
-| File                             | Job                                                                              |
-| -------------------------------- | -------------------------------------------------------------------------------- |
-| `registry.ts`                    | The entries: name, version, inputs with their age, units, code. Start here       |
-| `settings.ts`                    | The numbers behind them: ages, spans, bars, what is big. A file gives them       |
-| `view.ts`                        | All that an entry may look at. Throws `TooFreshError` for what it did not state  |
-| `history.ts`, `past.ts`          | One market's last minutes, and the tallies of the asset's past days              |
-| `seconds.ts`                     | The runner: events in, one row out for each second in which a number changed     |
-| `events.ts`                      | What it hears                                                                    |
-| `packages/kalshi/src/socket.ts`  | `onMarketEvent`: the bot's messages as these events. `openHub` passes it on      |
-| `packages/live/src/variables/`   | The lake's rows as the same events, the job that fills `second`, the parity test |
-| `nightly.ts`, `tallies.ts` there | The tallies of finished days, made every night and read by a bot                 |
+| File                                       | Job                                                                              |
+| ------------------------------------------ | -------------------------------------------------------------------------------- |
+| `registry.ts`                              | The entries: name, version, inputs with their age, units, code. Start here       |
+| `trade-variables.ts`, `index-variables.ts` | More entries: of public trades, of the official index                            |
+| `settings.ts`                              | The numbers behind them: ages, spans, bars, what is big. A file gives them       |
+| `view.ts`                                  | All that an entry may look at. Throws `TooFreshError` for what it did not state  |
+| `history.ts`, `past.ts`                    | One market's last minutes, and the tallies of the asset's past days              |
+| `seconds.ts`                               | The runner: events in, one row out for each second in which a number changed     |
+| `events.ts`                                | What it hears                                                                    |
+| `packages/kalshi/src/socket.ts`            | `onMarketEvent`: the bot's messages as these events. `openHub` passes it on      |
+| `packages/live/src/variables/`             | The lake's rows as the same events, the job that fills `second`, the parity test |
+| `nightly.ts`, `tallies.ts` there           | The tallies of finished days, made every night and read by a bot                 |
 
 ## Add a variable
 
-1. Add an entry to `registry.ts`. State the age of each input from `settings.ageSeconds`, and read
+1. Add an entry to `registry.ts` or to the file of its input, behind all that are there. State the age of each input from `settings.ageSeconds`, and read
    through `view` with times in seconds ago. `unit: "usual"` unless the number is a share.
 2. A change that can change a number is a new `version` beside the old entry, never an edit.
    The number is then a new column, and the tallies have to be made again: they carry the registry's `id`.
@@ -82,6 +83,16 @@ files for each table and question, and 150 questions for a day of a series. What
   and the last of the three nightly runs begins at 13:37 UTC. So 16 hours leave room, and the runs will say what is true.
 - `barReachSeconds`: how far back the trades of a volume bar may lie.
 
+Two settings may be left out, and then their variables are not made. So settings from before them still give the registry
+that they gave:
+
+- `indexSpansSeconds`: swing, trend, range and move of the index over longer spans. `INDEX_SPANS_SECONDS` are those of the
+  price model. They cost about 15 seconds of work for a day of one index. Whoever fills a day gives the rows of the longest
+  span before it (`nightly.ts` does), and a bot knows them only once it has heard that long.
+- `leadingIndexes`: ids of indexes whose moves stand beside every other index. Whoever fills gives their rows too.
+
+`LEAST_KNOWN` in `index-variables.ts`, how much of a span may be missing, is a proposal and was not measured.
+
 `ageSeconds.index` is 1 second in the tests of the strategies (`TESTED_INDEX_AGE`). The rest is `SOURCED_SETTINGS`.
 
 ## Traps
@@ -94,6 +105,7 @@ files for each table and question, and 150 questions for a day of a series. What
 - No tally is made for series that are sealed for agents, nor for one whose name leaves open whether it is (`mayBeSealed`
   in `packages/live/src/jobs/seal.ts`). `fill` leaves out the rows of both, too. A series with a row in
   `packages/kalshi/src/series-rows.ts` says what it is.
+- An order is all trades of one side in one millisecond, and a block trade is no order: it is in the `block_` variables alone.
 - After a gap a book counts only from its next whole one, and trades only from the next `complete`.
   Everything that looks back across the gap is null.
 

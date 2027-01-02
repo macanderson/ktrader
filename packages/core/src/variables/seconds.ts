@@ -88,8 +88,10 @@ interface Subject {
   index: IndexHistory
   /** Since when its trades are complete. Infinity while they are not. */
   since: number
-  /** When it was last heard of. */
+  /** When it was last heard of: a change, a trade, a reading, or news about the line. Its seconds count for "usual" by this. */
   heardTs: number
+  /** The same with what does not count for "usual", such as a block trade. Long after it no number can change. */
+  freshTs: number
   /** A market's seconds since its last change or trade. They count with the next one (`COUNTING`). Null before the first. */
   waiting: DayTally | null
   /** The hour and the past of the last second that was worked out. With another one the numbers change. */
@@ -130,6 +132,11 @@ export function createSeconds({
         // A reading of the index counts for a second.
         1
     ) * SECOND
+  /** The index is looked at over longer spans. */
+  const indexReachMs =
+    reachMs + (settings.indexSpansSeconds?.at(-1) ?? 0) * SECOND
+  const reachOf = { market: reachMs, index: indexReachMs }
+  const { leadingIndexes = [] } = settings
 
   const subjects = new Map<string, Subject>()
   const pasts = new Map<string, { day: number; past: Past }>()
@@ -190,9 +197,10 @@ export function createSeconds({
       asset: kind === "market" ? seriesOf(of) : of,
       book: new BookHistory(reachMs),
       trades: new TradeHistory(of, reachMs),
-      index: new IndexHistory(reachMs),
+      index: new IndexHistory(indexReachMs),
       since: allSince,
       heardTs: -Infinity,
+      freshTs: -Infinity,
       waiting: null,
       hour: -1,
       past: null,
@@ -220,10 +228,20 @@ export function createSeconds({
     subject.waiting = newTally(asset, day, registry.id)
   }
 
+  /** When something was last heard that can change its numbers. Those of an index change with the ones that lead, too. */
+  function freshOf({ kind, freshTs, heardTs }: Subject): number {
+    const others = kind === "index" ? leadingIndexes : []
+    return Math.max(
+      ...[freshTs, heardTs],
+      ...others.map((id) => subjects.get(id)?.heardTs ?? -Infinity)
+    )
+  }
+
   /** The row of second `t`. Null when nothing changed. */
   function finish(subject: Subject, t: number): SecondRow | null {
     // All that is looked at lies before this, so nothing can change any more.
-    const isQuiet = t - subject.heardTs > reachMs
+    const reach = reachOf[subject.kind]
+    const isQuiet = t - freshOf(subject) > reach
     // The last millisecond of the second says which hour and day it is of.
     const [day, hour] = [dayOf(t - 1), hourOf(t - 1)]
     const { asset, kind, book, trades, index, since: tradesSince } = subject
@@ -239,8 +257,12 @@ export function createSeconds({
       trades,
       tradesSince,
       index,
+      indexOf: (id) => {
+        const other = subjects.get(id)
+        return other?.kind === "index" ? other.index : null
+      },
     })
-    const counter = isQuiet ? null : counterOf(subject, day)
+    const counter = t - subject.heardTs > reach ? null : counterOf(subject, day)
     const row: SecondRow = {
       kind,
       of: subject.of,
@@ -315,6 +337,11 @@ export function createSeconds({
       case "print": {
         const { print } = event
         const subject = subjectOf(print.ticker, "market", seenTs)
+        if (subject && print.block) {
+          // Off the book: no order, and no sign that somebody trades the market now.
+          if (subject.trades.addBlock(print, seenTs)) subject.freshTs = seenTs
+          return []
+        }
         const change = subject?.trades.add(print, seenTs)
         if (!subject || !change) return []
         arrived("trades", print.ts, seenTs)

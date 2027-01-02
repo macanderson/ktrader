@@ -20,6 +20,13 @@ export const TEST_SETTINGS: VariableSettings = {
   barReachSeconds: 600,
 }
 
+/** The same with what was added later. Spans that two hundred seconds can fill. */
+export const MORE_SETTINGS: VariableSettings = {
+  ...TEST_SETTINGS,
+  indexSpansSeconds: [30, 60],
+  leadingIndexes: ["TESTI"],
+}
+
 export const NOON = Date.UTC(2030, 0, 2, 12)
 export const TICKER = "KXTEST15M-30JAN021215-15"
 
