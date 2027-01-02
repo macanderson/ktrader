@@ -631,6 +631,8 @@ pnpm --filter recorder read -- fills paper /tmp/paper.jsonl
 - `bookNotKnown`: a gap, or before the first whole book. `arrivalNotKnown`: it waited, and the
   log does not say since when. With real money only the time that Kalshi gave counts (`exchangeTs`), which
   the log of an older bot lacks. Both are in no other number.
+- When the log was changed under the bot, a new one begins at line 1. Lines of both are counted, but the lake
+  can lack some of them (https://github.com/macanderson/ktrader/issues/533): look for `signal_log_restarted` in the live log first.
 - `soldAtTheTarget` has the sales that waited at a profit target. A sale of any other kind has no
   signal in the log and is not here.
 - `real` in place of `paper` is for the bot with real money. Its orders are in the recorded book, so
