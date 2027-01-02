@@ -6,8 +6,11 @@
  * hold markets sealed for agents (`@ktrader/live/jobs/seal`) stay shut, whatever the reason and
  * however old they are. The recorder's own jobs do not come through here.
  */
+import { readFile } from "node:fs/promises"
+
+import type { SignalEntry } from "@ktrader/core"
 import { formatPriceWire, formatQtyWire } from "@ktrader/core"
-import { SEALED_WORDS, sealedAfter } from "@ktrader/live/jobs/seal"
+import { SEALED_WORDS } from "@ktrader/live/jobs/seal"
 
 import { FAST_STREAM } from "../fast/feed"
 import { fastStore } from "../fast/store"
@@ -17,12 +20,16 @@ import { readHour, readManifest, SealedError } from "../reader"
 import type { Unseal } from "../reader"
 import { bookAt } from "../replay"
 import type { FileStore } from "../stores"
+import { readFills } from "./read-fills"
+import { isShut } from "./shut"
 
 export const USAGE = `Reads what the recorder stored.
 
   read list <day>                          what was stored on a day, such as 2026-11-20
   read lines <stream> <hour>               every line of an hour, such as KXBTC15M 2026-11-20T15
   read book <stream> <hour> <ticker> <time>  one order book at a moment, such as 2026-11-20T15:07:30Z
+  read fills <paper|real> <file>           whether the books bear out the fills in the lines of that bot's
+                                           signal log, one a line. Sums alone, and no sealed hour is opened
 
 Options:
   --from second          read the second copy instead of the primary one
@@ -46,9 +53,22 @@ export interface ReadCommand {
   log: Log
 }
 
-/** Whether an hour of a stream holds markets that are sealed for agents. */
-const isShut = (stream: string, hour: string): boolean =>
-  hourStart(hour) + HOUR > sealedAfter(stream, "agent")
+/** One line of a signal log in each line of the text. */
+const entriesIn = (text: string, file: string): SignalEntry[] =>
+  text.split("\n").flatMap((one, i) => {
+    if (one.trim() === "") return []
+    try {
+      const entry = JSON.parse(one) as Partial<SignalEntry> | null
+      // Lines are told apart by their hash.
+      if (typeof entry?.line?.kind === "string" && entry.hash)
+        return [entry as SignalEntry]
+    } catch {
+      // Said below.
+    }
+    throw new UsageError(
+      `Line ${i + 1} of ${file} is not a line of a signal log. README.md, "Fills against the recorded books", says how to get them.`
+    )
+  })
 
 const refuseShut = (stream: string, hour: string): void => {
   if (isShut(stream, hour)) throw new SealedError(SEALED_WORDS)
@@ -137,6 +157,16 @@ export async function readCommand(command: ReadCommand): Promise<void> {
       out(`${third} at ${new Date(at).toISOString()}\n`)
       out(`bids: ${side(book.bids) || "none"}\n`)
       out(`asks: ${side(book.asks) || "none"}\n`)
+      return
+    }
+    case "fills": {
+      if ((first !== "paper" && first !== "real") || second === "")
+        throw new UsageError(
+          "Write read fills paper <file> or read fills real <file>. Other bots can be in a blind test, where the time of an order is a signal."
+        )
+      const entries = entriesIn(await readFile(second, "utf8"), second)
+      const found = await readFills(entries, first === "paper", store, now)
+      out(`${JSON.stringify(found, null, 2)}\n`)
       return
     }
     default:

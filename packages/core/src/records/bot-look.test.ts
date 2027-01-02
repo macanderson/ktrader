@@ -35,6 +35,19 @@ describe("lookAt", () => {
     expect(strategies).toEqual([{ hash: "one", ...all }])
   })
 
+  it("counts a strategy that got out on the other side as its replay does, and never two strategies", () => {
+    const yes = { at: 0, offer: 40, paid: 40, result: "yes" } as const
+    const no = { ...yes, side: "no", offer: 50, paid: 50 } as const
+    const made = (hash: string) =>
+      look([
+        runOf("r", [yes]),
+        runOf("s", [no], { legs: [{ id: null, hash, trades: () => true }] }),
+      ]).all.made
+    // Each pair made 10¢: one contract that was held and sold, or two that were held.
+    expect(made("one")).toMatchObject({ trades: 1, average: 10 * CENT })
+    expect(made("two")).toMatchObject({ trades: 2, average: 5 * CENT })
+  })
+
   it("reads a purchase of NO in the price of NO", () => {
     const { all, book } = look([
       runOf("r", [

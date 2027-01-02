@@ -15,6 +15,7 @@ import {
   NO_SIGNALS,
   writeBotStatus,
 } from "@ktrader/db"
+import { startDaySign } from "@ktrader/core/watch/day-sign"
 import { startResultSign } from "@ktrader/core/watch/result-sign"
 import type { WatchStanding } from "@ktrader/live/gap-sign-standing"
 import {
@@ -23,6 +24,8 @@ import {
   streamKey,
 } from "@ktrader/live/result-signs"
 import type { SavedResultStream } from "@ktrader/live/result-signs"
+import { NO_SIGNAL_DAYS, signalDaysDocument } from "@ktrader/live/signal-days"
+import type { SavedSignalDays } from "@ktrader/live/signal-days"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type {
@@ -489,6 +492,34 @@ describe("GET /api/bot/watch", () => {
         [bot, "KXETH15M"],
       ])
     }
+  })
+
+  it("tells of the signs on trial in the same way", async () => {
+    const through = 20_900
+    const signOf = (
+      side: "paper" | "real",
+      series: string,
+      lastSeen: number
+    ): SavedSignalDays => ({
+      ...{ side, series, hash: "a".repeat(64), version: null },
+      ...{ sign: startDaySign(), share: 0, lastSeen, alarms: [], runs: [] },
+    })
+    const streams = [
+      signOf("paper", "KXETH15M", through),
+      signOf("real", "KXETH15M", through),
+      // It has not run for more than a month.
+      signOf("paper", "KXSOL15M", through - 31),
+    ]
+    await signalDaysDocument.save(store, {
+      ...NO_SIGNAL_DAYS,
+      through,
+      streams: Object.fromEntries(streams.map((one) => [streamKey(one), one])),
+    })
+    const { onTrial } = (await (await watch()).json()) as WatchStanding
+    expect(onTrial.fallSigns).toHaveLength(4)
+    expect(onTrial.signalDays.map((one) => [one.bot, one.series])).toEqual([
+      ["paper", "KXETH15M"],
+    ])
   })
 
   it("refuses somebody who may not read the journal", async () => {

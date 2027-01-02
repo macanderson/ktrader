@@ -32,10 +32,14 @@ export interface BringsMemory extends About {
   memory: unknown
   /** The readings since the memory was made, oldest first, as `PackageAsk.index` has them. Before the last two hours the last one of each minute is enough. */
   readings: readonly IndexEvent[]
+  /** `saidTs` of the newest state that was kept before this memory was read or made, so the memory is no older than that state. Left out: no state has come since whoever keeps the memory began. */
+  stateTs?: number
 }
 
 export interface SaysState extends About {
   kind: "state"
+  /** When the model said it. Two states of one model never have the same. */
+  saidTs: number
   /** What `SignalModel.toSave` gave: a memory that `remember` of this version takes. */
   memory: unknown
 }

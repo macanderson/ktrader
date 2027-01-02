@@ -1,5 +1,8 @@
 import { gapSignStandings } from "@ktrader/live/gap-sign-standing"
 import type { WatchStanding } from "@ktrader/live/gap-sign-standing"
+import { GAP_SIGNS } from "@ktrader/live/gap-signs"
+import { signTests } from "@ktrader/live/sign-tests"
+import { onTrial, signTestsTold } from "@ktrader/live/trial-sign-standing"
 import { renderToStaticMarkup } from "react-dom/server"
 import { expect, it } from "vitest"
 
@@ -10,6 +13,18 @@ const words = (view: React.ReactElement): string =>
     .replace(/<[^>]*>/g, " ")
     .replace(/&#x27;/g, "'")
     .replace(/\s+/g, " ")
+
+/** What a watch tells of the tests of its signs when none has rung. */
+const NO_ALARMS = signTestsTold(
+  signTests(
+    {
+      ...{ gaps: null, falls: null, signals: null, verdicts: [] },
+      failed: {},
+      streams: { results: null, odds: null },
+    },
+    0
+  )
+)
 
 const STANDING: WatchStanding = {
   falseAlarmsAYear: 1,
@@ -28,6 +43,8 @@ const STANDING: WatchStanding = {
       : sign
   ),
   resultSigns: [],
+  onTrial: onTrial(null, null, GAP_SIGNS, 8),
+  tests: NO_ALARMS,
   problems: [],
 }
 
@@ -44,6 +61,23 @@ it("shows how each sign stands, never nearer to an alarm than it is", () => {
   expect(text).toMatch(/Bitcoin's 15-minute windows Not begun – 0 days/)
   expect(text).toMatch(/Solana's 15-minute windows Learning, 0 of 56 days/)
   expect(text).toContain("No signs of this bot yet")
+  expect(text).toContain("On trial (4)")
+})
+
+it("says of a sign that failed its test that it did, and shows the one in its place", () => {
+  const gap = { ...NO_ALARMS.gap, falseAlarms: 2, failed: true }
+  const text = words(
+    <WatchView
+      standing={{ ...STANDING, tests: { ...NO_ALARMS, gap } }}
+      problem={null}
+    />
+  )
+  expect(text).toMatch(
+    /Ethereum's 15-minute windows Failed its test 99% 40 days/
+  )
+  expect(text).not.toContain("In doubt 99%")
+  expect(text).not.toContain("On trial (")
+  expect(text).toMatch(/Fall of the gap Ethereum's 15-minute windows Watching/)
 })
 
 it("says what is wrong, with the signs or in place of them", () => {

@@ -27,7 +27,7 @@ import pyarrow.parquet as pq
 
 from kalshi_api import Kalshi
 from sealed import SEALED
-from tapes import to_table
+from tapes import fetched, to_table
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -35,6 +35,11 @@ ROOT = Path(__file__).resolve().parents[2]
 def draw(ticker: str) -> float:
     """A number from 0 to 1 that belongs to the window for good."""
     return int(hashlib.sha1(ticker.encode()).hexdigest()[:12], 16) / 2**48
+
+
+def entry_of(job: object, trades: int, contracts: float) -> dict:
+    """The line of a window in the ledger."""
+    return {"ticker": job.ticker, "close": job.close_time.isoformat(), "trades": trades, "contracts": round(contracts, 2), "complete": bool(abs(contracts - job.volume) < 0.01)}
 
 
 def tape(api: Kalshi, market: object, cutoff: pd.Timestamp) -> list[dict]:
@@ -66,12 +71,13 @@ def main() -> None:
     for series in o.series:
         until = [("close_time", "<=", SEALED[series])] if series in SEALED else None  # a sealed window is not even loaded
         m = pd.read_parquet(o.lists / f"{series}_markets.parquet", columns=["ticker", "close_time", "volume"], filters=until)
+        listing = m  # a window of an earlier run can lie outside the days of this one
         m = m[(m["close_time"] > pd.Timestamp(o.start, tz="UTC")) & (m["volume"] > 0)]
         if o.end:
             m = m[m["close_time"] <= pd.Timestamp(o.end, tz="UTC")]
-        ledger = o.out_dir / series / "ledger.jsonl"
-        ledger.parent.mkdir(parents=True, exist_ok=True)
-        done = {json.loads(x)["ticker"] for x in ledger.read_text().splitlines()} if ledger.exists() else set()
+        folder = o.out_dir / series
+        folder.mkdir(parents=True, exist_ok=True)
+        done = fetched(folder, listing, entry_of)
         m = m.assign(order=m["ticker"].map(draw), series=series)
         jobs += [x for x in m.itertuples(index=False) if x.order < o.share and x.ticker not in done]
     jobs.sort(key=lambda x: x.order)
@@ -90,9 +96,7 @@ def main() -> None:
                     os.replace(path.with_suffix(".tmp"), path)
                 with (folder / "ledger.jsonl").open("a") as handle:
                     for j, t in mine:
-                        size = sum(float(x["count_fp"]) for x in t)
-                        line = {"ticker": j.ticker, "close": j.close_time.isoformat(), "trades": len(t), "contracts": round(size, 2), "complete": abs(size - j.volume) < 0.01}
-                        handle.write(json.dumps(line) + "\n")
+                        handle.write(json.dumps(entry_of(j, len(t), sum(float(x["count_fp"]) for x in t))) + "\n")
             trades_in_all += sum(map(len, got))
             print(f"{i + len(some):,} of {len(jobs):,} windows, {trades_in_all:,} trades, {(time.monotonic() - began) / 60:.0f} min, {api.told()}", flush=True)
 

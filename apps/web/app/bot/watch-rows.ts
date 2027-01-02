@@ -5,6 +5,10 @@ import type {
   WatchStanding,
 } from "@ktrader/live/gap-sign-standing"
 import type { ResultSignStanding } from "@ktrader/live/result-sign-standing"
+import type {
+  FallSignStanding,
+  SignalDaysStanding,
+} from "@ktrader/live/trial-sign-standing"
 
 import { utcDate } from "@/lib/records"
 
@@ -32,6 +36,10 @@ const RESULT_NAMES: Readonly<Record<ResultSignStanding["sign"], string>> = {
   odds: "Our odds",
 }
 export const GAP_NAME = "Gap to the price"
+export const FALL_NAME = "Fall of the gap"
+export const SIGNALS_NAME = "Signals a day"
+/** In place of its state: what the sign has on its way still shows, and tells nobody anything. */
+export const FAILED = "Failed its test"
 
 const many = (n: number, one: string): string =>
   `${n.toLocaleString("en-US")} ${one}${n === 1 ? "" : "s"}`
@@ -61,6 +69,13 @@ function gapState({
   const days = many(unreadDays, "day")
   return state ? `${state}, no data for ${days}` : `No data for ${days}`
 }
+
+/** The row of a sign that two false alarms have silenced. */
+const silenced = (row: WatchRow): WatchRow => ({
+  ...row,
+  state: FAILED,
+  inDoubt: false,
+})
 
 const gapRow = (sign: GapSignStanding): WatchRow => ({
   key: sign.series,
@@ -107,27 +122,82 @@ const resultRow = (sign: ResultSignStanding): WatchRow => ({
   rang: rangWords(sign.rangAt, sign.alarms),
 })
 
+const FALL_STAGES: Readonly<Record<FallSignStanding["stage"], string>> = {
+  not_begun: "Not begun",
+  watching: "Watching",
+  blind: "Silent after an alarm",
+}
+
+const fallRow = (sign: FallSignStanding): WatchRow => ({
+  key: `fall ${sign.series}`,
+  name: FALL_NAME,
+  about: sign.contracts,
+  state: FALL_STAGES[sign.stage],
+  inDoubt: false,
+  wayToAlarm: sign.wayToAlarm,
+  toSee: null,
+  counted: many(sign.daysCounted, "day"),
+  refused: refusedWords(sign.daysRefused),
+  rang: rangWords(sign.rangOn, sign.rangOn.length),
+})
+
+const signalsRow = (sign: SignalDaysStanding): WatchRow => ({
+  key: `signals ${sign.stream}`,
+  name: SIGNALS_NAME,
+  about: `${sign.strategy}, ${sign.contracts}`,
+  state: sign.pastFilled
+    ? `Learning, ${sign.pastFilled.days} of ${sign.pastFilled.of} days`
+    : sign.inDoubt
+      ? "In doubt"
+      : "Watching",
+  inDoubt: sign.inDoubt,
+  wayToAlarm: sign.wayToAlarm,
+  toSee: null,
+  counted: many(sign.daysCounted, "day"),
+  refused: refusedWords(sign.daysRefused),
+  rang: rangWords(sign.rangOn, sign.rangOn.length),
+})
+
 /**
  * The signs that read the markets in the order of their contracts, and those that read the
  * bot: the ones that rang first, because a sign starts again at zero then, and after them
- * the nearest to an alarm.
+ * the nearest to an alarm. Those on trial stand by themselves, until the sign on the fall of
+ * the gap takes the place of a gap sign that failed.
  */
-export const watchRows = ({
+export function watchRows({
   signs,
   resultSigns,
-}: Pick<WatchStanding, "signs" | "resultSigns">): {
+  onTrial,
+  tests,
+}: Pick<WatchStanding, "signs" | "resultSigns" | "onTrial" | "tests">): {
   markets: WatchRow[]
   bot: WatchRow[]
-} => ({
-  markets: signs.map(gapRow),
-  bot: resultSigns
-    .map(resultRow)
-    .sort(
+  trial: WatchRow[]
+} {
+  const told = <T>(
+    list: readonly T[],
+    rowOf: (sign: T) => WatchRow,
+    hasFailed: (sign: T) => boolean
+  ): WatchRow[] =>
+    list.map((sign) => (hasFailed(sign) ? silenced(rowOf(sign)) : rowOf(sign)))
+  const falls = told(onTrial.fallSigns, fallRow, () => tests.fall.failed)
+  const fallCounts = tests.gap.failed && !tests.fall.failed
+  return {
+    markets: [
+      ...told(signs, gapRow, () => tests.gap.failed),
+      ...(fallCounts ? falls : []),
+    ],
+    bot: told(resultSigns, resultRow, ({ sign }) => tests[sign].failed).sort(
       (a, b) =>
         Number(b.rang !== null) - Number(a.rang !== null) ||
         (b.wayToAlarm ?? -1) - (a.wayToAlarm ?? -1)
     ),
-})
+    trial: [
+      ...(fallCounts ? [] : falls),
+      ...told(onTrial.signalDays, signalsRow, () => tests.signals.failed),
+    ],
+  }
+}
 
 /** The owner's number: "1 false alarm a year", "1 false alarm in 2 years". */
 export const falseAlarmWords = (aYear: number): string =>
