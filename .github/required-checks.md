@@ -27,9 +27,9 @@ one of its jobs is red, did not run although it had to, or when nobody could say
 require the check of `infra.yml`. It only runs when `infra/` changes, and a required check that
 does not run blocks the merge for ever.
 
-Do not require the check of `image-scan.yml` either, "No serious known hole in the bot's and the
-recorder's image". It runs every night and for few pull requests, and a hole that became known
-tonight would hold up every merge.
+Do not require the check of `image-scan.yml` either, "No serious known hole in the images of
+the bot, the recorder and the web app". It runs every night and for few pull requests, and a hole that
+became known tonight would hold up every merge.
 
 Do not require the jobs `Hand the ...'s image to its server` for the bot, the recorder and the
 web app either. They run after a merge, not in a pull request, and give the server the image of a commit
