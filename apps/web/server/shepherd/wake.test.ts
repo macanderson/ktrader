@@ -11,6 +11,7 @@ import {
   NEVER_AWAKE,
   nextDayTs,
   researchTurn,
+  TICKET_RESTS_MS,
   type ShepherdState,
   TRY_AGAIN_MS,
   type WatchAlarm,
@@ -223,5 +224,59 @@ describe("research", () => {
       why: { research: "2026-12-31T16:30" },
       tries: 1,
     })
+  })
+})
+
+describe("a ticket of the factory", () => {
+  const ticket = { id: "ideas:1", run: 1 }
+
+  it("wakes it once nothing else waits, once for each run of the ticket", () => {
+    // The day comes first.
+    expect(dueWake(NEVER_AWAKE, [], NOON, null, ticket)?.why).toEqual({
+      ...{ day: "2026-12-31", alarms: [] },
+    })
+    const after = wake(NEVER_AWAKE, [], NOON)
+    const due = dueWake(after, [], NOON + HOUR, null, ticket)
+    expect(due?.why).toEqual({ day: null, alarms: [], ticket })
+    // Research is due as well, and it comes before a ticket.
+    expect(
+      dueWake(after, [], NOON + HOUR, 1, ticket)?.why.research
+    ).toBeDefined()
+    if (!due) throw new Error("nothing is due")
+    const over = ended(
+      begun(after, due, { wake: "w", now: NOON + HOUR }),
+      null,
+      NOON + HOUR + MINUTE
+    )
+    expect(dueWake(over, [], NOON + 2 * HOUR, null, ticket)).toBeNull()
+    const again = { ...ticket, run: 2 }
+    expect(dueWake(over, [], NOON + 2 * HOUR, null, again)?.why.ticket).toEqual(
+      again
+    )
+  })
+
+  it("comes again after a while when it still waits and nobody took it", () => {
+    const after = wake(NEVER_AWAKE, [], NOON)
+    const one = (
+      state: ShepherdState,
+      now: number,
+      problem: typeof DOWN | null
+    ) => {
+      const due = dueWake(state, [], now, null, ticket)
+      if (!due?.why.ticket) throw new Error("the ticket wakes nobody")
+      return ended(begun(state, due, { wake: "w", now }), problem, now)
+    }
+    // No model answered three times, or the wake ended well without the ticket.
+    let down = after
+    for (let hour = 1; hour <= MOST_TRIES; hour++)
+      down = one(down, NOON + hour * HOUR, DOWN)
+    const last = NOON + MOST_TRIES * HOUR
+    for (const state of [down, one(after, last, null)]) {
+      const rests = last + TICKET_RESTS_MS
+      expect(dueWake(state, [], rests - 1, null, ticket)).toBeNull()
+      expect(dueWake(state, [], rests, null, ticket)).toMatchObject({
+        ...{ why: { ticket }, tries: 1 },
+      })
+    }
   })
 })

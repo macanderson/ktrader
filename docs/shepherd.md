@@ -401,7 +401,7 @@ asks for no other.
 
 An agent that wakes by itself and looks after the owner's ktrader. Its goal is the owner's word above: the most
 profit after fees, now and over the years, from any contract on Kalshi about a price, an amount or a volume of
-something financial. It wakes once a day, at every alarm of the watch, and for research. `docs/jobs.md`, "The shepherd's job",
+something financial. It wakes once a day, at every alarm of the watch, for research, and for a ticket of the factory. `docs/jobs.md`, "The shepherd's job",
 says when a wake is due, what it may cost and what follows one that ended badly.
 
 A wake has three parts:
@@ -449,6 +449,9 @@ What was decided about it, and why:
   candidates' judge or to a coding session (`RESEARCH` in `instructions.ts`). The list of experiments is its memory from
   one turn to the next. It is asked to change no running bot in these wakes: several changes a day would end paper runs before
   they say anything. `docs/jobs.md` says when a turn is due.
+- **It works for the factory** once `SHEPHERD_TAKES_TICKETS` says so: new ideas, critiques and lessons (`TICKET` in `instructions.ts`).
+  Such a wake does one ticket and nothing else, and it has no brief: an author who has read what was tried writes it down again.
+  `docs/factory.md` has the way of a ticket.
 - **It has code written by coding sessions** (`docs/agent.md`, "Coding sessions"), which it starts with
   `coding_start`: for a new kind of contract, a new source of prices, a fault or a candidate that earned its place.
   A session goes on after the wake is over, and the brief of the next one has `coding_list`. Its model costs come on

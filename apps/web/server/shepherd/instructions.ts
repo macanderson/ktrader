@@ -106,3 +106,10 @@ export const RESEARCH = `This wake is for research: make the models and the stra
 - Write what came out down with experiment_record_result, a failure too: the verdict, the growth in percent a day where you measured it, and in followed what came of it, which can be nothing. A result that looks too good is a mistake until you have looked for it.
 - What the test cannot rule out goes to candidate_write, so that days that nobody has seen judge it. What has earned its place, and a variable or a model that only new code can add, goes to coding_start in macanderson/ktrader-contracts. Look at coding_list first.
 - The report begins with Research. An honest "no" is a good result.`
+
+/** Goes along with the message of a wake for a ticket of the factory. Such a wake has no brief (`docs/factory.md`, "Who works"). */
+export const TICKET = `This wake is for one ticket of the factory, which looks for strategies. Do that ticket and nothing else, and change no bot.
+- Take it with factory_take {"kind":"shepherd"}. When it is refused, somebody else was faster: say so in the report and end.
+- Then read it with factory_read and its id. work has your role, the task, what you may know and the form of the answer. This wake has no brief, and what work leaves out is left out on purpose: do not look for it.
+- Every ten minutes at the latest factory_report with how working keeps it yours. At the end factory_report with how done and the answer in the form of work, or with how failed and what went wrong. An answer that does not fit counts as a failure. Write null for cost and usage.
+- The report begins with Research and says in a few sentences what the ticket was and what you gave back.`
