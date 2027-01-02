@@ -22,6 +22,7 @@ import type { MarketEvent } from "@ktrader/core/variables/events"
 import { BITCOIN, upDownOf } from "./coins"
 import { Connection, REAL_TIMERS } from "./connection"
 import type { Channel, ClockMeasure, Dial, Timers, Timing } from "./connection"
+import type { FactsEvent, FactsFeed } from "./facts-feed"
 import { LIVE_HOSTS } from "./hosts"
 import {
   eventFeesFrom,
@@ -110,6 +111,11 @@ export interface SocketOptions {
    * It runs in the socket's own turn, so it may not throw.
    */
   onMarketEvent?: (event: MarketEvent) => void
+  /**
+   * `createFactsFeed()`, when someone reads the `facts` of markets: those of the series of `series` then go to
+   * `onMarketEvent` too, and without it nothing happens. Left out, there are none and they cost nothing.
+   */
+  factsFeed?: FactsFeed
   /** The id of the official index to receive, as `Coin.index` has it. Bitcoin's unless told otherwise. Null: none. */
   index?: string | null
   /** The series whose news to pass on. Bitcoin's three unless told otherwise. */
@@ -168,6 +174,8 @@ export class KalshiSocket {
   /** Empty: this connection asks for no index. */
   private readonly indexId: string
   private readonly series: ReadonlySet<string>
+  /** Null unless facts were asked for and have somewhere to go. */
+  private readonly factsFeed: FactsFeed | null
   private stopTicking: (() => void) | undefined
   private secondTs = 0
 
@@ -201,6 +209,7 @@ export class KalshiSocket {
   constructor({
     onEvent,
     onMarketEvent,
+    factsFeed,
     url,
     now,
     index,
@@ -210,6 +219,7 @@ export class KalshiSocket {
     this.now = now ?? Date.now
     this.emit = onEvent
     this.onMarketEvent = onMarketEvent
+    this.factsFeed = onMarketEvent ? (factsFeed ?? null) : null
     this.timers = options.timers ?? REAL_TIMERS
     this.indexId = index === null ? "" : (index ?? BITCOIN.index)
     this.series = new Set(series ?? BITCOIN_SERIES)
@@ -371,9 +381,12 @@ export class KalshiSocket {
           this.onNews(frame)
         },
         onOpen: () => {
+          this.loseFacts()
           this.emit({ type: "missed" })
         },
-        onBreak: () => {
+        onBreak: (why) => {
+          // The feed was given one that cannot be read, and doubts only what that one spoke of.
+          if (why === "missing") this.loseFacts()
           // After a disconnect `onOpen` says so, once the news is coming in again.
           if (this.connection.has(NEWS)) this.emit({ type: "missed" })
         },
@@ -477,19 +490,45 @@ export class KalshiSocket {
     this.requote(ticker)
   }
 
-  private onNews({ type, msg }: Frame): void {
+  private onNews({ type, msg, sentTs }: Frame): void {
     const row = asRow(msg, type)
     // Everything that happens on Kalshi passes through here.
     const ticker = row.market_ticker ?? row.event_ticker
     const series = typeof ticker === "string" ? ticker.split("-")[0] : null
     if (series === undefined || series === null || !this.series.has(series))
       return
-    if (type === "event_fee_update") {
-      const eventTicker = readText(row, "event_ticker")
-      this.emit({ type: "fees", eventTicker, fees: eventFeesFrom(row) })
-    } else if (type === NEWS) {
-      const news = marketChangeFrom(row)
-      if (news) this.emit({ type: "market", ...news })
+    try {
+      if (type === "event_fee_update") {
+        const eventTicker = readText(row, "event_ticker")
+        this.emit({ type: "fees", eventTicker, fees: eventFeesFrom(row) })
+      } else if (type === NEWS) {
+        const news = marketChangeFrom(row)
+        if (news) this.emit({ type: "market", ...news })
+      }
+    } finally {
+      // Also when the above cannot read it: the feed has to learn of fees that nobody knows.
+      this.tellFacts({ type, msg, sentTs })
+    }
+  }
+
+  /** After what `onEvent` hears, which the facts must never stand in the way of. */
+  private tellFacts(message: Pick<Frame, "type" | "msg" | "sentTs">): void {
+    if (!this.factsFeed) return
+    let events: FactsEvent[]
+    try {
+      events = this.factsFeed.hear(message, this.now())
+    } catch {
+      // A fault of the feed. Facts are missing then, and all else of the connection goes on.
+      return
+    }
+    for (const event of events) this.onMarketEvent?.(event)
+  }
+
+  private loseFacts(): void {
+    try {
+      this.factsFeed?.lose(this.series)
+    } catch {
+      // As in `tellFacts`.
     }
   }
 
