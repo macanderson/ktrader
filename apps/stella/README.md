@@ -20,7 +20,8 @@ start others with `coding-session`.
 | `src/checkout.ts`        | A session's checkout, made again from its branch when it is gone             |
 | `src/door.ts`            | The two doors: one with the password behind CloudFront, one for the sessions |
 | `src/github.ts`          | Signs in as the GitHub App, a new key every hour                             |
-| `src/issues.ts`          | `POST /issues`: GitHub issues for the in-app agent, with a token for no more |
+| `src/issues.ts`          | `POST /issues`: GitHub issues for the in-app agent                           |
+| `src/issues-github.ts`   | Its requests to GitHub, with a token for the issues of one repository        |
 | `src/secrets.ts`         | Keys from Parameter Store, read again every minute                           |
 | `src/prompt.ts`          | What a new session is told                                                   |
 | `bin/coding-session.mjs` | The command with which a session starts and reads others                     |

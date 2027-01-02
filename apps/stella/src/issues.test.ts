@@ -276,11 +276,22 @@ it("files the same issue once: asked twice, at the same moment, after a lost ans
   })
   expect(fresh.kept).toHaveLength(1)
 
+  // A list of GitHub's that lags behind hides nothing that was made a moment ago.
+  github.instead = ({ method, path }) =>
+    method === "GET" && path.endsWith("/issues") ? Response.json([]) : undefined
+  const third = { ...CREATE, title: "A third" }
+  expect(await ask(third)).toMatchObject({ repeated: false })
+  expect(await ask(third)).toMatchObject({
+    repeated: true,
+    issue: { number: 3 },
+  })
+  expect(kept).toHaveLength(3)
+
   // A day later somebody means a new one.
   github.instead = () => undefined
   clock.ts += 25 * 3_600_000
   expect(await ask(CREATE)).toMatchObject({ repeated: false })
-  expect(kept).toHaveLength(3)
+  expect(kept).toHaveLength(4)
 })
 
 it("says to send the same call again when nobody can tell whether it happened", async () => {
