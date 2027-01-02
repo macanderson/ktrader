@@ -25,7 +25,7 @@ import {
 } from "../../app/flow/history"
 import { readNews } from "../../app/news/load"
 
-import { no, type Readers, yes } from "./handler"
+import { no, NO_SIGNALS, type Readers, yes } from "./handler"
 import {
   NO_SUCH_COIN,
   at,
@@ -200,8 +200,10 @@ export const marketReaders: Pick<
 
   async signals_now({ minutes }, { tools }) {
     const now = tools.now()
+    const from = await tools.signals()
+    if (!from) return no(403, "not_allowed", NO_SIGNALS)
     const { entries, ts } = await loadRecentJournal(
-      tools.store,
+      from.store,
       now,
       "agent",
       minutes
@@ -247,10 +249,13 @@ export const marketReaders: Pick<
   },
 
   async flow_history(_, { tools }) {
+    const signals = await tools.signals()
+    if (!signals) return no(403, "not_allowed", NO_SIGNALS)
     const read = await flowHistoryReading(async () => {
-      const db = await tools.openDb()
+      const db = await signals.openDb()
       return (
-        db && readFlowHistory(db, tools.store, quarterOf(tools.now()), "agent")
+        db &&
+        readFlowHistory(db, signals.store, quarterOf(tools.now()), "agent")
       )
     })
     if (read.state === "missing")

@@ -99,7 +99,7 @@ it("refuses what the plan does not include, before the database is opened", asyn
     expect.objectContaining({
       event: "request_refused",
       reason: "not_allowed",
-      account: member.userId,
+      account: member.accountId,
     }),
   ])
   warned.mockRestore()

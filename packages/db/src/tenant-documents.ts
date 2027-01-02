@@ -25,6 +25,14 @@ export const SHARED_AREAS = {
   news: "The calendar of news.",
   underlyings: "The official values that contracts are settled by.",
   index: "The index of each coin.",
+  trust: "How far the odds of each series were trusted, night by night.",
+} as const
+
+/** Single documents for everybody in folders that are not, by their whole names. Only to read too. */
+export const SHARED_DOCUMENTS = {
+  "journal-payouts.json": "What markets paid that settled between yes and no.",
+  "jobs/history.json": 'How far the days of "datasets/" have come.',
+  "jobs/underlying-values.json": 'How far those of "underlyings/" have.',
 } as const
 
 /** A document that the one who asks may not touch. It says nothing about whether there is one. */
@@ -53,8 +61,10 @@ function mayTouch(
   if (Object.hasOwn(TENANT_AREAS, area))
     return owner === tenant && rest.length > 0
   if (all) return true
+  if (act !== "read") return false
   return (
-    act === "read" && owner !== undefined && Object.hasOwn(SHARED_AREAS, area)
+    Object.hasOwn(SHARED_DOCUMENTS, name) ||
+    (owner !== undefined && Object.hasOwn(SHARED_AREAS, area))
   )
 }
 

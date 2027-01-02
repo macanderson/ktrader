@@ -4,6 +4,7 @@
  * a scheduled job opens them itself, because it works for nobody who is signed in.
  */
 import {
+  can,
   getDb,
   getDocuments,
   getViewer,
@@ -29,6 +30,15 @@ export const systemDocuments = getDocuments
 /** The same as the super user sees it, for what `"use cache"` keeps: it may not know who asks. */
 export const systemStorage = async (): Promise<TenantStorage> =>
   storageOf(await getViewer())
+
+/**
+ * ktrader's own signals, for somebody who may see them, and null for anybody else. They are no
+ * tenant's, so the sight of a member holds none of them. Answer with signals alone from here.
+ */
+export const signalsFor = async (
+  viewer: Viewer
+): Promise<TenantStorage | null> =>
+  can(viewer, "journal") ? systemStorage() : null
 
 const database = async () => (await getDb()) ?? undefined
 
