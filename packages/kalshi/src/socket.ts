@@ -19,7 +19,7 @@ import type {
 import { LiveBook } from "@ktrader/core/flow/orderbook"
 import type { MarketEvent } from "@ktrader/core/variables/events"
 
-import { BITCOIN, upDownOf } from "./coins"
+import { BITCOIN, heardOf } from "./coins"
 import { Connection, REAL_TIMERS } from "./connection"
 import type { Channel, ClockMeasure, Dial, Timers, Timing } from "./connection"
 import { LIVE_HOSTS } from "./hosts"
@@ -723,7 +723,7 @@ export class KalshiSocket {
 /** The next window is followed before it opens. Until then its book may not exist. */
 function hasOpened(ticker: string, now: number): boolean {
   const market = parseMarket(ticker)
-  const window = market && upDownOf(market.series)
+  const window = market && heardOf(market.series)
   return !market || !window || now >= market.closeTs - windowMs(window)
 }
 
