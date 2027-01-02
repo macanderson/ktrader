@@ -1623,7 +1623,9 @@ doubt:
 
 So a paper fill is never better than the true price. It can still be better
 than a real fill would have been: a real order moves the market, and the paper
-order does not. The trade record of the real-money bot is what shows the difference.
+order does not. The trade record of the real-money bot is what shows the difference, and the recorded
+books show which paper fills nobody would have made ("Fills against the recorded books" in
+`apps/recorder/README.md`).
 
 The paper exchange pays a market out when the stream shows its result. The stream
 does that for a few minutes only. A result that the bot looks up after that goes
