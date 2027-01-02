@@ -162,6 +162,13 @@ export function trustAt(known: Learned | null, ts: number): Trust {
   )
 }
 
+/**
+ * Whether results had tested our odds by then: there were `WATCH` days of them, and they said
+ * something about at least one part. It says nothing about who was right: that is `PartTrust.share`.
+ */
+export const isTested = (trust: Trust): boolean =>
+  trust.some(({ share }) => share !== 0)
+
 /** The same knowledge on a later day. */
 function fade(known: Learned, day: number): Learned {
   const days = day - known.day

@@ -181,6 +181,7 @@ const ledger = (
     runs,
     results: new Map([[TICKER, result]]),
     seriesOf: (ticker) => ticker.split("-")[0] ?? "",
+    isReplayed: () => true,
     ...over,
   })
 type Ledger = ReturnType<typeof ledger>
@@ -281,6 +282,80 @@ describe("captureLedger", () => {
     ])
     expect(later.list.map(({ isAssumed }) => isAssumed)).toEqual([
       ...[true, true, false, false, false],
+    ])
+  })
+
+  /** Buys YES whenever it may, and looks all the time. */
+  const ALWAYS: CapturedVersion = {
+    hash: "always",
+    rule: ruleWith({ maxEntries: 9, exit: { after: 60 } }),
+  }
+  const looked = (
+    list: KeptTurn[],
+    over: Partial<CapturedRun> = {},
+    isWhole = true
+  ) =>
+    ledger([run({ looks: { list, isWhole }, ...over }, ALWAYS)], {
+      versions: [ALWAYS],
+    })
+
+  it("knows of a strategy without turns why each signal was missed, by its look in that minute", () => {
+    const times = possibleSignals(ALWAYS, day(FLAT)).map(({ ts }) => ts)
+    expect(times.length).toBeGreaterThan(2)
+    const [first = 0, second = 0, ...others] = times.map(
+      (ts) => (ts - OPEN) / MINUTE
+    )
+    const made = looked([turn(first, "no_odds"), turn(second, "no_signal")])
+    expectWhole(made)
+    expect(causesOf(made)).toEqual([
+      ...["no_model", "filtered_out"],
+      // The bot looked before and not at this market then.
+      ...others.map(() => "not_watched"),
+    ])
+    expect(made.list.some(({ isAssumed }) => isAssumed)).toBe(false)
+  })
+
+  it("assumes as before where nobody has its looks, where they begin later and where some were lost", () => {
+    const assumed = (made: Ledger) => made.list.map((one) => one.isAssumed)
+    const without = ledger([run({}, ALWAYS)], { versions: [ALWAYS] })
+    expect(new Set(causesOf(without))).toEqual(new Set(["filtered_out"]))
+    expect(new Set(assumed(without))).toEqual(new Set([true]))
+    expect(causesOf(looked([]))).toEqual(causesOf(without))
+    expect(assumed(looked([]))).toEqual(assumed(without))
+    const last = without.list.at(-1)?.ts ?? 0
+    const at = (last - OPEN) / MINUTE
+    const late = looked([turn(at, "no_signal")])
+    expect(assumed(late)).toEqual(without.list.map(({ ts }) => ts < last))
+    const begun = [turn(0, "no_signal")]
+    expect(new Set(assumed(looked(begun)))).toEqual(new Set([false]))
+    expect(new Set(assumed(looked(begun, {}, false)))).toEqual(new Set([true]))
+  })
+
+  it("goes by the last refusal when such a strategy still wanted to buy", () => {
+    const list = [1, 2, 3, 4, 5].map((n) => turn(n, "bought"))
+    // One line for all tries: the bot writes the same refusal once.
+    const refused = line(1, {
+      ...{ order: null, refused: "$0.10 in cash does not cover this order." },
+    })
+    const made = looked(list, { signals: chained([refused]) })
+    expect(new Set(causesOf(made))).toEqual(new Set(["no_cash"]))
+    // Without one it waited after its last try.
+    expect(new Set(causesOf(looked(list)))).toEqual(new Set(["filtered_out"]))
+    // A refusal of the other side says nothing about this one.
+    const other = line(1, { order: null, refused: "No cash.", side: "no" })
+    const own = looked(list, { signals: chained([other]) }).list
+    expect(
+      own.filter(({ side }) => side === "yes").map(({ cause }) => cause)
+    ).toEqual(causesOf(looked(list)))
+  })
+
+  it("says of which parts it has only what the bot wrote down", () => {
+    const made = ledger([mixed()], {
+      possible: [],
+      isReplayed: (version) => version !== "each-minute",
+    })
+    expect(made.parts).toMatchObject([
+      { version: "each-minute", signals: 3, isReplayed: false },
     ])
   })
 

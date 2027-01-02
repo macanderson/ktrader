@@ -10,7 +10,13 @@ import type {
   StudyLine,
   TurnNote,
 } from "@ktrader/core/records/study-log"
-import { memoryStore, readStudyLog, readTurns } from "@ktrader/db"
+import { lookOfNote } from "@ktrader/core/capture/looks"
+import {
+  memoryStore,
+  readStudyLog,
+  readStudyTurns,
+  readTurns,
+} from "@ktrader/db"
 import type { DocumentStore, RunTurn } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
@@ -182,6 +188,13 @@ describe("what the trader tells of a decision", () => {
       reading: { why: "no signal" },
       input: { past: { seconds: 30 }, bid: 6_800 },
     })
+    // The capture ledger reads these looks in place of turns.
+    expect(notes.map((note) => lookOfNote(note, rule))).toEqual(
+      minutes.map((minute) => ({
+        ...{ leg: null, ticker: spec.ticker, turn: minute * 60_000 },
+        outcome: "no_signal",
+      }))
+    )
   })
 
   it("does not reach the trading when it fails", async () => {
@@ -227,4 +240,11 @@ it("is in the store when a bot on paper has traded, and the turns of the ledger 
   })
   expect(waited?.times?.sentTs).toBe(waited?.ts)
   expect(await readTurns(bot.store, OWNER, span)).toEqual([])
+  // The capture ledger reads the looks of a rule without turns from here.
+  const looks = await readStudyTurns(bot.store, OWNER, span, (note) =>
+    lookOfNote(note, { maxEntries: 1 })
+  )
+  expect(looks.lost).toBe(0)
+  expect(looks.turns).toHaveLength(only("turn").length)
+  expect(looks.turns[0]).toMatchObject({ leg: null, ticker: TICKER })
 })

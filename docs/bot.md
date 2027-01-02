@@ -1074,11 +1074,21 @@ no limit and no gate.
   `turns/<hour>.json` (`apps/bot/src/turn-log.ts`), about once a minute, and no trade waits for it. For
   a bot from before that, a signal that is not in its log is `filtered_out` and counted in `assumed`.
   What each turn was decided by is in "Notes for studies".
+- _A strategy without turns_ decides at every look, so the bot counts none. The ledger goes by the first look of each
+  minute, which is in the notes for studies (`capture/looks.ts`, `readStudyTurns`). A replay of bars a minute shows a
+  signal at that same moment. Where the rule still wanted to buy, the last refusal in the log says why, because the same
+  refusal is written down once. `assumed` is left for what was before the first look, and for a day on which the bot lost notes.
 - _Totals_ count one side of one contract in one minute once, however many versions wanted it: taken
   when one took it, and otherwise missed for the cause that is nearest to a trade. `parts` has each strategy
   on each series by itself, so the parts add up to more than the totals.
-- _Coverage_ is of the saved series that are not sealed. A market counts as priced when it has our own odds and a published
-  strategy could be replayed on it. A series or a strategy that lacks its data is named and is in no sum.
+- _Coverage_ is of the saved series that are not sealed. A market counts as priced when a published strategy that goes by
+  our odds was replayed on it and results had tested those odds when it opened: 14 days of them, so that the trust in
+  the odds says something (`isTested`, `learning/trust.ts`). The fixed and the nightly numbers are tested apart.
+  Tested says nothing about who was right. `untested` has the markets whose odds nobody had tested. A series that lacks its data
+  is named and is in no sum.
+- _Strategies that bars a minute cannot answer_ (`savedDaysProblem`) are in the ledger with what the bot wrote down of
+  them, and `notReplayed` says why there is no more. What they missed unseen is unknown, so it is in no sum. The recorded hours can answer
+  them once they are read. `parts` marks each strategy and series of that kind (`isReplayed`).
 - _Seals_: the ledger asks the app's seal (`packages/live/src/jobs/seal.ts`) for the one who asks, and has
   no list of its own. Of a sealed day it shows the bot's own trades alone and reads nothing. Bitcoin's hourly
   levels are open. Of a series of no coin that ktrader follows, such as the currencies under a running
@@ -1623,7 +1633,7 @@ to the paper exchange too, when the books take it (`Venue.settle`).
 ## Notes for studies
 
 The bot saves what studies of fills need to know of its own orders and decisions, for real money, on the demo
-exchange and on paper. Nothing in the app reads it, and the bot decides nothing from it. Each field, its unit and
+exchange and on paper. Of the app only the capture ledger reads it, and nothing is decided from it. Each field, its unit and
 whose clock it is on: `packages/core/src/records/study-log.ts`.
 
 - _Where_: `bot/<owner>/study/<yyyy-mm-dd>/<hh-mm-ss.mmm>.jsonl` in the shared store, in UTC, in the folder of each
@@ -1634,8 +1644,8 @@ whose clock it is on: `packages/core/src/records/study-log.ts`.
 - _`kind: "turn"`_: one for every turn that `turns/<hour>.json` counts, of every strategy and series, whether it
   wanted an order or not: the outcome, the reason in words, what the rule worked out for both sides (`reading`) and
   what it saw (`input`). When a turn is taken again, the last line counts. A rule without turns decides at every
-  look, several times a second. Of it one look a minute is kept, with `outcome: null`, and the capture ledger does
-  not count those. A turn while the bot was off has no line: nothing was decided.
+  look, several times a second. Of it one look a minute is kept, with `outcome: null`, and the capture ledger goes
+  by those where the rule wrote no signal down. A turn while the bot was off has no line: nothing was decided.
 - _`kind: "order"`_: one for every order that left, once it is over: its moments (`times`, the same as in
   `order_times`), what the bot's own book held at its price before it was sent (`before`) and after it was accepted
   (`accepted`), and one of these two:

@@ -4,7 +4,8 @@
  * reads, and keeps nothing.
  */
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
-import { can, readTurns, turnsKeptSince } from "@ktrader/db"
+import { lookOfNote } from "@ktrader/core/capture/looks"
+import { can, readStudyTurns, readTurns, turnsKeptSince } from "@ktrader/db"
 import { newestCaptureDay, readCaptureDay } from "@ktrader/live/capture/day"
 import type { CaptureDay, CaptureRequest } from "@ktrader/live/capture/day"
 import { readHistoryState } from "@ktrader/live/jobs/history"
@@ -22,6 +23,36 @@ const HOUR = 3_600_000
 const DAY = 24 * HOUR
 /** An order goes out this long before its market closes at most. */
 const BEFORE = 2 * HOUR
+
+/**
+ * What the strategies without turns made of each market in each minute, by run. They are in the
+ * bot's notes for studies, hundreds of files a day, so nobody reads them when no run has one.
+ */
+async function looksOf(
+  { store, viewer }: BotTools,
+  runs: readonly RunIn[],
+  span: { fromTs: number; toTs: number }
+): Promise<(runId: string) => CaptureRequest["runs"][number]["looks"]> {
+  const rules = new Map(
+    runs.flatMap(({ run, legs }) =>
+      legs.flatMap(({ id, version: { rule } }) =>
+        rule.every === undefined
+          ? [[`${run.id} ${id ?? ""}`, rule] as const]
+          : []
+      )
+    )
+  )
+  if (rules.size === 0) return () => undefined
+  const { turns, lost } = await readStudyTurns(store, viewer, span, (note) => {
+    const rule = rules.get(`${note.runId} ${note.leg ?? ""}`)
+    const look = rule && lookOfNote(note, rule)
+    return look ? { runId: note.runId, look } : null
+  })
+  return (runId) => ({
+    list: turns.flatMap((one) => (one.runId === runId ? [one.look] : [])),
+    isWhole: lost === 0,
+  })
+}
 
 /** @param day A day in UTC, "2026-12-30". Null for the newest that is saved. */
 export async function readCapture(
@@ -59,6 +90,7 @@ export async function readCapture(
         turnsKeptSince(store, viewer),
         readTurns(store, viewer, span),
       ])
+      const looks = await looksOf(tools, runs, span)
       const withTurns = ({
         run,
         fromTs,
@@ -72,6 +104,7 @@ export async function readCapture(
         return {
           ...{ ...rest, fromTs, toTs },
           turns: keeps ? { sinceTs: since, list: kept } : null,
+          looks: looks(run.id),
           legName(leg) {
             const { version } = rest.legs.find(({ id }) => id === leg) ?? {}
             return version ? strategyName(version.hash) : "Unknown strategy"

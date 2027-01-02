@@ -24,6 +24,7 @@ import { CONTRACT } from "../units"
 import type { Micros } from "../units"
 import { causeOfLine, causeOfTurn, MISS_CAUSES } from "./causes"
 import type { MissCause, OrderEnd } from "./causes"
+import { minuteOf } from "./looks"
 import { capturedMarket, lookOf, profitOf } from "./signals"
 import type { CapturedVersion, PossibleSignal } from "./signals"
 
@@ -52,6 +53,13 @@ export interface CapturedRun {
    * signal of a time without them that is not in the log either has `isAssumed`.
    */
   turns: { sinceTs: number; list: readonly KeptTurn[] } | null
+  /**
+   * For its strategies without turns: what each made of a market in a minute (`looks.ts`). Left
+   * out where nobody read them. Before the first look of a strategy nobody knows, so a signal
+   * from then has `isAssumed`. `isWhole` is false when the bot lost some, and then so has one
+   * that falls into a minute without a look.
+   */
+  looks?: { list: readonly KeptTurn[]; isWhole: boolean }
 }
 
 export interface CapturedSignal {
@@ -101,7 +109,12 @@ export interface CaptureSums {
 
 export interface CaptureLedger extends CaptureSums {
   /** By strategy and series, in the order of the catalog, and then those that only the bot has. */
-  parts: (CaptureSums & { version: string; series: string })[]
+  parts: (CaptureSums & {
+    version: string
+    series: string
+    /** `CaptureInput.isReplayed`. */
+    isReplayed: boolean
+  })[]
   /** Every signal of every strategy, in the order of the closes. */
   list: CapturedSignal[]
 }
@@ -112,6 +125,11 @@ export interface CaptureInput {
   runs: readonly CapturedRun[]
   results: ReadonlyMap<string, Ending>
   seriesOf: (ticker: string) => string
+  /**
+   * Whether `possible` has all that this strategy wanted on this series. Where it has not, the
+   * ledger knows only what the bot wrote down itself, and not what was missed unseen.
+   */
+  isReplayed: (version: string, series: string) => boolean
 }
 
 /** One signal of the bot: all lines of one look at one side of one contract. */
@@ -252,33 +270,82 @@ function outcomesOf(
   return outcomes
 }
 
-/** Why the bot wrote no signal down that the replay saw. */
-function whyUnseen(
-  { version, series, ticker, ts, look }: PossibleSignal,
-  runs: readonly (CapturedRun & { outcomes: Map<string, TurnOutcome> })[]
-): Pick<CapturedSignal, "cause" | "isAssumed"> {
-  let nearest: { cause: MissCause; isAssumed: boolean } = {
-    cause: "not_watched",
+/** A run with what it kept of its turns and looks, by `turnKey`, and the minute of the first look of each strategy. */
+interface KnownRun extends CapturedRun {
+  outcomes: Map<string, TurnOutcome>
+  seen: Map<string, TurnOutcome>
+  seenSince: Map<string | null, number>
+}
+
+function knownRun(run: CapturedRun): KnownRun {
+  const { legs, turns, looks } = run
+  const seenSince = new Map<string | null, number>()
+  for (const { leg, turn } of looks?.list ?? [])
+    seenSince.set(leg, Math.min(turn, seenSince.get(leg) ?? Infinity))
+  return {
+    ...run,
+    outcomes: outcomesOf(legs, turns?.list ?? []),
+    seen: outcomesOf(legs, looks?.list ?? []),
+    seenSince,
+  }
+}
+
+type Unseen = { cause: MissCause; isAssumed: boolean }
+
+/** `whyUnseen` for a strategy without turns: by its look in the minute of the signal. */
+function whyUnseenLook(
+  { ts, ticker, side }: PossibleSignal,
+  { id, version }: CapturedRun["legs"][number],
+  { looks, seen, seenSince, signals }: KnownRun
+): Unseen {
+  const minute = minuteOf(ts)
+  const told = seen.get(turnKey(id, version, ticker, minute))
+  if (told === undefined) {
+    const isKnown =
+      looks?.isWhole === true && minute >= (seenSince.get(id) ?? Infinity)
+    return isKnown
+      ? { cause: "not_watched", isAssumed: false }
+      : { cause: "filtered_out", isAssumed: true }
+  }
+  if (told !== "bought") return { cause: causeOfTurn(told), isAssumed: false }
+  // The rule wanted to buy, and the log has nothing of it. An order that is turned down again for
+  // the same reason is not written down again, so the last one says why. Else the rule paused.
+  const refused = signals.findLast(
+    ({ line }) =>
+      line.kind === "signal" &&
+      line.order === null &&
+      (line.leg ?? null) === id &&
+      line.ticker === ticker &&
+      line.side === side &&
+      minuteOf(line.ts) <= minute
+  )?.line
+  return {
+    cause:
+      refused?.kind === "signal" ? causeOfLine(refused) : causeOfTurn(told),
     isAssumed: false,
   }
-  for (const { fromTs, toTs, legs, turns, outcomes } of runs) {
+}
+
+/** Why the bot wrote no signal down that the replay saw. */
+function whyUnseen(signal: PossibleSignal, runs: readonly KnownRun[]): Unseen {
+  const { version, series, ticker, ts, look } = signal
+  let nearest: Unseen = { cause: "not_watched", isAssumed: false }
+  for (const run of runs) {
+    const { fromTs, toTs, legs, turns, outcomes } = run
     if (ts < fromTs || ts > toTs) continue
     for (const leg of legs) {
       if (leg.version.hash !== version || !leg.trades(series)) continue
-      const told = outcomes.get(turnKey(leg.id, leg.version, ticker, look))
-      // A rule without turns tells of none.
-      const isKept =
-        turns !== null &&
-        ts >= turns.sinceTs &&
-        leg.version.rule.every !== undefined
-      const found = {
-        cause: told
-          ? causeOfTurn(told)
-          : isKept
-            ? ("not_watched" as const)
-            : ("filtered_out" as const),
-        isAssumed: !told && !isKept,
+      const byTurn = (): Unseen => {
+        const told = outcomes.get(turnKey(leg.id, leg.version, ticker, look))
+        if (told) return { cause: causeOfTurn(told), isAssumed: false }
+        return turns !== null && ts >= turns.sinceTs
+          ? { cause: "not_watched", isAssumed: false }
+          : { cause: "filtered_out", isAssumed: true }
       }
+      const found =
+        leg.version.rule.every === undefined
+          ? whyUnseenLook(signal, leg, run)
+          : byTurn()
       if (nearness(found.cause) > nearness(nearest.cause)) nearest = found
     }
   }
@@ -341,6 +408,7 @@ export function captureLedger({
   runs,
   results,
   seriesOf,
+  isReplayed,
 }: CaptureInput): CaptureLedger {
   const known = new Map(versions.map((one) => [one.hash, one]))
   const own = new Map<string, OwnSignal>()
@@ -353,10 +421,7 @@ export function captureLedger({
       if (!before || nearness(signal.cause) > nearness(before.cause))
         own.set(key, signal)
     }
-  const kept = runs.map((run) => ({
-    ...run,
-    outcomes: outcomesOf(run.legs, run.turns?.list ?? []),
-  }))
+  const kept = runs.map(knownRun)
 
   const list: CapturedSignal[] = []
   for (const signal of possible) {
@@ -421,6 +486,7 @@ export function captureLedger({
                 first,
                 version: first.version,
                 series: first.series,
+                isReplayed: isReplayed(first.version, first.series),
                 ...sumsOf(own),
               },
             ]

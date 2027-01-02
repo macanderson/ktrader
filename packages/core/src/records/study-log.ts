@@ -1,5 +1,6 @@
 /**
- * What the bot saves for studies of how orders fill, and nothing else reads: one line of JSON
+ * What the bot saves for studies of how orders fill. The capture ledger reads the looks of rules
+ * without turns from it (`capture/looks.ts`), and nothing decides by it: one line of JSON
  * for each `StudyLine`, in `bot/<owner>/study/<day>/<time>.jsonl` (`packages/db/src/bot-study-log.ts`).
  *
  * Whose clock a time is on, everywhere in this file:

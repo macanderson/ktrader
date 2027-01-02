@@ -152,8 +152,8 @@ describe("the capture ledger of a day", () => {
     expect(
       ledger.missed.reduce((sum, one) => sum + one.cost, ledger.profit)
     ).toBe(ledger.possible)
-    // Our odds are there in every window, and a published strategy was replayed on it.
-    expect(coverage).toEqual({ traded: 8, priced: 8, share: 1 })
+    // Our odds are there in every window, and this strategy does not read them.
+    expect(coverage).toEqual({ traded: 8, priced: 0, untested: 0, share: 0 })
     const won = first.result === "yes" ? 1.05 : 0.95
     expect(growth.log).toBeCloseTo(Math.log(won), 12)
   })
@@ -165,6 +165,60 @@ describe("the capture ledger of a day", () => {
     const before = await documents()
     expect(await read(bot)).toEqual(first)
     expect(await documents()).toEqual(before)
+  })
+
+  it("covers a market only by odds that results had tested", async () => {
+    const byOdds = (numbers?: "nightly"): CapturedVersion => ({
+      hash: `by odds ${numbers ?? ""}`,
+      rule: ruleWith({
+        every: 60,
+        cooldown: 60,
+        // Reads our odds alone, so it can be replayed without any trust.
+        entry: {
+          ...{ kind: "edge", minEdge: 1, odds: "model" },
+          ...(numbers && { numbers }),
+        },
+      }),
+    })
+    const covered = async (versions: CapturedVersion[]) => {
+      const { coverage, series } = await read(undefined, { versions })
+      return { coverage, ether: series.find((one) => one.series === ETHER) }
+    }
+    const trusted = (share: number) => ({
+      ...{ through: (PLACE + 1) * DAY, learned: null },
+      nights: [
+        {
+          ts: (PLACE - 1) * DAY,
+          trust: Array.from({ length: 5 }, () => ({ share, error: 0.1 })),
+        },
+      ],
+    })
+    const learn = (folder: string, share: number) =>
+      store.write(
+        `trust/${folder}${ETHER}.json`,
+        JSON.stringify(trusted(share))
+      )
+    const none = { traded: 8, priced: 0, untested: 8, share: 0 }
+    expect((await covered([byOdds()])).coverage).toEqual(none)
+    // Nothing was learned in the first two weeks.
+    await learn("", 0)
+    expect((await covered([byOdds()])).coverage).toEqual(none)
+    await learn("", 0.2)
+    const found = await covered([byOdds()])
+    expect(found.coverage).toEqual({
+      ...none,
+      priced: 4,
+      untested: 4,
+      share: 0.5,
+    })
+    expect(found.ether).toMatchObject({ traded: 4, priced: 4, untested: 0 })
+    // The other odds are others, and no window here has any.
+    await learn("nightly/", 0.2)
+    expect((await covered([byOdds("nightly")])).coverage).toEqual({
+      ...{ traded: 8, priced: 0, untested: 0, share: 0 },
+    })
+    // A strategy that reads no odds prices nothing.
+    expect((await covered([TWICE])).coverage.priced).toBe(0)
   })
 
   it("takes the price of the recorder where there is one", async () => {
@@ -216,7 +270,7 @@ describe("the seals", () => {
       },
     ]
     const turns = { sinceTs: 0, list }
-    const found = await read({ ...bot, turns })
+    const found = await read({ ...bot, turns, looks: { list, isWhole: true } })
     const text = JSON.stringify(found)
     // Not one name of a window, not even of the one that was bought.
     expect(text).not.toContain(`${BITCOIN}-`)
@@ -282,7 +336,7 @@ describe("the seals", () => {
     expect(found.notReplayed).toEqual([])
     const hourly = found.series.find(({ series }) => series === HOURLY)
     expect(hourly).toMatchObject({
-      ...{ why: null, traded: 2, priced: 2 },
+      ...{ why: null, traded: 2, priced: 0 },
       leftOut: [{ version: "ladder", why: "no_strikes" }],
     })
     expect(new Set(found.ledger.list.map(({ ticker }) => ticker))).toEqual(
@@ -331,8 +385,44 @@ describe("a store that lacks something", () => {
     expect(ether?.leftOut).toEqual([
       { version: "stays out", why: "no_calendar" },
     ])
-    expect(found.notReplayed).toEqual(["between two bars"])
+    expect(found.notReplayed).toMatchObject([
+      {
+        ...{ version: "between two bars", own: { signals: 0, taken: 0 } },
+        why: expect.stringContaining("one price every 60 seconds") as string,
+      },
+    ])
     expect(found.ledger.signals).toBe(16)
+    expect(found.ledger.parts.every((one) => one.isReplayed)).toBe(true)
+  })
+
+  it("has of a strategy that the bars cannot answer what the bot wrote down", async () => {
+    const between: CapturedVersion = {
+      hash: "between two bars",
+      rule: ruleWith({ filters: { secondsLeft: { min: 10, max: 20 } } }),
+    }
+    const [first, second] = windows(ETHER)
+    if (!first || !second) throw new Error("There are four windows.")
+    const bot = botIn([first], [second])
+    const legs = [{ id: null, version: between, trades: () => true }]
+    const found = await read({ ...bot, legs }, { versions: [TWICE, between] })
+    expect(found.notReplayed).toMatchObject([
+      { version: "between two bars", own: { signals: 2, taken: 1 } },
+    ])
+    expect(
+      found.ledger.parts.filter(({ isReplayed }) => !isReplayed)
+    ).toMatchObject([
+      { version: "between two bars", series: ETHER, signals: 2, taken: 1 },
+    ])
+    // They are in the totals as well.
+    expect(found.ledger.taken).toBe(1)
+    // Of one that trades only what is sealed there is no reason in the prices.
+    await saveDays(store, datasetOf(BITCOIN), [windows(BITCOIN)])
+    const hourly: CapturedVersion = {
+      hash: "ranges",
+      rule: ruleWith({ market: "range" }),
+    }
+    const shut = await read(undefined, { versions: [hourly] })
+    expect(shut.notReplayed).toMatchObject([{ version: "ranges", why: null }])
   })
 
   it("replays a strategy that skips news as soon as the calendar of the day is there", async () => {
