@@ -79,8 +79,10 @@ export interface TradedLine {
 export interface ContractSide {
   /** Null where it never traded and is not told to. */
   duty: Duty | null
-  /** The bot that is nearest to trading there, by its id. An older backend leaves it out, and so `isTrading`. */
+  /** The bot that is nearest to trading there, by its id. An older backend leaves it out, and so `dot` and `isTrading`. */
   bot?: string
+  /** Of that bot. */
+  dot?: FeedState
   /** Whether one of the bots on duty there trades right now. */
   isTrading?: boolean
   returns: Returns
@@ -286,6 +288,8 @@ export const loudest = (
 ): Comparison["kind"] | null =>
   LOUDEST.find((one) => comparisons.some(({ kind }) => kind === one)) ?? null
 
+const botOfLine = ({ bot, side }: TradedLine) => ({ id: bot, side })
+
 const byDuty = (a: TradedLine, b: TradedLine): number =>
   ORDER.indexOf(a.duty) - ORDER.indexOf(b.duty)
 
@@ -337,18 +341,15 @@ export function tradingOf(
     const days = filled.flatMap((each) => boughtDays(each.get(of) ?? []))
     const hasTraded = filled.some((each) => each.has(of))
     const there = (linesOn.get(of) ?? [])
-      .filter((line) =>
-        countsForSide({ id: line.bot, side: line.side })
-          ? line.side === side
-          : false
-      )
+      .filter((line) => line.side === side && countsForSide(botOfLine(line)))
       .sort(byDuty)
     const onDuty = there.filter(isOnDuty)
+    const nearestBot = there[0]?.bot ?? side
     return {
       // Trades that no strategy can be named for count too.
       duty:
         nearest(there.map(({ duty }) => duty)) ?? (hasTraded ? "past" : null),
-      bot: there[0]?.bot ?? side,
+      ...{ bot: nearestBot, dot: states.get(nearestBot)?.dot },
       isTrading: onDuty.some(({ bot }) => isOn(bot)),
       returns: returnsOf(days, now),
       open: held.filter((one) => one === of).length,
@@ -375,9 +376,7 @@ export function tradingOf(
       pulse: pulsesOf(days, newYorkDay(now)),
     }
   }
-  const countedLines = lines.filter(({ bot, side }) =>
-    countsForSide({ id: bot, side })
-  )
+  const countedLines = lines.filter((line) => countsForSide(botOfLine(line)))
   return {
     now,
     bots: { real: botOf("real"), paper: botOf("paper") },
@@ -385,8 +384,7 @@ export function tradingOf(
     contracts: series.map((of) => {
       const there = linesOn.get(of) ?? []
       const others = there.filter(
-        ({ bot, side, duty }) =>
-          duty === "running" && !countsForSide({ id: bot, side })
+        (line) => line.duty === "running" && !countsForSide(botOfLine(line))
       )
       return {
         facts: factsOf(of),
@@ -436,22 +434,21 @@ export interface StrategyHere {
   others?: TradedLine[]
 }
 
-/** Every strategy that a bot trades or traded there, those on duty first, and then every other one that is tested there. */
+/** Every strategy that a bot which counts trades or traded there, those on duty first, then every other one that is tested there, and last what only other bots traded. */
 export function strategiesOn(
   lines: readonly TradedLine[],
   tested: readonly TestedLine[]
 ): StrategyHere[] {
-  const counts = ({ bot, side }: TradedLine): boolean =>
-    countsForSide({ id: bot, side })
+  const counts = (line: TradedLine): boolean => countsForSide(botOfLine(line))
   const order = [...lines].sort(byDuty)
-  // The paper bots beside the main one try out nearly every strategy, so theirs come after those of the bots that count.
-  const first = [
-    ...order.filter(counts),
-    ...order.filter((line) => !counts(line)),
-  ]
-  const byHash = groupBy(first, ({ hash }) => hash)
+  const byHash = groupBy(order, ({ hash }) => hash)
   const found = new Map<string, StrategyHere>()
-  for (const { hash, ref, title, test } of [...first, ...tested]) {
+  for (const { hash, ref, title, test } of [
+    ...order.filter(counts),
+    // The paper bots beside the main one try out nearly every strategy, so theirs stand by their test like any other.
+    ...tested,
+    ...order,
+  ]) {
     if (found.has(hash)) continue
     const own = byHash.get(hash) ?? []
     const nearestOn = (side: BotSide): TradedLine | null =>

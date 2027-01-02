@@ -92,9 +92,7 @@ function BotsHere({
             className="flex items-center gap-1.5 text-ui font-medium after:absolute after:inset-0 hover:underline"
           >
             {isOnDuty(sides[side]) && (
-              <FeedDot
-                state={sides[side].isTrading ? "live" : bots[side].dot}
-              />
+              <FeedDot state={sides[side].dot ?? bots[side].dot} />
             )}
             {label}
             <ChevronRightIcon
@@ -198,12 +196,12 @@ const DUTY_WORDS: Record<TradedLine["duty"], string> = {
 /** So many strategies stand there until somebody asks for all of them. */
 const FIRST = 5
 
-/** What the other paper bots do with a strategy there, by name. Nothing where there are none. */
+/** What the other bots do with a strategy there, by name. Nothing where there are none. */
 function OthersHere({ others }: { others: readonly TradedLine[] }) {
   if (others.length === 0) return null
   return (
     <p className="mt-1 text-xs text-pretty text-muted-foreground tabular-nums">
-      {others.some(({ side }) => side === "paper") ? "Also on paper" : "Also"}:{" "}
+      {others.every(({ side }) => side === "paper") ? "Also on paper" : "Also"}:{" "}
       {others
         .map(({ name, duty, live }) => {
           const made =

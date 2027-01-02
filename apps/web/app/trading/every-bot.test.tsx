@@ -240,6 +240,9 @@ it("finds the trades of all five bots in every place, and adds no other paper bo
     real: { bot: "b0000r", duty: "assigned", returns: { all: { trades: 1 } } },
     paper: { duty: null, returns: { all: { trades: 0 } } },
   })
+  // Nobody runs them here, and the page of a market says it of the bot that it links to.
+  expect(on(SOLANA)?.real).toMatchObject({ isTrading: false })
+  expect(on(SOLANA)?.real.dot).not.toBe("live")
   // The page of a market names the others beside the number for paper.
   const ether = await readContract(await as("person"), factsOf(ETHER))
   const here = ether?.strategies.find(({ hash }) => hash === bodyHash(ON_DUTY))
@@ -360,8 +363,8 @@ it("shows the other bots by name on the pages, and every page of a backend that 
   const older = <T extends (typeof home.contracts)[number]>(one: T): T => ({
     ...without(one, "others"),
     sides: {
-      real: without(one.sides.real, "bot", "isTrading"),
-      paper: without(one.sides.paper, "bot", "isTrading"),
+      real: without(one.sides.real, "bot", "dot", "isTrading"),
+      paper: without(one.sides.paper, "bot", "dot", "isTrading"),
     },
     lines: one.lines.filter(two).map((line) => without(line, "bot", "name")),
   })
