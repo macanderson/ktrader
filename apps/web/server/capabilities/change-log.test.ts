@@ -220,14 +220,18 @@ describe("the log of changes", () => {
     })
     await commanded("who", START + 2)
     await commanded("click", START + 1, "page")
-    const { page } = await logOf({ most: 5 })
-    expect(page.rows.map(({ id, reason }) => [id, reason])).toEqual([
+    const { page } = await logOf({ most: 100 })
+    const { rows } = page
+    // A version says why it was made since 1 January 2027.
+    const old = rows.filter(({ id }) => id === "version/above-98@3")
+    const told = [...rows.slice(0, 4), ...old]
+    expect(told.map(({ id, reason }) => [id, reason])).toEqual([
       ["agent/asked", NO_REASON],
       // Nobody is asked for the reason of a note.
       ["agent/never", null],
       ["bot/paper/who", NO_REASON],
       ["bot/paper/click", null],
-      [expect.stringMatching(/^version\//), NO_REASON],
+      ["version/above-98@3", NO_REASON],
     ])
   })
 

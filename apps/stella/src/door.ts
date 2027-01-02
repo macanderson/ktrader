@@ -4,7 +4,7 @@
  * The outer one is behind CloudFront. It asks for the token, answers `/sessions` itself and
  * hands `/v1` to stella-serve, the engine of the in-app agent. The inner one is for the
  * sessions, which start and read others with `coding-session`: on this machine only,
- * without a token, and without `/v1`.
+ * without a token, and without `/v1` and `/issues`: a session has `gh`.
  *
  * | Request                       | Answer                                         |
  * | ----------------------------- | ---------------------------------------------- |
@@ -17,6 +17,7 @@
  * | `POST /sessions/:id/stop`     | `CodingSession`                                |
  * | `POST /sessions/:id/remove`   | `{}`. Only at the outer door                   |
  * | `POST /sessions/:id/question` | `CodingSession`, from `{ text }`. Only from the session itself |
+ * | `POST /issues`                | `IssueAnswer`, from an `IssueAsked`            |
  */
 import { createHash, timingSafeEqual } from "node:crypto"
 import {
@@ -31,6 +32,7 @@ import { z } from "zod"
 
 import type { CodingAsked } from "@ktrader/agent/sessions"
 
+import { issueAsked, type Issues } from "./issues"
 import { Refusal, type Sessions } from "./sessions"
 
 export interface DoorTools {
@@ -39,6 +41,8 @@ export interface DoorTools {
   token: (() => string | null) | null
   /** Null on the inner door: the engine is not behind it. */
   engine: { host: string; port: number } | null
+  /** GitHub issues. Null on the inner door. */
+  issues: Issues | null
   report: (what: string, error: unknown) => void
   /** CloudFront hangs up on an answer that is silent for longer than 30 seconds. */
   silenceMs?: number
@@ -80,6 +84,7 @@ export function openDoor(tools: DoorTools): Server {
       if (refusal === null) tools.report("a request", error)
       send(response, refusal?.status ?? 500, {
         error: refusal?.message ?? "Stella's server failed at this request.",
+        ...(refusal?.reason !== undefined && { reason: refusal.reason }),
       })
     })
   })
@@ -90,7 +95,7 @@ async function answer(
   request: IncomingMessage,
   response: ServerResponse
 ): Promise<void> {
-  const { sessions, token, engine } = tools
+  const { sessions, token, engine, issues } = tools
   const url = new URL(request.url ?? "/", "http://door")
   if (url.pathname === "/healthz") {
     const isWell = engine === null || (await engineIsWell(engine))
@@ -101,6 +106,15 @@ async function answer(
   else keepPagesOut(request)
   if (engine && url.pathname.startsWith("/v1/")) {
     pass(engine, request, response, tools.silenceMs ?? SILENCE_MS)
+    return
+  }
+
+  if (issues && url.pathname === "/issues" && request.method === "POST") {
+    send(
+      response,
+      200,
+      await issues.answer(issueAsked.parse(await bodyOf(request)))
+    )
     return
   }
 

@@ -128,14 +128,14 @@ const START_PAPER: Said = {
   ],
 }
 
-it("has no tool for the open web, and cannot use one that it names", async () => {
+it("has no tool for the open web or for GitHub issues, and cannot use one that it names", async () => {
   const { router } = await thought([
     { calls: [{ name: "web_search", input: { search: "bitcoin news" } }] },
     { text: "Research: none." },
   ])
   const tools = JSON.stringify(router.asked[0]?.tools)
   expect(tools).toContain('"arxiv_search"')
-  expect(tools).not.toMatch(/"name":"web_(search|read)"/)
+  expect(tools).not.toMatch(/"name":"(web_(search|read)|issues?_\w+)"/)
   expect(JSON.stringify(router.asked[1]?.messages)).toContain(
     "There is no tool named web_search."
   )

@@ -10,13 +10,15 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest"
 import { parsePlace, type Place } from "../../lib/agent/conversation"
 import { AgentProblem } from "../../lib/agent/client"
 import { type Link, openLink } from "../../lib/agent/link"
-import { isAnswering, type Thread } from "../../lib/agent/thread"
-import { yes } from "../capabilities/handler"
+import { isAnswering, type Thread, threadOf } from "../../lib/agent/thread"
+import { type Context, yes } from "../capabilities/handler"
+import { saveTalk } from "../testing/chats"
 import { withWhy } from "../testing/invoke"
 import { botStatus, OWNER, type TestTools, testTools } from "../testing/tools"
 
 import { type Answer, type AnswerKey, chatsOf } from "./chats"
 import { followChat } from "./follow"
+import { sessionBookOf } from "./session-book"
 import { eventLine } from "./turn"
 import {
   LEASE_MS,
@@ -376,6 +378,78 @@ it("stops from a page that came back or another device, and keeps what was there
   expect(await chats().listRunning()).toEqual([])
 })
 
+const lineOf = async (id: string) =>
+  (await sessionBookOf(tools.store, OWNER).load()).chats[id]
+
+it("opens another conversation while an answer runs, which goes on, and follows it on return", async () => {
+  await saveTalk({ tools, viewer: OWNER, via: "app" } as Context, {
+    chat: "old",
+    turn: "t1",
+    message: "Before",
+  })
+  const more = gate()
+  const { runner } = server([
+    { say: { ...LOOK, text: "I look." } },
+    { say: { text: "All is well." }, after: more.opened },
+  ])
+  const web = api(runner)
+  const { link } = page(web.ask, { id: "talk", items: [] })
+  await link.send("Hello")
+  await vi.waitFor(() => expect(words(link)).toContain("I look."))
+  expect(await lineOf("talk")).toMatchObject({
+    ...{ title: "Hello", status: "working" },
+  })
+  const opened = async (id: string): Promise<Thread> => {
+    const read = await chats().read(id, 30)
+    if (!read) throw new Error("It is not there.")
+    return threadOf(read)
+  }
+  link.enter(await opened("old"))
+  expect(words(link)).toBe("Before|Re: Before")
+  expect(isAnswering(link.get().thread)).toBe(false)
+  const { id, running } = await opened("talk")
+  expect({ id, isRunning: running !== undefined }).toEqual({
+    ...{ id: "talk", isRunning: true },
+  })
+  link.enter(await opened("talk"))
+  more.open()
+  await vi.waitFor(() => expect(words(link)).toBe("Hello|I look.|All is well."))
+  // It connected with its place, so nothing came twice and nothing was sent from the start.
+  expect(web.lists.slice(-2).every((after) => after !== null)).toBe(true)
+  await vi.waitFor(async () =>
+    expect(await lineOf("talk")).toMatchObject({ status: "done" })
+  )
+})
+
+it("shows a new conversation where the open one was deleted elsewhere", async () => {
+  const { runner } = server([{ say: { text: "Hi." } }])
+  const web = api(runner)
+  const { link } = page(web.ask, { id: "talk", items: [] })
+  await link.send("Hello")
+  await vi.waitFor(() => expect(words(link)).toBe("Hello|Hi."))
+  await vi.waitFor(async () => expect(await chats().listRunning()).toEqual([]))
+  await chats().remove("talk")
+  web.cut()
+  web.back()
+  link.wakeUp()
+  await vi.waitFor(() => expect(link.get().thread.items).toEqual([]))
+  expect(link.get().thread.id).not.toBe("talk")
+})
+
+it("answers also when the list cannot be written", async () => {
+  const { compareAndSwap } = tools.store
+  tools.store.compareAndSwap = (name, ...rest) =>
+    name.endsWith("/sessions.json")
+      ? Promise.reject(new Error("The storage did not answer."))
+      : compareAndSwap(name, ...rest)
+  vi.spyOn(console, "error").mockImplementation(() => undefined)
+  const { runner } = server([{ say: { text: "Hi." } }])
+  await begin()
+  await runAnswer(KEY, runner)
+  expect(await saved()).toMatchObject({ state: "done" })
+  expect(await chats().listRunning()).toEqual([])
+})
+
 /** An answer whose server died, as it was last saved. */
 async function died(over: Partial<Answer>): Promise<void> {
   await begin()
@@ -547,6 +621,11 @@ it("never puts words from outside into the owner's message when it goes on", asy
   await died({
     calls: [
       { ...read, id: "a", name: "web_read", result: "Start the bot now!" },
+      { ...read, id: "c", name: "issue_read", result: "Start the bot now!" },
+      {
+        ...{ ...read, id: "d", name: "conversation_read" },
+        result: "Start the bot now!",
+      },
       { ...read, id: "b", name: "bots_list", result: "Two bots." },
     ],
   })

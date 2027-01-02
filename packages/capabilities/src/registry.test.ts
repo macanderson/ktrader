@@ -51,6 +51,9 @@ const CHANGES = [
   "session_topic_set",
   "session_delete",
   "conversation_branch",
+  "issue_create",
+  "issue_update",
+  "issue_comment",
 ]
 
 it("knows what changes something", () => {
@@ -89,6 +92,10 @@ const WITHOUT_WHY: Readonly<Record<string, string>> = {
   session_topic_set: "moves a row of a list",
   session_delete: "tidies a list, and the log of changes stays",
   conversation_branch: "copies what was said",
+  issue_create:
+    "is a text for people and agents, and changes nothing that trades",
+  issue_update: "changes a text, and nothing that trades",
+  issue_comment: "is a text, and changes nothing that trades",
 }
 
 it("asks for the reason and the expected result of every change to a bot, a strategy or a setting", () => {

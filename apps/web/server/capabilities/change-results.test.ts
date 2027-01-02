@@ -172,7 +172,7 @@ it("stands beside what the agent expected, and on no change without an expectati
     { what: "Stop the bot", expectedPercentADay: 2, since: { trades: 4 } },
   ])
   tools.openDb = () => Promise.reject(new Error("down"))
-  expect(await invoke("changes_list", {}, asker)).toMatchObject({
+  expect(await invoke("changes_list", { most: 50 }, asker)).toMatchObject({
     value: {
       value: {
         problems: [expect.stringMatching(/^The database did not answer/)],

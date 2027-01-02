@@ -73,6 +73,12 @@ export interface Hub {
   on(listener: Listener): () => void
   /** How things stand, for a listener that joins late. Begins with `hello`. */
   snapshot(): LiveEvent[]
+  /**
+   * The whole order book of a contract at this moment, and not at the last `book` event, which
+   * comes a tenth of a second apart. Null while it is not known exactly: after a gap in the
+   * messages, and without a live feed. A stand-in without a feed may leave it out.
+   */
+  book?(ticker: string): Book | null
 }
 
 export type HubRest = Pick<KalshiRest, "event" | "books" | "list">
@@ -479,6 +485,7 @@ export function createHub(options: HubOptions): Hub {
       return () => void listeners.delete(listener)
     },
     snapshot,
+    book: (ticker) => feed?.book?.(ticker) ?? null,
   }
 }
 

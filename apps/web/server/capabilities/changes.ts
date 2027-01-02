@@ -46,7 +46,7 @@ const changesModel = ({
 const refsOf = (names: readonly string[]): StrategyRef[] =>
   names.filter(isStrategyRef)
 
-/** Every change but those that `candidates.ts`, `experiments.ts`, `bot-list.ts` and `coding.ts` hold beside their readers, and those of the Lab's store. */
+/** Every change but those that `candidates.ts`, `experiments.ts`, `bot-list.ts`, `issues.ts` and `coding.ts` hold beside their readers, and those of the Lab's store. */
 export const changes: Omit<
   Changes,
   | "candidate_write"
@@ -55,7 +55,10 @@ export const changes: Omit<
   | keyof typeof botListChanges
   | Extract<
       keyof Changes,
-      `coding_${string}` | `session_${string}` | `conversation_${string}`
+      | `coding_${string}`
+      | `session_${string}`
+      | `conversation_${string}`
+      | `issue_${string}`
     >
 > = {
   ...botChanges,

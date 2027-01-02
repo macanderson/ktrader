@@ -338,6 +338,7 @@ describe("captureLedger", () => {
       ...{ ticker: TICKER, leg: null, side: "yes", bought: side, sold: side },
       ...{ held: 0, end: "sold", closeTs, result: "no", payout: 0, fees: 0 },
       ...{ pnl: 330_000, odds: null, edge: null, gain3m: null },
+      ...{ spot: null, strike: null, gap: null },
     }
     const made = ledger(
       [

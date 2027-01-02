@@ -60,6 +60,8 @@ import {
   type StopReason,
   usesMoney,
 } from "@ktrader/core"
+import type { EngineSpeed } from "@ktrader/core/records/engine-speed"
+import type { TimeOf } from "@ktrader/core/records/order-delay"
 import { readEndedPaperRuns } from "@ktrader/core/go-live/ended-paper-runs"
 import {
   hasOldLines,
@@ -968,6 +970,26 @@ const isPingReport = shape<PingReport>({
   slowestMs: isCount,
 })
 
+const isTimeOf = shape<TimeOf>({
+  count: isCount,
+  middleMs: isAmount,
+  slowMs: isAmount,
+})
+
+const isEngineSpeed = shape<EngineSpeed>({
+  sinceTs: isMoment,
+  forMs: isCount,
+  events: isCount,
+  looks: isCount,
+  joined: isCount,
+  capped: isCount,
+  eventToDecision: orNull(isTimeOf),
+  decisionToOrder: orNull(isTimeOf),
+  threadBusy: isAmount,
+  cpu: isAmount,
+  memory: isCount,
+})
+
 const isLateMessagesReport = shape<LateMessagesReport>({
   longestPauseMs: isCount,
   spell: orNull(
@@ -1067,6 +1089,7 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     learnerOutOfMemoryTs,
     pings,
     lateMessages,
+    engineSpeed,
     worth,
     capital,
     listed,
@@ -1095,6 +1118,7 @@ function parseReport(saved: unknown): (BotStatus & BotStatusDetails) | null {
     ...(isMoment(learnerOutOfMemoryTs) && { learnerOutOfMemoryTs }),
     ...(isPingReport(pings) && { pings }),
     ...(isLateMessagesReport(lateMessages) && { lateMessages }),
+    ...(isEngineSpeed(engineSpeed) && { engineSpeed }),
     ...(isInteger(worth) && { worth }),
     ...(isCapital(capital) && { capital }),
     ...(listed === true && { listed }),

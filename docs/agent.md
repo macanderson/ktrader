@@ -224,6 +224,28 @@ These are decisions of an agent from 2 January 2027 that wait for a record in `d
 could not number: documents instead of a table, because the conversations of one owner are few and are read whole by
 their owner alone, and a topic from keywords instead of a model, because it costs nothing and says the same each time.
 
+## GitHub issues
+
+`issues_list`, `issue_read`, `issue_create`, `issue_update` and `issue_comment` (`issues.ts` beside `handlers.ts`) reach the
+issues of `macanderson/ktrader` and `macanderson/ktrader-data`, and of no other repository (`ISSUE_REPOSITORIES` in
+`packages/agent/src/issues.ts`). Closing and opening again is `issue_update` with `state`.
+
+- **The credential is Stella's GitHub App.** The web app holds no key of GitHub. It sends each request to `POST /issues` of
+  Stella's server, which asks GitHub with a token for that one repository and its issues alone (`apps/stella/src/issues.ts`).
+  Decided by an agent on 2 January 2027, no ADR number: cloud session. The other way, a token in the web app, is one more key
+  that somebody has to make, renew and guard, and the web app can start coding sessions with that same GitHub App anyway.
+- **The permission** is "Issues: Read and write" of the app, on both repositories. When it is missing, the answer names it
+  and the page where the owner sets it. A change there counts at the next call.
+- **Private things** belong in `macanderson/ktrader-data`. The contracts and the prompt say so, and the card says who can read the
+  repository. The code refuses what looks like a key or holds a secret of the server. It cannot recognise a balance in words.
+- **Anybody can write in the public repository.** Each text comes with its author and with what the author is to the repository
+  (`authorIs`), marked as data. The shepherd has none of the five (`NOT_FOR_IT`), because nobody reads along while it works.
+- **Twice is as good as once.** The same title and text within a day is the same issue, and the same comment within an hour
+  the same comment: the answer names the one that is there. So a call whose answer got lost can be sent again.
+- **A label has to exist.** GitHub would make a new one of every slip.
+- **A pull request is refused,** although GitHub's API counts it as an issue.
+- A list comes from GitHub's search, which can be some seconds behind. `issue_read` is not.
+
 ## Research papers
 
 `arxiv_search` (`arxiv.ts` beside `handlers.ts`) finds papers on arXiv through its public API. It answers with

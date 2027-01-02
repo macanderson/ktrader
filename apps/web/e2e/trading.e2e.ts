@@ -51,22 +51,85 @@ test.describe("What the bots do in every market", () => {
     context,
   }) => {
     const main = await open(page, context, "/")
-    const returns = main.getByRole("table", {
-      name: /^What each bot made, after fees/,
-    })
+    const account = (name: string): Locator =>
+      main.getByRole("region", { name, exact: true })
+    /** One number of an account, with its name and what stands below it. */
+    const number = (of: string, name: string): Locator =>
+      account(of).locator("dl > div", {
+        has: page.getByText(name, { exact: true }),
+      })
+    // What each account is worth, what today made and what is open, each account by itself.
+    for (const [of, state, worth, today, open] of [
+      ["Real money", "Off", "$412.38", "−$0.88", "0"],
+      ["Paper", "Running", "$1,337.60", "−$4.00", "2"],
+    ] as const) {
+      await expect(account(of)).toContainText(state)
+      await expect(number(of, "Account")).toContainText(worth)
+      await expect(number(of, "Today")).toContainText(today)
+      await expect(number(of, "Today")).toContainText(/[+−][\d.]+%/)
+      await expect(number(of, "Open trades")).toContainText(open)
+    }
+    await expect(
+      account("Real money").getByRole("link", { name: "Real money" })
+    ).toHaveAttribute("href", "/bot")
+
+    // It opens on the last seven days: each number with its line, against the seven days before.
+    const period = main.getByRole("group", { name: "Period" })
+    await expect(
+      period.getByRole("button", { name: "7 days", exact: true })
+    ).toHaveAttribute("aria-pressed", "true")
+    await expect(number("Real money", "Profit")).toContainText(
+      /\+\$5\.84\s*Better\s*\+\$1\.60 (than )?vs the 7 days before/
+    )
+    await expect(number("Paper", "Win rate")).toContainText(
+      /68\.4%\s*Worse\s*−3\.6 points/
+    )
+    for (const name of [
+      "Profit",
+      "Return",
+      "Win rate",
+      "Trades",
+      "Profit per trade",
+      "Fees",
+      "Largest fall",
+    ])
+      for (const of of ["Real money", "Paper"])
+        await expect(number(of, name)).toBeVisible()
+    await expectAboveTheFold(page, number("Real money", "Profit"))
+
+    // One press shows another period for both accounts.
     for (const [days, real, paper] of [
-      ["Today", "−$0.88", "−$4.00"],
-      ["7 days", "+$5.84", "+$172.60"],
       ["30 days", "+$10.08", "+$337.60"],
       ["All time", "+$10.08", "+$337.60"],
+      ["7 days", "+$5.84", "+$172.60"],
     ] as const) {
-      const row = returns.getByRole("row").filter({ hasText: days })
-      await expect(row).toContainText(real)
-      await expect(row).toContainText(paper)
+      await period.getByRole("button", { name: days, exact: true }).click()
+      await expect(number("Real money", "Profit")).toContainText(real)
+      await expect(number("Paper", "Profit")).toContainText(paper)
       // Money in dollars, and what that is for each dollar that the contracts cost.
-      await expect(row).toContainText(/[+−][\d.]+%/)
+      await expect(number("Paper", "Return")).toContainText(/[+−][\d.]+%/)
     }
-    await expectAboveTheFold(page, returns)
+
+    // The profit as it added up and day by day, a chart with its own scale for each account.
+    for (const of of ["Real money", "Paper"]) {
+      await expect(
+        account(of).getByRole("slider", {
+          name: /in the last 7 days, one point/,
+        })
+      ).toBeVisible()
+    }
+    const days = account("Real money").getByRole("slider", {
+      name: /of each day in the last 7 days/,
+    })
+    await expect(days).toHaveAttribute("aria-valuetext", "Dec 28: −$0.88")
+    await days.focus()
+    // The first press reads the newest day, the next one the day before.
+    await page.keyboard.press("ArrowLeft")
+    await page.keyboard.press("ArrowLeft")
+    await expect(days).toHaveAttribute("aria-valuetext", /^Dec 27: \+\$/)
+    await expect(
+      main.getByRole("link", { name: "Reports", exact: true })
+    ).toHaveAttribute("href", "/reports")
 
     // One line for each contract type, under its asset class, with the verdict in words.
     for (const [asset, kind, real, paper] of [
@@ -187,7 +250,14 @@ test.describe("What the bots do in every market", () => {
     await show(main, "Now")
     const trades = panel(main, "Open trades")
     await expect(trades).toContainText("2 open, 1 order waiting")
-    await expectAboveTheFold(page, trades.getByRole("listitem").first())
+    // What the first trade is, what was paid and what it makes if sold now are there before anybody
+    // scrolls. A row also has both sides, the book, the coin and the strike, and on a phone all of
+    // that is longer than the screen. The first row of the table is its headings.
+    const first = trades.getByRole("row").nth(1)
+    await expect(first.getByRole("rowheader")).toContainText("12 UPEthereum")
+    await expectAboveTheFold(page, first.getByRole("rowheader"))
+    await expectAboveTheFold(page, first.getByRole("cell").nth(1))
+    await expect(first.getByRole("cell").nth(1)).toContainText("If sold now")
     await expectNoSidewaysScroll(page)
     await looksRight(page, "bot-trading")
   })

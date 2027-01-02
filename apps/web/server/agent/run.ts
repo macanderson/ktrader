@@ -235,6 +235,8 @@ const FROM_OUTSIDE: ReadonlySet<string> = new Set<CapabilityName>([
   "coding_read",
   "session_list",
   "conversation_read",
+  "issues_list",
+  "issue_read",
 ])
 
 /** Tells the model what the run before did. Null for the first run. */
@@ -298,6 +300,8 @@ const NO_LOOK: ReadonlySet<string> = new Set<CapabilityName>([
   "web_search",
   "web_read",
   "conversation_read",
+  "issues_list",
+  "issue_read",
 ])
 
 const NOT_SAVED =

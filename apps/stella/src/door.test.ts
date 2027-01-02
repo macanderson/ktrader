@@ -8,10 +8,13 @@ import {
 import type { AddressInfo } from "node:net"
 import path from "node:path"
 
+import { connectIssues, type IssueAsked } from "@ktrader/agent/issues"
 import { connectCoding } from "@ktrader/agent/sessions"
 import { afterEach, expect, it } from "vitest"
 
 import { openDoor } from "./door"
+import type { Issues } from "./issues"
+import { Refusal } from "./sessions"
 import { ASKED, openBench, settled } from "./testing/tools"
 
 const open: Server[] = []
@@ -36,10 +39,12 @@ async function doors({
   engine = (_, response) => response.end("{}"),
   token = "right",
   silenceMs,
+  issues = null,
 }: {
   engine?: RequestListener
   token?: string | null
   silenceMs?: number
+  issues?: Issues | null
 } = {}) {
   const bench = openBench()
   const { sessions } = bench
@@ -50,12 +55,13 @@ async function doors({
       sessions,
       token: () => token,
       engine: { host: "127.0.0.1", port: enginePort },
+      issues,
       report,
       silenceMs,
     })
   )
   const inner = await listen(
-    openDoor({ sessions, token: null, engine: null, report })
+    openDoor({ sessions, token: null, engine: null, issues: null, report })
   )
   return { ...bench, url: `http://127.0.0.1:${outer}`, inner }
 }
@@ -142,6 +148,74 @@ it("lets a session ask its owner, for itself only, and delete nothing", async ()
   expect(sessions.read(id, 0).session.question).toBe("Mint or blue?")
   expect(await post(url, "remove", {})).toBe(401)
   expect(await post(url, "remove", RIGHT)).toBe(200)
+})
+
+it("serves issues to the client of the web app, and to nobody without the token", async () => {
+  const asked: unknown[] = []
+  const issues: Issues = {
+    answer: (one) => {
+      asked.push(one)
+      return one.do === "list"
+        ? Promise.resolve({ total: 0, issues: [] })
+        : Promise.reject(new Refusal(404, "There is none.", "no_issue"))
+    },
+  }
+  const { url, inner } = await doors({ issues })
+  const LIST = {
+    do: "list",
+    repository: "macanderson/ktrader",
+    state: "open",
+    labels: [],
+    text: null,
+    page: 1,
+  } satisfies IssueAsked
+  const client = (to: string, token = "right") =>
+    connectIssues({ url: to, token })
+  expect(await client(url).ask(LIST)).toEqual({
+    ok: true,
+    value: { total: 0, issues: [] },
+  })
+  expect(
+    await client(url).ask({
+      do: "look",
+      repository: "macanderson/ktrader",
+      number: 1,
+    })
+  ).toEqual({
+    ...{ ok: false, status: 404, reason: "no_issue" },
+    error: "There is none.",
+  })
+  expect(asked).toHaveLength(2)
+  for (const [to, token] of [
+    [url, "wrong"],
+    [`http://127.0.0.1:${inner}`, "right"],
+  ] as const)
+    expect(await client(to, token).ask(LIST)).toMatchObject({ ok: false })
+  const other = { ...LIST, repository: "macanderson/stella" } as never
+  expect(await client(url).ask(other)).toMatchObject({
+    ok: false,
+    error: expect.stringContaining("Only the issues of") as string,
+  })
+  expect(asked).toHaveLength(2)
+
+  // A server from before, and one that is gone.
+  const { url: old } = await doors()
+  expect(await client(old).ask(LIST)).toMatchObject({
+    reason: "no_issues",
+    error: expect.stringContaining("Bring it up to date") as string,
+  })
+  expect(
+    await client("http://127.0.0.1:1").ask({
+      do: "create",
+      repository: "macanderson/ktrader",
+      title: "A",
+      body: "",
+      labels: [],
+    })
+  ).toMatchObject({
+    reason: "no_answer",
+    error: expect.stringContaining("Send the same call again") as string,
+  })
 })
 
 it("takes no request that git or a path could misread", async () => {
