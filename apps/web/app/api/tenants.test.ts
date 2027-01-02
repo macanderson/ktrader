@@ -15,7 +15,11 @@ import { CAPABILITIES, NAMES } from "@ktrader/capabilities/registry"
 import type { CapabilityName } from "@ktrader/capabilities/registry"
 import { defaultPlan } from "@ktrader/core"
 import type * as Db from "@ktrader/db"
-import { SHARED_AREAS, TENANT_AREAS } from "@ktrader/db/tenant-documents"
+import {
+  SHARED_AREAS,
+  SHARED_DOCUMENTS,
+  TENANT_AREAS,
+} from "@ktrader/db/tenant-documents"
 import { tenantOf } from "@ktrader/db/tenant"
 import {
   deployAndSignIn,
@@ -122,6 +126,8 @@ type Handler = (
 
 let test: TestDatabase
 const watched = watchedStore()
+/** What the server wrote down since the last request began. */
+const logged: string[] = []
 let now = NOW
 
 beforeAll(async () => {
@@ -146,7 +152,9 @@ beforeAll(async () => {
   const real = Date.now.bind(Date)
   vi.spyOn(Date, "now").mockImplementation(() => now + real() - since)
   for (const level of ["error", "warn", "info", "log"] as const)
-    vi.spyOn(console, level).mockImplementation(() => undefined)
+    vi.spyOn(console, level).mockImplementation((...said: unknown[]) => {
+      logged.push(said.map(String).join(" "))
+    })
   test = await openTestDatabase()
   await signInAsOwner(test)
   // As in production: the login is no superuser, so row-level security holds for it.
@@ -162,6 +170,7 @@ afterAll(async () => {
 })
 beforeEach(() => {
   watched.touched.clear()
+  logged.length = 0
 })
 
 /** Signs somebody in with a cookie that the sign-in of the app could have made. */
@@ -174,8 +183,12 @@ async function signIn({ viewer }: Person): Promise<void> {
 }
 
 const LIMITS = "limits/"
-/** Numbers that ktrader learns from the market once for everybody, and the odds need: `/api/start`. */
-const LEARNED = /^(?:jobs\/nights\.json$|trust\/)/
+/** What ktrader learns from the market once for everybody, and the odds need: `/api/start`. */
+const LEARNED = "jobs/nights.json"
+/** ktrader's own signals, for everybody who has the feature: `signalsFor` in `server/storage.ts`. */
+const SIGNALS = /^journal(?:-packed)?\//
+/** How the two ways of storage say that somebody may not have something. */
+const REFUSED = /NotYoursError|permission denied|row-level security/
 
 /** Whether somebody may make the store look at this name. */
 function isTheirs(name: string, person: Person): boolean {
@@ -184,8 +197,10 @@ function isTheirs(name: string, person: Person): boolean {
     return tenant === tenantOf(person.viewer)
   return (
     Object.hasOwn(SHARED_AREAS, area) ||
+    Object.hasOwn(SHARED_DOCUMENTS, name) ||
     name.startsWith(LIMITS) ||
-    LEARNED.test(name)
+    SIGNALS.test(name) ||
+    name === LEARNED
   )
 }
 
@@ -465,7 +480,10 @@ const who = (mark: string): Person => {
   return found
 }
 
-/** Runs all that one person asks for, and holds the three proofs against it. */
+/**
+ * Runs all that one person asks for, and holds the proofs against it. Storage refuses nothing on
+ * the way: a question that it refuses gets no answer, and would pass the other proofs with none.
+ */
 async function expectKeptApart(
   person: Person,
   asks: () => Promise<Response[]>,
@@ -474,7 +492,9 @@ async function expectKeptApart(
   await signIn(person)
   const before = await belongingsOfOthers(person)
   watched.touched.clear()
+  logged.length = 0
   const answers = await asks()
+  expect(logged.filter((line) => REFUSED.test(line))).toEqual([])
   const names = [...watched.touched]
   expect(names.filter((name) => !isTheirs(name, person))).toEqual([])
   for (const answer of answers) {
@@ -680,7 +700,6 @@ const INPUTS: Partial<Record<CapabilityName, (ids: Ids) => object[]>> = {
   agent_settings_read: nothing,
   agent_settings_save: () => [{ effort: "high" }],
   approvals_list: () => [{}, { before: "0000000000000-x" }],
-  arxiv_search: () => [{ search: "all:odds" }],
   backtest_look: (ids) => [{ ruleId: ids.rule, dataset: DATASET }],
   backtest_result: (ids) => [{ run: ids.trial }],
   backtest_run: () => [{ dataset: DATASET, rule: RULE }],
@@ -769,7 +788,6 @@ const INPUTS: Partial<Record<CapabilityName, (ids: Ids) => object[]>> = {
     { kind: "chat", id: ids.chat, topic: "markets" },
   ],
   settings_read: nothing,
-  settings_save: () => [{ mailWhenInDoubt: true }],
   signals_now: nothing,
   strategy_delete: (ids) => [{ strategies: [`saved:${ids.rule}`] }],
   strategy_restore: (ids) => [{ strategies: [`saved:${ids.rule}`] }],
@@ -825,6 +843,30 @@ describe("every capability", () => {
       [...watched.touched].filter((one) => !one.startsWith(LIMITS))
     ).toEqual([])
   })
+  it("reads a member's own runs and the signals, and does not call the database gone", async () => {
+    for (const person of MEMBERS) {
+      await signIn(person)
+      const ids = idsOf(person)
+      const asks = {
+        bot_ledger: { bot: ids.bot, run: ids.realRun },
+        bot_report: { bot: ids.bot },
+        bots_summary: {},
+        trading_overview: {},
+        journal_read: {},
+        signals_now: {},
+        flow_history: {},
+        underlying_values_list: {},
+        backtest_setup: {},
+      }
+      for (const [name, input] of Object.entries(asks)) {
+        const answer = await call(name, input)
+        const text = await answer.text()
+        expect(answer.status, `${name}: ${text}`).toBe(200)
+        expect(text, name).not.toMatch(/did not answer|could not be read/)
+      }
+    }
+  })
+
   it("is offered to the agent of a member, over every way in, without the super user's", () => {
     const offered = (one: Person, via: WayIn) =>
       listFor({ viewer: one.viewer, via }).map(({ name }) => name)

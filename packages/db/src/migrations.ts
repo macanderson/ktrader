@@ -1960,4 +1960,13 @@ GRANT UPDATE ("first_name", "last_name") ON "ktrader"."user_profiles" TO "ktrade
 GRANT SELECT, INSERT, UPDATE, DELETE ON "ktrader"."strategy_shares", "ktrader"."user_profiles" TO "ktrader_operator";
 `,
   },
+  {
+    tag: "0020_shared_market",
+    when: 1798868370626,
+    sql: `-- What markets paid belongs to nobody, and a tenant's own trades are read together with it:
+-- without these no tenant but the owner's could read the record of its bots. Nobody changes
+-- them with this role, and ktrader's own signals stay closed to it.
+GRANT SELECT ON "ktrader"."outcomes", "ktrader"."market_payouts" TO "ktrader_app";
+`,
+  },
 ]

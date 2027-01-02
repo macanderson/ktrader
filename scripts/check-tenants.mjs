@@ -6,7 +6,8 @@
  * 1. In `apps/web` only the files of `OPENERS` open a store, ask for the owner or take a key
  *    from the environment. Everybody else gets their storage from `storageOf(viewer)` of
  *    `apps/web/server/storage.ts`, which cannot reach another tenant.
- * 2. The name of a tenant's document begins with `tenantFolder(area, viewer)` of `@ktrader/db`,
+ * 2. What `storage.ts` opens for the system is no way around that: only the files of `FOR_ALL` use it.
+ * 3. The name of a tenant's document begins with `tenantFolder(area, viewer)` of `@ktrader/db`,
  *    never with a folder that somebody put together from an id.
  */
 import { readFileSync } from "node:fs"
@@ -16,8 +17,10 @@ import { fileURLToPath } from "node:url"
 /** What opens everything there is, or answers for the owner whoever asks. `readKey` is that of the jobs (`app/api/cron/cron.ts`). */
 const OPENS = [
   ...["getDb", "getDocuments", "getViewer", "environmentVault"],
-  "readKey",
+  ...["readKey", "withOperator"],
 ]
+/** The same from `apps/web/server/storage.ts`, for what is no tenant's. */
+const OPENS_FOR_ALL = ["systemDocuments", "systemStorage"]
 
 /**
  * Who may, and why. The scheduled jobs of `app/api/cron` and what they alone use may too: they
@@ -41,6 +44,23 @@ const OPENERS = {
 }
 const JOBS = "apps/web/app/api/cron/"
 
+const HOW_OFTEN = "Counts how often each account asks, in limits/."
+/** Who may use `OPENS_FOR_ALL`, and for what. Their answers hold nothing of a tenant from there. */
+const FOR_ALL = {
+  "apps/web/server/capabilities/often.ts": HOW_OFTEN,
+  "apps/web/app/api/agent/message/route.ts": HOW_OFTEN,
+  "apps/web/app/api/agent/settings/route.ts": HOW_OFTEN,
+  "apps/web/app/api/bot/commands/route.ts": HOW_OFTEN,
+  "apps/web/app/api/bots/route.ts": HOW_OFTEN,
+  "apps/web/app/api/bots/summary/route.ts": HOW_OFTEN,
+  "apps/web/app/api/session/route.ts": "Counts wrong keys, in limits/.",
+  "apps/web/app/api/start/route.ts":
+    "What the odds learned from the market, the same for everybody.",
+  "apps/web/app/flow/kept.ts": "Order flow, kept for everybody who may see it.",
+  "apps/web/app/journal/cached.ts":
+    "Signals, kept for everybody who may see them.",
+}
+
 const AREAS = ["bot", "agent", "backtest", "strategies"]
 /** Where the folders are made, and nowhere else. */
 const FOLDERS = "packages/db/src/tenant-documents.ts"
@@ -61,6 +81,16 @@ export function problemsOf(file, source) {
       if (new RegExp(`\\b${name}\\b`).test(code))
         problems.push(
           `${file} uses ${name}, which knows no tenant. Take the storage of whoever asks: storageOf(viewer) of apps/web/server/storage.ts. Work that belongs to the system and to nobody who is signed in gets a line with its reason in OPENERS of scripts/check-tenants.mjs.`
+        )
+  if (
+    file.startsWith("apps/web/") &&
+    !Object.hasOwn(OPENERS, file) &&
+    !Object.hasOwn(FOR_ALL, file)
+  )
+    for (const name of OPENS_FOR_ALL)
+      if (new RegExp(`\\b${name}\\b`).test(code))
+        problems.push(
+          `${file} uses ${name}, which opens what every tenant has. Take storageOf(viewer) of apps/web/server/storage.ts, or signalsFor(viewer) for ktrader's own signals. What is the same for everybody gets a line with its reason in FOR_ALL of scripts/check-tenants.mjs.`
         )
   // A folder or a document. Ids of other things, such as a line of a log, may look alike.
   const folder = new RegExp(
@@ -93,9 +123,12 @@ export function check(root) {
     } catch {
       // Deleted in the working tree, and not committed yet.
     }
-  const stale = Object.keys(OPENERS).filter(
-    (file) =>
-      !OPENS.some((name) =>
+  const stale = [
+    ...Object.keys(OPENERS).map((file) => [file, OPENS, "OPENERS"]),
+    ...Object.keys(FOR_ALL).map((file) => [file, OPENS_FOR_ALL, "FOR_ALL"]),
+  ].filter(
+    ([file, names]) =>
+      !names.some((name) =>
         new RegExp(`\\b${name}\\b`).test(
           withoutComments(sources.get(file) ?? "")
         )
@@ -104,8 +137,8 @@ export function check(root) {
   return [
     ...[...sources].flatMap(([file, source]) => problemsOf(file, source)),
     ...stale.map(
-      (file) =>
-        `${file} opens nothing any more. Take its line out of OPENERS in scripts/check-tenants.mjs.`
+      ([file, , list]) =>
+        `${file} opens nothing any more. Take its line out of ${list} in scripts/check-tenants.mjs.`
     ),
   ]
 }

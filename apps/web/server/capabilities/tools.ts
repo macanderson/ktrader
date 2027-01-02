@@ -25,7 +25,7 @@ import type { BacktestTools } from "../../lib/backtest/server/service"
 
 import type { Answer } from "../http"
 import { getDeadline, waitUntil } from "../running"
-import { storageOf } from "../storage"
+import { signalsFor, storageOf } from "../storage"
 
 import { codingServer } from "./coding-server"
 import { issueServer } from "./issues"
@@ -35,6 +35,8 @@ import { type Studies, studiesOf } from "./study-runs"
 export interface Tools {
   store: DocumentStore
   openDb(): Promise<Db | null>
+  /** Where ktrader's own signals are. Null for somebody who may not see them. */
+  signals(): Promise<Pick<Tools, "store" | "openDb"> | null>
   now(): number
   newId(): string
   env: Readonly<Record<string, string | undefined>>
@@ -92,6 +94,7 @@ export function openTools(viewer: Viewer): Tools {
   return {
     store,
     openDb,
+    signals: () => signalsFor(viewer),
     now,
     newId: randomUUID,
     env: process.env,
