@@ -10,8 +10,10 @@ import type { BotControl, Rule } from "@ktrader/core"
 import { CONTRACT } from "@ktrader/core"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import { readBotStatus } from "@ktrader/db"
-import { describe, expect, it } from "vitest"
+import { fakeCharts } from "@ktrader/live/testing/underlying-charts"
+import { describe, expect, it, vi } from "vitest"
 
+import { OrderTimes } from "./order-times"
 import { packageModels } from "./package-models"
 import type { PackageNews, PackageWire, SeenOdds } from "./package-odds"
 import { bench, market, OWNER, ruleWith } from "./testing/bench"
@@ -207,6 +209,9 @@ it("nobody asks a package for a strategy of another kind, and the engine is aske
   expect(trader.status?.problem).toBeNull()
 })
 
+/** Pairs of currencies, whose live price no hub has. */
+const EURO = "KXEURUSD15M"
+
 /** Both ends of a wire in one thread: whoever posts is heard by the others. */
 function wires() {
   const listeners = new Map<object, (news: PackageNews) => void>()
@@ -232,7 +237,7 @@ describe("the bot's whole process", () => {
         contractTypes: contracts.contractTypes.map((type) => ({
           ...type,
           readTicker: (ticker: string) =>
-            ticker.startsWith(ETHER)
+            ticker.startsWith(ETHER) || ticker.startsWith(EURO)
               ? {
                   ...{ ticker, eventTicker: ticker },
                   ...{ closeTs: 0, kind: "updown" as const },
@@ -246,23 +251,31 @@ describe("the bot's whole process", () => {
       },
     ])
 
-  /** A process whose package answers, fails or never comes. Counts who opened the way to it. */
-  function processOf(kind: "works" | "fails" | "silent") {
+  /** A process whose package answers, fails or never comes, or finds YES worth 90 cents whatever it knows. Counts who opened the way to it. */
+  function processOf(kind: "works" | "fails" | "silent" | "rash") {
     const open = wires()
-    const opened = { times: 0, asks: 0 }
+    const opened = { times: 0, asks: 0, charts: 0 }
+    /** The prices of an underlying that is no coin, as the package heard them. */
+    const heard: number[] = []
     const far = open()
     const models = packageModels(sample(kind === "fails"))
     far.onNews((news) => {
+      if (news.kind === "ask" || news.kind === "heard")
+        for (const { coin, tick } of news.index)
+          if (coin === "EURUSD") heard.push(tick.ts)
       if (news.kind !== "ask") return
       opened.asks++
       if (kind === "silent") return
       const { from: to, now, minuteTs, spec } = news
-      const says = models.answer(news)
+      const rash = { modelVersion: SAMPLE_MODEL, model: 0.9, blended: 0.9 }
+      const says = kind === "rash" ? rash : models.answer(news)
       far.post({
         ...{ kind: "answer", to, now, minuteTs },
         ...{ ticker: spec.ticker, says },
       })
     })
+    const chart = { isAway: false }
+    const charts = fakeCharts({ now: () => bot.now(), since: 0 })
     const bot = processWith(
       {},
       {
@@ -270,9 +283,17 @@ describe("the bot's whole process", () => {
           opened.times++
           return open()
         },
+        underlyingCharts: {
+          read: (...given) => {
+            opened.charts++
+            return chart.isAway
+              ? Promise.reject(new Error("Kalshi does not answer."))
+              : charts.rest.read(...given)
+          },
+        },
       }
     )
-    return { bot, opened }
+    return { bot, opened, heard, chart }
   }
   const model = {
     ...packaged,
@@ -290,7 +311,7 @@ describe("the bot's whole process", () => {
     const { bot, opened } = processOf("works")
     await bot.arm()
     await bot.run(5_000)
-    expect(opened).toEqual({ times: 0, asks: 0 })
+    expect(opened).toEqual({ times: 0, asks: 0, charts: 0 })
     expect(Object.keys((await bot.state())?.ledger ?? {})).not.toEqual([])
   })
 
@@ -301,8 +322,76 @@ describe("the bot's whole process", () => {
     await bot.arm({ plan: set })
     await bot.run(5_000)
     expect(opened.times).toBe(1)
+    // Its contracts are about a coin, which the stream has anyway.
+    expect(opened.charts).toBe(0)
     const state = await bot.state()
     expect(state?.account.positions[`${ETHER}-1`]?.qty).toBeGreaterThan(0)
+  })
+
+  const onEuro: BotControl["plan"] = {
+    kind: "set",
+    legs: [{ id: "package", rule: model, markets: on(EURO) }],
+  }
+  const boughtOf = async ({ state }: ReturnType<typeof processWith>) =>
+    (await state())?.account.positions[`${EURO}-1`]?.qty ?? 0
+  const problem =
+    "There is no new price of Euro. The bot opens nothing on Euro's contracts until one arrives."
+
+  it("buys on an underlying that is no coin once its live price has come, by the odds that rest on it", async () => {
+    const { bot, opened, heard } = processOf("works")
+    await bot.arm({ plan: onEuro })
+    await bot.run(5_000)
+    expect(heard.length).toBeGreaterThan(45 * 60)
+    expect(opened.asks).toBeGreaterThan(0)
+    // The rate of the chart is above the strike, so YES at 50 cents is cheap.
+    expect(await boughtOf(bot)).toBeGreaterThan(0)
+    expect((await readBotStatus(bot.store, OWNER))?.problem).toBeNull()
+  })
+
+  it("buys nothing on an underlying whose live price never comes, whatever the package says", async () => {
+    const { bot, opened, chart } = processOf("rash")
+    chart.isAway = true
+    await bot.arm({ plan: onEuro })
+    await bot.run(3 * 60_000)
+    expect(opened.asks).toBeGreaterThan(0)
+    expect(opened.charts).toBeGreaterThan(1)
+    expect(await boughtOf(bot)).toBe(0)
+    expect(bot.lines.map(({ message }) => message).join(" ")).toContain(problem)
+  })
+
+  it("buys nothing on an old price of an underlying, and again on the next new one", async () => {
+    const { bot, chart } = processOf("rash")
+    Object.assign(bot.shown, { bid: 9_300, ask: 9_500 })
+    await bot.arm({ plan: onEuro })
+    await bot.run(5_000)
+    chart.isAway = true
+    // The newest price is that of the start until the price of the minute after is late.
+    await bot.run(65_000)
+    Object.assign(bot.shown, { bid: 4_800, ask: 5_000 })
+    await bot.run(30_000)
+    expect(await boughtOf(bot)).toBe(0)
+    chart.isAway = false
+    await bot.run(60_000)
+    expect(await boughtOf(bot)).toBeGreaterThan(0)
+  })
+
+  it("hands a package every second of an underlying that is no coin, once and in order", async () => {
+    const noted = vi.spyOn(OrderTimes.prototype, "hear")
+    const { bot, opened, heard } = processOf("works")
+    await bot.arm({ plan: onEuro })
+    await bot.run(3 * 60_000)
+    const [first] = heard
+    expect(heard.length).toBeGreaterThan(45 * 60)
+    expect(heard).toEqual(heard.map((_, i) => first! + i * 1_000))
+    // What the chart has of the time before at the start, and then once a minute, whoever asks how often.
+    expect(opened.charts).toBeLessThanOrEqual(5)
+    // No order says which of them it went by, and a whole hour of them would hold up the thread that trades.
+    const names = noted.mock.calls.map(([event]) =>
+      event.type === "index" ? event.coin : undefined
+    )
+    noted.mockRestore()
+    expect(names.length).toBeGreaterThan(0)
+    expect(names).not.toContain("EURUSD")
   })
 
   it.each([

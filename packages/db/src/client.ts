@@ -251,6 +251,8 @@ const hashOf = ({ sql: text }: Migration): string =>
  * show or save one, and no bot, price or job asks for it.
  * 0023 makes what the super user shared with users. Until it is there nothing is shared, and
  * nothing of the owner's asks for it but the page that shares.
+ * 0024 makes the ledger of the factory. Until it is there its loop does nothing and says so
+ * (`factory-ledger.ts`).
  */
 const CAN_WAIT: ReadonlySet<string> = new Set([
   "0001_allowed_values",
@@ -271,6 +273,7 @@ const CAN_WAIT: ReadonlySet<string> = new Set([
   "0021_sign_in",
   "0022_kalshi_key_facts",
   "0023_strategy_offers",
+  "0024_factory_ledger",
 ])
 
 /** Rejects unless the database has what this code needs. One query, and it only reads. */

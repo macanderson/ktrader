@@ -29,6 +29,8 @@ import {
 } from "@ktrader/db/testing/database"
 import { environmentVault } from "@ktrader/db/viewer"
 import type * as ViewerModule from "@ktrader/db/viewer"
+import { createBudget } from "@ktrader/kalshi/budget"
+import { KalshiRest } from "@ktrader/kalshi/rest"
 import { type SQL, sql } from "drizzle-orm"
 import {
   afterAll,
@@ -103,6 +105,13 @@ vi.mock("@ktrader/db/viewer", async (original) => ({
   ...(await original<typeof ViewerModule>()),
   can: ({ role }: Db.Viewer, feature: string) =>
     role === "owner" || feature !== "system",
+}))
+
+// The world outside says no at once (below), so nothing has to wait for what Kalshi gives back a second.
+vi.mock("@ktrader/live/jobs/kalshi", async (original) => ({
+  ...(await original<object>()),
+  quickRest: () =>
+    new KalshiRest({ budget: createBudget({ capacity: 1e9, perSecond: 1e9 }) }),
 }))
 
 // No socket is opened here. What the stream sends is the market's, the same to everybody.
@@ -287,6 +296,10 @@ const aMessage = (ids: Ids) => ({
   message: "What did the others trade?",
   history: [],
 })
+const ENTRY = {
+  ...{ day: "2026-12-30", kind: "interest", amount: "1.25", note: "Monthly" },
+}
+const ENTRY_ID = "entered:2026-12-30:interest:1250000:Monthly"
 const DECEMBER = "?from=2026-12-01&to=2026-12-31&manual=1&balances=1"
 
 /** Of a strategy that nobody shared. `server/sharing/sharing.test.ts` has those that are. */
@@ -466,8 +479,26 @@ const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
   "artifacts/[id]/picture": ({ artifact: id }) => [{ params: { id } }],
   // Each reading has a test of its own below.
   "pages/[name]": null,
-  "reports/statement": () => [{}, { query: DECEMBER }],
+  "reports/statement": ({ bot }) => [
+    {},
+    { query: DECEMBER },
+    { query: `?money=paper&balances=1&bot=paper&bot=${bot}` },
+  ],
   "reports/statement/pdf": () => [{}, { query: DECEMBER }],
+  "reports/statement/csv": ({ bot }) => [
+    { query: `?money=paper&list=trades&bot=paper&bot=${bot}` },
+    { query: "?money=paper&balances=1&list=cash" },
+  ],
+  "reports/statement/save": () => [
+    { method: "POST", query: "?money=paper&balances=1" },
+  ],
+  "reports/entries": () => [
+    {},
+    { method: "POST", body: { add: ENTRY } },
+    { method: "POST", body: { file: "day,kind,amount\n2026-12-30,credit,2" } },
+    {},
+    { method: "POST", body: { remove: ENTRY_ID } },
+  ],
   "session/csp": () => [{ method: "POST", body: { "csp-report": {} } }],
   session: () => [{}],
   // Without a way to send mail. `server/users/sign-in.test.ts` has all three with one.
@@ -781,7 +812,11 @@ const MARKETS = [{ series: "KXBTC15M" }]
 
 /** The inputs of each capability that a member may have. The others are the super user's. */
 const INPUTS: Partial<Record<CapabilityName, (ids: Ids) => object[]>> = {
-  account_statement: () => [{}, { manual: true, balances: true }],
+  account_statement: () => [
+    {},
+    { manual: true, balances: true },
+    { money: "paper", balances: true },
+  ],
   accounts_read: nothing,
   agent_settings_read: nothing,
   kalshi_key_read: nothing,
@@ -901,6 +936,9 @@ const INPUTS: Partial<Record<CapabilityName, (ids: Ids) => object[]>> = {
   shared_strategy_start: () => [{ id: A_START.id }],
   shared_strategy_stop: nothing,
   signals_now: nothing,
+  statement_entries_add: () => [{ entries: [ENTRY] }],
+  statement_entry_remove: (ids) => [{ id: `entered:${ids.run}` }],
+  statement_save: () => [{ money: "paper", balances: true }],
   strategy_delete: (ids) => [{ strategies: [`saved:${ids.rule}`] }],
   strategy_restore: (ids) => [{ strategies: [`saved:${ids.rule}`] }],
   strategy_runs: (ids) => [

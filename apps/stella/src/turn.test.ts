@@ -5,6 +5,7 @@ import path from "node:path"
 import type { CodingEntry } from "@ktrader/agent/sessions"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { openCosts } from "./cost"
 import { runTurn, type TurnAsked } from "./turn"
 
 const STAND_IN = path.join(import.meta.dirname, "testing", "stella.mjs")
@@ -27,6 +28,8 @@ function run(prompt: string | null, rest: Partial<TurnAsked> = {}) {
       overlay: "/etc/stella/medium.toml",
       resume: null,
       prompt,
+      dearestUsd: 0,
+      heardLetters: 0,
       limitMs: LIMIT_MS,
       ...rest,
     },
@@ -198,6 +201,31 @@ describe("what an answer counts that nobody gave a cost for", () => {
       { usd: 0.25, isReported: false },
       { usd: 20, isReported: false },
       { usd: 20, isReported: false },
+    ])
+  })
+
+  it("counts a first answer that broke off as what was asked, or like the dearest of the session", async () => {
+    const first = async (rest: Partial<TurnAsked>) => {
+      const { turn, costs } = run(
+        // The stand-in begins with this one, and no answer before it says a cost.
+        `event ${JSON.stringify({ type: "usage_incomplete", reason: "timeout" })}`,
+        { ...rest, env: { PATH: process.env.PATH, CODING_TEST_FIRST: "none" } }
+      )
+      expect(await turn.ended).toEqual({ ok: true, problem: null })
+      return costs
+    }
+    const [asked] = await first({})
+    expect(asked?.isReported).toBe(false)
+    expect(asked?.usd).toBeGreaterThan(0)
+    // A turn that goes on reads the whole conversation again, also when nothing new is asked.
+    const goesOn = openCosts({
+      ...{ model: "anthropic/newest", prompt: null, dearestUsd: 0 },
+      heardLetters: 300_000,
+    })({ type: "usage_incomplete" })
+    expect(goesOn?.isReported).toBe(false)
+    expect(goesOn?.usd).toBeGreaterThan(100 * (asked?.usd ?? 0))
+    expect(await first({ dearestUsd: 3 })).toEqual([
+      { usd: 3, isReported: false },
     ])
   })
 

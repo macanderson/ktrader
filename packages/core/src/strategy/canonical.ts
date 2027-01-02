@@ -81,7 +81,8 @@ function rounded(value: unknown, path: string, decimals: Decimals): unknown {
  * The one text of a body, at its own schema version: JSON without spaces, the keys
  * of every object in order, and the numbers rounded. It can be read back as it is.
  */
-export const canonicalText = (body: AnyBody): string => textOf(roundBody(body))
+export const canonicalText = (body: AnyBody): string =>
+  sortedJson(roundBody(body))
 
 /**
  * The name of what a body says: SHA-256 of its canonical text, in 64 hexadecimal
@@ -91,22 +92,23 @@ export const canonicalText = (body: AnyBody): string => textOf(roundBody(body))
 export const contentHash = (body: AnyBody): string =>
   sha256(canonicalText(body))
 
-function textOf(value: unknown): string {
+/** JSON without spaces and with the keys in order, so that it says the same after Postgres has kept it as `jsonb`. */
+export function sortedJson(value: unknown): string {
   if (value === null || typeof value === "boolean" || typeof value === "string")
     return JSON.stringify(value)
   if (typeof value === "number") {
     // JSON would write null, and then two broken bodies would share a hash.
     if (!Number.isFinite(value))
-      throw new Error("A strategy cannot hold a number without an end.")
+      throw new Error("A number without an end cannot be written down.")
     return JSON.stringify(value)
   }
-  if (Array.isArray(value)) return `[${value.map(textOf).join(",")}]`
+  if (Array.isArray(value)) return `[${value.map(sortedJson).join(",")}]`
   if (typeof value === "object")
     return `{${Object.entries(value)
       // A field that is not set is the same as one that is not there.
       .filter(([, inner]) => inner !== undefined)
       .sort(([a], [b]) => (a < b ? -1 : 1))
-      .map(([key, inner]) => `${JSON.stringify(key)}:${textOf(inner)}`)
+      .map(([key, inner]) => `${JSON.stringify(key)}:${sortedJson(inner)}`)
       .join(",")}}`
-  throw new Error(`A strategy cannot hold a ${typeof value}.`)
+  throw new Error(`A ${typeof value} cannot be written down.`)
 }

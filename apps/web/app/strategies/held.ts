@@ -4,10 +4,10 @@
  * the rest, and works it out again from the bot that comes with a refusal (`Sent.botNow`).
  */
 import { type BotPlan, defaultPlan, knowsSets } from "@ktrader/core"
+import { planKey } from "@ktrader/core/plan-key"
 import { rulesOf } from "@ktrader/core/plan-legs"
 
 import type { BotReading } from "../bot/api"
-import { planKey } from "../bot/plan-set"
 import { endsPaperRunWords } from "../bot/plan-words"
 import { isPlanUnknown } from "../bot/reading"
 import type { BotSide } from "../bot/side"

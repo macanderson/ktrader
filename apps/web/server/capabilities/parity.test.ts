@@ -122,6 +122,11 @@ const ROUTES: Record<string, Entry> = {
   "reports/statement GET": ["account_statement"],
   "reports/statement/pdf GET":
     "The same statement laid out as a PDF for a person to keep. account_statement has its numbers.",
+  "reports/statement/csv GET":
+    "The same trades or cash as a file for a spreadsheet. account_statement lists them.",
+  "reports/statement/save POST": ["statement_save"],
+  "reports/entries GET": ["account_statement"],
+  "reports/entries POST": ["statement_entries_add", "statement_entry_remove"],
   "session GET": "It says who is signed in to a browser.",
   "session POST": "Signing in takes the owner's key.",
   "session/code POST": "It signs a browser in.",

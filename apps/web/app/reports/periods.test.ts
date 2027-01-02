@@ -30,6 +30,23 @@ describe("the time frames of the Reports page", () => {
     })
   })
 
+  it("begin a week on Monday and a quarter with its first month", () => {
+    // Saturday 2 January 2027, and a Monday.
+    expect(periodOf("thisWeek", "2027-01-02")).toEqual({
+      ...{ from: "2026-12-28", to: "2027-01-02" },
+    })
+    expect(periodOf("thisWeek", "2026-12-28").from).toBe("2026-12-28")
+    expect(periodOf("yesterday", "2027-01-01")).toEqual({
+      ...{ from: "2026-12-31", to: "2026-12-31" },
+    })
+    expect(periodOf("quarter", "2027-06-30")).toEqual({
+      ...{ from: "2027-04-01", to: "2027-06-30" },
+    })
+    expect(periodOf("lastQuarter", "2027-01-02")).toEqual({
+      ...{ from: "2026-10-01", to: "2026-12-31" },
+    })
+  })
+
   it("begin with the account for all time", () => {
     expect(periodOf("all", "2027-01-02")).toEqual({
       ...{ from: null, to: "2027-01-02" },

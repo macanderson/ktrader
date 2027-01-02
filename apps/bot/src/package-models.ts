@@ -1,5 +1,5 @@
 /**
- * What the thread with the packages does with a question: it hands what the question says
+ * What the process with the packages does with a question: it hands what the question says
  * to the model of that contract type, and reads the odds. One model for each contract type,
  * whoever asks, so that heavy work is done once for all bots of the process.
  *
@@ -16,6 +16,7 @@ import type {
 
 import { reasonOf, sentence } from "./log"
 import type { BringsMemory, MemoryNews } from "./package-memory"
+import { underlyingOf } from "./package-odds"
 import type { PackageAsk, PackageSays } from "./package-odds"
 import { PackageReadings } from "./package-readings"
 import type { IndexEvent } from "./package-readings"
@@ -24,6 +25,8 @@ import type { IndexEvent } from "./package-readings"
 export const NEW_MODEL_MS = 60_000
 /** So long a model that lacks its memory waits before it asks for it again. */
 export const WANTS_AGAIN_MS = 60_000
+/** So long after a gap a model waits before it asks: Kalshi's charts have the newest minute only some seconds after it ended, and it asks once. */
+export const GAP_SETTLES_MS = 10_000
 /** A contract that has closed stays this long, so that a model sees its result. */
 const TAIL_MS = 180_000
 /** The clocks of two threads can differ by this much without one of them having been set. */
@@ -40,6 +43,12 @@ interface Kept {
   memory: unknown
   /** When a memory was last asked for. */
   wantedTs: number
+  /** When readings were last found missing that nobody here can hear any more: a live price brings the last hour and nothing from before. Null once they were asked for. */
+  gapTs: number | null
+  /** A memory was asked for and has not come. */
+  isWaiting: boolean
+  /** The model has said a state of its own while it waited, so what it is brought for that is older. */
+  hasNewer: boolean
 }
 
 export interface PackageModels {
@@ -71,7 +80,8 @@ export function packageModels(
     const one: Kept = kept.get(id) ?? {
       ...{ model: null, failed: null, now: -Infinity },
       ...{ specs: new Map(), quotes: new Map() },
-      ...{ memory: undefined, wantedTs: -Infinity },
+      ...{ memory: undefined, wantedTs: -Infinity, gapTs: null },
+      ...{ isWaiting: false, hasNewer: false },
     }
     kept.set(id, one)
     return one
@@ -117,8 +127,14 @@ export function packageModels(
 
   /** Every model hears every reading: only its package knows which underlying it is about. */
   const hear: PackageModels["hear"] = (index, now) => {
-    const news = index.filter((event) => readings.add(event))
-    for (const one of kept.values()) {
+    const gaps = new Set<string>()
+    const news = index.filter((event) => {
+      if (readings.isAfterGap(event)) gaps.add(underlyingOf(event))
+      return readings.add(event)
+    })
+    for (const [id, one] of kept) {
+      const { underlyings = [] } = registry.contractType(id) ?? {}
+      if (underlyings.some((name) => gaps.has(name))) one.gapTs = now
       const { model } = one
       if (model)
         attempt(one, now, () => {
@@ -127,24 +143,36 @@ export function packageModels(
     }
   }
 
-  /** Asks for the memory that a model lacks, and hands on what it has to save. */
+  /**
+   * Asks for the memory that a model lacks, and hands on what it has to save. After a gap it
+   * asks again, because the readings in the gap come with the answer. Without them a model that
+   * looks back on a day would have no odds until its next memory.
+   */
   const exchange = (
     type: ContractType,
     one: Kept,
     model: SignalModel
   ): void => {
     const about = { contractTypeId: type.id, modelVersion: type.modelVersion }
+    const isSettled =
+      one.gapTs !== null && Math.abs(one.now - one.gapTs) >= GAP_SETTLES_MS
     if (
       model.remember &&
-      one.memory === undefined &&
+      (one.memory === undefined || isSettled) &&
       Math.abs(one.now - one.wantedTs) >= WANTS_AGAIN_MS
     ) {
       one.wantedTs = one.now
+      // Once: what Kalshi does not have by now it never will.
+      if (isSettled) one.gapTs = null
+      one.isWaiting = true
+      one.hasNewer = false
       tell({ kind: "wants", ...about })
     }
     const memory = model.toSave?.() ?? null
     if (memory === null) return
     one.memory = memory
+    // One that comes unasked was made from what was saved before it, so it is newer.
+    one.hasNewer = one.isWaiting
     tell({ kind: "state", ...about, memory })
   }
 
@@ -154,7 +182,10 @@ export function packageModels(
       const type = registry.contractType(contractTypeId)
       if (type?.modelVersion !== modelVersion) return
       const one = keptOf(type)
-      one.memory = memory
+      // The readings that come with it count all the same.
+      if (!one.hasNewer) one.memory = memory
+      one.isWaiting = false
+      one.hasNewer = false
       const isNews = older.filter((event) => readings.add(event)).length > 0
       const { model } = one
       if (!model) {
@@ -163,7 +194,7 @@ export function packageModels(
       } else if (isNews) {
         // It would hear them after later ones. The next question makes one that hears all in order.
         one.model = null
-      } else attempt(one, one.now, () => model.remember?.(memory))
+      } else attempt(one, one.now, () => model.remember?.(one.memory))
     },
     answer(ask) {
       const { spec } = ask
@@ -193,7 +224,8 @@ export function packageModels(
           modelVersion: type.modelVersion,
           model: oddsIn(found?.score.model),
           blended: oddsIn(found?.score.blended),
-          ...(found?.why !== undefined && { why: found.why }),
+          // A package is plain JavaScript, and the bot ends a process whose answer has another shape.
+          ...(typeof found?.why === "string" && { why: found.why }),
         }
       })
       return says ?? { problem: one.failed?.why ?? "" }

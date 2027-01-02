@@ -1,4 +1,4 @@
-/** What the thread with the packages keeps of the prices of underlyings. */
+/** What the process with the packages keeps of the prices of underlyings. */
 import { describe, expect, it } from "vitest"
 
 import {
@@ -46,6 +46,23 @@ describe("the readings that are kept", () => {
     // A minute is thinned out once the next one has begun.
     expect(times.length).toBeGreaterThanOrEqual(SECONDS_KEPT_MS / 1_000)
     expect(times.length).toBeLessThan(SECONDS_KEPT_MS / 1_000 + 3 * 60)
+  })
+
+  it("have a gap when the reading of a whole minute is missing, and only then", () => {
+    const kept = new PackageReadings()
+    const isAfterGap = (ms: number): boolean => {
+      const event = at(OPEN + ms)
+      const is = kept.isAfterGap(event)
+      kept.add(event)
+      return is
+    }
+    // Before the first there is none. Lost seconds within a minute are none.
+    expect([1_000, 30_000, MINUTE, 2 * MINUTE - 1_000].map(isAfterGap)).toEqual(
+      [false, false, false, false]
+    )
+    // One lost second, and it was the one of the minute.
+    expect(isAfterGap(2 * MINUTE + 1_000)).toBe(true)
+    expect(isAfterGap(3 * MINUTE)).toBe(false)
   })
 
   it("do not grow for ever", () => {

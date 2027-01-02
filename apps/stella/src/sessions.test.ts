@@ -263,6 +263,11 @@ it("remembers that a part of the cost was never reported", async () => {
   turns[0]?.heard.onCost(2, false)
   turns[0]?.heard.onCost(0.25, true)
   expect(cost()).toEqual({ costUsd: 2.5, isCostReported: false })
+  // The dearest answer so far goes into the next turn: one of which nothing is known counts like it.
+  await turns[0]?.end()
+  await sessions.send(id, "Go on.")
+  await settled()
+  expect(turns.map(({ asked }) => asked.dearestUsd)).toEqual([0, 2])
 })
 
 it("goes on after the machine or the server stopped in the middle", async () => {
@@ -280,6 +285,10 @@ it("goes on after the machine or the server stopped in the middle", async () => 
     [null, expect.stringMatching(/Fix the clock\.$/)],
   ])
   expect(after.sessions.read(read, 0).entries).toHaveLength(1)
+  // The one that goes on has no prompt, and what it reads again still counts.
+  const [goesOn, isNew] = after.turns.map(({ asked }) => asked.heardLetters)
+  expect(goesOn).toBeGreaterThan(ASKED.prompt.length)
+  expect(isNew).toBe(0)
 })
 
 it("wakes a session once when its CI has failed, and once when it is green", async () => {

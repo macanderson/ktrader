@@ -10,6 +10,8 @@ import type { SocketStatus } from "@ktrader/kalshi/socket"
 import { pauseOf } from "@ktrader/kalshi/tickers"
 import { WireError } from "@ktrader/kalshi/wire"
 
+import { RATE_EVERY } from "./underlying-rate"
+
 /** The sentence for a failed read. These two kinds of error are written for people, and neither ever holds a key. */
 export const explain = (error: unknown): string =>
   error instanceof KalshiError || error instanceof WireError
@@ -20,6 +22,12 @@ export const explain = (error: unknown): string =>
 const POLL_SILENCE = 15_000
 /** The index comes once a second. After this long without it, it is away. */
 export const INDEX_SILENCE = 5_000
+/**
+ * The same for an underlying whose price is asked for once a minute (`RATE_EVERY` in
+ * `underlying-rate.ts`). The answer is there within two seconds. A turn tries for the last
+ * time after four, and by then the price of the minute before has to be too old to buy at.
+ */
+export const RATE_SILENCE = RATE_EVERY + 3_000
 
 interface Reads {
   /** When Kalshi last answered with something useful. */

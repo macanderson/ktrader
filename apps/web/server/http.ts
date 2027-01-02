@@ -30,6 +30,9 @@ const HEADERS = { "Cache-Control": "no-store" }
 /** The most that a request may send. A command or a setting is far smaller. */
 export const MOST_BYTES = 16_384
 
+/** The same at the doors for capabilities: a plan of the search, a report or an issue is long. Each input has its own limit too. */
+export const MOST_CAPABILITY_BYTES = 600_000
+
 export interface Refusal {
   /** One word for the page's code. */
   reason: string
