@@ -2,7 +2,7 @@
 import type { Chart, ChartSeries, Hue } from "@ktrader/capabilities/chart"
 
 import { barMarks, colorOf, type Frame, shapeOf } from "./frame"
-import { type Ink, PALETTES, PRINT_STYLES } from "./palette"
+import { type Ink, PALETTES, printStyle } from "./palette"
 import { dotAt, lineTo, type Mark, type Scene } from "./scene"
 import { keyOf } from "./series"
 import { FEW_TRADES } from "./words"
@@ -13,6 +13,7 @@ export interface LegendItem {
   label: string
   hue: Hue
   look: "line" | "box" | "dot"
+  isAlone: boolean
 }
 
 const LOOKS: Readonly<Record<ChartSeries["style"], LegendItem["look"]>> = {
@@ -28,14 +29,23 @@ const LOOKS: Readonly<Record<ChartSeries["style"], LegendItem["look"]>> = {
   dots: "dot",
 }
 
-/** Every series. A chart with only one has none: its title says what it is. */
-export function legendOf({ panes }: Pick<Chart, "panes">): LegendItem[] {
+/**
+ * Every series. A chart with only one has none: its title says what it is. On paper nobody
+ * presses a name, so panes with one series each have none either.
+ */
+export function legendOf(
+  { panes }: Pick<Chart, "panes">,
+  ink: Ink
+): LegendItem[] {
+  if (ink === "print" && panes.every(({ series }) => series.length === 1))
+    return []
   const items = panes.flatMap(({ series }, pane) =>
     series.map(({ label, hue, style }, at) => ({
       key: keyOf(pane, at),
       label,
       hue,
       look: LOOKS[style],
+      isAlone: series.length === 1,
     }))
   )
   return items.length > 1 ? items : []
@@ -83,8 +93,14 @@ export function hintsOf({ panes }: Pick<Chart, "panes">, ink: Ink): string[] {
         ]
       : []),
     ...(isPrint &&
-    all.some(({ one }) => one.hue === "sign" && one.style !== "cells")
+    all.some(
+      ({ one }) =>
+        one.hue === "sign" && (one.style === "bars" || one.style === "bins")
+    )
       ? ["Hatched: down."]
+      : []),
+    ...(all.some(({ one }) => one.style === "candles")
+      ? ["Hollow candle: up. Full candle: down."]
       : []),
   ]
 }
@@ -92,8 +108,12 @@ export function hintsOf({ panes }: Pick<Chart, "panes">, ink: Ink): string[] {
 const SIZE = { width: 20, height: 12 }
 
 /** A small piece of the series itself. */
-export function swatch({ hue, look }: LegendItem, ink: Ink): Scene {
-  const frame: Pick<Frame, "ink" | "flipped"> = { ink, flipped: false }
+export function swatch({ hue, look, isAlone }: LegendItem, ink: Ink): Scene {
+  const frame: Pick<Frame, "ink" | "flipped" | "isAlone"> = {
+    ink,
+    flipped: false,
+    isAlone,
+  }
   const color = colorOf(PALETTES[ink], hue, 1)
   const middle = SIZE.height / 2
   const line = lineTo([
@@ -119,9 +139,15 @@ export function swatch({ hue, look }: LegendItem, ink: Ink): Scene {
         )
       )
   } else if (ink === "print" && hue !== "sign") {
-    const style = PRINT_STYLES[hue]
+    const style = printStyle(hue, isAlone)
     if (look === "line")
-      marks.push({ kind: "path", d: line, stroke: color, width: 1.1, dash: style.dash })
+      marks.push({
+        kind: "path",
+        d: line,
+        stroke: color,
+        width: 1.1,
+        dash: style.dash,
+      })
     marks.push({
       kind: "path",
       d: shapeOf(

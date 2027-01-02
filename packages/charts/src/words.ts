@@ -60,7 +60,10 @@ export function onAxis(value: number, unit: Unit, step: number): string {
       return `${decimal(value, decimals)}%`
     case "hour":
       return hourName(value)
-    default:
+    case "contracts":
+    case "trades":
+    case "index":
+    case "number":
       return decimal(value, decimals)
   }
 }
@@ -81,9 +84,10 @@ export const UNIT_WORDS: Readonly<Record<Unit, string>> = {
 
 /** "Profit after fees, in dollars": the title of an axis always says its unit. */
 export function axisTitle(unit: Unit, title?: string): string {
-  const words = UNIT_WORDS[unit]
-  if (title === undefined) return words
+  if (title === undefined) return UNIT_WORDS[unit]
+  const words = unit === "edge" ? "Cents" : UNIT_WORDS[unit]
   return unit === "number" ||
+    unit === "index" ||
     unit === "hour" ||
     title.toLowerCase().includes((words.split(" ")[0] ?? "").toLowerCase())
     ? title
@@ -94,8 +98,9 @@ export function axisTitle(unit: Unit, title?: string): string {
 export const momentWords = (ts: number): string =>
   `${dayOfYear(ts)}, ${timeOfDay(ts)}`
 
-export const tradeWords = (trades: number): string =>
-  `${decimal(trades, 0)} ${trades === 1 ? "trade" : "trades"}`
+/** "1 trade", "42 trades", or what else is counted. */
+export const countWords = (count: number, of = "trades"): string =>
+  `${decimal(count, 0)} ${count === 1 ? of.replace(/s$/, "") : of}`
 
 /** Fewer say little: chance alone can make such a result. `COMPARE_TRADES` of the core. */
 export const FEW_TRADES = 30

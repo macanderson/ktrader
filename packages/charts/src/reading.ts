@@ -6,13 +6,7 @@ import type { Layout } from "./layout"
 import { place, valueAt } from "./scale"
 import type { Spot } from "./scene"
 import { isOverTime, namesOf, pointAt, pointsOf } from "./series"
-import {
-  axisTitle,
-  FEW_TRADES,
-  inUnit,
-  momentWords,
-  tradeWords,
-} from "./words"
+import { axisTitle, countWords, FEW_TRADES, inUnit, momentWords } from "./words"
 
 /** A moment, a name, a cell, a bin or a dot. */
 export interface Stop {
@@ -39,6 +33,8 @@ export interface Reading {
   spot: Spot
   /** Points to mark, with their colour. */
   dots: { spot: Spot; hue: Hue; value: number }[]
+  /** The box with the values stands below `band`, as beside it are other names. */
+  isBelow?: boolean
   /** A box to mark, for bars, bins and cells. */
   band: { x: number; y: number; width: number; height: number } | null
 }
@@ -111,11 +107,7 @@ export function nearestStop(
     return stops.findIndex(
       ({ at }) =>
         at ===
-        clamped(
-          Math.floor(wanted),
-          stops[0]?.at ?? 0,
-          stops.at(-1)?.at ?? 0
-        )
+        clamped(Math.floor(wanted), stops[0]?.at ?? 0, stops.at(-1)?.at ?? 0)
     )
   if (style === "dots") {
     let best = -1
@@ -149,12 +141,15 @@ function dotSpot(frame: Frame, { series, which }: Stop): Spot | null {
   return dot ? spotOf(frame, dot.x, dot.y) : null
 }
 
-const few = (trades: number | null | undefined): string | undefined =>
+const few = (
+  trades: number | null | undefined,
+  of?: string
+): string | undefined =>
   trades === null || trades === undefined
     ? undefined
     : trades < FEW_TRADES
-      ? `${tradeWords(trades)}, which is few`
-      : tradeWords(trades)
+      ? `${countWords(trades, of)}, which is few`
+      : countWords(trades, of)
 
 const valueWords = (value: number | null, unit: Unit): string =>
   value === null ? "No data" : inUnit(value, unit)
@@ -182,7 +177,7 @@ function readMoment({ frames }: Layout, ts: number): Reading {
           ? one.bars.find((candle) => candle.ts === ts)
           : undefined
       const more = bar
-        ? `from ${inUnit(bar.open, frame.pane.unit)}, low ${inUnit(bar.low, frame.pane.unit)}, high ${inUnit(bar.high, frame.pane.unit)}`
+        ? `${inUnit(bar.low, frame.pane.unit)} to ${inUnit(bar.high, frame.pane.unit)}`
         : few(point?.trades)
       rows.push({
         label,
@@ -231,7 +226,9 @@ function readName({ frames }: Layout, { at, which }: Stop): Reading {
         const value = one.values[at] ?? null
         const margin = one.style === "bars" ? one.margins?.[at] : null
         const more = [
-          margin ? `give or take ${inUnit(margin, pane.unit).replace(/^\+/, "")}` : null,
+          margin
+            ? `give or take ${inUnit(margin, pane.unit).replace(/^\+/, "")}`
+            : null,
           one.style === "bars" ? few(one.trades?.[at]) : null,
         ].filter((words) => typeof words === "string")
         // The parts of a stack that are not there would only make the list long.
@@ -259,7 +256,10 @@ function readName({ frames }: Layout, { at, which }: Stop): Reading {
       })
   }
   const spot: Spot = band ? [band.x + band.width / 2, band.y] : [0, 0]
-  return { title, rows, spot, dots, band }
+  const isBelow = frames.some(
+    ({ flipped, pane }) => flipped || pane.series[0]?.style === "cells"
+  )
+  return { title, rows, spot, dots, band, isBelow }
 }
 
 function readNumber(frame: Frame, stop: Stop): Reading | null {
@@ -290,7 +290,7 @@ function readNumber(frame: Frame, stop: Stop): Reading | null {
   if (one.style !== "dots") return null
   const dot = one.dots[stop.which ?? 0]
   if (!dot) return null
-  const more = few(dot.trades)
+  const more = few(dot.trades, pane.counted)
   const spot = spotOf(frame, dot.x, dot.y)
   return {
     title: dot.name ?? label,

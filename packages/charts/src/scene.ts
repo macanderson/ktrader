@@ -84,7 +84,10 @@ function markSvg(mark: Mark): string {
 }
 
 /** `label`: what a screen reader says instead. Left out, it skips the picture. */
-export const toSvg = ({ width, height, marks }: Scene, label?: string): string =>
+export const toSvg = (
+  { width, height, marks }: Scene,
+  label?: string
+): string =>
   `<svg xmlns="http://www.w3.org/2000/svg" class="kc-svg" viewBox="0 0 ${short(width)} ${short(height)}" width="${short(width)}" height="${short(height)}" ${label === undefined ? `aria-hidden="true"` : `role="img" aria-label="${escaped(label)}"`}>${marks.map(markSvg).join("")}</svg>`
 
 /* Paths */

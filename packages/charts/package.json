@@ -12,7 +12,8 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests --testTimeout 60000",
-    "embed": "node src/embed/build.mjs"
+    "embed": "node src/embed/build.mjs",
+    "shoot": "node src/embed/shoot.mjs"
   },
   "dependencies": {
     "@ktrader/capabilities": "workspace:*",

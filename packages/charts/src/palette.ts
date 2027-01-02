@@ -92,16 +92,21 @@ export interface PrintStyle {
   fill: "plain" | "rising" | "empty" | "falling" | "level" | "crossed"
 }
 
-export const PRINT_STYLES: Readonly<
-  Record<Exclude<Hue, "sign">, PrintStyle>
-> = {
-  main: { dash: [], mark: "none", fill: "plain" },
-  "line-1": { dash: [7, 3], mark: "circle", fill: "rising" },
-  "line-2": { dash: [2, 2.5], mark: "square", fill: "empty" },
-  "line-3": { dash: [9, 3, 2, 3], mark: "triangle", fill: "falling" },
-  "line-4": { dash: [13, 4], mark: "diamond", fill: "level" },
-  kalshi: { dash: [4, 2], mark: "cross", fill: "crossed" },
-}
+export const PRINT_STYLES: Readonly<Record<Exclude<Hue, "sign">, PrintStyle>> =
+  {
+    main: { dash: [], mark: "none", fill: "plain" },
+    "line-1": { dash: [], mark: "circle", fill: "rising" },
+    "line-2": { dash: [2, 2.5], mark: "square", fill: "empty" },
+    "line-3": { dash: [9, 3, 2, 3], mark: "triangle", fill: "falling" },
+    "line-4": { dash: [13, 4], mark: "diamond", fill: "level" },
+    kalshi: { dash: [4, 2], mark: "cross", fill: "crossed" },
+  }
+
+/** A chart with one line or one kind of bar needs nothing to tell it apart. */
+export const printStyle = (
+  hue: Exclude<Hue, "sign">,
+  isAlone: boolean
+): PrintStyle => PRINT_STYLES[isAlone ? "main" : hue]
 
 /** One colour mixed into another, as "#rrggbb": half see-through without see-through, so that a print and a picture have it too. */
 export function mixed(color: string, into: string, share: number): string {

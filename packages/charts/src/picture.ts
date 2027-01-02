@@ -68,7 +68,7 @@ export function pictureOf(chart: Chart, options: LayoutOptions): Scene {
   if (chart.note !== null) words(chart.note, 13, palette.text)
   const money = chart.money?.map((one) => MONEY_WORDS[one]) ?? []
   if (money.length > 0) words(money.join(" and "), 12, palette.strong, true)
-  const items = legendOf(chart).filter(({ key }) => !hidden?.has(key))
+  const items = legendOf(chart, ink).filter(({ key }) => !hidden?.has(key))
   if (items.length > 0) {
     y += 20
     let x = PAD

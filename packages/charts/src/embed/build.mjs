@@ -5,6 +5,7 @@
  */
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
+import process from "node:process"
 import { fileURLToPath } from "node:url"
 
 import { build } from "esbuild"

@@ -219,8 +219,14 @@ export type ChartSeries = { label: string; hue: Hue } & (
   /** On an axis of numbers: how many lie from `from` up to `to`. */
   | { style: "bins"; bins: { from: number; to: number; value: number }[] }
   | { style: "dots"; dots: ChartDot[] }
-  /** On an axis of names, one line of values for each of `rows`. */
-  | { style: "cells"; rows: string[]; values: Values[]; trades?: Values[] }
+  /** On an axis of names, one line of values for each of `rows`, which `down` names. */
+  | {
+      style: "cells"
+      down: string
+      rows: string[]
+      values: Values[]
+      trades?: Values[]
+    }
 )
 
 /** What a pane goes along. */
@@ -237,6 +243,8 @@ export interface ChartPane {
   across?: Across
   /** The bars of one name stand on each other. Left out: side by side. */
   stacked?: boolean
+  /** What `trades` counts, where it is not trades: "contracts". */
+  counted?: string
   /** A line where both axes are the same: odds that are exactly right. */
   equal?: boolean
   series: ChartSeries[]

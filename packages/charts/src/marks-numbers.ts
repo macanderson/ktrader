@@ -1,6 +1,14 @@
 /** Draws what lies on an axis of numbers: a histogram and the dots of a scatter. */
-import { barMarks, boxOf, colorOf, type Frame, paletteOf, shapeOf, spotOf } from "./frame"
-import { mixed, PRINT_STYLES } from "./palette"
+import {
+  barMarks,
+  boxOf,
+  colorOf,
+  type Frame,
+  paletteOf,
+  shapeOf,
+  spotOf,
+} from "./frame"
+import { mixed, printStyle } from "./palette"
 import { box, dotAt, lineTo, type Mark, type Spot } from "./scene"
 import type { SeriesOf } from "./series"
 
@@ -12,7 +20,7 @@ export const binMarks = (frame: Frame, one: SeriesOf<"bins">): Mark[] =>
     const isLoss = (from + to) / 2 < 0 && one.hue === "sign"
     // A bin counts, so it always grows up. Only its colour says which side of zero it is on.
     return frame.ink === "print" && isLoss
-      ? barMarks(frame, slab, "line-1", value)
+      ? barMarks(frame, slab, "sign", -1, { isEnd: false })
       : [
           {
             kind: "path" as const,
@@ -55,20 +63,27 @@ export function dotMarks(frame: Frame, one: SeriesOf<"dots">): Mark[] {
           },
         ]
   if (frame.ink === "print") {
-    const style = one.hue === "sign" ? "circle" : PRINT_STYLES[one.hue].mark
+    const style =
+      one.hue === "sign" ? "circle" : printStyle(one.hue, frame.isAlone).mark
     const shape = style === "none" ? "circle" : style
     return [
       ...bars,
       {
         kind: "path",
-        d: spots.map((spot) => shapeOf(shape, spot, isMany ? 1.5 : 2.6)).join(""),
+        d: spots
+          .map((spot) => shapeOf(shape, spot, isMany ? 1.5 : 2.6))
+          .join(""),
         stroke: color,
         width: 0.8,
         fill: one.hue === "main" ? color : "#ffffff",
       },
     ]
   }
-  const layer = (stroke: string, width: number, some: readonly Spot[]): Mark => ({
+  const layer = (
+    stroke: string,
+    width: number,
+    some: readonly Spot[]
+  ): Mark => ({
     kind: "path",
     d: some.map(dotAt).join(""),
     stroke,

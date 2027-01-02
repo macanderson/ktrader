@@ -109,7 +109,10 @@ const isEmptySeries = (one: ChartSeries): boolean => {
       return one.bins.every(({ value }) => value === 0)
     case "dots":
       return one.dots.length === 0
-    default:
+    case "line":
+    case "steps":
+    case "area":
+    case "columns":
       return one.points.every(({ value }) => value === null)
   }
 }

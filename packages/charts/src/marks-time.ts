@@ -10,7 +10,7 @@ import {
   shapeOf,
   spotOf,
 } from "./frame"
-import { mixed, PRINT_STYLES } from "./palette"
+import { mixed, printStyle } from "./palette"
 import { place } from "./scale"
 import { box, closed, dotAt, lineTo, type Mark, type Spot } from "./scene"
 import {
@@ -42,7 +42,8 @@ function perPixel(spots: readonly Spot[], most: number): readonly Spot[] {
       if (spot[1] < low[1]) low = spot
       if (spot[1] > high[1]) high = spot
     }
-    const order = low[0] <= high[0] ? [first, low, high, last] : [first, high, low, last]
+    const order =
+      low[0] <= high[0] ? [first, low, high, last] : [first, high, low, last]
     for (const spot of order) if (kept.at(-1) !== spot) kept.push(spot)
   }
   for (const spot of spots) {
@@ -86,7 +87,11 @@ function runsOf(frame: Frame, one: TimeSeries): Spot[][] {
   return runs
 }
 
-export function lineMarks(frame: Frame, one: TimeSeries, place_: number): Mark[] {
+export function lineMarks(
+  frame: Frame,
+  one: TimeSeries,
+  place_: number
+): Mark[] {
   const palette = paletteOf(frame)
   const runs = runsOf(frame, one).map((run) => perPixel(run, frame.box.width))
   return [
@@ -149,7 +154,7 @@ export function strokes(
   const d = runs.map(lineTo).join("")
   if (frame.ink !== "print" || hue === "sign")
     return [{ kind: "path", d, stroke: color, width: 2, round: true }]
-  const style = PRINT_STYLES[hue]
+  const style = printStyle(hue, frame.isAlone)
   const marks: string[] = []
   // Lines that lie on each other have their marks at different places.
   let next = frame.box.x + 24 + place_ * 17
@@ -225,9 +230,7 @@ export function columnMarks(frame: Frame, one: SeriesOf<"columns">): Mark[] {
     return { at: { ...at, x: at.x - width / 2, width }, value: value ?? 0 }
   })
   if (width >= 4)
-    return boxes.flatMap(({ at, value }) =>
-      barMarks(frame, at, one.hue, value)
-    )
+    return boxes.flatMap(({ at, value }) => barMarks(frame, at, one.hue, value))
   const palette = paletteOf(frame)
   return [false, true].map((isDown) => ({
     kind: "path",
@@ -235,6 +238,10 @@ export function columnMarks(frame: Frame, one: SeriesOf<"columns">): Mark[] {
       .filter(({ value }) => value < 0 === isDown)
       .map(({ at }) => box(at.x, at.y, at.width, at.height))
       .join(""),
-    fill: colorOf(palette, one.hue, isDown ? -1 : 1),
+    // So many black lines would be most of the ink of a page.
+    fill:
+      frame.ink === "print"
+        ? "#8c8c8c"
+        : colorOf(palette, one.hue, isDown ? -1 : 1),
   }))
 }

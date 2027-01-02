@@ -38,8 +38,12 @@ export const wordsHtml = (chart: Chart): string =>
   `<div class="kc-words"><span class="kc-title">${escaped(chart.title)}</span>${chart.note === null ? "" : `<span class="kc-note">${escaped(chart.note)}</span>`}${chips(chart)}</div>`
 
 /** `isPressable`: with a button for each series that hides and shows it. */
-export function legendHtml(chart: Chart, ink: Ink, isPressable: boolean): string {
-  const items = legendOf(chart).map((item) => {
+export function legendHtml(
+  chart: Chart,
+  ink: Ink,
+  isPressable: boolean
+): string {
+  const items = legendOf(chart, ink).map((item) => {
     const inner = `${toSvg(swatch(item, ink))}<span>${escaped(item.label)}</span>`
     return `<li>${
       isPressable

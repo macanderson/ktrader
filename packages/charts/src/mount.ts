@@ -48,7 +48,11 @@ function inkOf(element: Element): Exclude<Ink, "print"> {
 
 function addStyle(): void {
   // The app's component brings the same words through React, which marks them so.
-  if (document.querySelector("style[data-ktrader-charts],style[data-href~=ktrader-charts]"))
+  if (
+    document.querySelector(
+      "style[data-ktrader-charts],style[data-href~=ktrader-charts]"
+    )
+  )
     return
   const style = document.createElement("style")
   style.dataset.ktraderCharts = ""
@@ -134,9 +138,18 @@ export function mountChart(element: HTMLElement, chart: Chart): () => void {
     plot.insertAdjacentHTML("beforeend", tipHtml(reading, ink))
     const tip = plot.querySelector<HTMLElement>(".kc-tip")
     if (!tip) return
-    // Beside the line and never under the finger: on the side with more room.
     const [x, y] = reading.spot
     const wide = tip.offsetWidth
+    const { band } = reading
+    if (reading.isBelow && band) {
+      const under = band.y + band.height + 6
+      const isLow = under + tip.offsetHeight > layout.scene.height + 40
+      const top = isLow ? band.y - tip.offsetHeight - 6 : under
+      const centre = Math.min(x, width * 0.75) - wide / 2
+      tip.style.transform = `translate(${Math.round(Math.min(Math.max(0, centre), Math.max(0, width - wide)))}px,${Math.round(top)}px)`
+      return
+    }
+    // Beside the line and never under the finger: on the side with more room.
     const isLeft = x > width / 2
     const left = isLeft ? x - wide - 14 : x + 14
     const most = Math.max(0, layout.scene.height - tip.offsetHeight)
@@ -202,7 +215,8 @@ export function mountChart(element: HTMLElement, chart: Chart): () => void {
       later()
     },
     zoom: (factor, share = 0.5) => {
-      if (layout?.canZoom) controls.look(zoomedView(layout, view, factor, share))
+      if (layout?.canZoom)
+        controls.look(zoomedView(layout, view, factor, share))
     },
     pan: (from, by) => {
       if (layout?.canZoom) controls.look(movedView(layout, from, by))
@@ -300,7 +314,8 @@ export function mountChart(element: HTMLElement, chart: Chart): () => void {
   }
   const toPaper = () => {
     const paper = find(".kc-paper")
-    if (paper && paper.childElementCount === 0) paper.innerHTML = paperHtml(chart)
+    if (paper && paper.childElementCount === 0)
+      paper.innerHTML = paperHtml(chart)
   }
 
   dress()

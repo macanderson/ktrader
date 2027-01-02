@@ -156,7 +156,12 @@ function byDay(): Chart {
       {
         unit: "profit",
         title: "Profit after fees",
-        across: { kind: "names", title: "Day, New York", names: DAYS, ordered: true },
+        across: {
+          kind: "names",
+          title: "Day, New York",
+          names: DAYS,
+          ordered: true,
+        },
         levels: [],
         series: [
           {
@@ -220,7 +225,12 @@ function stacked(): Chart {
         unit: "profit",
         title: "Profit after fees",
         stacked: true,
-        across: { kind: "names", title: "Day, New York", names: days, ordered: true },
+        across: {
+          kind: "names",
+          title: "Day, New York",
+          names: days,
+          ordered: true,
+        },
         levels: [],
         series: (["Yes", "No", "Both sides"] as const).map((label, at) => ({
           label,
@@ -242,7 +252,11 @@ function againstTests(): Chart {
       {
         unit: "edge",
         title: "Profit of a contract",
-        across: { kind: "names", title: "Strategy", names: STRATEGIES.slice(0, 4) },
+        across: {
+          kind: "names",
+          title: "Strategy",
+          names: STRATEGIES.slice(0, 4),
+        },
         levels: [],
         series: [
           {
@@ -289,7 +303,13 @@ function addedUp(count: number): Chart {
         title: "Profit after fees, added up",
         levels: [],
         series: [
-          { label: "Profit", hue: "line-1", style: "area", stepped: true, points: made },
+          {
+            label: "Profit",
+            hue: "line-1",
+            style: "area",
+            stepped: true,
+            points: made,
+          },
         ],
       },
       {
@@ -297,7 +317,13 @@ function addedUp(count: number): Chart {
         title: "Below its best",
         levels: [],
         series: [
-          { label: "Drawdown", hue: "line-2", style: "area", stepped: true, points: below },
+          {
+            label: "Drawdown",
+            hue: "line-2",
+            style: "area",
+            stepped: true,
+            points: below,
+          },
         ],
       },
     ],
@@ -353,13 +379,19 @@ function heatmap(): Chart {
       {
         unit: "profit",
         title: "Profit after fees",
-        across: { kind: "names", title: "Hour, New York", names: HOURS, ordered: true },
+        across: {
+          kind: "names",
+          title: "Hour, New York",
+          names: HOURS,
+          ordered: true,
+        },
         levels: [],
         series: [
           {
             label: "Profit",
             hue: "sign",
             style: "cells",
+            down: "Weekday",
             rows: WEEKDAYS,
             values,
             trades: values.map((row) =>
@@ -441,6 +473,7 @@ function calibration(): Chart {
         unit: "percent",
         title: "How often it happened",
         equal: true,
+        counted: "contracts",
         across: { kind: "numbers", title: "Odds", unit: "percent" },
         levels: [],
         series: [
@@ -477,7 +510,11 @@ function given(): Chart {
       {
         unit: "percent",
         title: "Growth a day",
-        across: { kind: "names", title: "Idea", names: ["One", "Two", "Three"] },
+        across: {
+          kind: "names",
+          title: "Idea",
+          names: ["One", "Two", "Three"],
+        },
         levels: [],
         series: [
           {

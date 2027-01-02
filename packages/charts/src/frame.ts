@@ -6,8 +6,8 @@ import {
   mixed,
   type Palette,
   PALETTES,
-  PRINT_STYLES,
   type PrintStyle,
+  printStyle,
 } from "./palette"
 import { place, type Scale } from "./scale"
 import { box, hatch, type Mark, type Spot } from "./scene"
@@ -29,7 +29,11 @@ export interface Frame {
   values: Scale
   /** Names from top to bottom and bars to the right, where the names are too long to stand below. */
   flipped: boolean
+  /** A flipped one on a phone: each name stands above its bars. */
+  isNarrow: boolean
   ink: Ink
+  /** Its pane has one series only. */
+  isAlone: boolean
   /** Places of the series that are shown. */
   shown: readonly number[]
 }
@@ -77,8 +81,16 @@ export const colorOf = (
     : palette.series[hue]
 
 /** On paper a gain is light grey and a loss is hatched. */
-const fillOf = (hue: Hue, value: number): PrintStyle["fill"] =>
-  hue === "sign" ? (value < 0 ? "rising" : "plain") : PRINT_STYLES[hue].fill
+const fillOf = (
+  hue: Hue,
+  value: number,
+  isAlone: boolean
+): PrintStyle["fill"] =>
+  hue === "sign"
+    ? value < 0
+      ? "rising"
+      : "plain"
+    : printStyle(hue, isAlone).fill
 
 const CORNER = 3
 
@@ -156,7 +168,7 @@ export function barMarks(
     stroke: color,
     width: 0.5,
   })
-  switch (fillOf(hue, value)) {
+  switch (fillOf(hue, value, frame.isAlone)) {
     case "plain":
       return [{ ...outline, fill: isFew ? "#ffffff" : "#e2e2e2" }]
     case "empty":

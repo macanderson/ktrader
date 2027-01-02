@@ -15,11 +15,7 @@ function leastOf({ frames, whole }: Layout): number {
   return Number.isFinite(step) ? Math.min(all, step * 5) : all / 100
 }
 
-const within = (
-  from: number,
-  size: number,
-  whole: View
-): View | null => {
+const within = (from: number, size: number, whole: View): View | null => {
   const all = whole.to - whole.from
   if (size >= all * 0.999) return null
   const start = Math.min(whole.to - size, Math.max(whole.from, from))

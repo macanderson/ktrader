@@ -20,8 +20,10 @@ export function alongOf(
   }
   const all = panes.flatMap((pane, index) =>
     // A chart with every line switched off keeps its axis.
-    (shown[index]?.length ? shown[index] : pane.series.map((_, at) => at))
-      .flatMap((at) => pane.series[at] ?? [])
+    (shown[index]?.length
+      ? shown[index]
+      : pane.series.map((_, at) => at)
+    ).flatMap((at) => pane.series[at] ?? [])
   )
   for (const one of all) {
     if (one.style === "bins")

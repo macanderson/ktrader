@@ -35,6 +35,19 @@ export function overlayHtml(
         stroke: palette.axis,
         width: 1,
       })
+  const [dot] = dots
+  const [first] = frames
+  // A dot is read on both axes.
+  if (!band && dot && first?.pane.across?.kind === "numbers")
+    marks.push({
+      kind: "path",
+      d: lineTo([
+        [first.box.x, dot.spot[1]],
+        [first.box.x + first.box.width, dot.spot[1]],
+      ]),
+      stroke: palette.axis,
+      width: 1,
+    })
   for (const { spot: at, hue, value } of dots)
     marks.push(
       {

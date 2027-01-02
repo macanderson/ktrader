@@ -4,7 +4,7 @@
  */
 import type { Chart, ChartPane } from "@ktrader/capabilities/chart"
 
-import { axisMarks, flips, gutterOf } from "./axes"
+import { axisMarks, flips, gutterOf, isNarrow, NAME_ROOM } from "./axes"
 import { alongOf, valuesOf } from "./domain"
 import { type Frame, paletteOf } from "./frame"
 import { seriesMarks } from "./marks"
@@ -39,6 +39,8 @@ export interface Layout {
 const TITLE_ROOM = 22
 const PANE_GAP = 16
 const LEAST_CELL = 19
+/** The smallest part of a pane that a value label beside a bar needs. */
+const LABEL = 50
 
 /** A heatmap that is too narrow stands on its other side: seven weekdays fit a phone, and 24 hours do not. */
 function turned(pane: ChartPane, width: number): ChartPane {
@@ -55,10 +57,11 @@ function turned(pane: ChartPane, width: number): ChartPane {
     across.names.map((_, name) => rows.map((row) => row[name] ?? null))
   return {
     ...pane,
-    across: { ...across, names: cells.rows },
+    across: { ...across, title: cells.down, names: cells.rows },
     series: [
       {
         ...cells,
+        down: across.title,
         rows: across.names,
         values: flip(cells.values),
         ...(cells.trades && { trades: flip(cells.trades) }),
@@ -76,10 +79,16 @@ function heightOf(
 ): number {
   const [first] = pane.series
   if (first?.style === "cells")
-    return first.rows.length * Math.min(34, Math.max(20, 240 / first.rows.length))
+    return (
+      first.rows.length * Math.min(34, Math.max(20, 240 / first.rows.length))
+    )
   if (flipped && pane.across?.kind === "names") {
     const bars = pane.stacked ? 1 : pane.series.length
-    return Math.max(80, pane.across.names.length * Math.max(26, 15 * bars + 8))
+    const room = Math.max(26, 15 * bars + 8)
+    return Math.max(
+      60,
+      pane.across.names.length * (room + (isNarrow(width) ? NAME_ROOM : 0))
+    )
   }
   if (pane.equal) return Math.min(340, Math.max(220, width * 0.72))
   return index === 0 ? Math.min(280, Math.max(210, width * 0.42)) : 104
@@ -121,7 +130,11 @@ export function layoutChart(chart: Chart, options: LayoutOptions): Layout {
       : Math.max(0.35, (options.height - fixed) / Math.max(1, wanted))
 
   const values = panes.map((pane, index) =>
-    valuesOf(pane, shown[index] ?? [], along)
+    labelled(
+      valuesOf(pane, shown[index] ?? [], along),
+      flipped[index] === true,
+      width
+    )
   )
   // One gutter for all, so that the same moment lies at the same place in each pane.
   const sides = {
@@ -154,6 +167,8 @@ export function layoutChart(chart: Chart, options: LayoutOptions): Layout {
       box,
       ink,
       flipped: isFlipped,
+      isNarrow: isFlipped && isNarrow(width),
+      isAlone: pane.series.length === 1,
       along: scaleOf([along.from, along.to], isFlipped ? downward : rightward),
       values: scaleOf(range, isFlipped ? rightward : upward),
       shown: shown[index] ?? [],
@@ -178,6 +193,16 @@ export function layoutChart(chart: Chart, options: LayoutOptions): Layout {
     whole,
     canZoom,
   }
+}
+
+/** A loss has its number on the left of its bar. Names are there too, so it needs room of its own. */
+function labelled(
+  [from, to]: [number, number],
+  flipped: boolean,
+  width: number
+): [number, number] {
+  if (!flipped || from >= 0) return [from, to]
+  return [from - ((to - from) * LABEL) / Math.max(150, width * 0.6), to]
 }
 
 /** Dots and ends of lines at the very edge are whole. Only what was zoomed out of view is cut. */
@@ -237,4 +262,3 @@ export const isTimed = ({ panes }: Pick<Chart, "panes">): boolean =>
   panes.every(
     ({ across, series }) => across === undefined && series.every(isOverTime)
   )
-

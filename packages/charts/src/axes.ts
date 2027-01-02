@@ -9,6 +9,11 @@ import { axisTitle, clockWords, onAxis } from "./words"
 
 const SIZE = 11
 
+/** Too narrow for names beside bars: they stand above them then, where they fit whole. */
+export const isNarrow = (width: number): boolean => width < 480
+/** What such a name takes of the height of its bars. */
+export const NAME_ROOM = 15
+
 export interface Gutter {
   left: number
   /** Null: as much as the values need. */
@@ -51,7 +56,9 @@ export function gutterOf(
     }
   if (flipped)
     return {
-      left: Math.min(width * 0.4, longest(namesOf(pane)) + 10),
+      left: isNarrow(width)
+        ? 0
+        : Math.min(width * 0.4, longest(namesOf(pane)) + 10),
       right: 46,
       bottom: 20,
     }
@@ -103,8 +110,7 @@ export function axisMarks(
             fitted(row, SIZE, box.x - 6),
             box.x - 7,
             box.y +
-              ((at + 0.5) * box.height) /
-                Math.max(1, namesCount(pane)) +
+              ((at + 0.5) * box.height) / Math.max(1, namesCount(pane)) +
               4,
             "end"
           )
@@ -191,12 +197,21 @@ export function axisMarks(
     if (flipped)
       over.push(
         ...namesOf(pane).map((name, at) =>
-          text(
-            fitted(name, SIZE, box.x - 8),
-            box.x - 8,
-            place(frame.along, at + 0.5) + 4,
-            "end"
-          )
+          frame.isNarrow
+            ? {
+                ...text(
+                  fitted(name, SIZE, box.width),
+                  1,
+                  place(frame.along, at) + 12
+                ),
+                halo: palette.surface,
+              }
+            : text(
+                fitted(name, SIZE, box.x - 8),
+                box.x - 8,
+                place(frame.along, at + 0.5) + 4,
+                "end"
+              )
         )
       )
     else over.push(...nameLabels(frame, text))
@@ -244,12 +259,20 @@ function nameLabels(frame: Frame, text: Text): TextMark[] {
       text(
         words,
         Math.min(box.x + box.width + 6 - half, Math.max(half, x)),
-        box.y + box.height + 15,
+        box.y + box.height + 16,
         "middle"
       ),
     ]
   })
-  const title = pane.across?.title ?? ""
+  const [first] = pane.series
+  const title = [
+    pane.across?.title ?? "",
+    ...(first?.style === "cells"
+      ? [`Down: ${first.down.toLowerCase().replace("new york", "New York")}`]
+      : []),
+  ]
+    .filter((words) => words !== "")
+    .join(". ")
   return title === "" ? labels : [...labels, below(frame, text, title)]
 }
 
@@ -296,7 +319,7 @@ function acrossLabels(frame: Frame, text: Text): TextMark[] {
     )
     if (x - half < end + 6) return []
     end = x + half
-    return [text(words, x, box.y + box.height + 15, "middle")]
+    return [text(words, x, box.y + box.height + 16, "middle")]
   })
   const { across } = pane
   return [

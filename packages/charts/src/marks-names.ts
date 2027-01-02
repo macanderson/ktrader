@@ -9,8 +9,9 @@ import {
   paletteOf,
   spotOf,
 } from "./frame"
+import { NAME_ROOM } from "./axes"
 import { strokes } from "./marks-time"
-import { mixed, PRINT_STYLES } from "./palette"
+import { mixed, printStyle } from "./palette"
 import { place } from "./scale"
 import { box, dotAt, lineTo, type Mark, type Spot, widthOf } from "./scene"
 import type { SeriesOf } from "./series"
@@ -27,7 +28,9 @@ export function allBars(frame: Frame): Mark[] {
     return one?.style === "bars" ? [one] : []
   })
   if (bars.length === 0) return []
-  const band = bandOf(frame)
+  // On a phone the name of a bar stands above it, and takes its part of the band.
+  const above = frame.isNarrow ? NAME_ROOM : 0
+  const band = bandOf(frame) - above
   const room = Math.min(0.78, 1 - 2 / band)
   const isStacked = pane.stacked === true
   const count = isStacked ? 1 : bars.length
@@ -44,9 +47,11 @@ export function allBars(frame: Frame): Mark[] {
       const from = isStacked ? sums[side] : 0
       const to = from + value
       sums[side] = to
-      const shift = isStacked
-        ? 0
-        : (number - (count - 1) / 2) * (thick + Math.min(2, thick / 4))
+      const shift =
+        above / 2 +
+        (isStacked
+          ? 0
+          : (number - (count - 1) / 2) * (thick + Math.min(2, thick / 4)))
       const at = boxOf(frame, [name + 0.5, name + 0.5], [from, to])
       const size = frame.flipped ? "height" : "width"
       const edge = frame.flipped ? "y" : "x"
@@ -87,9 +92,10 @@ export function allBars(frame: Frame): Mark[] {
         })
       }
       // The number stands at the end of its bar, where there is room.
-      if (isStacked || margin !== null) continue
+      if (isStacked) continue
       const text = inUnit(value, pane.unit)
-      const [x, y] = spotOf(frame, middle, value)
+      const reach = value + (value < 0 ? -1 : 1) * (margin ?? 0)
+      const [x, y] = spotOf(frame, middle, reach)
       if (frame.flipped) {
         if (thick >= 9)
           marks.push({
@@ -120,7 +126,7 @@ export function joinedMarks(
     if (value === null) runs.push([])
     else runs.at(-1)?.push(spotOf(frame, name + 0.5, value))
   const dots = runs.flat()
-  const style = one.hue === "sign" ? null : PRINT_STYLES[one.hue]
+  const style = one.hue === "sign" ? null : printStyle(one.hue, frame.isAlone)
   return [
     ...strokes(frame, one.hue, runs, place_),
     ...(frame.ink === "print" && style?.mark !== "none"
@@ -149,11 +155,19 @@ export function cellMarks(frame: Frame, one: SeriesOf<"cells">): Mark[] {
   const { pane, box: at } = frame
   const all = one.values.flat().flatMap((value) => value ?? [])
   const most = Math.max(...all.map(Math.abs), 0)
-  const isSigned = pane.unit === "profit" || pane.unit === "edge" || all.some((value) => value < 0)
+  const isSigned =
+    pane.unit === "profit" ||
+    pane.unit === "edge" ||
+    all.some((value) => value < 0)
   const width = bandOf(frame)
   const height = at.height / one.rows.length
   const marks: Mark[] = []
-  const step = most / 20
+  // All with the same decimals, or none of them: the largest ones must not be those without a number.
+  const step = [0.1, 1].find((one) =>
+    all.every(
+      (value) => widthOf(onAxis(value, pane.unit, one), 10) <= width - 3
+    )
+  )
   for (const [row, values] of one.values.entries())
     for (const [name, value] of values.entries()) {
       const x = place(frame.along, name)
@@ -168,13 +182,16 @@ export function cellMarks(frame: Frame, one: SeriesOf<"cells">): Mark[] {
       }
       const share = most === 0 ? 0 : Math.abs(value) / most
       const color = colorOf(palette, isSigned ? "sign" : "line-1", value)
-      const text = onAxis(value, pane.unit, step >= 1 ? 1 : 0.1)
-      const isReadable =
-        widthOf(text, 10) <= cell.width - 2 && cell.height >= 14
+      const text = onAxis(value, pane.unit, step ?? 1)
+      const isReadable = step !== undefined && cell.height >= 14
       if (frame.ink === "print") {
         // Ink goes by the size of a square: full for a gain, empty for a loss.
-        const side = Math.sqrt(share) * Math.min(cell.width, isReadable ? cell.height - 14 : cell.height) * 0.9
-        const middle = cell.y + (isReadable ? (cell.height - 12) / 2 : cell.height / 2)
+        const side =
+          Math.sqrt(share) *
+          Math.min(cell.width, isReadable ? cell.height - 14 : cell.height) *
+          0.9
+        const middle =
+          cell.y + (isReadable ? (cell.height - 12) / 2 : cell.height / 2)
         marks.push(
           { kind: "path", d, stroke: palette.grid, width: 0.5 },
           {

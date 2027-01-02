@@ -22,6 +22,8 @@ const column = (label: string, unit: Unit): Column => ({
   label,
   unit,
 })
+const capital = (word: string): string =>
+  word.slice(0, 1).toUpperCase() + word.slice(1)
 const words = (label: string): Column => ({ head: label, label, unit: "words" })
 
 function timeTable({ title, panes }: Chart): Table {
@@ -52,7 +54,7 @@ function paneTable(pane: ChartPane, title: string): Table {
   if (first?.style === "cells")
     return {
       caption,
-      columns: [words(""), ...names.map((name) => column(name, unit))],
+      columns: [words(first.down), ...names.map((name) => column(name, unit))],
       rows: first.rows.map((row, at) => [
         row,
         ...names.map((_, name) => first.values[at]?.[name] ?? null),
@@ -123,7 +125,9 @@ function paneTable(pane: ChartPane, title: string): Table {
       ...(has.range
         ? [column("Likely from", unit), column("Likely to", unit)]
         : []),
-      ...(has.trades ? [column("Trades", "trades")] : []),
+      ...(has.trades
+        ? [column(capital(pane.counted ?? "trades"), "trades")]
+        : []),
     ],
     rows: dots.map(({ dot, of }) => [
       of,
