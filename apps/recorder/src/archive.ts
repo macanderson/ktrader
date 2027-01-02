@@ -542,9 +542,20 @@ export class Archive {
       return
     }
     const path = this.pathOf(name)
-    if (existsSync(path)) await store.putFile(name, path)
+    const isHere = existsSync(path)
+    if (isHere) await store.putFile(name, path)
     else await this.copyAcross(copy, store, entry)
-    const stored = await store.checksum(name)
+    let stored = await store.checksum(name)
+    // The file was damaged on this machine after the other store got it whole. A file that is whole here was damaged on its way.
+    if (
+      isHere &&
+      stored !== entry.sha256 &&
+      this.otherWith(copy, entry) &&
+      (await fileChecksum(path)) !== entry.sha256
+    ) {
+      await this.copyAcross(copy, store, entry)
+      stored = await store.checksum(name)
+    }
     if (stored !== entry.sha256)
       throw new Error(
         `${name} reads back from the ${store.label} with another checksum.`
@@ -565,15 +576,19 @@ export class Archive {
     for (const other of COPIES) if (other !== copy) this.kick(other)
   }
 
-  /** The file is gone from this machine. Take it from the other store, if that one has it. */
+  /** The other store, if it has the file. */
+  private otherWith(copy: Copy, entry: FileEntry): FileStore | null {
+    const other = COPIES.find((one) => one !== copy && entry.copies[one])
+    return (other && this.stores[other]) ?? null
+  }
+
+  /** The file is gone from this machine, or damaged. Take it from the other store, if that one has it. */
   private async copyAcross(
     copy: Copy,
     store: FileStore,
     entry: FileEntry
   ): Promise<void> {
-    const other = COPIES.find((one) => one !== copy && entry.copies[one])
-    const source = other && this.stores[other]
-    const body = source ? await source.read(entry.name) : null
+    const body = (await this.otherWith(copy, entry)?.read(entry.name)) ?? null
     if (!body)
       throw new Error(
         `${entry.name} is no longer on this machine and in no other store.`
