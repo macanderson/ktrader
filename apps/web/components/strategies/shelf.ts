@@ -3,6 +3,7 @@
  * tested on, how it did there, and in which order they stand. Pure: `shelf-list.tsx` shows it.
  */
 import type { KScores } from "@ktrader/core/account"
+import { countsForSide } from "@ktrader/core/bots/list"
 import {
   type Average,
   COMPARE_DAYS,
@@ -40,7 +41,7 @@ export interface ShelfRow {
   row: StrategyRow
   /** The first contract type by the order of the list, then the others. */
   lines: ShelfLine[]
-  /** Each bot that has it on one of these contracts, and whether it trades it now. */
+  /** Each side with a bot that has it on one of these contracts, and whether one trades it now. */
   bots: { side: BotSide; isRunning: boolean }[]
 }
 
@@ -122,13 +123,20 @@ const COMPARE: Record<Order, (a: ShelfLine, b: ShelfLine) => number> = {
   }),
 }
 
-/** A bot can have a strategy on one asset class and not on another one that it is tested on. */
+/**
+ * The badges of a side are about the bots that `countsForSide` counts: nearly every strategy has a
+ * paper bot of its own besides, which would say nothing here. A bot can have a strategy on one
+ * asset class and not on another one that it is tested on.
+ */
 function botsOf(
   { duty }: StrategyRow,
   lines: readonly ShelfLine[]
 ): ShelfRow["bots"] {
-  const here = duty.filter(({ series }) =>
-    lines.some(({ facts }) => facts.series === series)
+  const here = duty.filter(
+    // A backend that is some minutes older leaves `bot` out and lists the two from before the list alone.
+    ({ bot, side, series }: StrategyRow["duty"][number] & { bot?: string }) =>
+      countsForSide({ id: bot ?? side, side }) &&
+      lines.some(({ facts }) => facts.series === series)
   )
   return SIDES.flatMap(({ value: side }) => {
     const its = here.filter((one) => one.side === side)

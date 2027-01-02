@@ -1,5 +1,6 @@
 "use client"
 
+import { countsForSide, isOldBot } from "@ktrader/core/bots/list"
 import { curveOf } from "@ktrader/core/strategy/track"
 import { type ContractChoice, isChosen } from "@ktrader/kalshi/contract-choice"
 import { Button } from "@ktrader/ui/components/button"
@@ -19,16 +20,24 @@ const noonOf = (day: string): number => Date.parse(`${day}T17:00:00Z`)
 
 const FIRST_TRACKS = 6
 
+/** What a backend that is some minutes older than the page sends has neither field (`docs/web-on-aws.md`, "New versions"), and is about the two bots from before the list. */
+type Told = Omit<NamedTrack, "bot" | "name"> &
+  Partial<Pick<NamedTrack, "bot" | "name">>
+
+const counts = ({ side, bot = side }: Told): boolean =>
+  countsForSide({ id: bot, side })
+
 /**
  * The stored record: day by day what the bots made beside what the tests had promised
- * before that day. A test that is made again later changes nothing in it.
+ * before that day. The curve is that of the bots that `countsForSide` counts. Every other
+ * paper bot has lines of its own below theirs. A test that is made again later changes nothing in it.
  */
 export function TrackRecord({
   tracks: all,
   choice,
 }: {
   /** Null when they could not be read. */
-  tracks: readonly NamedTrack[] | null
+  tracks: readonly Told[] | null
   choice: ContractChoice
 }) {
   const chosen = (all ?? []).filter(({ series }) => isChosen(choice, series))
@@ -37,14 +46,16 @@ export function TrackRecord({
   // Real money first, unless only the paper bot has traded these.
   const side =
     picked ?? (chosen.some((one) => one.side === "real") ? "real" : "paper")
-  const tracks = chosen.filter((one) => one.side === side)
-  const curve = curveOf(tracks)
+  const own = chosen.filter((one) => one.side === side)
+  const counted = own.filter(counts)
+  const tracks = [...counted, ...own.filter((one) => !counts(one))]
+  const curve = curveOf(counted)
   const shown = isAll ? tracks : tracks.slice(0, FIRST_TRACKS)
   const name = SIDES.find(({ value }) => value === side)?.label ?? ""
   return (
     <Panel
       title="Live against the tests"
-      explain="What the bots made, beside what the tests promised for the same trades. Each day is written down once: a test that is made again later changes nothing in it."
+      explain="What the bots made, beside what the tests promised for the same trades. On paper the line is that of the main bot alone, and the others stand below it by name. Each day is written down once: a test that is made again later changes nothing in it."
       action={
         <Segmented
           label="Whose money"
@@ -64,7 +75,7 @@ export function TrackRecord({
               }
             : {
                 title: "Nothing on record yet",
-                description: `Every day with a trade of the ${side === "real" ? "real-money" : "paper"} bot is added here.`,
+                description: `Every day with a trade ${side === "real" ? "with real money" : "on paper"} is added here.`,
               })}
         />
       ) : (
@@ -84,7 +95,7 @@ export function TrackRecord({
             <ul className="divide-y border-y">
               {shown.map((track) => (
                 <TrackRow
-                  key={`${track.strategy} ${track.series}`}
+                  key={`${track.bot} ${track.strategy} ${track.series}`}
                   track={track}
                 />
               ))}
@@ -107,10 +118,11 @@ export function TrackRecord({
 }
 
 function TrackRow({
-  track: { title, facts, live, against, comparison, from, through },
+  track: { side, bot = side, name, ...track },
 }: {
-  track: NamedTrack
+  track: Told
 }) {
+  const { title, facts, live, against, comparison, from, through } = track
   const [start, end] = [from, through].map((day) => dayOfYear(noonOf(day)))
   return (
     <li className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-1 py-3">
@@ -122,6 +134,9 @@ function TrackRow({
           </span>
         </p>
         <p className="text-ui text-pretty text-soft">{title}</p>
+        {name !== undefined && !isOldBot(bot) && (
+          <p className="text-xs text-muted-foreground">Bot: {name}</p>
+        )}
       </div>
       <EdgeVerdict kind={comparison.kind} words="short" />
       <p className="col-span-full text-xs text-muted-foreground tabular-nums">

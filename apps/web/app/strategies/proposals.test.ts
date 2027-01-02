@@ -11,6 +11,8 @@ import { describe, expect, it } from "vitest"
 
 import { type ProposalReading, proposalsFor } from "./proposals"
 
+const REAL = { id: "real", name: "Real money", side: "real" } as const
+const PAPER = { id: "paper", name: "Paper", side: "paper" } as const
 const NOW = Date.UTC(2026, 11, 29, 19)
 const versionOf = (id: string) => {
   const found = findVersion(id)
@@ -59,7 +61,7 @@ const leg = (id: string, rule: Rule, series: string): PlanLeg => ({
 describe("the proposals for a bot", () => {
   it("names the better version and assigns it alone where the plan is one rule", () => {
     const [proposal, ...more] = proposalsFor(
-      "real",
+      REAL,
       reading(planFor(ON_DUTY.rule)),
       evidence
     )
@@ -81,7 +83,7 @@ describe("the proposals for a bot", () => {
   it("never proposes one that the owner deleted", () => {
     const on = reading(planFor(ON_DUTY.rule))
     const names = (...gone: string[]) =>
-      proposalsFor("real", on, evidence, new Set(gone))
+      proposalsFor(REAL, on, evidence, new Set(gone))
     expect(names(ON_DUTY.hash)).toHaveLength(1)
     expect(names(BETTER.hash)).toEqual([])
   })
@@ -94,7 +96,7 @@ describe("the proposals for a bot", () => {
       leg("own", own, "KXSOL15M"),
     ]
     const [proposal] = proposalsFor(
-      "paper",
+      PAPER,
       reading({ kind: "set", legs }),
       evidence
     )
@@ -134,7 +136,7 @@ describe("the proposals for a bot", () => {
       versionOf("learned-odds@13"),
     ]
     const found = proposalsFor(
-      "real",
+      REAL,
       reading({
         kind: "set",
         legs: [
@@ -176,6 +178,6 @@ describe("the proposals for a bot", () => {
       reading(planFor(ON_DUTY.rule), { status: { engine: 1 } }),
     ],
   ])("proposes nothing for %s", (_, one) => {
-    expect(proposalsFor("real", one, evidence)).toEqual([])
+    expect(proposalsFor(REAL, one, evidence)).toEqual([])
   })
 })

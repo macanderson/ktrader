@@ -24,8 +24,10 @@ COPY . .
 # Only what the stream needs to run: itself and the packages it uses, without the
 # tools for testing. The download cache is removed in the same step, so it does
 # not stay in the image.
+# Then pnpm and npm go too: nothing runs them any more, and each brings a hundred packages.
 RUN pnpm install --frozen-lockfile --prod --filter "stream..." \
-  && rm -rf "$(pnpm store path)" /root/.cache
+  && rm -rf "$(pnpm store path)" /root/.cache \
+  && npm uninstall --global pnpm npm && rm -rf /root/.npm
 
 ENV NODE_ENV=production
 

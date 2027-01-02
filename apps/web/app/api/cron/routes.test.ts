@@ -8,7 +8,8 @@
  * 4. /api/cron/news
  * 5. /api/cron/repair
  * 6. /api/cron/books
- * 7. /api/cron/scores, /api/cron/track, /api/cron/odds-skill, /api/cron/bot-records and /api/cron/statements
+ * 7. /api/cron/scores, /api/cron/track, /api/cron/odds-skill, /api/cron/bot-records,
+ *    /api/cron/bench-moves and /api/cron/statements
  * 8. /api/cron/candidates
  * 9. /api/cron/watch
  * 10. /api/cron/shepherd
@@ -55,6 +56,7 @@ import { saveDays, steady } from "@ktrader/live/testing/gap-days"
 import { leaveNightlyTrust } from "@ktrader/live/testing/nights"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import type { BenchMovesDid } from "../../../server/bench-moves-job"
 import type * as Sharing from "../../../server/sharing/owner"
 import type { ShepherdDid } from "../../../server/shepherd/job"
 import type { StatementsDid } from "../../../server/statement-job"
@@ -98,6 +100,7 @@ const ROUTES: Record<string, () => Promise<{ GET: Handler }>> = {
   track: () => import("./track/route"),
   "odds-skill": () => import("./odds-skill/route"),
   "bot-records": () => import("./bot-records/route"),
+  "bench-moves": () => import("./bench-moves/route"),
   statements: () => import("./statements/route"),
   watch: () => import("./watch/route"),
   candidates: () => import("./candidates/route"),
@@ -357,6 +360,16 @@ describe("GET /api/cron/bot-records", () => {
   })
 })
 
+describe("GET /api/cron/bench-moves", () => {
+  it("writes nothing without a database", async () => {
+    connect(blobLike())
+    const { status, report } = await call<BenchMovesDid>("bench-moves")
+    expect(status).toBe(200)
+    expect(report.missing).toEqual(["database"])
+    expect(report.did).toEqual({ state: "no_database" })
+  })
+})
+
 describe("GET /api/cron/statements", () => {
   it("keeps nothing without a database: nobody could say who placed an order", async () => {
     connect(blobLike())
@@ -561,6 +574,7 @@ describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => 
       "track",
       "odds-skill",
       "bot-records",
+      "bench-moves",
       "watch",
       "candidates",
     ]) {
@@ -572,6 +586,7 @@ describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => 
         | TrackDid
         | OddsSkillDid
         | BotRecordsDid
+        | BenchMovesDid
         | WatchDid
         | CandidatesDid
       >(job)

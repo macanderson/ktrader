@@ -12,6 +12,7 @@ import type {
   BenchMade,
   StrategyBench,
 } from "@/server/capabilities/bench"
+import type { BenchMoveTold } from "@/server/capabilities/bench-moves"
 
 const SERIES = [
   ["SAMPLE-A", "Sample coin A"],
@@ -47,17 +48,28 @@ const bot = (
 
 const NOTHING: BenchEvidence = { bots: [], candidate: null, givenUp: null }
 
+/** When the made-up log began. */
+const BEGAN = "2026-12-28T09:35:00.000Z"
+
 const leg = (
   name: string,
   on: 0 | 1 | 2 | null,
   evidence: Partial<BenchEvidence>,
   shown: Partial<Pick<BenchLegTold, "expected" | "arrived">> = {}
 ): BenchLegTold => {
+  const moved = MOVES.find(
+    (move) => move.name === name && move.contracts === on
+  )
   const whole = { ...NOTHING, ...evidence }
   const [series, contracts] = on === null ? [null, null] : SERIES[on]
   return {
     ...{ ref: null, version: null, name, series, contracts },
     ...benchLegState(whole, []),
+    since:
+      on === null
+        ? null
+        : { at: moved?.at ?? BEGAN, isFirstSeen: moved === undefined },
+    whyNoSince: null,
     bots: whole.bots.map((one) => ({
       ...{ id: one.id, name: one.name, money: one.side },
       ...{ isOn: one.isOn, isRunning: one.isRunning },
@@ -76,6 +88,32 @@ const test = (each: number, margin: number, tradesADay: number) => ({
   ...made(tradesADay * 30, 30, each, margin),
   ...{ from: "nightly_test" as const, tradesADay },
 })
+
+/** The newest first. Each leg stands where its last one went: `practiceBench`. */
+const MOVES: readonly (Pick<BenchMoveTold, "at" | "name" | "from"> & {
+  contracts: 0 | 1 | 2
+  numbers?: BenchMoveTold["numbers"]
+})[] = [
+  {
+    ...{ at: "2026-12-30T13:35:00.000Z", name: "Sample momentum 2" },
+    ...{ contracts: 1, from: "live" },
+    numbers: {
+      stakePercent: 5,
+      stakeBeganAtPercent: 100,
+      restsBelowPercent: 10,
+    },
+  },
+  {
+    ...{ at: "2026-12-29T19:35:00.000Z", name: "Sample late buy 1" },
+    ...{ contracts: 0, from: "candidate" },
+    numbers: { wealth: 50, needs: 40 },
+  },
+  {
+    ...{ at: "2026-12-29T09:35:00.000Z", name: "Sample quiet hour 3" },
+    ...{ contracts: 1, from: "paper" },
+    numbers: { wealth: 1, needs: 120 },
+  },
+]
 
 const LEGS: readonly BenchLegTold[] = [
   leg(
@@ -146,6 +184,24 @@ const LEGS: readonly BenchLegTold[] = [
   ...[1, 2, 3].map((n) => leg(`Sample reversal ${n.toString()}`, null, {})),
 ]
 
+const practiceMoves = (): BenchMoveTold[] =>
+  MOVES.flatMap(({ contracts: on, ...move }) => {
+    const [series, contracts] = SERIES[on]
+    const its = LEGS.find(
+      (one) => one.name === move.name && one.series === series
+    )
+    if (!its) return []
+    const { state: to, because, bots } = its
+    return [
+      {
+        ...{ numbers: {}, ...move, ref: null, version: null },
+        ...{ series, contracts, to, condition: because.condition },
+        ...{ why: because.text, candidate: null, experiment: null },
+        ...{ bots: bots.map(({ id }) => id), by: "practice" },
+      },
+    ]
+  })
+
 export const practiceBench = (): StrategyBench => {
   const legs = furthestFirst(LEGS)
   const counted = (one: BenchMade | null) =>
@@ -168,5 +224,6 @@ export const practiceBench = (): StrategyBench => {
     series: SERIES.map(([series]) => series),
     found: legs.length,
     legs,
+    ...{ moves: practiceMoves(), movesNote: null },
   }
 }

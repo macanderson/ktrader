@@ -61,7 +61,7 @@ it("says what the bot trades now once a change was refused for it", () => {
     /What the bot trades now Bitcoin, 15-minute up or down: Learned odds 12.*, 100% of the stake/
   )
   expect(now(null)).toContain("Nothing is assigned to it.")
-  expect(now(null, "real-money bot")).toContain(
+  expect(now(null, "the real-money bot")).toContain(
     "What the real-money bot trades now"
   )
   expect(now(PAPER_RUN_PLAN)).toContain("It is on the paper run.")

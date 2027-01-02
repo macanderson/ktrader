@@ -211,7 +211,8 @@ function pastDaysAt(
 
 /**
  * For `createSeconds`, at the start of a bot and again after every `pastAgeSeconds` past midnight (UTC). With a day in
- * `missing` the numbers would differ from those of the table, so a bot that trades on one waits until it is there.
+ * `missing` the numbers would differ from those of the table, so a bot that trades on one waits until it is there, and
+ * then hands it in with `Seconds.renewPast`.
  */
 export async function readTallies(
   store: DocumentStore,

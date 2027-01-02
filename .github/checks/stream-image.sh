@@ -11,6 +11,9 @@ shellcheck .github/checks/stream-image.sh
 
 docker build -f apps/stream/deploy/Dockerfile -t ktrader-stream .
 
+echo "== Holds no npm and no pnpm"
+docker run --rm --network none ktrader-stream sh -c '! command -v npm && ! command -v pnpm'
+
 echo "== Starts, reads its settings and refuses to run without them"
 # Started like in AWS, but without its settings. It must list everything that
 # is missing and end with 78, before it connects to anything.

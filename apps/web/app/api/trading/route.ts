@@ -4,7 +4,7 @@ import { readContract, readTrading } from "../../trading/load"
 import { botTools } from "../bot/tools"
 
 /**
- * What both bots trade and what it brought: every contract type, or with
+ * What the bots trade and what it brought: every contract type, or with
  * `contract=btc-updown-15` that one and its newest trades.
  */
 export const GET = route(

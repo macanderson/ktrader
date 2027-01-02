@@ -4,6 +4,7 @@
  * tested and traded on the contracts of more than one coin, so every number names its coin.
  */
 import type { BacktestStats } from "@ktrader/core"
+import { isOldBot, type ListedBot } from "@ktrader/core/bots/list"
 import type { KScores, RunMoney, ScoreTone } from "@ktrader/core/account"
 import { MIN_DAYS } from "@ktrader/core/sim/stats"
 import {
@@ -37,6 +38,19 @@ export const BOT_NAMES: Record<BotSide, string> = {
   paper: "paper bot",
   real: "real-money bot",
 }
+
+/** A bot by its name: "Ether", or "paper bot" and "real-money bot" for the two from before the list. */
+export const nameOfBot = ({
+  id,
+  name,
+  side,
+}: Pick<ListedBot, "id" | "name" | "side">): string =>
+  isOldBot(id) ? BOT_NAMES[side] : name
+
+/** The same inside a sentence: "the paper bot". */
+export const botInSentence = (
+  bot: Pick<ListedBot, "id" | "name" | "side">
+): string => (isOldBot(bot.id) ? `the ${BOT_NAMES[bot.side]}` : bot.name)
 
 const counted = (count: number, one: string, many = `${one}s`): string =>
   `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`

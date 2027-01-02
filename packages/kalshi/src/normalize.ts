@@ -162,6 +162,87 @@ export function specFrom(value: unknown, context: MarketContext): MarketSpec {
 }
 
 /**
+ * What a market's facts take from its own fields, read as `specFrom` reads them, for `facts-feed.ts`: the
+ * lifecycle messages name these fields as REST does, and say them piece by piece.
+ */
+export function termsFrom(
+  row: Row,
+  series: string
+): Pick<
+  MarketSpec,
+  "kind" | "floorStrike" | "capStrike" | "floorInclusive" | "bands"
+> & { decimals: number } {
+  const kind = KINDS[series] ?? "other"
+  const decimals = decimalsFrom(row, series)
+  return {
+    kind,
+    decimals,
+    floorStrike: floorFrom(row, kind, decimals),
+    capStrike: capFrom(row, kind, decimals),
+    floorInclusive: strikeTypeOf(row) !== "greater",
+    bands: bandsFrom(row),
+  }
+}
+
+/**
+ * Of fields that the lifecycle messages said at different times, those that still count: one that a newer one
+ * overtook is left out. Null while the prices that the market can trade at are not known, or of a strike only
+ * the number that is cut short (`NUMBER_DECIMALS`).
+ */
+export function countingFields(
+  row: Row,
+  series: string,
+  saidAt: (field: string) => number
+): Row | null {
+  const current = { ...row }
+  const full = row.custom_strike
+  const custom =
+    typeof full === "object" && full !== null ? { ...(full as Row) } : null
+  for (const edge of ["floor_strike", "cap_strike"]) {
+    if (row[edge] === undefined) continue
+    const number = optional(readNumber, row, edge)
+    /** An older strike that is the same one with more decimals was not overtaken. */
+    const isOvertaken = (older: number | null): boolean =>
+      number === null ||
+      older === null ||
+      cutNumber(older) !== cutNumber(number)
+    // The words say the floor of an up-or-down contract, and no cap.
+    if (
+      edge === "floor_strike" &&
+      saidAt("yes_sub_title") < saidAt(edge) &&
+      isOvertaken(amountIn(optional(readText, row, "yes_sub_title") ?? ""))
+    )
+      delete current.yes_sub_title
+    if (
+      custom &&
+      saidAt("custom_strike") < saidAt(edge) &&
+      isOvertaken(customAmount(row, edge))
+    ) {
+      delete custom[edge]
+      current.custom_strike = custom
+    }
+  }
+  const isCutShort =
+    KINDS[series] === "updown" &&
+    row.floor_strike !== undefined &&
+    decimalsFrom(row, series) > NUMBER_DECIMALS &&
+    customAmount(current, "floor_strike") === null &&
+    amountIn(optional(readText, current, "yes_sub_title") ?? "") === null
+  if (isCutShort) return null
+  const ranges = row.price_ranges
+  const isRanged =
+    Array.isArray(ranges) &&
+    ranges.length > 0 &&
+    saidAt("price_ranges") >= saidAt("price_level_structure")
+  if (!isRanged) {
+    // Whole cents, by Kalshi's documentation. Every other name says nothing of the steps that can be relied on.
+    if (row.price_level_structure !== "linear_cent") return null
+    delete current.price_ranges
+  }
+  return current
+}
+
+/**
  * How Kalshi says a market ended. `scalar` means that it was settled at a value
  * between yes and no: `field` then holds what one YES contract pays, in dollars,
  * with up to six decimals. It is rounded to the 1/10,000 dollar that prices are
@@ -247,6 +328,10 @@ const LOW_WORDS = 0.015
 
 /** Kalshi writes a strike as a number with this many decimals at most. */
 const NUMBER_DECIMALS = 6
+
+/** An amount as Kalshi's number would hold it, in steps of its last decimal. The small part is for the computer's rounding. */
+const cutNumber = (amount: number): number =>
+  Math.floor(amount * 10 ** NUMBER_DECIMALS + 1e-3)
 
 /**
  * Kalshi says the strike of an up-or-down contract up to three times: in full

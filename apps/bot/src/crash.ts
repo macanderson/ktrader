@@ -5,6 +5,8 @@
  */
 import { writeSync } from "node:fs"
 
+import { errorWords } from "@ktrader/db/error-words"
+
 import { jsonLog, reasonOf, sentence } from "./log"
 
 /** An error can hold the one that caused it, and so on. Deeper than this nobody reads. */
@@ -25,7 +27,9 @@ function wordsOf(read: () => string): string {
  */
 function traceOf(error: unknown, depth = 0): string {
   if (!(error instanceof Error)) return wordsOf(() => String(error))
-  const lines = [error.stack ?? `${error.name}: ${error.message}`]
+  const own = error.stack ?? `${error.name}: ${error.message}`
+  // The stack begins with the message, and that of a query has the rows in it.
+  const lines = [own.replace(error.message, () => errorWords(error))]
   if ("code" in error) lines.push(`Code: ${String(error.code)}`)
   if (depth < DEEPEST) {
     if (error.cause !== undefined)

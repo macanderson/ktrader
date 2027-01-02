@@ -73,12 +73,18 @@ export interface SecondTableOptions {
   until: number
   /** The tallies of earlier days. Without them the numbers have no past to be read against. */
   tallies: readonly DayTally[]
+  /**
+   * Tallies that were not there in time, each with the moment in ms from which on it was. The table then has the numbers of
+   * a bot that got them late (`Seconds.renewPast`), to compare with what that bot noted. Everything that it is measured
+   * against has to be given, also days that are filled here, and no tallies are made.
+   */
+  late?: readonly { seenTs: number; tally: DayTally }[]
   /** Waits for a promise, so that a slow reader holds the rows back. Leave it out when only the tallies are wanted. */
   write?: (row: TableRow) => void | Promise<void>
 }
 
 export interface SecondTableResult {
-  /** What the filled days were like. Save them: the later days and the bot are measured against them. */
+  /** What the filled days were like. Save them: the later days and the bot are measured against them. None with `late`. */
   tallies: DayTally[]
   arrivals: ReturnType<Seconds["arrivals"]>
   rows: number
@@ -86,16 +92,17 @@ export interface SecondTableResult {
 
 export async function fillSecondTable(
   rows: Iterable<LakeRow> | AsyncIterable<LakeRow>,
-  { registry, from, until, tallies, write }: SecondTableOptions
+  { registry, from, until, tallies, late, write }: SecondTableOptions
 ): Promise<SecondTableResult> {
   // Half a day would pass for a quiet one in everything that is measured against it.
   if (from % DAY_MS !== 0 || until % DAY_MS !== 0 || until <= from)
     throw new Error("Fill whole UTC days: `from` and `until` are midnights.")
   const [firstDay, lastDay] = [dayOf(from), dayOf(until) - 1]
   const saved = new Map<string, DayTally[]>()
-  for (const tally of tallies)
-    if (tally.day < firstDay)
-      saved.set(tally.asset, [...(saved.get(tally.asset) ?? []), tally])
+  const save = (tally: DayTally): void =>
+    void saved.set(tally.asset, [...(saved.get(tally.asset) ?? []), tally])
+  for (const tally of tallies) if (late || tally.day < firstDay) save(tally)
+  const waiting = late?.toSorted((a, b) => a.seenTs - b.seenTs) ?? []
   const made = new Map<string, DayTally>()
   /** By name and day. A finished tally never changes again, so it does not matter when it is noted. */
   const note = (some: readonly DayTally[]): void => {
@@ -106,7 +113,9 @@ export async function fillSecondTable(
   const seconds: Seconds = createSeconds({
     registry,
     closeOf,
+    makesTallies: late === undefined,
     tallies(asset) {
+      if (late) return saved.get(asset) ?? []
       const own = seconds.tallies(asset)
       note(own)
       return [
@@ -124,6 +133,14 @@ export async function fillSecondTable(
       count += 1
     }
   }
+  /** Takes what came late up to `now`. */
+  const catchUp = async (now: number): Promise<void> => {
+    for (let one = waiting[0]; one && one.seenTs <= now; one = waiting[0]) {
+      waiting.shift()
+      save(one.tally)
+      await put(seconds.renewPast(one.seenTs, one.tally.asset))
+    }
+  }
   let last = -Infinity
   for await (const row of rows)
     for (const event of read(row)) {
@@ -132,11 +149,14 @@ export async function fillSecondTable(
           `The rows are not sorted by recv_ns: ${event.seenTs} ms comes after ${last} ms.`
         )
       last = event.seenTs
-      if (last <= until) await put(seconds.hear(event))
+      if (last > until) continue
+      await catchUp(last)
+      await put(seconds.hear(event))
     }
+  await catchUp(until)
   // Up to and including midnight, which is the last second of the last day.
   await put(seconds.advance(until + 1))
-  note(seconds.tallies())
+  if (!late) note(seconds.tallies())
   return {
     tallies: [...made.values()],
     arrivals: seconds.arrivals(),

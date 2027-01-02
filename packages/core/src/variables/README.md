@@ -10,10 +10,12 @@ nothing trades on one until a new strategy version reads it and somebody chooses
 | `trade-variables.ts`, `index-variables.ts`    | More entries: of public trades, of the official index                                 |
 | `contract-variables.ts`, `clock-variables.ts` | And: of the contract's own facts and its strike against the index, of the clock       |
 | `minute-variables.ts`                         | And: of Kalshi's minute bars, for markets whose book nobody kept                      |
+| `book-variables.ts`                           | And: of the book: its own price, imbalance, depth, order flow imbalance               |
 | `settings.ts`                                 | The numbers behind them: ages, spans, bars, what is big. A file gives them            |
 | `view.ts`                                     | All that an entry may look at. Throws `TooFreshError` for what it did not state       |
 | `history.ts`, `contract-history.ts`           | One market's and one index's last minutes, and a contract's own facts and minute bars |
 | `past.ts`                                     | The tallies of the asset's past days                                                  |
+| `day-tallies.ts`                              | What each day adds to them: which seconds and orders count                            |
 | `seconds.ts`                                  | The runner: events in, one row out for each second in which a number changed          |
 | `events.ts`                                   | What it hears                                                                         |
 | `packages/kalshi/src/socket.ts`               | `onMarketEvent`: the bot's messages as these events. `openHub` passes it on           |
@@ -67,6 +69,14 @@ DOCUMENTS_BUCKET=... AWS_REGION=... pnpm --silent --filter @ktrader/live variabl
 
 A bot gets them with `readTallies`, which also names the days that are missing: it does not trade on a variable then.
 
+## What a bot asks for and the job does not
+
+- `only` of `createSeconds` names the columns that its model reads. Nothing else is worked out, and `Registry.id` and the
+  saved tallies stay those of the whole registry. Never make a smaller registry for it: that one has another id and no tallies.
+- `makesTallies: false` when it reads every column. Nothing is counted for a day then. With `only` that is so by itself.
+- `renewPast(now)` when a missing day is there at last. `tallies` is asked once a day otherwise, so without it the bot has no
+  numbers until the next one. The table of such a bot is filled with `late` of `fillSecondTable`.
+
 **When the variables or their numbers change,** run `configure` again. It adds the new registry beside those that are kept,
 and each of them gets its new days, so a bot that runs misses none. Each costs one more reading of the lake a day. Run
 `variables forget --registry <folder>` once no bot reads one: `configure` prints the folders. What was saved stays. When the code can no
@@ -107,9 +117,11 @@ that they gave:
 
 `ageSeconds.index` is 1 second in the tests of the strategies (`TESTED_INDEX_AGE`). The rest is `SOURCED_SETTINGS`.
 
+`DEPTH_CENTS` in `book-variables.ts`, how far behind the best price depth is counted, is a choice and was not measured either.
+
 ## Traps
 
-- The bot reads saved tallies and never its own: it has seen a part of the day.
+- The bot reads saved tallies and never its own: it has seen a part of the day. So it makes none (`makesTallies`).
 - Whoever connects `onMarketEvent` calls `advance` by a timer as well, or a quiet second comes late.
 - What arrives later than its age is missing from that second for good, in the table too: `recv_ns` decides.
 - A market is forgotten when it closes, which its ticker says (`closeOf` of `createSeconds`). One whose ticker says
@@ -121,7 +133,11 @@ that they gave:
 - A market's variables read the index that its facts name. Give the rows of that index to whoever fills the market.
 - What moves with the clock or the index is null outside the contract's own time (`whileOpen`). In that time the market has
   a row every second, also when nobody trades it. None of those seconds counts for "usual" by that.
+- `book_middle` and `book_log_odds` are Kalshi's own price at the second. The bid and ask that a bot sees at its look are of
+  another moment, so a study and a bot that are to have the same number both read these columns.
+- `spread_steps` needs the prices that a contract can have, so it is null until somebody sends `facts`.
 - After a gap a book counts only from its next whole one, and trades only from the next `complete`.
+  The facts of a market count only from its next `facts`. Nobody sends a gap of them yet: whoever sends `facts` has to.
   Everything that looks back across the gap is null.
 
 ## Decisions

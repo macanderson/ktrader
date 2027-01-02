@@ -57,6 +57,17 @@ const old = (side: BotSide, name: string): ListedBot => ({
 /** The id of the paper bot whose profit the app shows as that of paper. The others try out strategies. */
 export const MAIN_PAPER_BOT = "paper"
 
+/**
+ * Whether the one number of its side counts this bot: every bot with real money, and of those on
+ * paper the main one alone (the owner's decision of 1 January 2027). The others often make the same
+ * trade, so each is shown by itself and never added to another.
+ */
+export const countsForSide = ({
+  id,
+  side,
+}: Pick<ListedBot, "id" | "side">): boolean =>
+  side === "real" || id === MAIN_PAPER_BOT
+
 /** The list of somebody who has never made a bot. */
 export const OLD_BOTS: BotList = [
   old("real", "Real money"),

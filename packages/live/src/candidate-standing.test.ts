@@ -764,7 +764,7 @@ describe("the tests of a list", () => {
       found: null,
       problem: (await readCandidateTests(store)).problem,
       tests: null,
-      ...{ whyNoTest: [null], sealed: null },
+      ...{ whyNoTest: [null], sealed: null, sealedOpens: Infinity },
     })
     expect(standing.list.entries).toHaveLength(1)
     expect(standing.problem).toMatch(/cannot be read/)

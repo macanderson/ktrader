@@ -135,6 +135,7 @@ describe("every table with an account", () => {
     const before = [
       "alerts",
       "api_credentials",
+      "bench_moves",
       "bot_equity",
       "bot_fills",
       "bot_orders",

@@ -150,5 +150,10 @@ describe("what the feed has brought of a market", () => {
     expect(tickerOf(index("BRTI", 1))).toBeNull()
     expect(tickerOf(gap("book", 1))).toBeNull()
     expect(tickerOf({ type: "end", ticker: TICKER, seenTs: 1 })).toBe(TICKER)
+    // No rule with a pace sees these two: they wake none, and are not counted.
+    const facts = { type: "facts", ticker: TICKER, ts: 1, seenTs: 1 }
+    expect(tickerOf(facts as MarketEvent)).toBeNull()
+    const minute = { type: "minute", ticker: TICKER, seenTs: 1 }
+    expect(tickerOf(minute as MarketEvent)).toBeNull()
   })
 })

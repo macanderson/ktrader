@@ -14,6 +14,7 @@ import type {
   TrialRecord,
 } from "@ktrader/core"
 import { DEFAULT_LIMITS } from "@ktrader/core"
+import type { BenchMove } from "@ktrader/core/bench/moves"
 import { predictionId } from "@ktrader/core/records/prediction"
 import { toBody } from "@ktrader/core/strategy/body"
 import type { VersionWish } from "@ktrader/core/strategy/record"
@@ -75,6 +76,18 @@ export const followed = (
   ...{ kind: "updown", indexSource: "estimate", verdict: "fair_price" },
   ...{ model: 0.5, blended: 0.5, features: [] },
   ...{ featureVersion: 1, modelVersion: "test-1" },
+})
+
+/** The first row of a leg in the log of the bench. */
+export const benchMove = (changes: Partial<BenchMove> = {}): BenchMove => ({
+  ...{ hash: "a".repeat(64), series: "TESTS", version: "sample@1" },
+  ...{ name: "Sample 1", experiment: "sample-exit-65" },
+  ...{ n: 1, from: null, to: "live", at: NOW, by: "bench-moves" },
+  condition: "real_bot_trades_it",
+  numbers: { stakePercent: 40.5, stakeBeganAtPercent: 25 },
+  why: '"Heron" has it with real money.',
+  ...{ candidate: 3, bots: ["b1", "b2"] },
+  ...changes,
 })
 
 export const outcome = (changes: Partial<Outcome> = {}): Outcome => {

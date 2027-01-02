@@ -75,7 +75,7 @@ export function HomeView({ first }: { first: Trading }) {
   )
 }
 
-/** Every contract type that a bot is on, by asset class, with what each bot made there. */
+/** Every contract type that a bot is on, by asset class, with what the bots of each side made there. */
 function BeingTraded({
   contracts,
   bots,
@@ -97,7 +97,7 @@ function BeingTraded({
         <div className="@container/table">
           <table className="w-full table-fixed">
             <caption className="sr-only">
-              What each bot made in each market so far, and whether that is what
+              What the bots made in each market so far, and whether that is what
               the tests of its strategies promised
             </caption>
             <thead className="max-lg:sr-only">
@@ -162,20 +162,23 @@ function Market({
       </th>
       {SIDES.map(({ value: side }) => (
         <td key={side} className={FIGURES}>
-          <There at={sides[side]} isTrading={bots[side].isTrading} />
+          <There
+            at={sides[side]}
+            isTrading={sides[side].isTrading ?? bots[side].isTrading}
+          />
         </td>
       ))}
     </tr>
   )
 }
 
-/** One bot in one market. The verdict is only for what it trades there right now. */
+/** The bots of one side in one market. The verdict is only for what it trades there right now. */
 function There({
   at: { duty, returns, verdict },
   isTrading,
 }: {
   at: ContractSide
-  /** Whether the bot trades at all. */
+  /** Whether a bot that is on duty there trades at all. */
   isTrading: boolean
 }) {
   if (duty === null)

@@ -43,14 +43,14 @@ const DAY = 86_400_000
 const endOf = (day: string): number =>
   newYorkDayStart(Date.parse(`${day}T17:00:00Z`) + DAY) - 1
 
-/** The two bots from before the list have a record of each day, with what the test had shown by then. */
+/** The two bots from before the list are drawn from their record of each day, and every other one from its newest run. */
 const hasRecord = ({ viewer }: BotTools): boolean =>
   botIdOf(viewer) === sideOf(viewer)
 
 async function tracksOf(bot: BotTools) {
-  const { tracks, problem } = await readTracks(bot)
+  const { tracks, problem } = await readTracks(bot, [botIdOf(bot.viewer)])
   if (tracks === null) throw new Missing(problem ?? "")
-  return tracks.filter(({ side }) => side === sideOf(bot.viewer))
+  return tracks
 }
 
 async function besideTests(bot: BotTools): Promise<Beside[]> {

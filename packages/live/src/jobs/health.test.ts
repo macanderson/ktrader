@@ -43,12 +43,12 @@ import type { KeptUnderlying } from "../underlyings-kept"
 import { keepRegistry, tallyStatus } from "../variables/tallies"
 import { watchStateDocument } from "../watch-state"
 import { ARCHIVE_SERIES } from "./archive"
-import { jobsHealth, LATE_AFTER_MS } from "./health"
+import { type JobsHealth, jobsHealth, LATE_AFTER_MS } from "./health"
 import { DATASETS } from "./history"
 import { noAnswers } from "./kalshi"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import { collectResults, followPredictions } from "./results"
-import { JOBS, readRuns, saveRun } from "./runs"
+import { JOBS, knownSince, readRuns, saveRun } from "./runs"
 import {
   ALWAYS,
   BY_NIGHTLY,
@@ -247,15 +247,115 @@ describe("jobsHealth", () => {
     ])
   })
 
-  it("names a job that has stopped running, and one that never ran", async () => {
-    await store.remove(["jobs/runs/pack.json"])
+  it("names a job that has stopped running", async () => {
     await saveRun(store, "news", { ts: NOW - HOUR, failed: null })
-    const health = await look()
-    expect([...health.late].sort()).toEqual(["news", "pack"])
-    expect(health.jobs.pack).toBeNull()
-    expect(health.problems.join(" ")).toContain(
-      "The pack job is late. It has not ended a run yet."
-    )
+    expect((await look()).late).toEqual(["news"])
+  })
+
+  describe("of a job that is new", () => {
+    /** As before a deploy: a version without the pack job has run here. */
+    beforeEach(async () => {
+      await store.remove(["jobs/runs/pack.json"])
+      for (const job of JOBS) await change(job, { pack: undefined })
+    })
+    /** Changes what the runs of a job say of when each job was first known. */
+    const change = async (
+      job: string,
+      known: Record<string, number | undefined>
+    ): Promise<void> => {
+      const name = `jobs/runs/${job}.json`
+      const saved = await store.read(name)
+      if (!saved) return
+      const run = JSON.parse(new TextDecoder().decode(saved.body)) as {
+        known: object
+      }
+      run.known = { ...run.known, ...known }
+      await store.write(name, JSON.stringify(run))
+    }
+    const LIMIT = LATE_AFTER_MS.pack
+    const ofPack = ({ problems }: JobsHealth): string[] =>
+      problems.filter((problem) => problem.includes("The pack job"))
+
+    it("says nothing before its first turn, and names one that never runs", async () => {
+      expect(await look()).toMatchObject({ ok: true, late: [] })
+      // The next run of any job that ends writes down that there is a pack job now. Those after it change nothing.
+      for (const ts of [NOW, NOW + HOUR])
+        await saveRun(store, "minute", { ts, failed: null })
+      expect(ofPack(await look(NOW + LIMIT))).toEqual([])
+      const health = await look(NOW + LIMIT + 1)
+      expect(health.late).toContain("pack")
+      expect(health.jobs.pack).toBeNull()
+      expect(ofPack(health)).toEqual([
+        "The pack job is late. It has not ended a run yet.",
+      ])
+    })
+
+    it("names one whose runs all fail, after as long", async () => {
+      const failed = "It broke."
+      for (const ts of [NOW, NOW + HOUR, NOW + 2 * HOUR])
+        await saveRun(store, "pack", { ts, failed })
+      expect(ofPack(await look(NOW + LIMIT))).toEqual([])
+      expect(ofPack(await look(NOW + LIMIT + 1))).toEqual([
+        "The pack job is late. None of its runs went well yet. The last one failed: It broke.",
+      ])
+    })
+
+    it("still names the minute job when no run ends any more, so nobody writes the new one down", async () => {
+      const { late } = await look(NOW + DAY)
+      expect(late).toContain("minute")
+      expect(late).not.toContain("pack")
+    })
+
+    it("keeps the first time through every later run, a damaged document and a job that this version lacks", async () => {
+      await saveRun(store, "minute", { ts: NOW, failed: null })
+      await saveRun(store, "news", { ts: NOW + HOUR, failed: "It broke." })
+      await change("minute", { "a-later-one": NOW + 1 })
+      await saveRun(store, "minute", { ts: NOW + 2 * HOUR, failed: null })
+      const runs = await readRuns(store)
+      expect(knownSince(runs, "pack")).toBe(NOW)
+      expect(runs.minute?.known).toMatchObject({ "a-later-one": NOW + 1 })
+      await store.write("jobs/runs/minute.json", "{")
+      expect(knownSince(await readRuns(store), "pack")).toBe(NOW + HOUR)
+    })
+
+    it("is written with the run, in one document, and is no part of the answer", async () => {
+      const write = vi.spyOn(store, "compareAndSwap")
+      await saveRun(store, "minute", { ts: NOW, failed: null })
+      expect(write.mock.calls.map(([name]) => name)).toEqual([
+        "jobs/runs/minute.json",
+      ])
+      expect((await look()).jobs.minute).not.toHaveProperty("known")
+    })
+  })
+
+  it("calls every job late where no run of any ever ended", async () => {
+    store = blobLike()
+    expect((await look()).late).toEqual(expect.arrayContaining([...JOBS]))
+  })
+
+  it("names what a job could not read for a day, though its runs count as good", async () => {
+    const run = (ts: number, unread?: string[]) =>
+      saveRun(store, "bench-moves", {
+        ...{ ts, failed: unread ? null : "It broke.", unread },
+      })
+    const told = async (now: number): Promise<string[]> =>
+      (await look(now)).problems.filter((one) => one.includes("could not read"))
+    await run(NOW, ["the bots"])
+    await run(NOW + 9 * HOUR, ["the trades", "the bots"])
+    // One that failed did not look, so it does not say that all was read.
+    await run(NOW + 20 * HOUR)
+    await run(NOW + DAY, ["the trades", "the bots"])
+    expect(await told(NOW + DAY)).toEqual([])
+    expect(await told(NOW + DAY + 1)).toEqual([
+      "The bench-moves job could not read all of the bots since 2026-12-28 17:02 UTC, so what it writes down has gaps.",
+    ])
+    expect((await look(NOW + DAY + 1)).late).toContain("bench-moves")
+    // Read once in between, it begins anew.
+    await run(NOW + DAY + HOUR, ["the trades"])
+    await run(NOW + DAY + 2 * HOUR, ["the trades", "the bots"])
+    expect(await told(NOW + DAY + 3 * HOUR)).toEqual([])
+    await run(NOW + DAY + 4 * HOUR, [])
+    expect((await readRuns(store))["bench-moves"]).not.toHaveProperty("unread")
   })
 
   it("names the jobs whose work falls behind although their runs end well", async () => {
@@ -1098,6 +1198,7 @@ describe("saveRun", () => {
       lastTs: NOW,
       goodTs: NOW - MINUTE,
       failed: "It broke.",
+      known: Object.fromEntries(JOBS.map((job) => [job, NOW - MINUTE])),
     })
     await store.remove(["jobs/runs/pack.json"])
     await saveRun(store, "pack", { ts: NOW, failed: "It broke." })

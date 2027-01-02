@@ -10,6 +10,9 @@ shellcheck .github/checks/engine-image.sh
 
 docker build -f apps/engine/deploy/Dockerfile -t ktrader-engine .
 
+echo "== Holds no npm and no pnpm"
+docker run --rm --network none ktrader-engine sh -c '! command -v npm && ! command -v pnpm'
+
 # Started like in AWS, but without its settings. It must list everything that
 # is missing and end with 78, before it connects to anything.
 refuses() {
