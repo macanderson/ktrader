@@ -1,4 +1,5 @@
 /** The numbers behind the variables. None is a rule of the code, so none has a default where its source names none. */
+import { STREAMS } from "./events"
 import type { Stream } from "./events"
 import { tradingHoursProblem } from "../trading-hours"
 import type { Timetable } from "../trading-hours"
@@ -64,6 +65,22 @@ export const INDEX_SPANS_SECONDS = [
 ] as const
 
 /**
+ * Numbers of the variables of the book that nobody measured and no source names: choices. Each one is a part of the name of
+ * every column that reads it, so another number is another column and changes none that is there
+ * (`book-choices.test.ts`). Put new ones behind the others.
+ */
+export const BOOK_CHOICES = {
+  /** Which levels behind the best price have a column of their own. The best is 1. */
+  deeperLevels: [2, 3, 4, 5],
+  /** How far behind the best price the slope, the widest gap, the largest level and large changes are looked for, in cents. */
+  nearCents: 10,
+  /** How many contracts are bought or sold at once: a small order, and one ten and a hundred times as big. */
+  orderContracts: [10, 100, 1_000],
+  /** From how many times the usual size at the best price on a change of the book is large. */
+  largeTimes: 5,
+} as const
+
+/**
  * The age of the index at which the strategies were tested. No source gives one for books or
  * trades, nor how late the past days are, nor a reach for bars: whoever makes a registry has to say them.
  */
@@ -79,6 +96,29 @@ export function swingStepOf(span: number): number | null {
   const step = Math.max(SWING_STEP, span / MOST_STEPS)
   const isWhole = Number.isInteger(step) && Number.isInteger(span / step)
   return isWhole && span >= 2 * step ? step : null
+}
+
+/** How far back anything is looked at, in ms. Who keeps that much can forget the rest. */
+export function reachOf({
+  ageSeconds,
+  spansSeconds,
+  barReachSeconds,
+  indexSpansSeconds,
+}: VariableSettings): { market: number; index: number } {
+  const market =
+    Math.ceil(
+      Math.max(
+        // A change of speed compares two spans.
+        2 * (spansSeconds.at(-1) ?? 0),
+        barReachSeconds,
+        // The newest minute is the newest for as long.
+        ageSeconds.minutes === undefined ? 0 : 60
+      ) +
+        Math.max(...STREAMS.map((stream) => ageSeconds[stream] ?? 0)) +
+        // A reading of the index counts for a second.
+        1
+    ) * 1_000
+  return { market, index: market + (indexSpansSeconds?.at(-1) ?? 0) * 1_000 }
 }
 
 /** The id of an index as a part of a column's name: "ETHUSD_RTI" is "ethusd_rti". */

@@ -115,6 +115,7 @@ export function moreBookOf({
     ...spansSeconds.map((span): Variable => ({
       ...base,
       name: `order_flow_imbalance_per_s_${span}s`,
+      readsFrom: { book: { ago: age + span } },
       rawUnit: "contracts a second",
       unit: "usual",
       // A better price brings all that waits there and a best price that goes takes all of it, so these sums are the

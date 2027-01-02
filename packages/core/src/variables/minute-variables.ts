@@ -142,10 +142,13 @@ export function minutesOf({
     ),
   ]
 
+  /** The bar of the newest minute and those of so many before it. */
+  const barsFrom = (back: number) => ({ minutes: { ago: age + back * 60 } })
   const spans = minuteSpans.flatMap((span): Variable[] => [
     {
       ...base,
       name: `minute_move_${span}m`,
+      readsFrom: barsFrom(span),
       rawUnit: PRICE,
       meaning: `How far the middle price moved over the last ${span} min, up to the end of the newest one. Null when a bar at either end is missing or has an empty side.`,
       inputs: { minutes: age },
@@ -158,6 +161,7 @@ export function minutesOf({
     {
       ...base,
       name: `minute_contracts_${span}m`,
+      readsFrom: barsFrom(span - 1),
       rawUnit: "contracts",
       unit: "usual",
       meaning: `Contracts that traded in the last ${span} whole min. Null when the bar of one of them is missing.`,
@@ -170,6 +174,7 @@ export function minutesOf({
     {
       ...base,
       name: `open_interest_change_${span}m`,
+      readsFrom: barsFrom(span),
       rawUnit: "contracts",
       unit: "usual",
       meaning: `How many more contracts are open than ${span} min before. Null when a bar at either end is missing or does not say.`,
@@ -230,6 +235,7 @@ export function minutesOf({
     rawUnit: PRICE,
     meaning: `${meaning} since the open, by whole minutes. Null before the first one, when a bar since the open is missing, and outside the contract's own time.`,
     inputs: { minutes: age, facts: factsAge, clock: 0 },
+    readsFrom: { minutes: { since: "open" } },
     raw(view) {
       const facts = whileOpen(view, factsAge)
       const range = facts && view.minuteRange(age, facts.openTs)

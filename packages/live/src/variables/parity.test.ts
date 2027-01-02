@@ -18,6 +18,7 @@ import {
   NOON,
   MORE_SETTINGS,
   TICKER,
+  withLargeSizes,
 } from "@ktrader/core/variables/testing"
 import { closeOf } from "@ktrader/kalshi/tickers"
 import { beforeAll, describe, expect, it } from "vitest"
@@ -40,7 +41,7 @@ const registry = createRegistry(MORE_SETTINGS)
 /** Two contracts of one series and the index. */
 const hourFrom = (from: number, seconds: number, seed: number) =>
   inOrder([
-    ...madeUpMarket({ seed, from, seconds }),
+    ...withLargeSizes(madeUpMarket({ seed, from, seconds }), 60),
     ...madeUpMarket({
       seed: seed + 1,
       from,

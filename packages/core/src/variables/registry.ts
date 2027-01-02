@@ -7,11 +7,14 @@
  * another asset. A variable is no strategy: nothing trades on one until a new strategy version
  * reads it and somebody chooses that version.
  */
+import { bookChangesOf } from "./book-change-variables"
+import { bookStateOf } from "./book-state-variables"
 import { moreBookOf } from "./book-variables"
 import { clockOf } from "./clock-variables"
 import { contractOf } from "./contract-variables"
 import { spreadOf } from "./history"
 import { moreIndexOf } from "./index-variables"
+import type { ReadsFrom } from "./look-back"
 import { minutesOf } from "./minute-variables"
 import { moreTradesOf } from "./trade-variables"
 import type { Stream } from "./events"
@@ -31,6 +34,8 @@ export interface Variable {
   of: "market" | "index"
   /** What it reads, and how many seconds old each is when a bot can read it. */
   inputs: Inputs
+  /** From when on it reads an input that it does not only read at its age: `look-back.ts`. Left out: each at its age alone. */
+  readsFrom?: Readonly<Partial<Record<Stream, ReadsFrom>>>
   /** What `raw` is counted in. */
   rawUnit: string
   /**
@@ -76,15 +81,19 @@ const COUNTED = ["orders", "contracts"] as const
 function speeds(
   spans: readonly number[],
   age: number,
-  base: Omit<Variable, "raw" | "unit" | "version">,
+  base: Omit<Variable, "raw" | "unit" | "version" | "readsFrom">,
   speed: (view: View, from: number, to: number) => number | null
 ): Variable[] {
+  /** Every input from this many seconds ago on. */
+  const readsFrom = (ago: number): Variable["readsFrom"] =>
+    Object.fromEntries(Object.keys(base.inputs).map((one) => [one, { ago }]))
   return spans.flatMap((span): Variable[] => [
     {
       ...base,
       version: 1,
       unit: "usual",
       name: `${base.name}_${span}s`,
+      readsFrom: readsFrom(age + span),
       meaning: `${base.meaning}, over the last ${span} s.`,
       raw: (view) => speed(view, age + span, age),
     },
@@ -93,6 +102,7 @@ function speeds(
       version: 1,
       unit: "usual",
       name: `${base.name}_change_${span}s`,
+      readsFrom: readsFrom(age + 2 * span),
       meaning: `${base.meaning}: the last ${span} s less the ${span} s before them.`,
       raw(view) {
         const now = speed(view, age + span, age)
@@ -131,6 +141,7 @@ function ordersOf({ ageSeconds, spansSeconds }: VariableSettings): Variable[] {
             version: 1,
             of: "market",
             inputs,
+            readsFrom: { trades: { ago: age + span } },
             rawUnit: "share",
             unit: "itself",
             meaning: `${WHO[side]}: the share of ${counted} from ${size} orders over the last ${span} s, by the sizes of the series' own past days. Null without a trade.`,
@@ -263,7 +274,12 @@ function barsOf({
     )
   }
   return bars.flatMap((count): Variable[] => {
-    const base = { version: 1, of: "market", inputs: { trades: age } } as const
+    const base = {
+      version: 1,
+      of: "market",
+      inputs: { trades: age },
+      readsFrom: { trades: { ago: age + barReachSeconds } },
+    } as const
     const what = `The last ${count} volume bars, each the contracts that the series trades in ${barSeconds} s on average at this hour`
     return [
       {
@@ -324,6 +340,8 @@ export const createRegistry = (
       ...clockOf(settings),
       ...minutesOf(settings),
       ...moreBookOf(settings),
+      ...bookStateOf(settings),
+      ...bookChangesOf(settings),
     ].filter((one) => only === undefined || only.includes(columnOf(one)))
   )
 

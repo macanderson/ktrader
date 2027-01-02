@@ -15,6 +15,7 @@ import {
   NOON,
   pastDay,
   TICKER,
+  withLargeSizes,
 } from "./testing"
 
 const DAY = 86_400_000
@@ -23,7 +24,7 @@ const eventsOf = (seed: number, from = NOON): MarketEvent[] =>
   inOrder([
     madeUpFacts(from),
     ...madeUpMinutes(4, from),
-    ...madeUpMarket({ seed, seconds: 240, from }),
+    ...withLargeSizes(madeUpMarket({ seed, seconds: 240, from })),
   ])
 const events = eventsOf(1)
 const twoAgo = pastDay(registry, eventsOf(3, NOON - 2 * DAY))
@@ -113,6 +114,22 @@ describe("only the columns that are named", () => {
       expect(part.rows[0]?.ts).toBeLessThan(NOON + 20_000)
     }
   )
+
+  it("are all that is worked out: nobody pays for the others", () => {
+    const only = ["spread_v1", "buy_orders_per_s_5s_v1"]
+    const variables = registry.variables.map((one) =>
+      only.includes(columnOf(one))
+        ? one
+        : {
+            ...one,
+            raw: () => {
+              throw new Error(`Nobody asked for ${columnOf(one)}.`)
+            },
+          }
+    )
+    const part = run({ registry: { ...registry, variables }, only })
+    expect(part.rows).toEqual(run({ only }).rows)
+  })
 
   it("come in the order of the registry, whatever order they are named in", () => {
     const only = ["trade_lean_60s_v1", "spread_v1"]

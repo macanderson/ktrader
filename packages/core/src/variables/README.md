@@ -11,6 +11,9 @@ nothing trades on one until a new strategy version reads it and somebody chooses
 | `contract-variables.ts`, `clock-variables.ts` | And: of the contract's own facts and its strike against the index, of the clock       |
 | `minute-variables.ts`                         | And: of Kalshi's minute bars, for markets whose book nobody kept                      |
 | `book-variables.ts`                           | And: of the book: its own price, imbalance, depth, order flow imbalance               |
+| `book-state-variables.ts`                     | And: of its shape: deeper levels, gaps, slope, what many contracts cost, its age      |
+| `book-change-variables.ts`                    | And: of what happens in it: changes a second, pulled share, refill, large sizes       |
+| `look-back.ts`                                | How far back each of them reads, and from when on a reader that began late is right   |
 | `settings.ts`                                 | The numbers behind them: ages, spans, bars, what is big. A file gives them            |
 | `view.ts`                                     | All that an entry may look at. Throws `TooFreshError` for what it did not state       |
 | `history.ts`, `contract-history.ts`           | One market's and one index's last minutes, and a contract's own facts and minute bars |
@@ -27,7 +30,8 @@ nothing trades on one until a new strategy version reads it and somebody chooses
 ## Add a variable
 
 1. Add an entry to `registry.ts` or to the file of its input, behind all that are there. State the age of each input from `settings.ageSeconds`, and read
-   through `view` with times in seconds ago. `unit: "usual"` unless the number is a share.
+   through `view` with times in seconds ago. `unit: "usual"` unless the number is a share. When it reads an input from before its age,
+   say from when on in `readsFrom`: `look-back.test.ts` fails otherwise, and says for which column.
 2. A change that can change a number is a new `version` beside the old entry, never an edit.
    The number is then a new column, and the tallies have to be made again: they carry the registry's `id`.
    A change of the way seconds are counted for "usual" changes every entry at once. It gets no version but
@@ -87,6 +91,11 @@ A bot gets them with `readTallies`, which also names the days that are missing: 
 - `only` of `createSeconds` names the columns that its model reads. Nothing else is worked out, and `Registry.id` and the
   saved tallies stay those of the whole registry. Never make a smaller registry for it: that one has another id and no tallies.
 - `makesTallies: false` when it reads every column. Nothing is counted for a day then. With `only` that is so by itself.
+- `looksBack(variable)` and `countsAfter` of `look-back.ts` say from when on a bot that began late has the numbers of the table: once
+  it has heard all that happened after that moment. Until then most columns are null by themselves. Those with `withHoles` are not:
+  a longer span of the index answers although 1 in 20 of its readings are missing, and then it is another number than the table's.
+- `recallIndex(now, readings)` hands it the readings of an index from before its start, or from while its line was down. From then on
+  its numbers are those of a reader that heard them, so a span of a day does not cost a day after a restart.
 - `renewPast(now)` when a missing day is there at last. `tallies` is asked once a day otherwise, so without it the bot has no
   numbers until the next one. The table of such a bot is filled with `late` of `fillSecondTable`.
 
@@ -139,6 +148,14 @@ that they gave:
 `ageSeconds.index` is 1 second in the tests of the strategies (`TESTED_INDEX_AGE`). The rest is `SOURCED_SETTINGS`.
 
 `DEPTH_CENTS` in `book-variables.ts`, how far behind the best price depth is counted, is a choice and was not measured either.
+So are all numbers of `BOOK_CHOICES` in `settings.ts`: which deeper levels have a column, how near to the best price a level
+counts for the shape of the book, how many contracts are bought at once, and from which multiple of the usual size on a change
+of the book is large. Each is in the name of every column that reads it, which `book-choices.test.ts` proves.
+
+`*_refill_seconds` and `is_*_refilled` take a trade and its change of the book to carry the same millisecond of Kalshi's
+clock, and nobody has compared the two. Where the change is dated earlier, they see the book behind the emptied price. An order that empties
+a price counts for them from three prices on, which is what `SWEEP_LEVELS` of `../flow/parents.ts` calls a sweep. When the book
+was crossed or locked in the millisecond before, nobody knows which price the order took first, so they are null.
 
 ## Traps
 
@@ -157,6 +174,10 @@ that they gave:
 - `book_middle` and `book_log_odds` are Kalshi's own price at the second. The bid and ask that a bot sees at its look are of
   another moment, so a study and a bot that are to have the same number both read these columns.
 - `spread_steps` needs the prices that a contract can have, so it is null until somebody sends `facts`.
+- `is_book_whole` is 0 and not null after a gap, and null before the first whole book that a reader hears. A crossed book is
+  whole, and its fault has a flag of its own (`is_book_crossed`).
+- `book_age` and all `seconds_since_*` move every second, so with them a market has a row every second for `barReachSeconds`
+  after its last change, although nothing happens in it. None of those seconds counts for "usual" by that.
 - After a gap a book counts only from its next whole one, and trades only from the next `complete`.
   The facts of a market count only from its next `facts`. The reader of the lake sends their gap at each hole of the
   recording and when the other machine goes on, and then **every market that was listed before has no facts in the table until

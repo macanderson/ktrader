@@ -153,6 +153,31 @@ export function madeUpMarket({
 }
 
 /**
+ * The same market, in which once in `every` seconds a thousand contracts come to each side near its best price, and are
+ * gone with the next change of the book. Trades and everything else stay as they are.
+ */
+export function withLargeSizes(
+  events: readonly MarketEvent[],
+  every = 20
+): MarketEvent[] {
+  const next = { bid: -Infinity, ask: -Infinity }
+  let open: Extract<MarketEvent, { type: "change" }> | null = null
+  return events.flatMap((event) => {
+    if (event.type !== "change") return [event]
+    const made: MarketEvent[] = [event]
+    const { ts, seenTs, side, delta } = event
+    if (open) made.push({ ...open, ts, seenTs, delta: -open.delta })
+    open = null
+    if (delta > 0 && ts >= next[side]) {
+      next[side] = ts + every * 1_000
+      open = { ...event, delta: 100_000 }
+      made.push(open)
+    }
+    return made
+  })
+}
+
+/**
  * What a made-up contract says of itself. It opens a minute and a half after `from` and closes as long after that, so
  * three minutes of a made-up market hold the time before, all of it and the average that it settles on.
  */
@@ -224,7 +249,7 @@ export function pastDay(
 }
 
 /** The time that decides whether a second may use an event: when it happened, for the stream it is of. */
-function timeOf(event: MarketEvent): [keyof Inputs, number] | null {
+export function timeOf(event: MarketEvent): [keyof Inputs, number] | null {
   switch (event.type) {
     case "book":
       return ["book", event.ts ?? event.seenTs]
@@ -333,6 +358,18 @@ function lies(t: number, inputs: Inputs): MarketEvent[] {
       }),
       ...{ ts: tooFresh("facts"), seenTs },
     },
+    // A large size near each best price, which is gone at once.
+    ...[7_777_700, -7_777_700].flatMap((delta) =>
+      (
+        [
+          ["bid", 4_200],
+          ["ask", 5_200],
+        ] as const
+      ).map(([side, price]): MarketEvent => ({
+        ...{ type: "change", ticker: TICKER, ts: tooFresh("book") },
+        ...{ side, price, delta, seenTs },
+      }))
+    ),
     {
       type: "change",
       ticker: TICKER,
@@ -342,6 +379,17 @@ function lies(t: number, inputs: Inputs): MarketEvent[] {
       delta: 7_777_700,
       seenTs,
     },
+    // An order of each side that takes three prices.
+    ...(["yes", "no"] as const).flatMap((taker) =>
+      [9_600, 9_700, 9_800].map((price): MarketEvent => ({
+        type: "print",
+        print: {
+          ...{ id: `zz-lie-${taker}-${price}`, ticker: TICKER, price, taker },
+          ...{ ts: tooFresh("trades"), qty: 100, block: false },
+        },
+        seenTs,
+      }))
+    ),
     {
       type: "print",
       print: {
