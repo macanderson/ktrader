@@ -412,4 +412,30 @@ ask "$seventh" 21
 look
 is "$(image "$(in_use)" | paste -sd ' ')" "$seventh 0.10.0"
 test ! -e "$STATE/asked-too-long"
+
+echo "Released again with its labels, the page no longer says that they are missing."
+release "$seventh" 0.11.0 "$second"
+look
+look
+is "$(fact .problem | grep -c "does not carry the labels")" 1
+release "$seventh" 0.11.0
+look
+is "$(ready)" "$seventh 0.11.0"
+is "$(fact .problem)" null
+
+echo "Code that comes again is offered by its new commit, whatever the old one was released with."
+ninth=$(commit apps/bot/code "The ninth version")
+release "$ninth" 0.11.0
+look
+ask "$ninth" 22 0.11.0
+look
+look
+is "$(now)" "$ninth 0.11.0"
+git -C "$main" checkout --quiet "$seventh" -- apps/bot
+git -C "$main" commit --quiet -m "Back to the version before"
+again=$(git -C "$main" rev-parse HEAD)
+release "$seventh" 0.20.0
+release "$again" 0.12.0
+look
+is "$(ready)" "$again 0.12.0"
 echo "All as it should be."

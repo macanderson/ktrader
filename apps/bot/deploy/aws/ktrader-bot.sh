@@ -696,11 +696,13 @@ newest_private() {
       read -r best version digest < <(release_of_code "$commit" "$images") || break
       # "next" has this code already, and no lower version.
       if [[ -n $next ]] && same "$best" "$next" && ! later_package "$version" "$theirs"; then break 2; fi
-      is_newer "$best" "$current" "$version" "$mine" || break
-      code=0
-      fetch_private "$repository" "$best" "$version" "$digest" || code=$?
-      ((code == 1)) || break 2
-      # This one cannot be used. Another one may be.
+      if is_newer "$best" "$current" "$version" "$mine"; then
+        code=0
+        fetch_private "$repository" "$best" "$version" "$digest" || code=$?
+        ((code == 1)) || break 2
+      fi
+      # This one cannot be used, or its commit is older than what trades. Another one of
+      # the same code may be on a later commit.
       images=$(grep -vF "$digest" <<<"$images" || true)
     done
   done
@@ -711,7 +713,9 @@ newest_private() {
     if grep -qsxF "$digest" "$MESSAGES/bad-images" &&
       git -C "$CODE" cat-file -e "$commit^{commit}" 2>/dev/null &&
       is_newer "$commit" "$current" "$version" "$mine" &&
-      ! is_newer "$next" "$commit" "$theirs" "$version"; then
+      ! is_newer "$next" "$commit" "$theirs" "$version" &&
+      # Released again with its labels, it is here.
+      ! { [[ $theirs == "$version" ]] && same "$next" "$commit"; }; then
       return 5
     fi
   done <<<"$all"
