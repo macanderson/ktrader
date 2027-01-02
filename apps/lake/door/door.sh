@@ -25,6 +25,9 @@ ask --multiquery <<SQL
 CREATE DATABASE IF NOT EXISTS lake;
 CREATE DATABASE IF NOT EXISTS lake_sealed;
 CREATE DATABASE IF NOT EXISTS lake_log;
+-- The policies below ask it. The very statement of ../hidden.go, which says what the empty name means.
+CREATE DATABASE IF NOT EXISTS lake_load;
+CREATE TABLE IF NOT EXISTS lake_load.unsorted (src_key String) ENGINE = MergeTree ORDER BY src_key AS SELECT '' AS src_key;
 
 -- Reading only, and the one setting that a reader may choose is the purpose. Nothing else can be
 -- changed, the settings of the log among them. ALTER and not REPLACE: a replaced profile would leave
