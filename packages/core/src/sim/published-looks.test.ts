@@ -136,6 +136,8 @@ const PINS: [id: string, looks: number, hash: string][] = [
   ["learned-odds@11", 123, "1dc1d23a36a223"],
   ["learned-odds@12", 123, "14f992cc35c1b5"],
   ["learned-odds@13", 122, "049f98b2cc93e5"],
+  // What version 12 decides: the bot waits before the rule sees its prices, and the rule decides the same.
+  ["learned-odds@14", 123, "14f992cc35c1b5"],
   ["patient-favorite@1", 14, "1f3921c74f19fc"],
   ["late-favorite@1", 20, "0240db4f92c818"],
   ["first-to-30@1", 16, "1257b7caece510"],

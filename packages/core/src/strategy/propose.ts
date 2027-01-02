@@ -33,6 +33,7 @@
  * out of the same comparison as the proposal and never moves the bar.
  */
 import type { Rule } from "../rule"
+import { backtestHash } from "../rules/trade-hash"
 import { COMPARE_DAYS, COMPARE_TRADES } from "./compare"
 import { edgeOf, type RecentEdge, type RecentPair } from "./recent"
 
@@ -153,6 +154,25 @@ function wantTheSame({ entry: a }: Rule, { entry: b }: Rule): boolean {
     a.modelVersion !== b.modelVersion ||
     a.waitsForMinute !== b.waitsForMinute ||
     (a.minEdge < (b.maxEdge ?? Infinity) && b.minEdge < (a.maxEdge ?? Infinity))
+  )
+}
+
+const waits = ({ entry }: Rule): boolean =>
+  entry.kind === "edge" && entry.waitsForMinute === true
+
+/**
+ * The version that differs from this one only in that it does not wait for its minute. Every
+ * test takes the two for one, so what a test shows is the other one's proof: nobody has seen
+ * the wait in it.
+ */
+function withoutTheWait<Version extends ProposalVersion>(
+  version: Version,
+  catalog: readonly Version[]
+): Version | undefined {
+  if (!waits(version.rule)) return undefined
+  const tested = backtestHash(version.rule)
+  return catalog.find(
+    ({ rule }) => !waits(rule) && backtestHash(rule) === tested
   )
 }
 
@@ -305,6 +325,9 @@ export function judgePlaces<Version extends ProposalVersion>({
       if (to.strategyId !== from.strategyId || to.hash === from.hash) continue
       if (!isSameKind(from.rule, to.rule) || isDeleted(to)) continue
       if (beside.some(({ rule }) => wantTheSame(rule, to.rule))) continue
+      // Also when the owner deleted that one: its double does not come in its place.
+      const proven = withoutTheWait(to, catalog)
+      if (proven !== undefined && proven.hash !== from.hash) continue
       const found = compare(place, to, evidence)
       others.push(found)
       if (found.kind !== "better") continue
