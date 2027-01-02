@@ -342,7 +342,11 @@ func TestALineSaysOnceWhenItHasEveryBook(t *testing.T) {
 	l := newLine("books-00", credentials{}, &pacer{})
 	var unlisted atomic.Int32
 	unlisted.Store(1)
+<<<<<<< HEAD
 	l.unlisted, l.lackingEvery = &unlisted, 10*time.Millisecond
+=======
+	l.unlisted, l.lackingEvery, l.settle = &unlisted, 10*time.Millisecond, 0
+>>>>>>> pr/576
 	l.follow("A", "B")
 	f, stop := start(t, l)
 	whole := func() bool { l.mu.Lock(); defer l.mu.Unlock(); return l.whole }
@@ -394,3 +398,38 @@ func TestALineSaysOnceWhenItHasEveryBook(t *testing.T) {
 		t.Errorf("said %d times for one connection, wanted once", said)
 	}
 }
+<<<<<<< HEAD
+=======
+
+// Kalshi's ok comes before the books, and after a gap each book is wrong until it came again. Nobody may restart the other node then.
+func TestALineIsNotWholeBeforeItsBooksCameNorAfterAGap(t *testing.T) {
+	l := newLine("books-00", credentials{}, &pacer{})
+	l.settle = time.Hour
+	l.follow("A")
+	f, stop := start(t, l)
+	defer stop()
+	f.subscribed(f.next())
+	until(t, func() bool { l.mu.Lock(); defer l.mu.Unlock(); return !l.askedAll.IsZero() })
+	if l.isWhole() {
+		t.Error("whole as soon as the books were asked for")
+	}
+	l.mu.Lock()
+	l.settle = 0
+	l.mu.Unlock()
+	until(t, l.isWhole)
+	l.mu.Lock()
+	l.settle = time.Hour
+	l.mu.Unlock()
+	f.say(`{"type":"orderbook_delta","sid":7,"seq":1,"msg":{"market_ticker":"A"}}`)
+	f.say(`{"type":"orderbook_delta","sid":7,"seq":5,"msg":{"market_ticker":"A"}}`)
+	until(t, func() bool { return l.stats.missed.Load() == 3 })
+	want(t, f.next(), "update_subscription", "get_snapshot", "A")
+	if l.isWhole() {
+		t.Error("whole with a book that lacks messages")
+	}
+	l.mu.Lock()
+	l.settle = 0
+	l.mu.Unlock()
+	until(t, l.isWhole)
+}
+>>>>>>> pr/576

@@ -114,3 +114,23 @@ func TestTheListOfOpenMarketsAsksAgainForARefusedOne(t *testing.T) {
 		t.Fatalf("the list of open markets asks for %v", got)
 	}
 }
+
+func TestAnAnswerWithoutAnyOpenMarketIsNoListThatWasRead(t *testing.T) {
+	asked := 0
+	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if asked++; asked == 4 {
+			stop()
+		}
+		fmt.Fprint(w, `{}`)
+	}))
+	defer server.Close()
+	var unlisted atomic.Int32
+	unlisted.Store(1)
+	keepListing(ctx, rest{client: server.Client(), url: server.URL, pace: &pacer{every: time.Millisecond}}, "only", time.Millisecond,
+		func(string) *line { return nil }, &unlisted)
+	if unlisted.Load() != 1 {
+		t.Error("an empty answer counts as the list of every market")
+	}
+}

@@ -96,7 +96,14 @@ func look(set settings, started time.Time, lines []*line, bucket *store) health 
 		if refusals > 0 && !onPerps(l.name) {
 			h.Problems = append(h.Problems, fmt.Sprintf("%s waits: Kalshi did not take %d commands in a row", l.name, refusals))
 		}
+<<<<<<< HEAD
 		if !r.Connected || !l.isWhole() {
+=======
+		// Kalshi closes the perpetual futures for hours and lets members in one by one (watch.go), and no upgrade waits for
+		// that. While it lets this node in, its books count as all others do.
+		closed := onPerps(l.name) && (!r.Connected || r.ChannelRefused)
+		if !closed && (!r.Connected || r.ChannelRefused || !l.isWhole()) {
+>>>>>>> pr/576
 			h.Lacking = append(h.Lacking, l.name)
 		}
 		h.Markets += r.Have
