@@ -1063,13 +1063,7 @@ describe("exchanges this project may not use", () => {
     const { write } = test.recorder as unknown as {
       write: (stream: string, line: Line) => void
     }
-    for (const venue of [
-      "gemini",
-      "bullish",
-      "crypto.com",
-      "coinbase",
-      "binance",
-    ])
+    for (const venue of ["gemini", "bullish", "crypto.com", "binance"])
       write("SPOT", {
         t: "spot",
         ts: test.clock.now(),
@@ -1089,7 +1083,7 @@ describe("exchanges this project may not use", () => {
         join(test.dataDir, "wal", `2027-01-05T17.SPOT.ndjson`),
         "utf8"
       )
-    ).not.toMatch(/gemini|bullish|crypto\.com|coinbase|binance/)
+    ).not.toMatch(/gemini|bullish|crypto\.com|binance/)
     expect(
       logged(
         test,
@@ -1097,5 +1091,31 @@ describe("exchanges this project may not use", () => {
       )
     ).toBe(true)
     expect(test.recorder.health().ok).toBe(true)
+  })
+})
+
+describe("the fast feeds beside it", () => {
+  it("shows them in health, and stays healthy when they are down", async () => {
+    const note = "The fast feeds are not recorded: their process is down."
+    const test = await run(
+      {},
+      {
+        fast: () => ({
+          spot: { "coinbase:BTC": null },
+          notes: [note],
+          fast: { running: false, starts: 7, status: null },
+        }),
+      }
+    )
+    await flowing(test)
+    const health = test.recorder.health()
+    expect(health.ok).toBe(true)
+    expect(health.problems).toEqual([])
+    expect(health.notes).toContain(note)
+    expect(health.spot).toMatchObject({
+      "kraken:BTC": expect.any(Number) as number,
+      "coinbase:BTC": null,
+    })
+    expect(health.fast).toMatchObject({ running: false, starts: 7 })
   })
 })

@@ -226,7 +226,8 @@ cannot show it, do not merge.
   open one in a migration, a default, a script or a test against real storage.
 - **Price sources.** Use Kraken, Bitstamp and the official index that Kalshi relays,
   within their source rights. Coinbase is free to use as well (ADR 0013).
-  `research/fetch/coinbase.py` loads its history. The app and the recorder have no feed of it yet.
+  `research/fetch/coinbase.py` loads its history. The recorder writes
+  it down in a process of its own (stream `FAST`). The app and the bots have no feed of it.
   Never use market data from Gemini, Crypto.com or Bullish: their terms
   rule out indexes, fair values, derived works or trading algorithms built on it.
   Deribit's public options data may be used for research only (the owner's decision

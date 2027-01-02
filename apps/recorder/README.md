@@ -15,6 +15,7 @@ order.
 | News about each market: opened, closed, result | Kalshi's socket                  | the family's file |
 | The official index of each coin, every second  | Kalshi's socket, which relays it | `INDEX`           |
 | Best bid, best ask and last trade              | Kraken and Bitstamp              | `SPOT`            |
+| Bitcoin's best prices with sizes, every trade  | Coinbase, spot and US future     | `FAST`            |
 
 The families are the short markets that a bot may trade one day:
 
@@ -44,6 +45,28 @@ list is a fault at once.
 
 A recorder that runs in shifts on Vercel keeps to the first six families and the
 index of the first four coins, because everything costs there: see `docs/recorder-on-vercel.md`.
+
+### The fast feeds
+
+`src/fast/` records Coinbase Exchange's BTC-USD (`coinbase`) and the perpetual-style
+future BIP-20DEC30-CDE of Coinbase Derivatives (`coinbase-derivatives`). They are for
+research into which feed moves before Kalshi. No bot reads them.
+
+- They run in a child process without Kalshi's key (`src/fast/process.ts`). It has its own
+  lock, folder (`fast/` in `RECORDER_DATA_DIR`) and manifests. It starts again after a crash,
+  and is ended when it says nothing for a minute. Its trouble is a note in health, never a problem.
+- Limits (`LIMITS` in `src/fast/recorder.ts`): 50,000 messages in ten seconds, 256 MB an hour
+  uncompressed, 2 GB in its folder, 16 MB waiting for the disk. It also stops when the disk has
+  less than 2 GB more than `RECORDER_MIN_FREE_MB`. It then hangs up and marks a gap.
+  `main.ts` ends the process above 400 MB of memory.
+- Stored as `recordings/fast/<day>/<hour>.FAST.ndjson.gz`. `pnpm read` finds them by the stream `FAST`.
+- A `quote` line is a change of the best prices or sizes, repeated every second. A `print` is a trade.
+  `seenTs` is our time, from the same machine clock as Kalshi's lines. `ts` is the exchange's time of the
+  event, `sentTs` its time of sending where it gives one.
+- Coinbase Exchange sends its book in batches of 50 ms, so a spot quote can be up to 50 ms old. Trades
+  are not batched there. Advanced Trade sends trades in batches.
+- A message more than five seconds old when it is read ends the connection: its `seenTs` would be wrong.
+- The nightly check and the nightly line do not cover them.
 
 ### More families
 

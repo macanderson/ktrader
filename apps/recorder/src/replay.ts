@@ -83,6 +83,8 @@ export function replayBooks(): BookReplay {
         case "market":
         case "index":
         case "spot":
+        case "quote":
+        case "print":
         case "halt":
         case "follow":
         case "resume":

@@ -250,8 +250,11 @@ export function carryReader(): { add(line: Line): void; done(): Carry } {
       case "spot":
         scopes.add(`${line.venue}:${line.coin}`)
         break
+      // Shifts do not record the fast feeds: "quote" and "print".
       case "trade":
       case "market":
+      case "quote":
+      case "print":
       case "stop":
       case "end":
     }
@@ -433,6 +436,8 @@ function* viewOf(
         return
       }
       case "header":
+      case "quote":
+      case "print":
       case "stop":
       case "end":
     }

@@ -59,6 +59,19 @@ export interface ServerFacts {
   }
   index: Record<string, number | null>
   spot: Record<string, number | null>
+  /** The process of the fast feeds. An older recorder does not have it. */
+  fast?: {
+    running: boolean
+    starts: number
+    status: {
+      ts: number
+      feeds: Record<string, number | null>
+      paused: string | null
+      lastMinute: { messages: number; lines: number; bytes: number } | null
+      folderMb: number
+      copies: ServerFacts["copies"]
+    } | null
+  }
   disk: { freeMb: number | null }
   copies: {
     waiting: { primary: number; second: number }

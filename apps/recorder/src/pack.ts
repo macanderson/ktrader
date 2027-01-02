@@ -156,6 +156,7 @@ export function hourCounter(hour: string) {
           return
         }
         case "spot":
+        case "quote":
           addSpot(`${line.venue}:${line.coin}`, line.seenTs)
           return
         case "gap": {
@@ -194,6 +195,7 @@ export function hourCounter(hour: string) {
         case "header":
         case "delta":
         case "halt":
+        case "print":
         case "stop":
       }
     },
