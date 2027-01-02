@@ -5,6 +5,7 @@ import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { expect, it } from "vitest"
 
 import { keptRef } from "../../app/bot/plan-set"
+import { marketName } from "../../app/strategies/markets"
 
 import { testTools } from "../testing/tools"
 
@@ -33,8 +34,11 @@ it.each(["paper", "real"] as const)(
         const markets = [{ series, sharePercent: 100, grows: false }]
         const wanted = [{ id: null, strategy: `version:${id}`, markets }]
         const made = await planOfWanted(wanted, null, side, null, tools)
-        if (made.ok) allowed.push(`${id} ${series}`)
-        else
+        if (made.ok) {
+          allowed.push(`${id} ${series}`)
+          // The pages and the agent call it by a name.
+          expect(marketName(series)).not.toContain(series)
+        } else
           expect(made.refusal.error).toContain(
             `cannot trade the series ${series}.`
           )

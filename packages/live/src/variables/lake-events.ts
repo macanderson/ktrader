@@ -8,8 +8,11 @@
  *   all sorted by `recv_ns`, then `src_key`, then `src_line`.
  * - One node for each `books-*` stream and hour, as `node` of the contract says, and the `notes`
  *   of that node. Trades may come from both: a trade counts once.
- * - Numbers of 64 bits and decimals as text (`output_format_json_quote_64bit_integers = 1`,
- *   `output_format_json_quote_decimals = 1`). As numbers they would lose digits.
+ * - Each row as the line of `JSONEachRow` that the lake sent, read by `parseLakeRow`. The lake writes numbers of
+ *   64 bits and decimals as numbers, and another client may quote them: both are read to the last digit.
+ *
+ * `lake/market-rows.sql` and `lake/index-rows.sql` are those questions. `apps/lake/sql/variables.test.mjs` runs them on a
+ * real ClickHouse, and `parity.test.ts` reads what came out.
  */
 import type { MarketEvent } from "@ktrader/core/variables/events"
 import { indexTickFrom } from "@ktrader/kalshi/normalize"
@@ -27,7 +30,21 @@ import {
 import type { Row } from "@ktrader/kalshi/wire"
 import type { Price, Qty } from "@ktrader/core"
 
+/** Every number in it is text, as `parseLakeRow` leaves it. */
 export type LakeRow = Row & { table: string }
+
+/**
+ * A field whose value is a number. Inside a text every quote has a backslash before it, so nothing in a text, such as the
+ * message in `body`, looks like this.
+ */
+const NUMBER = /"(\w+)":(-?\d[\d.eE+-]*)/g
+
+/** One line of the lake. `JSON.parse` alone would round `recv_ns`, which has 19 digits, so each number becomes text first. */
+export const parseLakeRow = (line: string): LakeRow =>
+  parseJson(
+    line.replaceAll(NUMBER, '"$1":"$2"'),
+    "a row of the lake"
+  ) as LakeRow
 
 /** Whole milliseconds of a time in nanoseconds, by its digits: a number cannot hold all of them. */
 function receivedMs(row: Row): number {

@@ -329,7 +329,10 @@ export function ChangeStrategies({
   )
 }
 
-/** The K scores of the chosen rule on the chosen contracts. They follow every choice. */
+/**
+ * The K scores of the chosen rule on the chosen contracts. They follow every choice. Some versions
+ * never get any (`neverFollowedProblem`), so nothing here says that scores are to come.
+ */
 export function ScoresHere({
   rule,
   series,
@@ -347,7 +350,7 @@ export function ScoresHere({
             ? null
             : scoresHere(scores, rule, series)
         }
-        unscored={scores === null ? "Scores not read yet" : "No scores yet"}
+        unscored={scores === null ? "Scores not read yet" : "No scores"}
       />
     </div>
   )

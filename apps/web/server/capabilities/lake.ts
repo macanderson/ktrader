@@ -3,7 +3,8 @@
  * writes `lake/health.json` every ten minutes: `terraform/live/lake/server/state.sh`. Nothing else of the lake
  * reaches the app.
  */
-import { type DocumentStore, jsonDocument } from "@ktrader/db"
+import type { DocumentStore } from "@ktrader/db"
+import { readLakeState } from "@ktrader/live/lake-state"
 
 const MINUTE = 60_000
 const DAY = 86_400_000
@@ -13,34 +14,6 @@ const SILENT_MS = 35 * MINUTE
 const BEHIND_MINUTES = 30
 /** A day is counted some hours after its end, one an hour. */
 const COUNTED_WITHIN_MS = 2 * DAY
-
-interface LakeState {
-  version: 1
-  at: string
-  /** The first UTC day of the recorders. */
-  first: string
-  health: { ok: boolean; problems: string[]; behindMinutes: number }
-  /** The days with files of the tape in the lake. */
-  loaded: { day: string; files: number; rows: number }[]
-  /** The days that were counted against their raw files. */
-  counted: { day: string; at: string; state: "verified" | "differs" }[]
-}
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null
-
-const document = jsonDocument<LakeState>("lake/health.json", (saved) =>
-  isRecord(saved) &&
-  saved.version === 1 &&
-  typeof saved.at === "string" &&
-  typeof saved.first === "string" &&
-  isRecord(saved.health) &&
-  Array.isArray(saved.health.problems) &&
-  Array.isArray(saved.loaded) &&
-  Array.isArray(saved.counted)
-    ? (saved as unknown as LakeState)
-    : null
-)
 
 export interface LakeHealth {
   ok: boolean
@@ -69,7 +42,7 @@ export async function readLakeHealth(
   store: DocumentStore,
   now: number
 ): Promise<LakeHealth> {
-  const { value: state } = await document.load(store)
+  const state = await readLakeState(store)
   if (!state)
     return {
       ok: false,

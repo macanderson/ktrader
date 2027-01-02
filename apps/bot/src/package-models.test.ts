@@ -289,6 +289,16 @@ describe("the models of the packages", () => {
     expect(one.wanted).toHaveLength(2)
   })
 
+  it("ask for what was said in a gap of the very first readings, once Kalshi's charts have it", () => {
+    const one = listening(undefined, ["BTC"])
+    const memory = { kind: "memory", ...about, memory: "old" } as const
+    one.answer(askAt(NOW, { index: [-90, 0].map(readingAt) }))
+    expect(one.wanted).toHaveLength(1)
+    one.remember({ ...memory, readings: [] })
+    one.answer(askAt(NOW + WANTS_AGAIN_MS, { index: [] }))
+    expect(one.wanted).toHaveLength(2)
+  })
+
   it("hand on what is to be saved, and begin anew with it", () => {
     let isBroken = false
     const one = listening(() => isBroken)

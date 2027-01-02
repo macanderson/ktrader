@@ -255,10 +255,17 @@ it("the variables are filled without the rows of sealed markets", async () => {
     row({ ticker: "KXBTC15M-26DEC051415-15" }),
     row({ ticker: "KXETH15M-26DEC281415-15" }),
     row({ coin: "BTC" }),
+    // A note of the recorder. It names no market.
+    row({ ticker: "" }),
+    // The name says nothing, and it closed before anything was sealed.
+    row({ ticker: "KXQUICKPICK-26DEC051415-15" }),
   ]
   const shut = [
     row({ ticker: "KXBTC15M-26DEC281415-15" }),
     row({ market_ticker: "KXBTC15M-26DEC281415-15" }),
+    // Nobody can tell from a row what it is about or how long it was open.
+    row({ ticker: "KXQUICKPICK-26DEC281415-15" }),
+    row({ ticker: "KXQUICKPICK-X" }),
   ]
   async function* rows() {
     await Promise.resolve()
@@ -271,7 +278,7 @@ it("the variables are filled without the rows of sealed markets", async () => {
   }
   const leftOut = vi.fn()
   expect(await listed(withoutSealed(rows(), "agent", leftOut))).toEqual(kept)
-  expect(leftOut).toHaveBeenCalledTimes(2)
+  expect(leftOut).toHaveBeenCalledTimes(4)
   seal.result = "made up"
-  expect(await listed(withoutSealed(rows(), "agent", leftOut))).toHaveLength(5)
+  expect(await listed(withoutSealed(rows(), "agent", leftOut))).toHaveLength(9)
 })
