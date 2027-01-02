@@ -30,7 +30,7 @@ export function SignOutEverywhere() {
         disabled={isBusy}
         onClick={() => void signOut()}
       >
-        {isBusy ? "Signing out" : "Sign out on every device"}
+        {isBusy ? "Signing out" : "Sign out everywhere"}
       </Button>
       <p
         role="alert"

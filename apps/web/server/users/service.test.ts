@@ -1,4 +1,5 @@
 /** Looking after the users, over a real Postgres and documents in memory. No mail leaves this process. */
+import type { ListedBot } from "@ktrader/core/bots/list"
 import type * as Db from "@ktrader/db"
 import {
   changeBotControl,
@@ -152,7 +153,9 @@ it("adds a user although no mail goes out, and says so", async () => {
 it("keeps every address to one person, however it is typed", async () => {
   const user = await added()
   const again = {
-    ...{ kind: "add", firstName: "Other", lastName: "" },
+    kind: "add",
+    firstName: "Other",
+    lastName: "",
     email: ` ${user.email?.toUpperCase()} `,
   } as const
   expect(await change(again)).toMatchObject({
@@ -234,11 +237,16 @@ it("switches a user off: the sessions end at once and the links with them", asyn
 async function withBots(id: string) {
   const tenant = (await session(id, now)) as Viewer
   const store = tools.storeOf(tenant)
-  const bot = (name: string) =>
-    ({
-      ...{ id: name, name: `Bot ${name}`, side: "paper", series: "KXBTC15M" },
-      ...{ share: null, version: null, createdTs: now, archivedTs: null },
-    }) as const
+  const bot = (id: string): ListedBot => ({
+    id,
+    name: `Bot ${id}`,
+    side: "paper",
+    series: null,
+    share: null,
+    version: null,
+    createdTs: now,
+    archivedTs: null,
+  })
   await changeBotList(store, tenant, (bots) => [
     ...bots,
     bot("bone01"),

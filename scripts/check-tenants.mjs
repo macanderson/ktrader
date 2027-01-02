@@ -38,8 +38,6 @@ const OPENERS = {
   "apps/web/app/api/kalshi/check/check.ts": "The super user's alone.",
   "apps/web/app/api/stream/route.ts":
     "Prices of the market, read once for everybody with the key of the system.",
-  "apps/web/server/owner-sessions.ts":
-    "Whether the owner's own session still counts. It reads one number of theirs.",
   "apps/web/server/users/store.ts":
     "Who belongs to an address, for the sign-in, and the list of users, for the super user alone.",
   "apps/web/server/shepherd/job.ts": "A job of the super user.",

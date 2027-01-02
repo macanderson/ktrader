@@ -38,7 +38,9 @@ vi.mock("@ktrader/db", async (original) => ({
 }))
 
 const MEMBER = {
-  ...{ accountId: "tenant-1", userId: "user-1", role: "member" },
+  accountId: "tenant-1",
+  userId: "user-1",
+  role: "member",
 } as const
 const CHANGES = [
   "user_add",
@@ -221,7 +223,10 @@ it("takes no change from a program outside the chat, also with the super user's 
 
 it("offers a member none of them and refuses each", async () => {
   const asker = {
-    ...{ viewer: MEMBER, tools, via: "app", conversation: null },
+    viewer: MEMBER,
+    tools,
+    via: "app",
+    conversation: null,
     words: { said: ["Add me@example.com, Ruth"], hasRead: false },
   } as const
   const names = listFor(asker).map(({ name }) => name)
