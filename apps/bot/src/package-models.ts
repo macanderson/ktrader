@@ -49,11 +49,16 @@ interface Kept {
   isWaiting: boolean
   /**
    * The model has said a state of its own while it waited, so what it is brought for that is
-   * older. When nobody ever answers, this costs it the next memory, and only that one. Do not
-   * let it compare which state a memory was made from and say a lost one again: the keeper
-   * would write that old state over a memory that it has just made.
+   * older, unless it says that it was made from that state (`BringsMemory.stateTs`). It keeps
+   * off one memory and no more: a state can be lost on its way, and then nothing is ever made
+   * from it. Only while it waits: a `make` can take longer than a model takes to say its next
+   * state, and such a model would never get what is made for it. And the state is never said
+   * again when a memory is passed over: the keeper would save it over that memory, which can be
+   * newer. A lost state costs one memory, until the next one is made.
    */
   hasNewer: boolean
+  /** When it said its newest state. */
+  saidTs: number
 }
 
 export interface PackageModels {
@@ -80,13 +85,17 @@ export function packageModels(
 ): PackageModels {
   const kept = new Map<string, Kept>()
   const readings = new PackageReadings()
+  /** When the last gap of each underlying was found. Only the reading after a gap shows it, and a model can begin later. */
+  const gaps = new Map<string, number>()
 
-  const keptOf = ({ id }: ContractType): Kept => {
+  const keptOf = ({ id, underlyings = [] }: ContractType): Kept => {
+    const gapTs = Math.max(...underlyings.map((n) => gaps.get(n) ?? -Infinity))
     const one: Kept = kept.get(id) ?? {
       ...{ model: null, failed: null, now: -Infinity },
       ...{ specs: new Map(), quotes: new Map() },
-      ...{ memory: undefined, wantedTs: -Infinity, gapTs: null },
-      ...{ isWaiting: false, hasNewer: false },
+      ...{ memory: undefined, wantedTs: -Infinity },
+      gapTs: gapTs === -Infinity ? null : gapTs,
+      ...{ isWaiting: false, hasNewer: false, saidTs: -Infinity },
     }
     kept.set(id, one)
     return one
@@ -132,14 +141,15 @@ export function packageModels(
 
   /** Every model hears every reading: only its package knows which underlying it is about. */
   const hear: PackageModels["hear"] = (index, now) => {
-    const gaps = new Set<string>()
+    const found = new Set<string>()
     const news = index.filter((event) => {
-      if (readings.isAfterGap(event)) gaps.add(underlyingOf(event))
+      if (readings.isAfterGap(event)) found.add(underlyingOf(event))
       return readings.add(event)
     })
+    for (const name of found) gaps.set(name, now)
     for (const [id, one] of kept) {
       const { underlyings = [] } = registry.contractType(id) ?? {}
-      if (underlyings.some((name) => gaps.has(name))) one.gapTs = now
+      if (underlyings.some((name) => found.has(name))) one.gapTs = now
       const { model } = one
       if (model)
         attempt(one, now, () => {
@@ -178,17 +188,21 @@ export function packageModels(
     one.memory = memory
     // One that comes unasked was made from what was saved before it, so it is newer.
     one.hasNewer = one.isWaiting
-    tell({ kind: "state", ...about, memory })
+    // Two threads can ask at the same moment, and each question can bring a state.
+    one.saidTs = Math.max(one.now, one.saidTs + 1)
+    tell({ kind: "state", ...about, memory, saidTs: one.saidTs })
   }
 
   return {
     hear,
-    remember({ contractTypeId, modelVersion, memory, readings: older }) {
+    remember(news) {
+      const { contractTypeId, modelVersion, memory, readings: older } = news
       const type = registry.contractType(contractTypeId)
       if (type?.modelVersion !== modelVersion) return
       const one = keptOf(type)
+      const { stateTs = -Infinity } = news
       // The readings that come with it count all the same.
-      if (!one.hasNewer) one.memory = memory
+      if (!one.hasNewer || stateTs >= one.saidTs) one.memory = memory
       one.isWaiting = false
       one.hasNewer = false
       const isNews = older.filter((event) => readings.add(event)).length > 0
@@ -203,14 +217,13 @@ export function packageModels(
     },
     answer(ask) {
       const { spec } = ask
-      const type = registry.contractTypeOf(spec.ticker)
-      // Before it hears: the first readings of all can have a gap too.
-      const one = type && keptOf(type)
       hear(ask.index, ask.now)
-      if (!type || !one)
+      const type = registry.contractTypeOf(spec.ticker)
+      if (type === null)
         return {
           problem: `No package on this server has the contracts of ${spec.seriesTicker}, so there are no odds for this strategy. Name the package that has them in CONTRACT_PACKAGES, or trade the strategy elsewhere.`,
         }
+      const one = keptOf(type)
       // A model takes nothing from after the moment that it is asked about, and another thread may have brought that.
       const now =
         one.now - ask.now < SAME_TIME_MS ? Math.max(one.now, ask.now) : ask.now

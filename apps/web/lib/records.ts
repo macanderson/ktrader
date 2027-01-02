@@ -114,15 +114,25 @@ const readTicker = (ticker: string) => {
 const LEVEL_TICKER =
   /-\d\d[A-Z]{3}\d\dH?([01]\d|2[0-3])(?:00)?-T(\d+(?:\.\d+)?)$/
 
+/**
+ * A level of something that is no coin. No dollar sign: an index has points, and a currency is a
+ * rate. The strike lies a hair below the level it means, in whatever decimals it is written:
+ * 6,899.9999, or 1.16999 of a currency.
+ */
+function plainLevel(level: string): string {
+  const places = level.split(".")[1]?.length ?? 0
+  const steps = Math.round(Number(level) * 10 ** places)
+  const isHairBelow = places > 0 && steps % 100 === 99
+  const value = (isHairBelow ? steps + 1 : steps) / 10 ** places
+  return value.toLocaleString("en-US", { maximumFractionDigits: places })
+}
+
 /** "3 PM above 6,900", or "3 PM above $3,000" for a coin, for whoever follows a market that `parseMarket` does not read. */
 function levelMoment(ticker: string): string | null {
   const [, hour, level] = LEVEL_TICKER.exec(ticker) ?? []
   if (hour === undefined || level === undefined) return null
   const coin = coinOf(factsOf(ticker).asset.id)
-  // An index has points, so there is no dollar sign. The strike lies a hair below the level it means.
-  const words = coin
-    ? strike(Number(level), coin.decimals)
-    : Number(Number(level).toFixed(2)).toLocaleString("en-US")
+  const words = coin ? strike(Number(level), coin.decimals) : plainLevel(level)
   const clock = Number(hour)
   return `${((clock + 11) % 12) + 1} ${clock < 12 ? "AM" : "PM"} above ${words}`
 }

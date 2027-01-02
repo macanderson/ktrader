@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   utimesSync,
   writeFileSync,
 } from "node:fs"
@@ -22,6 +23,11 @@ const T = Date.parse("2027-01-05T17:00:00Z")
 /** Runs once, right before the next folder is moved: what another process does in between. */
 const between = vi.hoisted(() => ({ run: null as (() => void) | null }))
 
+/** Gets every folder right after it was made, before anything is in it. */
+const seen = vi.hoisted(() => ({
+  made: null as ((folder: string) => void) | null,
+}))
+
 vi.mock("node:fs", async (importOriginal) => {
   const fs = await importOriginal<typeof NodeFs>()
   const renameSync: typeof fs.renameSync = (from, to) => {
@@ -30,11 +36,18 @@ vi.mock("node:fs", async (importOriginal) => {
     run?.()
     fs.renameSync(from, to)
   }
-  return { ...fs, renameSync, default: { ...fs, renameSync } }
+  const mkdirSync = ((...args: Parameters<typeof fs.mkdirSync>) => {
+    const made = fs.mkdirSync(...args)
+    seen.made?.(String(args[0]))
+    return made
+  }) as typeof fs.mkdirSync
+  const own = { renameSync, mkdirSync }
+  return { ...fs, ...own, default: { ...fs, ...own } }
 })
 
 afterEach(() => {
   between.run = null
+  seen.made = null
   cleanFolders()
 })
 
@@ -149,6 +162,25 @@ describe("the lock that keeps two recorders apart", () => {
       expect((first as Lock | null)?.beat(now + 1)).toBe(true)
       expect(readdirSync(dir)).toEqual(["lock"])
     }
+  })
+
+  it("never stands there without an owner, when another one could take it for a dead lock", () => {
+    const dir = tempFolder()
+    // Another process that read a dead owner moves whatever lock is there aside.
+    seen.made = (folder) => {
+      if (folder === join(dir, "lock"))
+        renameSync(folder, join(dir, "taken-away"))
+    }
+    const lock = takeLock(dir, T)
+    expect(lock.beat(T + 1)).toBe(true)
+    expect(readdirSync(dir)).toEqual(["lock"])
+  })
+
+  it("turns away without a trace", () => {
+    const dir = tempFolder()
+    takeLock(dir, T)
+    expect(() => takeLock(dir, T + 1)).toThrow(LockError)
+    expect(readdirSync(dir)).toEqual(["lock"])
   })
 
   it("tells its old owner to stop when another recorder took it over", () => {

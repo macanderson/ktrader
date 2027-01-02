@@ -48,6 +48,10 @@ const SALES = [
   },
 ] as const
 
+/** Whose money a run traded. The demo exchange and the bot on paper are one bot and two accounts. */
+const accountOf = (run: { id: string; mode: RunMode }): string =>
+  `${run.mode} ${botOfRun(run)}`
+
 const NONE = { yesQty: 0, yesValue: 0, noQty: 0, noValue: 0 }
 
 /**
@@ -105,13 +109,12 @@ export function legRuns(
     startedTs: number
   }[],
   tallies: readonly LegTally[]
-): { runs: StrategyRun[]; tallies: RunTally[] } {
+): { runs: (StrategyRun & { account: string })[]; tallies: RunTally[] } {
   const known = new Map(
     planned.map(({ id, mode, plan, startedTs }) => [
       id,
       {
-        // The demo exchange and the bot on paper are one bot and two accounts.
-        account: `${mode} ${botOfRun({ id, mode })}`,
+        account: accountOf({ id, mode }),
         isSet: plan.kind === "set",
         legs: legsOf(plan, {}).map((leg) => leg.id),
         startedTs,
@@ -174,11 +177,12 @@ export function legRuns(
     ])
   }
   return {
-    runs: planned.flatMap(({ id, plan, startedTs }) =>
+    runs: planned.flatMap(({ id, mode, plan, startedTs }) =>
       legsOf(plan, {}).map(({ id: leg, rule }) => ({
         id: legRunId(id, leg),
         rule,
         startedTs,
+        account: accountOf({ id, mode }),
       }))
     ),
     tallies: [...markets.values()].flat(),

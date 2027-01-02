@@ -30,6 +30,7 @@ import type {
   RunMode,
   StopReason,
 } from "./orders"
+import { isSaleOrder } from "./orders"
 import { rulesOf, setProblem } from "./plan-legs"
 import type { EngineSpeed } from "./records/engine-speed"
 import type { LegStatus, PlanMarket, SetPlan } from "./plan-legs"
@@ -1301,7 +1302,7 @@ export type SignalLine =
     }
   /** The limits changed while the run was on. From this line on these are in force. */
   | { kind: "limits"; ts: number; runId: string; limits: RiskLimits }
-  /** The rule wants to buy. Written before the order leaves and before the window's result is known. */
+  /** The rule wants to buy, or to leave its sale at the target (`isSaleSignal`). Written before the order leaves and before the window's result is known. */
   | {
       kind: "signal"
       ts: number
@@ -1428,6 +1429,16 @@ export const signalText = (
 ): string => `${seq}\n${prev}\n${canonicalJson(line)}`
 
 /**
+ * Whether the line of a signal is about the sale that a rule leaves in the book at its target. It
+ * has a line because it waits for the log before it leaves, as a purchase does. It buys nothing,
+ * and its `side` is the other one than it sells, so whoever counts or shows purchases leaves it out.
+ */
+export const isSaleSignal = ({
+  reason,
+}: Pick<Extract<SignalLine, { kind: "signal" }>, "reason">): boolean =>
+  isSaleOrder({ reduceOnly: false, reason })
+
+/**
  * Where the price 3 minutes after a signal comes from: a quote with both sides, one whose empty
  * side was filled in (`middleOf`), or nowhere, because a side was empty at another price, the
  * market had closed by then, or the bot did not see it.
@@ -1488,7 +1499,7 @@ function middleOf({ bid, ask }: Pick<SeenQuote, "bid" | "ask">): number | null {
   return low === null || high === null ? null : (low + high) / 2
 }
 
-/** Reads from the log what every signal cost. Lines of other kinds, and signals that the limits refused, are left out. */
+/** Reads from the log what every signal cost. Lines of other kinds, signals that the limits refused and sales (`isSaleSignal`) are left out. */
 export function signalCosts(entries: readonly SignalEntry[]): SignalCost[] {
   const forSide = (side: Side, yes: number): number =>
     side === "yes" ? yes : PRICE_ONE - yes
@@ -1498,7 +1509,7 @@ export function signalCosts(entries: readonly SignalEntry[]): SignalCost[] {
     { value: number; fees: number; rounding: number }
   >()
   for (const { seq, line } of entries) {
-    if (line.kind === "signal" && line.order) {
+    if (line.kind === "signal" && line.order && !isSaleSignal(line)) {
       const { side, quote } = line
       const offer = side === "yes" ? quote.ask : quote.bid
       costs.set(seq, {

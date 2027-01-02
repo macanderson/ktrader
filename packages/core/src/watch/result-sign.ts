@@ -23,7 +23,7 @@ import type { SignalCost, SignalLine } from "../bot"
 import { paidFor } from "../market"
 import type { Ending } from "../market"
 import type { Rule } from "../rule"
-import { opposite, PRICE_ONE } from "../units"
+import { opposite, PRICE_ONE, qtyToContracts } from "../units"
 import {
   addEvidence,
   alarmShare,
@@ -40,6 +40,7 @@ import {
   roundsToSee,
   shortfallEvidence,
 } from "./evidence"
+import type { Judged } from "./sign-test"
 
 export type ResultSignName = "results" | "odds"
 export const RESULT_SIGNS: readonly ResultSignName[] = ["results", "odds"]
@@ -107,6 +108,8 @@ export interface RoundRead {
    * lay above the middle price, and how far one result scatters around that price.
    */
   measure: readonly [number, number] | null
+  /** What the round says about an alarm before it. Null when it says nothing: no market of it has a result. */
+  judged: Judged | null
 }
 
 /** By ticker, how a market ended. Null for one whose result is not known. */
@@ -128,19 +131,19 @@ function readResults(
   // choice is fair. A round with more orders than places would otherwise be refused.
   // The fee counts without its rounding: that belongs to the size of an order and not to the
   // edge, and on the smallest orders it is larger than the edge, so the sign would ring on it.
-  const bought = signals
-    .flatMap(({ line, cost }) =>
-      cost?.paid != null && cost.paidWithFee !== null && cost.rounding !== null
-        ? [
-            {
-              line,
-              paid: cost.paid,
-              withFee: cost.paidWithFee - cost.rounding,
-            },
-          ]
-        : []
-    )
-    .slice(0, places)
+  const all = signals.flatMap(({ line, cost }) =>
+    cost?.paid != null && cost.paidWithFee !== null && cost.rounding !== null
+      ? [
+          {
+            line,
+            paid: cost.paid,
+            withFee: cost.paidWithFee - cost.rounding,
+            contracts: qtyToContracts(cost.filledQty),
+          },
+        ]
+      : []
+  )
+  const bought = all.slice(0, places)
   if (bought.length === 0) return null
   const entries = bought.map(({ line: { ticker, side }, paid, withFee }) => {
     const ending = endings.get(ticker) ?? null
@@ -162,8 +165,29 @@ function readResults(
       },
     ]
   })
+  const ended = all.flatMap(
+    ({ line: { ticker, side }, withFee, contracts }) => {
+      const ending = endings.get(ticker) ?? null
+      return ending === null
+        ? []
+        : [
+            {
+              made: ((paidFor(side, ending) - withFee) / PRICE_ONE) * contracts,
+              contracts,
+            },
+          ]
+    }
+  )
   return {
     evidence: roundEvidence(entries, places, BET_PARTS),
+    judged:
+      ended.length === 0
+        ? null
+        : {
+            count: ended.length,
+            sum: ended.reduce((sum, { made }) => sum + made, 0),
+            weight: ended.reduce((sum, one) => sum + one.contracts, 0),
+          },
     measure:
       measured.length === 0
         ? null
@@ -186,18 +210,25 @@ function readOdds(
     const theirs = middleOf(line)
     if (ours === null || theirs === null) continue
     const ending = endings.get(line.ticker)
+    const happened = ending === "yes" ? 1 : ending === "no" ? 0 : null
     return {
       // A market that was settled in between has no side that happened. That is a result, and
       // a round may be left out only for what was known before it. It is fair here because
       // both odds are read as the chance of yes given that the market ends yes or no.
       evidence:
-        ending === "yes" || ending === "no"
-          ? oddsEvidence(ours, theirs, ending === "yes")
-          : null,
+        happened === null ? null : oddsEvidence(ours, theirs, happened === 1),
       measure: [ours, theirs],
+      judged:
+        happened === null
+          ? null
+          : {
+              count: 1,
+              sum: (ours - theirs) * (ours - happened),
+              weight: (ours - theirs) ** 2,
+            },
     }
   }
-  return { evidence: null, measure: null }
+  return { evidence: null, measure: null, judged: null }
 }
 
 /**

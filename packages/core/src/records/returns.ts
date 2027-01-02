@@ -50,7 +50,7 @@ function returnOf(days: readonly DayTally[]): Return {
 }
 
 /**
- * @param days The days with a trade, as `liveDays` in `strategy/compare.ts` makes them.
+ * @param days The days with a trade, as `boughtDays` in `strategy/compare.ts` makes them.
  * @param now Its New York day is today.
  */
 export function returnsOf(days: readonly DayTally[], now: number): Returns {

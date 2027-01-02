@@ -10,11 +10,15 @@
 import type { BacktestStats } from "../backtest"
 import type { BotSide } from "../bot"
 import type { TradeTally } from "../records/bot-trades"
-import type { Rule } from "../rule"
 import { type DayTally, summarizeDays } from "../sim/stats"
 import type { Micros } from "../units"
-import { talliesByStrategy, compareWithTest, liveDays } from "./compare"
-import type { Comparison } from "./compare"
+import {
+  accountsOf,
+  compareWithTest,
+  liveDays,
+  talliesByStrategy,
+} from "./compare"
+import type { AccountRun, Comparison } from "./compare"
 import { runAndLeg } from "./run-legs"
 
 /** What a test had shown about one contract when a day began. */
@@ -59,11 +63,12 @@ export const trackKey = ({
  */
 export function tradedDays(
   side: BotSide,
-  runs: readonly { id: string; rule: Rule }[],
+  runs: readonly AccountRun[],
   tallies: readonly (TradeTally & { runId: string })[],
   seriesOf: (ticker: string) => string
 ): TradedDay[] {
   const lines: TradedDay[] = []
+  const accountOf = accountsOf(runs)
   for (const [strategy, group] of talliesByStrategy(runs, tallies)) {
     const bySeries = new Map<string, typeof group>()
     for (const tally of group) {
@@ -74,7 +79,7 @@ export function tradedDays(
     }
     for (const [series, own] of bySeries) {
       const runsOn = runsByDay(own)
-      for (const live of liveDays(own))
+      for (const live of liveDays(own, accountOf))
         lines.push({
           ...{ side, strategy, series },
           runs: [...(runsOn.get(live.day) ?? [])].sort(),

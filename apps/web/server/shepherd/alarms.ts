@@ -5,19 +5,16 @@
  *
  * It reads the documents of the signs and not the news of "watch/state.json": there a
  * doubt stands beside the alarms when the owner wants to hear of it, and a doubt wakes nobody.
+ * A sign that has failed its test wakes nobody either: `watchNews` leaves it out.
  */
 import type { DocumentStore } from "@ktrader/db"
-import { readGapSigns } from "@ktrader/live/gap-signs"
-import { readResultSigns } from "@ktrader/live/result-signs"
+import { readWatchRecords } from "@ktrader/live/sign-tests"
 import { watchNews } from "@ktrader/live/watch-state"
 
 import type { WatchAlarm } from "./wake"
 
 /** The newest alarms of the watch, oldest first: `dueWake` says which of them can wake the shepherd. */
-export async function readAlarms(store: DocumentStore): Promise<WatchAlarm[]> {
-  const [gaps, results] = await Promise.all([
-    readGapSigns(store),
-    readResultSigns(store),
-  ])
-  return watchNews(gaps, results, false)
-}
+export const readAlarms = async (
+  store: DocumentStore,
+  now: number
+): Promise<WatchAlarm[]> => watchNews(await readWatchRecords(store), false, now)
