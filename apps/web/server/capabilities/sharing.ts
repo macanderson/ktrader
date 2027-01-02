@@ -25,10 +25,11 @@ const sharingTools = ({ viewer, tools }: Context): SharingTools => ({
   viewer,
   openDb: () => tools.openDb(),
   now: () => tools.now(),
-  // As a page reads them: what is written down for users is in no answer from here.
+  // Read as an agent, so sealed days stay shut here. What users see of a strategy that an agent shares is
+  // without them until the job `refreshSharedResults` writes it down anew.
   bots: async () => ({
-    paper: { ...(await tools.bot("paper")), caller: "person" },
-    real: { ...(await tools.bot("real")), caller: "person" },
+    paper: await tools.bot("paper"),
+    real: await tools.bot("real"),
   }),
 })
 
