@@ -57,6 +57,9 @@ To add one:
 4. `pnpm --filter gap-scan past --series <series> --from <day>` checks every settled group against what was paid. It
    refuses a day after 5 December 2026. One group that paid less than its floor means that the entry is wrong.
 
+Two contracts are on one number when their sentences are the same but for the strike. A sentence that names no year,
+such as that of the gross domestic product, is the same in every quarter, so its number is that of its event alone.
+
 Change an entry only with a new `version`. Every gap names the version that it was found with.
 
 Every relation has one doubt that no rule takes away: Kalshi may review an outcome before it pays.
@@ -82,6 +85,19 @@ A leg that was filled without the others is a lone leg. It is counted as sold at
 fees, and once the results are known also as held. **What was on offer is no proof of a fill**: others see
 the same gap, and our order would have changed the book. `aDay` is the number to go by: whole groups less what lone
 legs lost, for each day that was watched.
+
+## Why it is like this
+
+- **A program of its own, on the web server without the jobs.** Beside a bot or the recorder it would take processor
+  time from what must not wait. In the web app it would end with every new version.
+- **No order, not even behind a switch.** Whether such gaps can be filled is the question. A way to order would be
+  a bot, and bots are built from a strategy and started from the Bots page.
+- **The list is declared and not learned.** Contracts that look alike are often settled on another minute, another average
+  or another source. One such pair loses more than many true ones bring.
+- **Sure and nearly sure apart.** Together they would hide that one game that is called off can take back what
+  hundreds of groups made.
+- **Every gap is tried at two speeds.** Counting gaps says nothing of money: most of them are gone
+  before an order arrives.
 
 ## Running it
 
