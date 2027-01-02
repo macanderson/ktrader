@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest"
 import type { Ending } from "../market"
 import type { TradeTally } from "../records/bot-trades"
 import { EVERY_MINUTE, LEARNED_ODDS } from "../rules/learned-odds"
+import { newOrder, nothingBooked, openBooks } from "../sim/contract-books"
+import { summarize } from "../sim/stats"
+import { createRandom } from "../testing/random"
 import { CENT, CONTRACT, DOLLAR } from "../units"
 import { bodyHash } from "./catalog"
 import {
@@ -204,7 +207,77 @@ describe("the average of a bot's trades", () => {
         fees: 0,
       }),
     ])
-    expect(stats).toMatchObject({ trades: 1, pnl: DOLLAR / 10, net: 5 * CENT })
+    // The exchange set the two off against each other, so one contract was held, and it made 10¢.
+    expect(stats).toMatchObject({ trades: 1, pnl: DOLLAR / 10, net: 10 * CENT })
+  })
+
+  it("counts contracts and money as a replay does, whatever the order of both sides", () => {
+    const random = createRandom(220).uniform
+    for (let round = 0; round < 300; round++) {
+      const result = random() < 0.5 ? "yes" : "no"
+      const booked = nothingBooked()
+      const books = openBooks(
+        { ticker: "ONE", closeTs: NOON, result },
+        { kind: "quadratic", multiplier: 0 },
+        booked,
+        () => "reversal"
+      )
+      const sums = { yesQty: 0, yesValue: 0, noQty: 0, noValue: 0 }
+      const closed = { ...sums }
+      for (let n = 0; n < 1 + Math.floor(random() * 6); n++) {
+        const isYes = random() < 0.5
+        const held = books.position().qty
+        const price = (40 + Math.floor(random() * 30)) * CENT
+        const wanted = (1 + Math.floor(random() * 3)) * CONTRACT
+        // Every third one that works against what is held is a sale and buys nothing beyond it.
+        const isSale = (isYes ? held < 0 : held > 0) && random() < 1 / 3
+        const qty = isSale ? Math.min(wanted, Math.abs(held)) : wanted
+        const book = isYes ? "bid" : "ask"
+        books.fill(
+          newOrder(
+            {
+              ...{ ticker: "ONE", book, price, qty, tif: "ioc" },
+              ...{ postOnly: false, reduceOnly: isSale },
+              ...{ expiresTs: null, reason: "" },
+            },
+            `${round}-${n}`,
+            qty,
+            NOON
+          ),
+          price,
+          qty,
+          NOON
+        )
+        for (const into of isSale ? [sums, closed] : [sums]) {
+          into[isYes ? "yesQty" : "noQty"] += qty
+          into[isYes ? "yesValue" : "noValue"] += price * qty
+        }
+      }
+      books.settle()
+      const live = liveStats([
+        tally("ONE", result, { ...sums, closed, fees: 0 }),
+      ])
+      const replayed = summarize(booked.trades)
+      expect(live.pnl).toBe(replayed.pnl)
+      expect(live.net).toBeCloseTo(replayed.net, 6)
+    }
+  })
+
+  it("promises a rule that gets out on the other side no more than its test does", () => {
+    // Bought at 60¢, out at 64¢ with a normal order for NO at 36¢.
+    const trades = Array.from({ length: 60 }, (_, n) =>
+      tally(`T-${n}`, n % 2 === 0 ? "yes" : "no", {
+        ts: NOON + (n % 6) * DAY,
+        noQty: CONTRACT,
+        noValue: 64 * CENT * CONTRACT,
+        fees: 0,
+      })
+    )
+    const { comparison, promised } = compareTogether([
+      { days: liveDays(trades), test: average(4 * CENT, 100) },
+    ])
+    expect(comparison).toMatchObject({ kind: "in_line", difference: 0 })
+    expect(promised).toBe(60 * 4 * CENT * CONTRACT)
   })
 
   it("counts the contracts that were bought, and not those of the sale before the result", () => {

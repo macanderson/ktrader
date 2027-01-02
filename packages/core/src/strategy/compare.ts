@@ -7,7 +7,7 @@
 import type { BacktestStats, BacktestTrade } from "../backtest"
 import { paidFor } from "../market"
 import type { Side } from "../market"
-import { mergeTallies, tradeOf } from "../records/bot-trades"
+import { mergeTallies, openedQty, tradeOf } from "../records/bot-trades"
 import type { TradeTally } from "../records/bot-trades"
 import type { LedgerTrade } from "../records/run-ledger"
 import type { Rule } from "../rule"
@@ -132,10 +132,15 @@ export function compareTogether(parts: readonly Compared[]): Together {
   }
 }
 
-/** The trade of a market in the shape of a tested one. It counts the contracts that were bought, as a test does, and what a sale brought is in `pnl`. */
+/**
+ * The trade of a market in the shape of a tested one. It counts the contracts as a test does
+ * (`openedQty`), and what a sale or the other side brought is in `pnl`. Which side was first is
+ * not in a tally, so with purchases on both `entryPrice` is the average of them all.
+ */
 const asTested = (tally: TradeTally): BacktestTrade[] => {
-  const { ticker, ts, fees, pnl, result, side, qty, price, paid } =
-    tradeOf(tally)
+  const trade = tradeOf(tally)
+  const { ticker, ts, fees, pnl, result, side, price } = trade
+  const qty = openedQty(tally)
   const traded = tally.yesQty + tally.noQty
   if (pnl === null || result === null || traded === 0) return []
   // Of a trade on both sides the one that won is shown, and YES where neither did.
@@ -148,7 +153,9 @@ const asTested = (tally: TradeTally): BacktestTrade[] => {
       entryTs: ts,
       entryPrice: price,
       exitTs: ts,
-      exitPrice: isSold ? (paid + pnl + fees) / qty : paidFor(shown, result),
+      exitPrice: isSold
+        ? trade.paid / trade.qty + (pnl + fees) / qty
+        : paidFor(shown, result),
       exit: "result",
       qty,
       fees,

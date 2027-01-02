@@ -164,6 +164,24 @@ export function tradeOf(tally: TradeTally): BotTrade {
   }
 }
 
+/**
+ * The contracts that somebody held at some time, as a replay counts them (`openBooks` in
+ * `../sim/contract-books.ts`): the exchange sets a contract of NO off against one of YES that is
+ * held, so a rule that gets out by buying the other side has sold there and bought nothing. Every
+ * fill opens or closes, and what was opened minus what was closed is the difference of the two
+ * sides, so from nothing held the larger side is what was opened, in whatever order it happened.
+ *
+ * Sales of what an earlier run held are on no side that was opened here, so it is never more than
+ * the purchases.
+ */
+export const openedQty = (tally: TradeTally): Qty => {
+  const bought = purchasesOf(tally)
+  return Math.min(
+    Math.max(tally.yesQty, tally.noQty),
+    bought.yesQty + bought.noQty
+  )
+}
+
 /** Tallies of the same market as one, for a market that more than one run traded. */
 export function mergeTallies(tallies: readonly TradeTally[]): TradeTally[] {
   const merged = new Map<string, TradeTally>()
