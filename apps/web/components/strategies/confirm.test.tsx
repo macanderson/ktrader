@@ -4,6 +4,7 @@ import { findVersion } from "@ktrader/core/strategy/catalog"
 import { renderToStaticMarkup } from "react-dom/server"
 import { expect, it } from "vitest"
 
+import { ScoresHere } from "@/app/bot/plan-editor"
 import { scoreBook } from "@/app/strategies/picked"
 
 import { PickedStrategies, TradesNow } from "./confirm"
@@ -34,9 +35,22 @@ it("prints both scores beside the strategy, each in its colour and with a word f
   expect(html).toMatch(/text-down[^>]*>20/)
 })
 
-it("says when there are no scores, and when they are not there yet", () => {
-  expect(text(drawn({}))).toContain("No scores yet")
+it("says when there are no scores, and when they were not read yet", () => {
+  // Some versions never get any, so it promises none.
+  expect(text(drawn({}))).toMatch(/No scores(?! yet)/)
   expect(text(drawn(null))).toContain("Not read yet")
+})
+
+it("says the same while a strategy is chosen", () => {
+  const chosen = (scores: Parameters<typeof ScoresHere>[0]["scores"]) =>
+    text(
+      renderToStaticMarkup(
+        <ScoresHere rule={rule} series="KXBTC15M" scores={scores} />
+      )
+    )
+  expect(chosen(book)).toContain("84 out of 100")
+  expect(chosen({})).toMatch(/No scores(?! yet)/)
+  expect(chosen(null)).toContain("Scores not read yet")
 })
 
 const now = (plan: Parameters<typeof TradesNow>[0]["plan"], bot?: string) =>

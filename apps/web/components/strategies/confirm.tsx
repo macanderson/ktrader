@@ -77,7 +77,7 @@ export function PickedStrategies({
               </th>
               {scores === null ? (
                 <td colSpan={2} className="pl-2 text-muted-foreground sm:pl-4">
-                  {book === null ? "Not read yet" : "No scores yet"}
+                  {book === null ? "Not read yet" : "No scores"}
                 </td>
               ) : (
                 (["profit", "safety"] as const).map((one) => (

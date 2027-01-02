@@ -275,7 +275,7 @@ describe("why nothing is proposed for a bot", () => {
     ["learned-odds@12", "KXINX15M", "S&P 500"],
     ["learned-odds@12", "KXGOLD15M", "Gold"],
     ["above-98@1", "KXINXU", "S&P 500"],
-    ["above-98@1", "KXETHD", "KXETHD"],
+    ["above-98@1", "KXETHD", "Ethereum, hourly levels"],
     // Zcash gets no nightly numbers, which this version goes by.
     ["learned-odds@12", "KXZEC15M", "Zcash"],
   ])(
