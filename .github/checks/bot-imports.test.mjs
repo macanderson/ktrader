@@ -11,9 +11,11 @@
  * is one edit away from a call. An import that it cannot follow fails as well, so
  * that no path is passed over in silence.
  *
- * The prices of currencies, stock indices, yields, metals and oil are saved for studies
- * (`docs/jobs.md`, "The underlying-values job"), so what is saved there or missing can
- * change nothing that a bot does. The same walk shows it.
+ * The prices of currencies, stock indices, yields, metals and oil are saved by a job
+ * (`docs/jobs.md`, "The underlying-values job"). One process of the bot reads them, and it
+ * trades nothing: the one that makes the memory of a package's model (`MAKES_MEMORIES`). It
+ * exists only while a strategy goes by such a package. So what is saved there or missing can
+ * change nothing that any other bot does. The same walk shows it.
  *
  * It also shows that no bot reads the nightly scores or the track that is written beside
  * them. After a change of the scoring all scores are made again, and for some hours there are
@@ -77,6 +79,8 @@ const SAVED_PRICES = [
   /^packages\/live\/src\/underlyings-kept\.ts$/,
   /^packages\/live\/src\/jobs\/underlying-values\.ts$/,
 ]
+/** The one program of the bot that may load them. Nothing else may import it: it is started as a process. */
+const MAKES_MEMORIES = "apps/bot/src/package-memory-main.ts"
 /** The job that saves them. It shows that this walk can find them. */
 const SAVES_THE_PRICES = ["apps/web/app/api/cron/underlying-values/route.ts"]
 
@@ -235,13 +239,25 @@ describe("what the bot loads", () => {
     )
   })
 
-  it("has nothing of the saved prices of the underlyings in it", () => {
+  it("has the saved prices of the underlyings only in the process that makes memories", () => {
+    const others = loadedBy(
+      sources("apps/bot/src").filter((path) => path !== MAKES_MEMORIES)
+    )
+    const way =
+      "Only the process that makes the memory of a package's model reads the saved prices of the underlyings. The header of .github/checks/bot-imports.test.mjs says how the rule is changed."
+    assert.ok(!others.cameFrom.has(MAKES_MEMORIES), way)
     assert.deepEqual(
-      loaded
+      [...others.cameFrom.keys()]
         .filter((path) => SAVED_PRICES.some((part) => part.test(path)))
-        .map((path) => wayTo(bot.cameFrom, path)),
+        .map((path) => wayTo(others.cameFrom, path)),
       [],
-      "The saved prices of the underlyings are for studies, and no bot reads them. The header of .github/checks/bot-imports.test.mjs says how the rule is changed."
+      way
+    )
+    assert.ok(
+      [...loadedBy([MAKES_MEMORIES]).cameFrom.keys()].some((path) =>
+        SAVED_PRICES.some((part) => part.test(path))
+      ),
+      `${MAKES_MEMORIES} does not read them any more. Bring MAKES_MEMORIES up to date.`
     )
   })
 

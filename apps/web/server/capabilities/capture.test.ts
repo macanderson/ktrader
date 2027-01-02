@@ -11,6 +11,7 @@ import {
   mergeTurns,
   NO_SIGNALS,
   saveBotHistory,
+  studyFileOf,
   turnHourOf,
   writeBotStatus,
 } from "@ktrader/db"
@@ -25,6 +26,7 @@ import { momentOf, windowsOf } from "@ktrader/live/testing/candidate-days"
 import { saveDays } from "@ktrader/live/testing/gap-days"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
+import { strategyName } from "../../app/bot/words"
 import { botStatus, NOW, OWNER, testTools } from "../testing/tools"
 import type { TestTools } from "../testing/tools"
 
@@ -38,6 +40,12 @@ const RULE = findVersion(VERSION)?.rule
 if (!RULE) throw new Error(`The catalog has no ${VERSION}.`)
 /** The made-up day `BEGIN` of the saved days. */
 const DAY = new Date(momentOf(0)).toISOString().slice(0, 10)
+const hashOf = (id: string): string => {
+  const hash = findVersion(id)?.hash
+  if (hash === undefined) throw new Error(`The catalog has no ${id}.`)
+  return hash
+}
+const LATE_FAVORITE = strategyName(hashOf(VERSION))
 const RUN = newRunId(false, momentOf(0, -HOUR))
 const nameOf = (series: string, closeTs: number): string =>
   `${series}-W${closeTs / MINUTE}-00`
@@ -74,7 +82,7 @@ beforeEach(async () => {
   await keepNewsDays(tools.store, momentOf(0, -HOUR), [])
 })
 
-/** The bot bought ten contracts of YES at 50 cents in the first window of each series, with $100. */
+/** The bot bought ten contracts of YES at 50 cents in the first window of each series, with $100. The times of each order are made up. */
 async function trade(): Promise<void> {
   const lines: SignalLine[] = []
   for (const series of [ETHER, BITCOIN]) {
@@ -92,6 +100,15 @@ async function trade(): Promise<void> {
       worth: 100 * DOLLAR,
       order: { clientId, book: "bid", price, qty, expiresTs: ts + 2_000 },
       refused: null,
+    })
+    const sentTs = ts + 200
+    lines.push({
+      ...{ kind: "order", ts: sentTs + 90, signal: lines.length, clientId },
+      ...{ status: "filled", filledQty: qty, error: null },
+      times: {
+        ...{ indexTs: ts - 500, indexHeardTs: ts - 200 },
+        ...{ sentTs, answeredTs: sentTs + 80 },
+      },
     })
     await saveBotHistory(database.db, OWNER, {
       run: run({
@@ -154,6 +171,79 @@ describe("bot_capture", () => {
       },
     ])
     expect(JSON.stringify(found)).not.toContain(`${BITCOIN}-`)
+    // The sealed series is in no time either.
+    const time = (ms: number) => ({
+      ...{ orders: 1, middleMs: ms, slowestTenthMs: ms },
+    })
+    expect(found.capture).toMatchObject({
+      orderDelays: {
+        taken: {
+          ordersTimed: 1,
+          indexToOrder: time(700),
+          ofThatTheBot: time(400),
+          orderToAnswer: time(80),
+        },
+        tooSlow: null,
+      },
+    })
+  })
+
+  it("says why a strategy without turns bought nothing, by what the bot saw in that minute", async () => {
+    const markets = [{ series: ETHER, share: 1 }]
+    const leg = { id: "a", rule: RULE!, markets }
+    await saveBotHistory(database.db, OWNER, {
+      run: run({
+        ...{ id: RUN, startedTs: momentOf(0, -HOUR), endedTs: momentOf(1) },
+        plan: { kind: "set", legs: [leg] },
+      }),
+      ...{ orders: [], fills: [] },
+    })
+    type Missed = { cause: string; signals: number; assumed: number }
+    const missedOf = async (): Promise<Missed[]> => {
+      const { parts } = await captured({ day: DAY })
+      const own = (parts as { strategy: string; missed: Missed[] }[]).find(
+        ({ strategy }) => strategy === LATE_FAVORITE
+      )
+      return own?.missed ?? []
+    }
+    // A bot from before it kept such looks.
+    const before = await missedOf()
+    expect(before).toMatchObject([{ cause: "filtered_out" }])
+    expect(before[0]?.assumed).toBe(before[0]?.signals)
+    expect(before[0]?.signals).toBeGreaterThan(0)
+    // One look a minute at each window, in all of which no price of the coin could be vouched for.
+    const notes = windows(ETHER).flatMap(({ ticker, openTs }) =>
+      Array.from({ length: 15 }, (_, minute) => ({
+        ...{ kind: "turn", ts: openTs + minute * MINUTE + 400, runId: RUN },
+        ...{ leg: leg.id, ticker, outcome: null, words: "no_odds" },
+        reading: { why: "no signal", needed: null, sides: [] },
+        input: { entries: 0, heldQty: 0, openOrders: 0 },
+      }))
+    )
+    await tools.store.write(
+      studyFileOf(PAPER, momentOf(0, HOUR)),
+      notes.map((note) => JSON.stringify(note)).join("\n")
+    )
+    expect(await missedOf()).toMatchObject([
+      { cause: "no_model", signals: before[0]?.signals, assumed: 0 },
+    ])
+  })
+
+  it("has the strategies that no bar a minute can answer, says why, and counts only tested odds", async () => {
+    const found = await captured({ day: DAY })
+    const named = found.strategiesNotReplayed as Record<string, unknown>[]
+    const of = (id: string) =>
+      named.find(({ strategy }) => strategy === strategyName(hashOf(id)))
+    for (const id of ["follow-bitcoin@1", "both-sides@1"])
+      expect(of(id)).toMatchObject({
+        why: expect.stringContaining("one price every 60 seconds") as string,
+        ...{ signalsTheBotWroteDown: 0, taken: 0, takenDollars: 0 },
+      })
+    expect(of("big-orders@1")?.why).toContain("how large orders were")
+    // Nobody has learned anything in this store, so no market counts as priced.
+    expect(found.coverage).toMatchObject({
+      ...{ marketsWithTrades: 4, marketsPriced: 0, percent: 0 },
+    })
   })
 
   it("lists the signals of a cause, and no more than asked for", async () => {

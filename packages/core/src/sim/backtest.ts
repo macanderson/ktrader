@@ -655,6 +655,9 @@ export function marketsFor(
       )
 }
 
+const NO_PACKAGE_ODDS =
+  "This strategy goes by odds from a package of contract types, and the past days of this app do not have them. Test it where the package is made."
+
 /**
  * Why bars with one price every `step` seconds cannot answer a rule, in words for its
  * owner. Null when they can. It acts between two bars, or needs to know what came first in one.
@@ -674,6 +677,7 @@ export function barsProblem(
   >,
   step: number
 ): string | null {
+  if (numbersOf({ entry }) === "package") return NO_PACKAGE_ODDS
   const tooFew = `This data has one price every ${step} seconds, too few for this rule.`
   // It would be tested as if it looked once a bar, and that is the rule at the other pace.
   if (followsChanges({ pace }) && step > 1)
@@ -756,6 +760,7 @@ export function problemWith(
     return isLadder(rule) && facts.hasLevels
       ? "This data does not say yet which levels of an hour this rule looks at. The data job adds that by itself."
       : "There is no data for this kind of market."
+  if (numbersOf(rule) === "package") return NO_PACKAGE_ODDS
   if (oddsUsed(rule) !== null && !facts.hasOdds)
     return "This rule needs ktrader's own odds, and this data comes without them."
   if (account) {

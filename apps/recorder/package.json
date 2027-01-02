@@ -14,7 +14,8 @@
     "read": "tsx src/cli/read.ts",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests --testTimeout 60000"
+    "test": "vitest run --passWithNoTests --testTimeout 60000",
+    "image": "bash ../../.github/checks/recorder-image.sh"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "catalog:",
@@ -34,6 +35,6 @@
     "vitest": "catalog:"
   },
   "engines": {
-    "node": "22.x"
+    "node": "26.x"
   }
 }

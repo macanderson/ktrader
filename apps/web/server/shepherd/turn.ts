@@ -63,12 +63,22 @@ export interface Model {
 }
 
 /**
- * Nobody looks on while it is awake, so there is nobody to draw for. The open web stays with the
+ * Nobody looks on while it is awake, so there is nobody to draw for, and the library holds what the
+ * owner asked for: its own report has a page of its own. The open web stays with the
  * chat, where the owner reads along, and so do GitHub issues, where strangers can write: `runTurn`
  * refuses a tool that is not on the list.
  */
 const NOT_FOR_IT: readonly string[] = [
   "chart_draw",
+  "artifact_create",
+  "artifact_revise",
+  "artifact_list",
+  "artifact_read",
+  "artifact_rename",
+  "artifact_delete",
+  "statement_save",
+  "statement_entries_add",
+  "statement_entry_remove",
   "web_search",
   "web_read",
   "issues_list",

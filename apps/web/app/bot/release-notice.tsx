@@ -24,7 +24,7 @@ import * as React from "react"
 
 import type { ScoreBook } from "@/app/strategies/picked"
 import { Problems } from "@/components/held-back"
-import { PickedStrategies } from "@/components/strategies/confirm"
+import { PickedStrategies, TradesNow } from "@/components/strategies/confirm"
 
 import { NotNow, Problem, type SendCommand, useSend, Words } from "./actions"
 import type { BotReading } from "./api"
@@ -32,6 +32,7 @@ import {
   BACK_WORDS,
   lookProblem,
   MOVE_WORDS,
+  moveTo,
   type NewStrategy,
   pickWords,
   releaseNews,
@@ -66,6 +67,8 @@ export function NewVersion({
   const [offer, setOffer] = React.useState<{
     version: ReadyVersion
     strategies: NewStrategy[]
+    /** What the bots traded then, or at the last press that was refused for it. The window shows it, and the press names it. */
+    plans: BotReading["plans"]
   } | null>(null)
   const [picks, setPicks] = React.useState<StrategyPicks>(NO_PICKS)
   const { isSending, problem, send, forget } = useSend(onCommand, () =>
@@ -75,17 +78,39 @@ export function NewVersion({
   const version = offer?.version ?? null
   const strategies = offer?.strategies ?? []
   const picked = pickWords(picks.paper, picks.real)
-  const pick = (side: keyof StrategyPicks, label: string) => (
-    <SelectField
-      label={label}
-      value={picks[side] ?? KEEP}
-      onChange={(id) => setPicks({ ...picks, [side]: id === KEEP ? null : id })}
-      choices={[
-        { value: KEEP, label: "Keep the one it has" },
-        ...strategies.map(({ id, name }) => ({ value: id, label: name })),
-      ]}
-    />
-  )
+  const pick = (side: keyof StrategyPicks, label: string, bot: string) => {
+    const plan = offer?.plans?.[side]
+    return (
+      <div className="grid content-start gap-3">
+        <SelectField
+          label={label}
+          value={picks[side] ?? KEEP}
+          onChange={(id) =>
+            setPicks({ ...picks, [side]: id === KEEP ? null : id })
+          }
+          // A pick that was made before can still be taken back.
+          disabled={plan === undefined && picks[side] === null}
+          choices={[
+            { value: KEEP, label: "Keep what it has" },
+            ...strategies.map(({ id, name }) => ({ value: id, label: name })),
+          ]}
+        />
+        {plan === undefined ? (
+          <p className="text-sm text-soft">
+            What the {bot} trades now can&apos;t be read, so it keeps what it
+            has. Assign a strategy on the Strategies page after the move.
+          </p>
+        ) : (
+          <TradesNow plan={plan} bot={bot} />
+        )}
+      </div>
+    )
+  }
+  const move = async (to: ReadyVersion): Promise<void> => {
+    const { botNow } = await send(moveTo(to.commit, picks, offer?.plans))
+    if (botNow !== undefined)
+      setOffer((was) => was && { ...was, plans: botNow.plans })
+  }
   return (
     <>
       <div aria-live="polite" className={cn(!news && "sr-only")}>
@@ -124,6 +149,7 @@ export function NewVersion({
                   setOffer({
                     version: ready,
                     strategies: strategiesToPick(release),
+                    plans: reading.plans,
                   })
                   setOpen(true)
                 }}
@@ -179,8 +205,12 @@ export function NewVersion({
                   ))}
                 </ul>
                 <div className="grid gap-3 sm:grid-cols-2">
-                  {pick("paper", "Strategy on paper")}
-                  {pick("real", "Strategy with real money")}
+                  {pick("paper", "Strategy on paper", "bot on paper")}
+                  {pick(
+                    "real",
+                    "Strategy with real money",
+                    "bot with real money"
+                  )}
                 </div>
                 {picked !== null && (
                   <p className="text-sm font-medium">{picked}</p>
@@ -206,13 +236,7 @@ export function NewVersion({
               <NotNow />
               <Button
                 disabled={isSending}
-                onClick={() =>
-                  void send({
-                    kind: "move",
-                    commit: version.commit,
-                    strategies: picks,
-                  })
-                }
+                onClick={() => void move(version)}
                 className="touch-target"
               >
                 {isSending ? "Asking the server" : "Move both bots"}
@@ -294,13 +318,7 @@ export function VersionPanel({ reading, now, onCommand }: Told) {
               <NotNow />
               <Button
                 disabled={isSending}
-                onClick={() =>
-                  void send({
-                    kind: "move",
-                    commit: target.commit,
-                    strategies: NO_PICKS,
-                  })
-                }
+                onClick={() => void send(moveTo(target.commit, NO_PICKS))}
                 className="touch-target"
               >
                 {isSending ? "Asking the server" : "Go back"}

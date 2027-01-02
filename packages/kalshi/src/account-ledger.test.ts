@@ -3,9 +3,11 @@ import { describe, expect, it } from "vitest"
 
 import {
   readCredits,
+  readExchangeMoves,
   readFillsEver,
   readOrderNamesEver,
   readSettlementsEver,
+  readSubaccountMoves,
   readTransfers,
 } from "./account-ledger"
 import type { ReadOnlyRest } from "./account-record"
@@ -166,5 +168,61 @@ describe("the whole ledger of the account at Kalshi", () => {
         ...{ amount: 1.25 * DOLLAR, ts: Date.UTC(2026, 11, 2, 12) },
       },
     ])
+  })
+
+  it("reads only the fills from a moment on when one is given", async () => {
+    const { rest, queries } = listsOf({})
+    await readFillsEver(rest, undefined, 1_798_000_000_500)
+    expect(queries).toEqual([
+      { limit: 1_000, min_ts: 1_798_000_000 },
+      { limit: 1_000, min_ts: 1_798_000_000 },
+    ])
+  })
+
+  it("reads a move between two subaccounts as one that changed no cash", async () => {
+    const { rest, asked } = listsOf({
+      "/portfolio/subaccounts/transfers": [
+        {
+          ...{ transfer_id: "m1", from_subaccount: 0, to_subaccount: 3 },
+          ...{ amount_cents: 2_500, created_ts: 1_798_000_000 },
+          exchange_index: 0,
+        },
+      ],
+    })
+    expect(await readSubaccountMoves(rest)).toEqual([
+      {
+        ...{ id: "m1", ts: 1_798_000_000_000, amount: 25 * DOLLAR },
+        ...{ words: "Subaccount 0 to 3", status: "applied", way: null },
+      },
+    ])
+    expect(asked).toEqual(["/portfolio/subaccounts/transfers"])
+  })
+
+  it("tells a move to the futures, which leaves the balance, from one between two exchanges", async () => {
+    const move = (more: Row): Row => ({
+      ...{ transfer_id: "x", source: "event_contract", amount: "12.5000" },
+      ...{ destination: "event_contract", status: "complete" },
+      ...{ source_exchange_shard: 0, destination_exchange_shard: 1 },
+      ...{ created_ts: 1_798_000_000, ...more },
+    })
+    const { rest } = listsOf({
+      "/portfolio/intra_exchange_instance_transfers": [
+        move({}),
+        move({ destination: "margined", status: "pending" }),
+        move({ source: "margined", status: "failed" }),
+        move({ source: "margined", status: "something new" }),
+      ],
+    })
+    const moves = await readExchangeMoves(rest)
+    expect(moves.map(({ way, status }) => [way, status])).toEqual([
+      [null, "applied"],
+      ["out", "pending"],
+      ["in", "failed"],
+      ["in", "pending"],
+    ])
+    expect(moves[0]).toMatchObject({
+      amount: 12.5 * DOLLAR,
+      words: "From prediction markets 0 to prediction markets 1",
+    })
   })
 })

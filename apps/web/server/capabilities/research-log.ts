@@ -156,7 +156,7 @@ export const RESEARCH_LOG: {
   },
   experiment_steps_set: {
     about: byField("id"),
-    fields: { id: "shown", steps: "kept", done: "shown" },
+    fields: { id: "shown", add: "kept", steps: "kept", done: "shown" },
     outcome: "shown",
   },
   experiment_run_start: {

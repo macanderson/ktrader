@@ -14,6 +14,16 @@
     "format:check": "prettier --check .",
     "adr": "node scripts/adr.mjs",
     "progress": "node scripts/progress.mjs",
+    "tape": "bash .github/checks/tape.sh",
+    "aws-templates": "bash .github/checks/aws-templates.sh",
+    "lake": "bash .github/checks/lake.sh sql",
+    "lake-loader": "bash .github/checks/lake.sh loader",
+    "lake-past": "bash .github/checks/lake.sh past",
+    "lake-reference": "bash .github/checks/lake.sh reference",
+    "lake-server": "bash terraform/live/lake/tests/boot.sh",
+    "database-restore": "bash .github/checks/database-commit.sh && bash terraform/live/data/tests/restore.sh",
+    "research": "bash .github/checks/research.sh",
+    "widgets": "bash .github/checks/widgets.sh",
     "bot:run": "bash apps/bot/deploy/aws/run-server.sh",
     "bot:update": "bash apps/bot/deploy/aws/update-server.sh"
   },
@@ -27,6 +37,6 @@
   },
   "packageManager": "pnpm@11.25.0",
   "engines": {
-    "node": "22.x"
+    "node": "26.x"
   }
 }

@@ -1,8 +1,11 @@
 /** Which series a program may give a strategy, for every version of the catalog, with real money and on paper. */
-import type { RuleMarket } from "@ktrader/core"
+import type { BotPlan, Rule, RuleMarket } from "@ktrader/core"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { expect, it } from "vitest"
+
+import { keptRef } from "../../app/bot/plan-set"
+import { marketName } from "../../app/strategies/markets"
 
 import { testTools } from "../testing/tools"
 
@@ -31,8 +34,11 @@ it.each(["paper", "real"] as const)(
         const markets = [{ series, sharePercent: 100, grows: false }]
         const wanted = [{ id: null, strategy: `version:${id}`, markets }]
         const made = await planOfWanted(wanted, null, side, null, tools)
-        if (made.ok) allowed.push(`${id} ${series}`)
-        else
+        if (made.ok) {
+          allowed.push(`${id} ${series}`)
+          // The pages and the agent call it by a name.
+          expect(marketName(series)).not.toContain(series)
+        } else
           expect(made.refusal.error).toContain(
             `cannot trade the series ${series}.`
           )
@@ -43,5 +49,32 @@ it.each(["paper", "real"] as const)(
     expect(allowed.toSorted()).toEqual(
       [...before, ...(side === "paper" ? ON_PAPER : [])].toSorted()
     )
+  }
+)
+
+it.each([
+  ["paper", "package", true],
+  ["real", "package", false],
+  ["paper", undefined, false],
+] as const)(
+  "lets a bot (%s) trade a currency pair by odds from %s: %s",
+  async (side, numbers, isAllowed) => {
+    const tools = await testTools().bot("paper")
+    const rule: Rule = {
+      ...STRATEGY_VERSIONS.find(({ rule }) => rule.market === "updown")!.rule,
+      entry: {
+        ...{ kind: "edge", minEdge: 5, odds: "blended" },
+        ...(numbers && { numbers, modelVersion: "sample-1" }),
+      },
+    }
+    const markets = [{ series: "KXUSDJPY15M", sharePercent: 100, grows: false }]
+    const before = [{ series: "KXBTC15M", share: 1 }]
+    const held: BotPlan = {
+      kind: "set",
+      legs: [{ id: "own", rule, markets: before }],
+    }
+    const wanted = [{ id: "own", strategy: keptRef(rule), markets }]
+    const made = await planOfWanted(wanted, held, side, null, tools)
+    expect(made.ok).toBe(isAllowed)
   }
 )

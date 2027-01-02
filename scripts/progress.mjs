@@ -11,7 +11,7 @@
  *                                           nobody needs
  *   node scripts/progress.mjs free <lane> "why"               give a lane back, not finished
  *
- * docs/progress.md says how all of it works. Runs on plain Node 22: no install.
+ * docs/progress.md says how all of it works. Runs on plain Node: no install.
  *
  *   progress/saver.mjs     the background process that saves
  *   progress/record.mjs    what one save holds. words.mjs reads what was asked and said,

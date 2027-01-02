@@ -1,4 +1,5 @@
 import { isMessageAsked } from "../../../../lib/agent/conversation"
+import type { MessageTaken } from "../../../../lib/agent/queue"
 import { senderOf } from "../../../../lib/owner/sender"
 import { chatsOf } from "../../../../server/agent/chats"
 import { deployedRunner, goOn } from "../../../../server/agent/deployed"
@@ -22,8 +23,9 @@ const often = sharedLimiter({
 })
 
 /**
- * One message to the agent. It is written down and answered from then on, whoever waits. The reply
- * says only that: `/api/agent/chat` has the answer. Sent again with the same id it is still one
+ * One message to the agent. It is written down and answered from then on, whoever waits. While an
+ * answer runs it waits for the end of that, or interrupts it (`when`). The reply says only that:
+ * `/api/agent/chat` has the answer. Sent again with the same id it is still one
  * message. It can change what the bots do, so only the owner's own page gets this far.
  */
 export const POST = route(
@@ -50,10 +52,13 @@ export const POST = route(
     if (!begun.ok)
       return no(
         409,
-        "busy",
-        "K Agent still answers the message before. Wait for it, or press Stop."
+        "full",
+        "Too many messages wait already. Remove one, or wait for K Agent."
       )
-    goOn({ chat: body.conversation, turn: body.id }, runner)
-    return yes({ conversation: body.conversation, turn: body.id })
+    const { work, state, queue } = begun
+    if (work) goOn(work, runner)
+    return yes<MessageTaken>({
+      ...{ conversation: body.conversation, turn: body.id, state, queue },
+    })
   }
 )

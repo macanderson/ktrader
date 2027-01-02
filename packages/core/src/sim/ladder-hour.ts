@@ -6,7 +6,7 @@ import type { LadderHour, MarketBars, TestMarket } from "../backtest"
 import { studentCdf, studentInv } from "../math/student"
 import { HOURLY_TAILS, WINDOW_TAILS } from "../pricing/fair-value"
 import { marketsWith } from "../pricing/nightly"
-import type { Numbers } from "../pricing/nightly"
+import type { RuleNumbers } from "../pricing/nightly"
 import { coinOf } from "../pricing/volatility-coins"
 import { nearestStrikes, QUARTER_MS, windowStrike } from "../rules/ladder"
 import { PRICE_ONE } from "../units"
@@ -102,7 +102,7 @@ function lastQuarter({ nightly: _, ...level }: MarketBars): MarketBars {
  */
 export function ladderHours(
   levels: readonly MarketBars[],
-  numbers: Numbers
+  numbers: RuleNumbers
 ): LadderHour[] {
   const hours = new Map<string, MarketBars[]>()
   for (const level of levels) {

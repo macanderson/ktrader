@@ -64,7 +64,12 @@ import {
 import { DATASETS } from "@ktrader/live/jobs/history"
 import { sealedAfter } from "@ktrader/live/jobs/seal"
 import { readScores, type StrategyScore } from "@ktrader/live/scores"
-import { readStrategies, seriesOfMarket } from "@ktrader/live/strategies"
+import {
+  isVersionFollowed,
+  neverFollowedProblem,
+  readStrategies,
+  seriesOfMarket,
+} from "@ktrader/live/strategies"
 
 import { BOT_NAMES } from "../../components/strategy-results/words"
 import { type BotTools, readBot } from "../api/bot/service"
@@ -175,6 +180,11 @@ export interface StrategyRow {
   coins: OnCoin[]
   /** One for every series with saved days that the strategy trades, Bitcoin first. None for a rule that is not in the catalog. */
   nightly: NightlyTest[]
+  /**
+   * Why no scheduled test of it ever comes (`neverFollowedProblem`). Null for one that gets a test
+   * and for a rule that is not in the catalog. An older backend leaves it out.
+   */
+  neverTested?: string | null
   backtested: Backtested | null
   /** The bots that trade it, or will from their next start on. */
   assigned: BotSide[]
@@ -905,6 +915,7 @@ export async function readEverything(
             rule: version.rule,
           }),
           nightly: nightlyOf(version, nightly),
+          neverTested: neverFollowedProblem(version),
         })
       )
       .filter(({ isDeleted }) => !isDeleted),
@@ -940,13 +951,19 @@ export async function readEverything(
     unnamed(hash, `trial:${id}`, rule)
   const onPaper = heldBy(readings.paper)
   const withMoney = heldBy(readings.real)
+  /** Whether each of them has a test on this series or gets one. */
+  const canBeTested = (from: string, to: string, series: string): boolean =>
+    [from, to].every((hash) => {
+      const row = byHash.get(hash)
+      return !row || isVersionFollowed({ hash, rule: row.rule }, series)
+    })
   const evidence: ProposalEvidence | null =
     days &&
     ((from, to, series) => {
       const [one, other] = [from, to].map((hash) =>
         days.get(testKey(hash, series))
       )
-      if (!one || !other) return null
+      if (!one || !other) return canBeTested(from, to, series) ? null : "never"
       if (areTooOld(one, other, now))
         return sealedAfter(series, bots.paper.caller) < now
           ? "sealed"

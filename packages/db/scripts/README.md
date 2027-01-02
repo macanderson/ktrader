@@ -87,51 +87,81 @@ other one has to be in the database first.
 
 ## Making the two logins, once
 
-Do this in a quiet minute. Until step 5 nothing changes for the app.
+For a new database on the machine of `terraform/live/data` (its `README.md` says how to get there
+and who reaches it). The migrations make the roles of "How the tables change" themselves, but none
+that can sign in.
 
-1. Run the deploy step above with today's connection string.
-2. On the machine of the database (`terraform/live/data/README.md` says how to get there), open
-   `sudo -u postgres psql ktrader`. The tables are about to get another owner, so first let the
-   login that the app uses today go on working. Without the last three words it does not:
-
-   ```sql
-   GRANT ktrader_migrator TO <today's login> WITH INHERIT TRUE;
-   ```
-
-   Then paste all of `logins.sql` and run it.
-
-3. Give each login a password of its own. Make one with
-   `echo "Kt1-$(openssl rand -hex 24)"`. In the same `psql`, `\password` asks for it and
-   leaves it in no history:
+1. On the machine of the database, `sudo -u postgres psql`: the login that applies the migrations,
+   and the database, which is its own. Make each password with `echo "Kt1-$(openssl rand -hex 24)"`:
+   an address takes it as it is. `\password` asks for it and leaves it in no history. Keep it in
+   your password manager.
 
    ```
-   ALTER ROLE ktrader_migrator LOGIN;
+   CREATE ROLE ktrader_migrator LOGIN CREATEROLE;
    \password ktrader_migrator
+   CREATE DATABASE ktrader OWNER ktrader_migrator;
+   ```
+
+2. Put both addresses into Parameter Store, each a `SecureString`: `/ktrader/web/DATABASE_OWNER_URL`
+   with `ktrader_migrator`, and `/ktrader/web/DATABASE_URL` with `ktrader_runtime` and the password
+   that step 4 gives it. `docs/web-on-aws.md`, "Our own Postgres", has the form of an address. The
+   host is `db.ktrader.internal`, and the authority's certificate is the parameter
+   `/ktrader/database/CA`, which a backend server writes to `/etc/ktrader/ca/ca.pem` when it first
+   boots (`terraform/live/backend/boot.sh.tpl`).
+
+3. On a backend server, `sudo ktrader-web update <commit> --new-database` applies the migrations.
+   The web app on that server can read `DATABASE_OWNER_URL` too, but no code of the app does. It
+   never goes to the bot, and never into Vercel, where nothing uses it.
+
+4. On the machine of the database, give `ktrader_runtime` its rights and its password.
+   `/opt/ktrader` there holds the commit that the machine was set up from: `logins.sql` of a newer
+   one is fetched as that `README.md` says under "Change what runs there".
+
+   ```bash
+   sudo -u postgres psql ktrader --set=ON_ERROR_STOP=1 < /opt/ktrader/packages/db/scripts/logins.sql
+   sudo -u postgres psql
+   ```
+
+   ```
    ALTER ROLE ktrader_runtime LOGIN;
    \password ktrader_runtime
    ```
 
-   Keep both passwords in your password manager.
+5. `sudo systemctl restart ktrader-web` on the backend's servers, one after the other, and look at
+   the Journal page.
+6. For the bot, put the address of `ktrader_runtime` into `/ktrader/bot/DATABASE_URL` and the
+   certificate onto its server (`docs/bot-on-aws.md`), then `sudo ktrader-bot restart` there. From
+   the bot's server the database lets in `ktrader_runtime` and no other login
+   (`terraform/live/data/server/pg_hba.conf`).
 
-4. The connection strings are today's one with another name and password in front of
-   the `@`. The one of `ktrader_migrator` goes in your password manager, and into Parameter
-   Store as `/ktrader/web/DATABASE_OWNER_URL`, a `SecureString`, so that `ktrader-web update`
-   can go on applying migrations. The web app on that server can then read it too, but no
-   code of the app does. It never goes to the bot, and never into Vercel, where nothing uses it.
-5. Change `/ktrader/web/DATABASE_URL` in Parameter Store to the string of `ktrader_runtime`.
-   Then `sudo systemctl restart ktrader-web` on the backend's servers, one after the other, and
-   look at the Journal page.
-6. For the bot, change `/ktrader/bot/DATABASE_URL` in Parameter Store to the same
-   string, then `sudo ktrader-bot restart` on the server.
-7. When both have worked for a day, give the old login a new password with `\password`, so
-   that no old copy of its connection string works any more.
+**A database where one login owns the tables today** and the app signs in with it: run the deploy
+step with that login first. The tables are about to get another owner, so then let the login go on
+working, in `sudo -u postgres psql ktrader`. Without the last three words it does not:
 
-To go back, put the old connection string into both `DATABASE_URL` parameters again and restart both.
-It works until step 7.
+```sql
+GRANT ktrader_migrator TO <today's login> WITH INHERIT TRUE;
+```
+
+Then run `logins.sql` as in step 4. Neither new login can sign in yet, so in `sudo -u postgres psql`
+let both, each with a password of its own:
+
+```
+ALTER ROLE ktrader_migrator LOGIN;
+\password ktrader_migrator
+ALTER ROLE ktrader_runtime LOGIN;
+\password ktrader_runtime
+```
+
+Then do steps 2, 5 and 6 with them. When both have worked for a day, give the old login a new
+password with `\password`, so that no old copy of its address works any more. Until then the old
+address goes back into the parameters.
+
+**A new password for one of them:** `\password` in `psql` on the machine of the database, then the
+parameters that hold the address, then restart what reads them.
 
 ## On a real Postgres, before a merge
 
-Every test runs on PGlite, which has one session. CI's job `migrations` also runs
+Every test runs on PGlite, which has one session. CI's task `migrations` (`.github/checks/migrations.sh`) also runs
 `upgrade-check.ts` on a Postgres of the version of production, when a change touches this
 package: the database as the commit before left it, with rows and with both logins, takes the
 new migrations from two deploy steps at once. It fails with the name of the migration that does

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest"
 
-import { BITCOIN_HOURLY, TESTED_SERIES, UPDOWN_SERIES } from "./coins"
+import {
+  BITCOIN_HOURLY,
+  PACKAGE_SERIES,
+  TESTED_SERIES,
+  UPDOWN_SERIES,
+} from "./coins"
 import { factsOf, placeOf, SERIES_FACTS } from "./contract-kinds"
 import { specFrom } from "./normalize"
 import { ASSETS, COINS, KALSHI_SERIES } from "./series-rows"
@@ -24,6 +29,7 @@ describe("what the contracts of a series are", () => {
     ["KXETH15M", "Crypto", "Ethereum", "15-minute up or down"],
     ["KXBTCD-27JAN0515-T50199.99", "Crypto", "Bitcoin", "Hourly levels"],
     ["KXBTC-27JAN0515-B50150", "Crypto", "Bitcoin", "Hourly ranges"],
+    ["KXETHD-27JAN0515-T2999.99", "Crypto", "Ethereum", "Hourly levels"],
     ["KXEURUSD15M", "Currencies", "Euro", "15-minute up or down"],
     ["KXEURUSDAH", "Currencies", "Euro", "Hourly levels"],
     ["KXINX15M", "Stock indexes", "S&P 500", "15-minute up or down"],
@@ -76,7 +82,7 @@ describe("the list", () => {
   })
 
   // What a bot hears, learns from and may be given to trade. A row of another asset must not reach it.
-  it("lets nothing but the coins' own contracts be heard, learned from or traded", () => {
+  it("reads the tickers of the coins' contracts and of those for a package, and no others", () => {
     expect(UPDOWN_SERIES.map(({ series }) => series)).toEqual([
       "KXBTC15M",
       "KXETH15M",
@@ -95,7 +101,7 @@ describe("the list", () => {
       "KXXRP15M",
     ])
     const followed = new Set<string>([
-      ...UPDOWN_SERIES.map(({ series }) => series),
+      ...[...UPDOWN_SERIES, ...PACKAGE_SERIES].map(({ series }) => series),
       ...BITCOIN_HOURLY,
     ])
     expect(new Set(SERIES)).toEqual(followed)

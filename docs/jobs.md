@@ -5,24 +5,27 @@ The logic lives in `packages/live/src/jobs`, the shepherd's in `apps/web/server/
 routes in `apps/web/app/api/cron` only check the secret, call the job, log one line and answer
 with its report.
 
-| Address                       | Runs (UTC)             | Limit | What it does                                             |
-| ----------------------------- | ---------------------- | ----- | -------------------------------------------------------- |
-| `/api/cron/minute`            | every minute           | 300 s | Learns, writes this minute's odds down, looks up results |
-| `/api/cron/news`              | every minute           | 60 s  | Headlines and scheduled dates for the News page          |
-| `/api/cron/history`           | at 7, 22, 37, 52 past  | 800 s | Adds finished days, then earlier ones, for backtests     |
-| `/api/cron/nights`            | at 2, 17, 32, 47 past  | 800 s | Learns the numbers of the price model again every night  |
-| `/api/cron/archive`           | at 13, 28, 43, 58 past | 800 s | Saves finished days of all crypto markets, and tidies up |
-| `/api/cron/record`            | every 5 minutes        | 800 s | One shift of the recorder: 11 minutes of order books     |
-| `/api/cron/pack`              | at 10 past every hour  | 800 s | Joins the shifts' parts into hourly files, in two stores |
-| `/api/cron/repair`            | at 16 past every hour  | 120 s | Finds contracts without a result, packs old days         |
-| `/api/cron/books`             | at 18 past every hour  | 800 s | Compares each finished day of all bots with Kalshi       |
-| `/api/cron/scores`            | at 27 and 57 past      | 800 s | Tests every strategy, and our setups, on the saved days  |
-| `/api/cron/track`             | at 31 past every hour  | 120 s | Writes down how each strategy does against its test      |
-| `/api/cron/bot-records`       | at 33 past every hour  | 300 s | Copies what the bots write down for the lake             |
-| `/api/cron/watch`             | at 4 and 34 past       | 800 s | Gives the signs of the watch the bots' rounds and days   |
-| `/api/cron/candidates`        | at 19 and 49 past      | 800 s | Judges the candidate rules on the days saved since       |
-| `/api/cron/shepherd`          | at 9, 24, 39, 54 past  | 800 s | Wakes the shepherd once a day and at every alarm         |
-| `/api/cron/underlying-values` | at 26 and 56 past      | 800 s | Saves the prices of Kalshi's other underlyings           |
+| Address                       | Runs (UTC)             | Limit | What it does                                              |
+| ----------------------------- | ---------------------- | ----- | --------------------------------------------------------- |
+| `/api/cron/minute`            | every minute           | 300 s | Learns, writes this minute's odds down, looks up results  |
+| `/api/cron/news`              | every minute           | 60 s  | Headlines and scheduled dates for the News page           |
+| `/api/cron/history`           | at 7, 22, 37, 52 past  | 800 s | Adds finished days, then earlier ones, for backtests      |
+| `/api/cron/nights`            | at 2, 17, 32, 47 past  | 800 s | Learns the numbers of the price model again every night   |
+| `/api/cron/archive`           | at 13, 28, 43, 58 past | 800 s | Saves finished days of all crypto markets, and tidies up  |
+| `/api/cron/record`            | every 5 minutes        | 800 s | One shift of the recorder: 11 minutes of order books      |
+| `/api/cron/pack`              | at 10 past every hour  | 800 s | Joins the shifts' parts into hourly files, in two stores  |
+| `/api/cron/repair`            | at 16 past every hour  | 120 s | Finds contracts without a result, packs old days          |
+| `/api/cron/books`             | at 18 past every hour  | 800 s | Compares each finished day of all bots with Kalshi        |
+| `/api/cron/scores`            | at 27 and 57 past      | 800 s | Tests every strategy, and our setups, on the saved days   |
+| `/api/cron/track`             | at 31 past every hour  | 120 s | Writes down how each strategy does against its test       |
+| `/api/cron/bot-records`       | at 33 past every hour  | 300 s | Copies what the bots write down for the lake              |
+| `/api/cron/statements`        | at 41 past every hour  | 300 s | Keeps each tenant's account at Kalshi for its statements  |
+| `/api/cron/watch`             | at 4 and 34 past       | 800 s | Gives the signs of the watch the bots' rounds and days    |
+| `/api/cron/candidates`        | at 19 and 49 past      | 800 s | Judges the candidate rules on the days saved since        |
+| `/api/cron/search`            | at 12 and 42 past      | 800 s | Searches the saved days for new strategies, when it is on |
+| `/api/cron/factory`           | every 5 minutes        | 120 s | One step of the loop of the factory, once that is on      |
+| `/api/cron/shepherd`          | at 9, 24, 39, 54 past  | 800 s | Wakes the shepherd once a day and at every alarm          |
+| `/api/cron/underlying-values` | at 26 and 56 past      | 800 s | Saves the prices of Kalshi's other underlyings            |
 
 The schedules are in `apps/web/jobs.json` and the limits in `apps/web/vercel.json`. A test
 (`apps/web/app/api/cron/vercel.test.ts`) fails when these files and the routes disagree.
@@ -69,9 +72,12 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
   | books             | the books with real money, those on paper or the cash could not be compared                      |
   | track             | the database or the store did not answer                                                         |
   | bot-records       | the database or the store did not answer, or the list of the bots is damaged                     |
+  | statements        | an account at Kalshi with a key could not be read and kept, also when others were                |
   | scores            | something went wrong before a single strategy or setup was tested                                |
   | watch             | a sign could not be fed, also when others were                                                   |
   | candidates        | the candidates or the saved days could not be read, or a day has waited too long for a part      |
+  | factory           | its ledger is missing or is not the one that was copied                                          |
+  | search            | its state or the saved days could not be read, or a round could not be registered                |
   | underlying-values | something went wrong and not one chart with prices came                                          |
 
   Something smaller that went wrong is in `problems` or `problem`, and the answer
@@ -546,6 +552,12 @@ When something does not answer, the results from before stay, and the run is a g
 
 No bot reads these documents, and the job changes nothing that a bot wrote.
 
+It also takes the strategies that are new in the code into the store of the Lab (`takeStrategyCatalog`,
+`packages/db/src/strategy-catalog.ts`). `did.catalog` names them. Where the store has another rule under the
+same id, `left` says which, and somebody has to give the version in the code another number. When only this
+part breaks, `left` says so too, the run counts as a good one, and the next run tries again. Bots read the
+code and never this store.
+
 ## The watch job
 
 `runWatch` in `jobs/watch.ts`. It feeds two kinds of sign, first the ones that read the bots
@@ -599,6 +611,20 @@ history job has saved since the sign's last one, oldest first, and writes the si
   goes on from there. A day that the new list does not name is then taken as a day without
   a market: the sign loses what that day would have told it, and nothing else.
 
+## The search job
+
+`runSearch` in `packages/live/src/search/loop.ts`. It is off until `search_set` turns it on. Then
+it scores rules on saved days, one round a day, sends the best through the tiers and writes the few
+that are left into the list of candidates. `docs/search.md` says how, what each tier asks and how
+luck is counted. It asks Kalshi for nothing, changes nothing that a bot reads and starts no bot.
+
+- **A round goes on where it stopped.** Its state is saved every 30 seconds with everything that
+  it counts, so a run that dies costs half a minute and no rule is counted twice.
+- **It never takes a whole core for long.** It works in short steps and rests as long as each took,
+  and it stops for the UTC day after `minutesADay` of computing.
+- **A state that cannot be read stops it.** It never begins again from nothing: the count of all
+  tries would be lost, and with it the bar.
+
 ## The candidates job
 
 `runCandidates` in `jobs/candidates.ts`. It replays every rule of the list of candidates
@@ -651,15 +677,17 @@ what a candidate is, what a round is and what an earned place shows.
   which now count, and those whose nights the trust no longer keeps, which now do not
   ("What a round cannot hold" below).
 - **A place that is earned** stays in the candidate's test with its moment and its numbers
-  (`CandidateEarned`), and the test goes on. A test that a round ended (`CandidateStop`)
+  (`CandidateEarned`), and the test goes on. A test that a round ended, or the
+  day on which a candidate without a place is dropped (`CandidateStop`),
   keeps its numbers and takes no round any more, and a place that it had earned proves
   nothing from then on. `found` and `stopped` in the report are the
   log of one run and no record. No message tells the owner of either: `candidates_list`
   shows them (`candidate-standing.ts`).
 - **One day has to fit into one run.** Candidates with one rule share its replay (what one
-  replay costs: the head of `jobs/candidates.ts`). No test ends with time, only by a round
-  that breaks it, so the work of a day and the document grow with the list, and the record
-  of the gaps grows by one line for each stretch of days.
+  replay costs: the head of `jobs/candidates.ts`). A candidate without a place is dropped
+  after a year (`dropOverdue`), so the work of a day grows with the candidates of one year
+  and with those that earned their place. The document grows with the whole list, and the
+  record of the gaps grows by one line for each stretch of days.
 - **What a round cannot hold.** A market that had no result when its day was saved is in no
   round. The trust keeps its newest nights only, so a judge that is far behind leaves the
   rules that read it out of the days whose nights are gone. A trust that was lost and learned
@@ -671,6 +699,13 @@ what a candidate is, what a round is and what an earned place shows.
   damaged market could end a test for good.
 - **A rule that skips news** takes rounds from the first day on whose calendar was kept
   (`no_calendar`). A day from before that never gets one.
+
+## The factory's job
+
+`runFactory` in `packages/live/src/jobs/factory.ts`. `docs/factory.md` says what it does. Until
+`factory_set` turns the factory on, a run reads that one setting and ends. A run first checks the ledger
+against its last daily copy and copies the days that are over. Then it takes one step of the loop. Two runs at once
+do no harm: the second one waits and then decides on what the first one wrote.
 
 ## The shepherd's job
 
@@ -901,6 +936,18 @@ the notes for studies into hourly files, which the lake loads as its table `bot_
   lake then loads those files again. So without the database nothing is copied.
 - **Sealed days.** Each record names its market, and the lake keeps it shut as it does any other row of that market.
 
+## The statements job
+
+`runStatements` in `apps/web/server/statement-job.ts` keeps what is new in each tenant's account at Kalshi: fills,
+results, payments in and out, and what the cash was. `docs/reports.md` says what a statement makes of it.
+
+- **Why it is kept.** Kalshi takes old rows out of its lists, and says what the cash is and never what it was.
+- **One tenant at a time.** Each is read with its own key and written into its own folder, `statements/<tenant>/`. An
+  account that does not answer stops no other. The run then counts as failed and says how many were not read.
+- **The oldest month first.** The next reading asks from the newest kept fill on, so a run that breaks off loses nothing.
+- **Only added to.** A reading adds rows and newer states. It never removes one, and a damaged file is left as it is.
+- **The lists that may fail.** Credits and both lists of moves. The report names them with Kalshi's status.
+
 ## The underlying-values job
 
 `runUnderlyingValues` in `jobs/underlying-values.ts`. Kalshi settles its contracts on
@@ -957,15 +1004,17 @@ keeps them. This job saves them, so that a later study of such contracts has the
 - **What it asks of Kalshi.** It reads at the pace of the bulk readers, under their lease, 300
   charts in a run at most. An hour of trading brings about 40 new ones. For those of today and
   yesterday it waits in line, and reads for four minutes at most. Learning waits meanwhile, and
-  a bot gets what it learns that much later: nothing else of this job reaches a bot. All older
+  a bot gets what it learns that much later. All older
   charts are the way back, tens of thousands of requests in the first weeks. It waits in
   nobody's way: it reads for a minute at a time, only while nobody else has the lease or waits
   for it, and leaves it free for a minute before each turn. When Kalshi asks for fewer
   requests, nothing is read for ten minutes.
 - **Who reads them.** `readUnderlyingValues` gives the values that were known between two
-  moments and nothing later. They are for the owner's studies: no page, no customer and no bot
-  gets them (`.github/checks/bot-imports.test.mjs`), and no model is trained on them ("Source
-  rights" in `AGENTS.md`).
+  moments and nothing later. They are for the owner alone: no page and no customer gets them or
+  anything worked out from them ("Source rights" in `AGENTS.md`). One thread of the bot reads
+  them, to make the memory of a private package's model (`docs/bot-private-package.md`), and
+  nothing else of the bot does (`.github/checks/bot-imports.test.mjs`). What the job has not
+  saved yet, that thread asks Kalshi for itself, so a late job delays no memory.
   `underlying_values_list` tells which days are saved, and gives no value.
 
 ## The record and pack jobs
@@ -1023,8 +1072,8 @@ interface JobsHealth {
 ```
 
 - A job is late when no run of it has ended well for 10 minutes (minute), 15 minutes
-  (news), 30 minutes (record), an hour (history), two and a half hours (pack) or three
-  hours (archive, books, bot-records, candidates, nights, repair, scores, shepherd, track, underlying-values, watch). Kalshi's weekly maintenance takes two hours. No odds can be
+  (news), 30 minutes (record), an hour (history, factory), two and a half hours (pack) or three
+  hours (archive, books, bot-records, candidates, nights, repair, scores, search, shepherd, track, underlying-values, watch). Kalshi's weekly maintenance takes two hours. No odds can be
   written down in it, so the minute job is late then.
 - It is also late when its runs end well and its work falls behind all the same:
   learning by more than six hours, the journal's copy by more than one, finished days
@@ -1046,6 +1095,7 @@ interface JobsHealth {
   has learned nothing by itself for six hours, and the nights job when the server has made two
   nights in a row (`standInFrom`). One night proves nothing, because the job cannot make it
   again.
+- The factory is late as well when it is on and stands still (`factoryProblems` in `factory-loop/settings.ts`).
 - The watch is late as well when a gap sign is silent for a reason that no run notices
   (`silentSigns` in `jobs/health.ts`). A saved day that it has not taken ended more than
   four days ago, while its dataset is not behind: time and no count of days, because the
@@ -1060,7 +1110,8 @@ interface JobsHealth {
   (`readCandidatesDue`), and names that day once it ended more than eight days ago: longer
   than a judge that never stopped waits for a part, and a run that waits fails long before. A
   part that the judge leaves out right now and that could have come is named too, with its
-  reason and whose rounds it takes, for thirty days from its first day. A series can end for
+  reason and whose rounds it takes, for thirty days from its first day and only while a
+  candidate on the series takes rounds (`seriesJudgedOnLastDay`). A series can end for
   good, and an alarm that never ends would hide the next one. After that `candidates_list`
   goes on saying for each candidate what it is left out for. What cannot come is no alarm: a
   day that is set aside for a test, or one whose calendar nobody kept.
@@ -1153,9 +1204,20 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `watch/candidates.json`                     | `candidate_write`        | `{ entries }`: the list of candidate rules (`CandidateEntry`). Only added to                                                                     |
 | `watch/candidate-tests.json`                | candidates               | `CandidateTestsRecord`: the test of each candidate, the day up to which they are judged, and the days on which a series was left out             |
 | `jobs/leases/candidates.json`               | candidates               | `{ holder, until }`: which run judges the candidates right now                                                                                   |
+| `search/settings.json`                      | `search_set`             | `SearchSettings`: whether the search is on, how much it computes, its plan and the proof that it may run                                         |
+| `search/state.json`                         | search                   | `SearchState`: the round under way, all counts so far, the survivors and the newest 200 rounds. Never delete it: the bar rests on it             |
+| `search/scored/<part>.json`                 | search                   | The hash of every rule that was ever scored. Each part is written once                                                                           |
+| `search/tracks/<round>.json`                | search                   | `StoredTrack`: by day and window, what the rules did that got a place in a round                                                                 |
+| `jobs/leases/search.json`                   | search                   | `{ holder, until }`: which run searches right now                                                                                                |
 | `agent/<userId>/shepherd/state.json`        | shepherd                 | `ShepherdState`: the reasons that are over, the wake that is open, and why the last one ended badly                                              |
 | `agent/<userId>/shepherd/wakes/<name>.json` | shepherd                 | `ShepherdWake`: why it woke, what it knew and asked, its report and its cost. The newest name comes first. Never removed                         |
 | `jobs/leases/shepherd.json`                 | shepherd                 | `{ holder, until }`: which run is awake right now                                                                                                |
+| `variables/settings.json`                   | the variables            | `TallySettings`: of which series and indexes, and for which registries. `variables configure` writes it                                          |
+| `variables/status.json`                     | the variables            | What the last run of `packages/live/src/variables/nightly.ts` found wrong. The health check says it                                              |
+| `variables/tallies/…/<asset>/<day>.json`    | the variables            | `DayTally`: what one finished UTC day was like (`variables/tallies.ts`). Made once and never written again                                       |
+| `factory/settings.json`                     | `factory_set`            | `FactorySettings`: whether the factory is on, its workers and what it may spend                                                                  |
+| `factory/status.json`                       | factory                  | `FactoryStatus`: what the last run found wrong with the factory as a whole                                                                       |
+| `factory/ledger/<day>.json`                 | factory                  | `{ day, rows, links }`: the rows of the factory's ledger of one UTC day. Made once and never written again                                       |
 
 Postgres, schema `ktrader`. Rows arrive with `flushJournal`, so they are up to
 a quarter of an hour behind the Blob store.

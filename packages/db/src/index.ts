@@ -75,7 +75,7 @@ export {
   turnHourOf,
   turnsKeptSince,
 } from "./bot-turns"
-export { readStudyLog, studyFileOf } from "./bot-study-log"
+export { readStudyLog, readStudyTurns, studyFileOf } from "./bot-study-log"
 export { changeBotRelease, readBotRelease } from "./bot-release"
 export {
   appendSignals,
@@ -237,10 +237,12 @@ export {
   type ReadingWish,
 } from "./experiment-readings"
 export {
+  addSteps,
   finishStep,
   listSteps,
   setSteps,
   type StepFinished,
+  type StepsAdded,
   type StepsSet,
   type StepWish,
 } from "./experiment-steps"
@@ -272,6 +274,7 @@ export {
   type VersionWithdrawn,
   withdrawStrategyVersion,
 } from "./strategies"
+export { type CatalogTaken, takeStrategyCatalog } from "./strategy-catalog"
 export {
   type AccountScope,
   type Operator,

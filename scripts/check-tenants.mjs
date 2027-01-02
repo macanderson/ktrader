@@ -67,7 +67,7 @@ const FOR_ALL = {
     "Signals, kept for everybody who may see them.",
 }
 
-const AREAS = ["bot", "agent", "backtest", "strategies"]
+const AREAS = ["bot", "agent", "artifacts", "backtest", "strategies"]
 /** Where the folders are made, and nowhere else. */
 const FOLDERS = "packages/db/src/tenant-documents.ts"
 

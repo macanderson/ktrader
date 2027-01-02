@@ -5,17 +5,15 @@
  * of the code catalog that trade the same show the same results.
  */
 import { OVER_AFTER_MS } from "@ktrader/capabilities/approval"
-import type { Experiment } from "@ktrader/core/experiments"
+import { ruleChanges } from "@ktrader/core/rules/rule-changes"
 import { type StrategyBody, toRule } from "@ktrader/core/strategy/body"
 import { bodyHash } from "@ktrader/core/strategy/catalog"
 import type {
-  ExperimentStrategy,
   StrategyRecord,
   StrategyVersionRecord,
 } from "@ktrader/core/strategy/record"
 import {
   type Db,
-  listExperimentStrategies,
   listStrategies,
   NO_EXPERIMENT_REGISTRY,
   NO_STRATEGY_STORE,
@@ -28,11 +26,12 @@ import { readEverything, type StrategyRow } from "../../app/strategies/load"
 
 import type { Answer } from "../http"
 import { logError } from "../log"
-import { firstLine, registryDb } from "./experiments-read"
+import { registryDb } from "./experiments-read"
 import { type Context, type Readers, yes } from "./handler"
 import { at, plainRule } from "./plain"
 import { isSealedExperiment } from "./sealed-experiments"
 import { shortResults } from "./strategies"
+import { type BesideVersion, experimentsBeside } from "./strategy-experiments"
 import { changesBetween } from "./store"
 import { NO_STORE, noStrategy, noVersion, withdrew } from "./strategy-records"
 
@@ -59,49 +58,6 @@ const inALine = ({
     ...(retiredTs !== null && { retired: at(retiredTs) }),
   }
 }
-
-/** An experiment beside a version. Of one that is kept from agents neither its verdict nor what it says of the version is told. */
-const beside = (
-  { experimentId: id, role }: ExperimentStrategy,
-  experiment: Experiment | undefined
-) => {
-  if (experiment === undefined) return { id }
-  const { title, status, verdict, result } = experiment
-  return isSealedExperiment(experiment, "agent")
-    ? { id, title, status, withheld: ["role", "verdict", "result"] }
-    : { id, title, role, status, verdict, result: firstLine(result) }
-}
-
-async function experimentsOf(
-  links: readonly ExperimentStrategy[],
-  db: Db,
-  { viewer }: Context
-): Promise<Map<string, Experiment>> {
-  const ids = [...new Set(links.map(({ experimentId }) => experimentId))]
-  const found = await Promise.all(
-    ids.map((id) => readExperiment(db, viewer, id))
-  )
-  return new Map(
-    found.flatMap((one) =>
-      one === null || one === NO_EXPERIMENT_REGISTRY ? [] : [[one.id, one]]
-    )
-  )
-}
-
-/** The experiments beside a version. One that is kept from agents stands there once: the number of its links would tell their roles. */
-const allBeside = (
-  links: readonly ExperimentStrategy[],
-  experiments: ReadonlyMap<string, Experiment>
-) =>
-  links
-    .filter(({ experimentId }, n) => {
-      const one = experiments.get(experimentId)
-      return (
-        (one !== undefined && !isSealedExperiment(one, "agent")) ||
-        links.findIndex((link) => link.experimentId === experimentId) === n
-      )
-    })
-    .map((link) => beside(link, experiments.get(link.experimentId)))
 
 /**
  * Why a version was withdrawn. The table has the day alone, and the log of changes, from which
@@ -137,14 +93,15 @@ const REASON_UNREAD =
 const plainVersion = (
   version: StrategyVersionRecord,
   {
-    links,
+    before,
     experiments,
     row,
     withBody,
     why,
   }: {
-    links: readonly ExperimentStrategy[]
-    experiments: ReadonlyMap<string, Experiment>
+    /** The version before it. Undefined for the first, and for one that is read alone. */
+    before: StrategyVersionRecord | undefined
+    experiments: readonly BesideVersion[]
     row: StrategyRow | undefined
     withBody: boolean
     why: WhyWithdrawn | undefined
@@ -159,11 +116,12 @@ const plainVersion = (
   withdrawn: at(version.withdrawnTs),
   ...why,
   inWords: plainRule(ruleOf(version.body)),
+  ...(before && {
+    changedFrom: before.id,
+    changes: ruleChanges(ruleOf(before.body), ruleOf(version.body)),
+  }),
   ...(withBody && { body: version.body }),
-  experiments: allBeside(
-    links.filter(({ versionId }) => versionId === version.id),
-    experiments
-  ),
+  experiments,
   /** Null for one that nobody tested or traded. */
   results: row ? shortResults(row) : null,
 })
@@ -174,18 +132,19 @@ async function historyOf(
   context: Context
 ): Promise<Answer<unknown>> {
   const { viewer, tools } = context
-  const links = await listExperimentStrategies(db, viewer, {
-    strategyId: strategy.id,
-  })
-  if (links === NO_STRATEGY_STORE) return NO_STORE
+  const experiments = await experimentsBeside(
+    db,
+    { viewer, caller: "agent" },
+    strategy.id
+  )
+  if (experiments === NO_STRATEGY_STORE) return NO_STORE
   const [paper, real] = await Promise.all([
     tools.bot("paper"),
     tools.bot("real"),
   ])
   const origin = strategy.originExperimentId
-  const [{ byHash, problems }, experiments, from, reasons] = await Promise.all([
+  const [{ byHash, problems }, from, reasons] = await Promise.all([
     readEverything({ paper, real }),
-    experimentsOf(links, db, context),
     origin === null ? null : readExperiment(db, viewer, origin),
     Promise.all(strategy.versions.map((one) => whyWithdrawn(one, context))),
   ])
@@ -207,7 +166,8 @@ async function historyOf(
     problems,
     versions: strategy.versions.map((version, n) =>
       plainVersion(version, {
-        ...{ links, experiments, withBody },
+        ...{ withBody, before: strategy.versions[n - 1] },
+        experiments: experiments.get(version.id) ?? [],
         why: reasons[n],
         row: byHash.get(bodyHash(ruleOf(version.body))),
       })

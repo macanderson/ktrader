@@ -70,9 +70,19 @@ const ROUTES: Record<string, Entry> = {
   "agent/sessions/[id] GET": ["conversation_read", "coding_read"],
   "agent/chat GET": "It is the agent, as it answers.",
   "agent/message POST": "It is the agent.",
+  "agent/queue POST": "It is the messages that wait for the agent.",
   "agent/stop POST": "It ends an answer of the agent itself.",
   "capabilities GET": "It is the list itself.",
   "capabilities/openapi GET": "It is the list itself, as an OpenAPI document.",
+  "artifacts GET": ["artifact_list"],
+  "artifacts POST": ["artifact_rename", "artifact_delete"],
+  "artifacts/[id] GET": ["artifact_read"],
+  "artifacts/[id]/paper GET":
+    "The pages of a report before a person prints them. artifact_read has what is on them.",
+  "artifacts/[id]/pdf GET":
+    "The same report laid out as a PDF for a person to print or keep. artifact_read has what is in it.",
+  "artifacts/[id]/picture GET":
+    "The first page of a report as a small picture for its card. artifact_read has what is on it.",
   "pages/[name] GET":
     "What a page shows, for a frontend. `pages-parity.test.ts` has each of them.",
   "capabilities/[name] POST": "It is the way in to all of them.",
@@ -112,6 +122,11 @@ const ROUTES: Record<string, Entry> = {
   "reports/statement GET": ["account_statement"],
   "reports/statement/pdf GET":
     "The same statement laid out as a PDF for a person to keep. account_statement has its numbers.",
+  "reports/statement/csv GET":
+    "The same trades or cash as a file for a spreadsheet. account_statement lists them.",
+  "reports/statement/save POST": ["statement_save"],
+  "reports/entries GET": ["account_statement"],
+  "reports/entries POST": ["statement_entries_add", "statement_entry_remove"],
   "session GET": "It says who is signed in to a browser.",
   "session POST": "Signing in takes the owner's key.",
   "session/code POST": "It signs a browser in.",

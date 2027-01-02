@@ -110,7 +110,8 @@ function standing({ test }: Candidate): string {
 }
 
 function CandidateRow({ candidate }: { candidate: Candidate }) {
-  const { place, written, by, claim, rule, series, lineCents, test } = candidate
+  const { place, written, by, claim, rule, series, lineCents, test, dropsAt } =
+    candidate
   return (
     <details className="group">
       <summary className="relative grid cursor-pointer gap-1 py-3 pr-11 pl-4 md:pr-12 md:pl-5">
@@ -134,16 +135,29 @@ function CandidateRow({ candidate }: { candidate: Candidate }) {
             {series.map((one) => contractName(factsOf(one))).join("; ")}
           </p>
         </section>
-        {test !== null && <TestNumbers test={test} lineCents={lineCents} />}
+        {test !== null && (
+          <TestNumbers test={test} lineCents={lineCents} dropsAt={dropsAt} />
+        )}
       </div>
     </details>
   )
 }
 
-function TestNumbers({ test, lineCents }: { test: Test; lineCents: number }) {
+function TestNumbers({
+  test,
+  lineCents,
+  dropsAt,
+}: {
+  test: Test
+  lineCents: number
+  dropsAt: string | null
+}) {
   const { rounds, wealth, needs, countsFrom, lastRound, daysLeftOut } = test
   const notes = [
     `Markets that open from ${timeOf(countsFrom)} on count.`,
+    ...(dropsAt === null
+      ? []
+      : [`Its trial ends on ${timeOf(dropsAt)} if it has no place by then.`]),
     ...(test.earned
       ? [
           `It earned its place on ${timeOf(test.earned.at)}, with ${threeFigures(test.earned.wealth)} of the ${threeFigures(test.earned.needed)} it needed.${test.earned.isNewIdea ? "" : " It repeats a rule that had earned one before."}`,

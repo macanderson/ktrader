@@ -27,6 +27,8 @@ import { FALSE_ALARM_CHOICES } from "@ktrader/core/watch/false-alarms"
 import { RESULT_SIGN_SAYS } from "@ktrader/core/watch/result-sign"
 import { z } from "zod"
 
+import { artifactId, artifactInput, artifactRevision } from "./artifact"
+import { ARTIFACT_KINDS } from "./artifact-kind"
 import { DAYS_OF_A_BACKTEST } from "./backtest-days"
 import {
   capability,
@@ -38,7 +40,9 @@ import {
 } from "./capability"
 import { bot } from "./bot-input"
 import { chartInput, coin } from "./chart"
+import { factoryCapabilities } from "./factory"
 import { researchCapabilities } from "./research"
+import { searchCapabilities } from "./search"
 import {
   experimentData,
   experimentImport,
@@ -127,6 +131,35 @@ const strategy = z
   .max(200)
   .describe('A strategy as strategies_list names it in "ref".')
 const strategyRefs = z.array(strategy).min(1).max(100)
+/** Which statement of an account: the same choice for reading one and for keeping it. */
+const statementAsked = {
+  money: z
+    .enum(["real", "paper"])
+    .default("real")
+    .describe(
+      "real is the account at Kalshi, paper the bots on play money. They are never in one statement."
+    ),
+  bots: z
+    .array(z.string().regex(/^(?:real|paper|b[0-9a-z]{5})$/))
+    .min(1)
+    .max(60)
+    .optional()
+    .describe(
+      "Only these bots, by their ids in bots_list. Left out: with real money the whole account, on paper the main paper bot. Many bots on paper make the same trade, so a sum over them counts it more than once."
+    ),
+  from: newYorkDay("The first day of the period."),
+  to: newYorkDay("The last day of the period."),
+  manual: z
+    .boolean()
+    .default(false)
+    .describe("Also count the trades placed by hand at Kalshi."),
+  balances: z
+    .boolean()
+    .default(false)
+    .describe(
+      "Also show balances, deposits, withdrawals, credits, interest and every line of the cash. With real money only for the whole account: its bots share one balance."
+    ),
+}
 /** How many strategies one request may name. The log of changes holds the lines of so many (`approval.ts`). */
 export const MOST_STRATEGIES = 40
 /** Several strategies in one account, side by side. `bot-sets.ts` in the web app reads them. */
@@ -371,13 +404,13 @@ const botName = z
   .min(1)
   .max(40)
   .describe("What the bot is called. No other bot has the same name.")
-const onPlan = z
+const planName = z
   .string()
   .regex(/^[\w-]{1,100}$/)
   .optional()
-  .describe(
-    "The plan that this change was made for, as a proposal of strategies_list names it. The change is refused when the bot has another plan by now, unless that is the plan asked for. Left out, it replaces any plan."
-  )
+const onPlan = planName.describe(
+  "The plan that this change was made for, as planName of bot_status and a proposal of strategies_list name it. The change is refused when the bot has another plan by now, unless that is the plan asked for. Left out, it replaces any plan."
+)
 
 export const CAPABILITIES = {
   /* The market */
@@ -461,6 +494,70 @@ export const CAPABILITIES = {
     needs: "live",
     effect: "read",
     input: chartInput,
+  }),
+
+  /* Reports that the agent makes: the library */
+  artifact_create: capability({
+    title: "Make a report",
+    description:
+      "Makes a report and puts it into the owner's library, where it can be read, printed and saved as a PDF. ktrader gives it its look, so send blocks and no HTML: headings, text, notes, key figures, tables and charts. figures and table name a tool that reads, and the server fills in the values. Never copy a number of a tool by hand. Use it when the owner wants a report, a summary to keep or something to print, and not for an answer that fits into the chat. To change one that is there use artifact_revise. The chat shows a card with the report.",
+    needs: "signed_in",
+    effect: "record",
+    input: artifactInput,
+  }),
+  artifact_revise: capability({
+    title: "Change a report",
+    description:
+      "Makes a new version of a report. The older versions stay. Read it first with artifact_read: it has the ids of the blocks.",
+    needs: "signed_in",
+    effect: "record",
+    input: artifactRevision,
+  }),
+  artifact_list: capability({
+    title: "List the reports in the library",
+    description:
+      "The reports that were made, the one that changed last first: id, title, kind, period, when it was made and changed, how many versions, and the conversation that it came from.",
+    needs: "signed_in",
+    effect: "read",
+    input: z.strictObject({
+      search: z
+        .string()
+        .max(100)
+        .default("")
+        .describe("Words in the title, the period or the beginning."),
+      kind: z.enum(ARTIFACT_KINDS).optional(),
+      most: z.int().min(1).max(100).default(30),
+    }),
+  }),
+  artifact_read: capability({
+    title: "Read a report",
+    description:
+      "One report with its blocks, their ids and the values in them, as they were when it was made. Without a version the newest.",
+    needs: "signed_in",
+    effect: "read",
+    input: z.strictObject({
+      id: artifactId,
+      version: z.int().min(1).optional(),
+    }),
+  }),
+  artifact_rename: capability({
+    title: "Rename a report",
+    description:
+      "Gives a report another name in the library. All of its versions go by it then.",
+    needs: "signed_in",
+    effect: "record",
+    input: z.strictObject({
+      id: artifactId,
+      title: artifactInput.shape.title,
+    }),
+  }),
+  artifact_delete: capability({
+    title: "Delete a report",
+    description:
+      "Deletes a report with all of its versions, for good. Only when the owner asked for it.",
+    needs: "signed_in",
+    effect: "record",
+    input: z.strictObject({ id: artifactId }),
   }),
 
   /* The record */
@@ -550,7 +647,7 @@ export const CAPABILITIES = {
   strategies_list: capability({
     title: "List strategies",
     description:
-      "Every strategy for each kind of contract, best first, with its K Profit Score and K Safety Score of the nightly test, whether it improves, what one contract made in the last 7, 28 and 90 days in the test and with each bot, and which bot it is assigned to. The owner picks strategies alone: say which is most likely the best only when asked. Under deleted stands what strategy_restore puts back. Under proposals stands a better version of a strategy that a bot trades, when the last days show one, with the input that carries it out. Under noProposals stands why there is none, for every strategy without one: compared and none better is not the same as not compared yet, and versions counts both. The two lists are only about the first two bots, real and paper: that they are silent about a bot made with bot_create says nothing about it. strategy_read has every number of one strategy, week by week.",
+      "Every strategy for each kind of contract, best first, with its K Profit Score and K Safety Score of the nightly test, whether it improves, what one contract made in the last 7, 28 and 90 days in the test and with each bot, and which bot it is assigned to. The owner picks strategies alone: say which is most likely the best only when asked. Under deleted stands what strategy_restore puts back. Under proposals stands a better version of a strategy that a bot trades, when the last days show one, with the input that carries it out. Under noProposals stands why there is none, for every strategy without one: compared and none better is not the same as not compared yet, and versions counts both, and apart from them those that no daily test ever follows. The two lists are only about the first two bots, real and paper: that they are silent about a bot made with bot_create says nothing about it. strategy_read has every number of one strategy, week by week.",
     needs: "system",
     effect: "read",
     input: z.strictObject({
@@ -588,7 +685,7 @@ export const CAPABILITIES = {
   strategy_catalog: capability({
     title: "List the catalog's strategies",
     description:
-      "What the Strategies tab of the Lab shows: the strategies of the code catalog, with every version, its rule in words and whether the owner deleted it, and no result. strategies_list ranks them by results, and strategy_read has those of one version.",
+      "What the Strategies tab of the Lab shows: the strategies of the code catalog and those of the store alone, with every version, its rule in words and whether the owner deleted it, and no result. A bot can trade only a version with isInCode. With an id each version also says when it was published or withdrawn, what is new since the version before and which experiments stand beside it. strategies_list ranks them by results, and strategy_read has those of one version.",
     needs: "system",
     effect: "read",
     input: z.strictObject({
@@ -769,7 +866,7 @@ export const CAPABILITIES = {
   candidates_list: capability({
     title: "List candidate rules",
     description:
-      'Every rule that was written down to be judged on the markets that open after its entry, newest first: its place, when it was written, what it claims, its rule, its series and what it has to make. An entry never changes and is never taken out. "test" says how each one stands: its rounds, what a stake of 1 on its claim has become, what it needs for its place, how far it is on the way, when it earned its place or why its test ended, and the days on which it took no round. An earned place says that the markets since the entry spoke for the claim more than chance easily does. It proves nothing and promises nothing. "judged" says up to which day the tests are counted, why none is shown when the stored list or tests cannot be trusted, and in earnedPlaces the place of every rule that holds an earned one, on whatever page it is. Also says which series a candidate can name, which of them count only from a later day, and which have no saved day. system_health says whether the judge still runs.',
+      'Every rule written down to be judged on the markets that open after its entry, newest first: its place, when it was written, what it claims, its rule, its series and what it has to make. An entry never changes and is never taken out. "test" says how each one stands: its rounds, what a stake of 1 on its claim has become, what it needs for its place, how far it is on the way, when it earned one or why its test ended, and the days without a round. "dropsAt" is when a rule without a place is dropped for good. An earned place says that the markets since the entry spoke for the claim more than chance easily does. It proves and promises nothing. "judged" says up to which day the tests are counted, why none is shown when the stored list or tests cannot be used, and in earnedPlaces the place of every rule that holds an earned one, on whatever page it is. Also says which series a candidate can name, which of them count only from a later day, and which have no saved day. system_health says whether the judge still runs.',
     needs: "system",
     effect: "read",
     input: z.strictObject({
@@ -785,7 +882,7 @@ export const CAPABILITIES = {
   candidate_write: capability({
     title: "Write a candidate rule down",
     description:
-      "Writes a rule for up-or-down contracts down as a candidate before its first round, with what it claims, the series it is replayed on and what it has to make. The entry gets the next place and can never be changed or taken out. No later candidate has to show less because of it, and most have to show more, so write down only what a backtest could not rule out. Give either strategy or rule.",
+      "Writes a rule for up-or-down contracts down as a candidate before its first round, with what it claims, the series it is replayed on and what it has to make. The entry gets the next place and can never be changed or taken out. No later candidate has to show less because of it, and most have to show more, so write down only what a backtest could not rule out. It has a year to earn its place, then it is dropped. Give either strategy or rule.",
     needs: "system",
     effect: "record",
     input: z.strictObject({
@@ -1209,6 +1306,9 @@ export const CAPABILITIES = {
   }),
   /* Plans, readings, steps and runs of experiments, and the strategies with their versions */
   ...researchCapabilities,
+  /* The factory that looks for strategies: its ledger, its tickets and its switch */
+  ...factoryCapabilities,
+  ...searchCapabilities,
 
   /* The bots */
   trading_overview: capability({
@@ -1373,7 +1473,7 @@ export const CAPABILITIES = {
   bot_status: capability({
     title: "Read a bot's status",
     description:
-      "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, the newest commands it was given and who gave each, how often it looked and every reason it bought nothing, our best setups with the K scores of their tests, and whether another version is ready. tradesByContract has a row for each strategy on each series: what its contracts are, its share of the stake, and its trades, wins, profit and fees over all runs. With class, asset or kind, tradesByContract, positions and openOrders are about those contracts alone, and everyContract has the sums of all beside them. Everything else is always about the whole bot.",
+      "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, the newest commands it was given and who gave each, how often it looked and every reason it bought nothing, our best setups with the K scores of their tests, and whether another version is ready. versions.lastMove is the last move to another version, whoever asked for it: how far it is, and in problem what went wrong or which new strategy was not assigned and why, also when it is done. tradesByContract has a row for each strategy on each series: what its contracts are, its share of the stake, and its trades, wins, profit and fees over all runs. With class, asset or kind, tradesByContract, positions and openOrders are about those contracts alone, and everyContract has the sums of all beside them. Everything else is always about the whole bot.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -1440,24 +1540,13 @@ export const CAPABILITIES = {
     }),
   }),
   account_statement: capability({
-    title: "Read the statement of the account at Kalshi",
+    title: "Read the statement of an account",
     description:
-      "The statement of the owner's account at Kalshi between two days, as on the Reports page and in its PDF, from Kalshi's own lists of fills, settlements, deposits, withdrawals and credits. By default, as the owner wants it, it counts only what ktrader's bots traded and shows profit alone. manual also counts the orders placed by hand at Kalshi. balances adds cash: the balance at the start and the end, deposits, withdrawals, credits and every line that moved cash, all exchanges and subaccounts together. againstThePeriodBefore holds each number to watch against as many days before, with a verdict: better, worse, same, more or less. A trade is one market with all its orders, counts on the New York day of its last fill, and has a profit, after fees, once its market has a result. An order is a bot's when ktrader booked a fill of it or it has a client order id. Without days it is about the whole account. bot_report has the sums of one bot from ktrader's record.",
+      "The statement of an account between two days, as on the Reports page: with real money from Kalshi's own lists, on paper from ktrader's record. By default it counts what ktrader's bots traded and shows profit alone. manual adds the orders placed by hand at Kalshi, and balances the cash. performance has every number of the trades, meanings what each means, groups the profit by week, month, bot, strategy, type, coin, side, price and hour. openAtTheEnd is what was still held. cash adds up from the balance at the start to the one at the end, and unexplainedDollars is what no line explains. problems names what could not be read. againstThePeriodBefore holds the numbers to watch against as many days before. A trade is one market with all its orders, counts on the New York day of its last fill, and has a profit, after fees, once its market has a result. Without days it is about the whole account. bot_report has the sums of one bot. Lines of sealed markets are left out, and sealed then says so.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
-      from: newYorkDay("The first day of the period."),
-      to: newYorkDay("The last day of the period."),
-      manual: z
-        .boolean()
-        .default(false)
-        .describe("Also count the trades placed by hand at Kalshi."),
-      balances: z
-        .boolean()
-        .default(false)
-        .describe(
-          "Also show balances, deposits, withdrawals, credits and every line of the cash."
-        ),
+      ...statementAsked,
       most: z
         .int()
         .min(0)
@@ -1466,6 +1555,65 @@ export const CAPABILITIES = {
         .describe(
           "How many of the newest trades, confirmations and cash lines to list."
         ),
+    }),
+  }),
+  statement_save: capability({
+    title: "Keep a statement in the library",
+    description:
+      "Makes the ktrader account statement of a period and puts it into the library of reports, where it is read, printed and saved as a PDF. It is the same as account_statement with the same input, in the form of a broker's statement, and it stays as it is when the account changes later. Use it, and not artifact_create, when the owner wants a statement.",
+    needs: "practice_bot",
+    effect: "record",
+    input: z.strictObject(statementAsked),
+  }),
+  statement_entries_add: capability({
+    title: "Enter cash that Kalshi lists nowhere",
+    description:
+      "Adds lines to the cash of the account at Kalshi that none of its lists has, such as interest, so that the statement's balance adds up. Each says in the statement that it was entered by hand. It moves no money. Only what the owner gave you: never guess a line to make an unexplained difference go away. The same line sent twice is there once. account_statement with balances shows them, each with its id.",
+    needs: "practice_bot",
+    effect: "record",
+    input: z.strictObject({
+      entries: z
+        .array(
+          z.strictObject({
+            day: z
+              .string()
+              .regex(/^\d{4}-\d{2}-\d{2}$/)
+              .describe("A day in New York, as 2026-11-30."),
+            kind: z
+              .enum([
+                ...(["interest", "credit", "deposit", "withdrawal"] as const),
+                ...(["move_in", "move_out"] as const),
+              ])
+              .describe(
+                "credit is a reward or any other credit. move_in and move_out are cash from or to another account."
+              ),
+            amount: z
+              .string()
+              .max(20)
+              .describe("Dollars above zero, as 12.50."),
+            note: z
+              .string()
+              .max(120)
+              .default("")
+              .describe("What it was, and where the owner saw it."),
+          })
+        )
+        .min(1)
+        .max(500),
+    }),
+  }),
+  statement_entry_remove: capability({
+    title: "Take an entered line of cash back",
+    description:
+      "Removes a line that somebody entered with statement_entries_add or on the Reports page. What Kalshi lists cannot be removed.",
+    needs: "practice_bot",
+    effect: "record",
+    input: z.strictObject({
+      id: z
+        .string()
+        .startsWith("entered:")
+        .max(300)
+        .describe("The id of the line, from account_statement."),
     }),
   }),
   bot_positions: capability({
@@ -1495,7 +1643,7 @@ export const CAPABILITIES = {
   bot_capture: capability({
     title: "Read what a bot caught of a day, and why it missed the rest",
     description:
-      "The capture ledger of one day. First the growth of the bot's own trades: the sum over the results of the day of the log of 1 + what its orders on that result made as a part of what the account was worth before, beside the goal. Money paid in or taken out does not change it. Then every signal of every published strategy on the open series: taken, or missed with one cause (not_watched, no_model, filtered_out, too_slow, not_filled, no_cash), what each cause cost, and the largest. Signals are worth what one contract made after fees at the prices of the minute bars. Coverage is the part of the markets with trades that a published strategy could price. A day is one in UTC, by the close of the markets. Of sealed days of Bitcoin's 15-minute markets it has the bot's own trades alone, and says so under sealed. Of series of no coin it has the names. Series and strategies that could not be worked out are named and are in no sum. parts and signals begin with what cost most.",
+      "The capture ledger of one UTC day, by the close of the markets. First the growth of the bot's own trades: the sum over the day's results of the log of 1 + what its orders made as a part of the account before, beside the goal. Then every signal of every published strategy on the open series: taken, or missed with one cause, what each cause cost, and the largest. assumed: misses whose cause the bot did not write down. orderDelays: the times of bot_delays, for taken and too_slow. Signals are worth what one contract made after fees at the prices of the minute bars. Coverage is the part of the markets with trades that our odds priced for a published strategy, once results had tested them. Untested odds stand beside it. Of sealed days it has the bot's own trades alone, and of series of no coin the names. strategiesNotReplayed: what the bars cannot answer, why, and what the bot wrote down of it. What it missed unseen is unknown, as in parts with onlyWhatTheBotWroteDown. parts and signals begin with what cost most.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -1710,7 +1858,7 @@ export const CAPABILITIES = {
   bot_move: capability({
     title: "Move the bots to another version",
     description:
-      "Moves both bots to a version that is ready on their server. bot_status lists the ready ones.",
+      "Moves both bots to a version that is ready on their server. It takes minutes. bot_status lists the ready ones, and in versions.lastMove what came of the move.",
     needs: "practice_bot",
     effect: "power",
     actsOn: "several",
@@ -1729,6 +1877,12 @@ export const CAPABILITIES = {
         .nullable()
         .default(null)
         .describe("The same for real money."),
+      onPlan: z
+        .strictObject({ paper: planName, real: planName })
+        .optional()
+        .describe(
+          "The plan of each bot that gets a new strategy, as planName of bot_status names it. The new version assigns the strategy minutes later. A bot that has another plan by then keeps it, and the move still ends well: versions.lastMove.problem of bot_status then says so. Left out for a bot, its new strategy replaces any plan."
+        ),
     }),
   }),
   bot_run_delete: capability({
@@ -2187,8 +2341,11 @@ export const CAPABILITIES = {
         "bot-records",
         "watch",
         "candidates",
+        "factory",
         "shepherd",
+        "statements",
         "underlying-values",
+        "search",
       ]),
     }),
   }),

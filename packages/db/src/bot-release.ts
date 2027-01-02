@@ -11,6 +11,7 @@ import type {
   BotMove,
   BotRelease,
   BotVersion,
+  PicksOn,
   ReadyVersion,
   StrategyPicks,
 } from "@ktrader/core/release"
@@ -42,6 +43,11 @@ export const isStrategyPicks = shape<StrategyPicks>({
   real: orNull(isId),
 })
 
+const isPicksOn = shape<PicksOn>({
+  paper: orMissing(isText),
+  real: orMissing(isText),
+})
+
 const isVersion = shape<BotVersion>({ commit: isCommit, ts: isMoment })
 
 const isRelease = shape<BotRelease>({
@@ -64,6 +70,7 @@ const isRelease = shape<BotRelease>({
       id: isId,
       commit: isCommit,
       strategies: isStrategyPicks,
+      onPlan: orMissing(isPicksOn),
       askedTs: isMoment,
       state: oneOf({ asked: true, moving: true, done: true, failed: true }),
       ts: isMoment,

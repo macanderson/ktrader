@@ -64,6 +64,7 @@ interface Listed {
 /** What these tests read of one strategy. */
 interface ReadStrategy {
   results: {
+    nightlyTests: { series: string; none?: string }[]
     coins: {
       series: string
       followedOnKalshisPrices: {
@@ -193,10 +194,13 @@ describe("strategies_list", () => {
   })
 
   it("compares no score with one that was made by another way of scoring", async () => {
-    await testEverything((n) => 50 + n)
+    // One that a night can test: any other says why it never will.
+    const best = findVersion("learned-odds@4")?.hash
+    await testEverything((n) =>
+      STRATEGY_VERSIONS[n]?.hash === best ? 100 : 50 + n / 10
+    )
     const id = "eth-15m"
     const { value } = await scoresDocument(OWNER, id).load(tools.store)
-    const [best] = Object.entries(value?.strategies ?? {}).at(-1) ?? []
     const before = await kindOf("KXETH15M", { series: "KXETH15M", most: 200 })
     const ref = before?.bestFirst[0]?.ref
     expect(ref).toBe(
@@ -297,6 +301,31 @@ describe("strategies_list", () => {
     expect(kind?.bestFirst[0]).toMatchObject({
       unscored: "No night has tested it yet",
     })
+  })
+
+  it("promises no test to a version that never gets one", async () => {
+    await testEverything((n) => n)
+    await scoresDocument(OWNER, "eth-15m").save(tools.store, { strategies: {} })
+    const why = /^This data has one price every 60 seconds/
+    const { value } = await outcomeOf("strategy_read", {
+      strategy: "version:pace-test@2",
+    })
+    expect(
+      (value as ReadStrategy).results.nightlyTests.find(
+        ({ series }) => series === "KXETH15M"
+      )?.none
+    ).toMatch(why)
+    await assignSet(tools.store, { ...OWNER, side: "paper" }, NOW, [
+      {
+        id: "pace",
+        rule: findVersion("pace-test@2")!.rule,
+        markets: [{ series: "KXETH15M", share: 0.5 }],
+      },
+    ])
+    const kind = await kindOf("KXETH15M")
+    expect(
+      kind?.bestFirst.find(({ ref }) => ref === "version:pace-test@2")?.unscored
+    ).toMatch(why)
   })
 
   /**
@@ -584,7 +613,10 @@ describe("strategy_catalog", () => {
     const [first] = all.strategies
     expect(
       (await outcomeOf("strategy_catalog", { id: first?.id })).value
-    ).toEqual({ found: first, problems: [] })
+    ).toMatchObject({
+      found: { id: first?.id, versions: first?.versions },
+      problems: [],
+    })
     expect(await invoke("strategy_catalog", { id: "no-such" }, asker)).toEqual(
       expect.objectContaining({ status: 404 })
     )

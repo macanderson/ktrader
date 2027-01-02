@@ -31,6 +31,7 @@
       "supportsCancellation": true
     },
     "app/api/agent/message/route.ts": { "maxDuration": 800 },
+    "app/api/agent/queue/route.ts": { "maxDuration": 800 },
     "app/api/agent/stop/route.ts": { "maxDuration": 60 },
     "app/api/cron/minute/route.ts": { "maxDuration": 300 },
     "app/api/cron/news/route.ts": { "maxDuration": 60 },
@@ -44,9 +45,12 @@
     "app/api/cron/scores/route.ts": { "maxDuration": 800 },
     "app/api/cron/track/route.ts": { "maxDuration": 120 },
     "app/api/cron/bot-records/route.ts": { "maxDuration": 300 },
+    "app/api/cron/statements/route.ts": { "maxDuration": 300 },
     "app/api/cron/watch/route.ts": { "maxDuration": 800 },
     "app/api/cron/candidates/route.ts": { "maxDuration": 800 },
+    "app/api/cron/factory/route.ts": { "maxDuration": 120 },
     "app/api/cron/shepherd/route.ts": { "maxDuration": 800 },
-    "app/api/cron/underlying-values/route.ts": { "maxDuration": 800 }
+    "app/api/cron/underlying-values/route.ts": { "maxDuration": 800 },
+    "app/api/cron/search/route.ts": { "maxDuration": 800 }
   }
 }

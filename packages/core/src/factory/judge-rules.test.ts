@@ -3,12 +3,14 @@ import { describe, expect, it } from "vitest"
 import type { BacktestTrade } from "../backtest"
 import { bookOf, readingProblem, triesOn } from "./book"
 import type {
+  ForwardLine,
   FreezeLine,
   JudgeLine,
   ReadingLine,
   StartedLine,
   WitnessLine,
 } from "./book"
+import { readingsDue, readingsUnderWay } from "./readings-due"
 import { judgeForward } from "./forward"
 import type { ForwardCandidate } from "./forward"
 import type { PlantCheck, Word } from "./planted-batch"
@@ -30,7 +32,7 @@ import type { Seal } from "./sealed"
 const DAY = 86_400_000
 const FIRST = Date.UTC(2026, 0, 1)
 const END = FIRST + 100 * DAY
-const settings = { form: "t1", misses: 2, margin: 1 }
+const settings = { form: "t1", misses: 2, margin: 1, recall: 2 }
 const head = { form: "t1", judge: "abc" }
 const daysFrom = (first: number, count = 20): number[] =>
   Array.from({ length: count }, (_, n) => FIRST + (first + n) * DAY)
@@ -92,6 +94,13 @@ const reading = (
     numbers: null,
   },
 ]
+
+const forward = (at: number, changes: Partial<ForwardLine>): ForwardLine => ({
+  ...head,
+  ...{ kind: "forward", at, day: 0, live: "recorded", numbers: null },
+  ...{ earned: [], stopped: [], agreed: [], doubted: [], missing: [] },
+  ...changes,
+})
 
 describe("the book", () => {
   const frozen = [freeze("a"), freeze("b"), freeze("c")]
@@ -306,15 +315,6 @@ describe("the book", () => {
       ...reading(1, daysFrom(0), { a: "passed", b: "passed", c: "broken" }),
       ...reading(2, daysFrom(20), { c: "passed" }),
     ]
-    const forward = (
-      at: number,
-      changes: Partial<Extract<JudgeLine, { kind: "forward" }>>
-    ): JudgeLine => ({
-      ...{ ...head, kind: "forward", at, day: 0, live: "recorded" },
-      numbers: null,
-      ...{ earned: [], stopped: [], agreed: [], doubted: [], missing: [] },
-      ...changes,
-    })
     const both = (admittedAt: number) =>
       ["a", "b"].map((id) => ({ id, admittedAt }))
     const letIn = (all: readonly JudgeLine[]) =>
@@ -383,7 +383,11 @@ describe("the book", () => {
     ]
     const { firstReading, candidates } = bookOf(lines, settings)
     expect(firstReading).toBe("off")
-    expect(candidates.get("a")).toMatchObject({ place: 1, isForward: true })
+    // `recall` is 2: what was let in by the batch before goes back into doubt. Its place stays taken.
+    expect(candidates.get("a")).toMatchObject({
+      ...{ state: "in doubt", place: 1, isForward: false, admittedTo: null },
+      doubt: { reading: 1, why: "first reading off" },
+    })
     expect(candidates.get("b")?.place).toBeNull()
     expect(candidates.get("c")?.place).toBeNull()
     expect(readingProblem(lines, "a", daysFrom(60), settings)).toContain("off")
@@ -393,6 +397,130 @@ describe("the book", () => {
     expect(readingProblem(lines, "a", daysFrom(60), newer)).toContain(
       "another judge"
     )
+  })
+
+  it("takes back the last batches before the one that switched it off, and none before them", () => {
+    const lines: JudgeLine[] = [
+      ...frozen,
+      ...reading(1, daysFrom(0), { a: "passed" }),
+      ...reading(2, daysFrom(20), { b: "passed" }),
+      forward(2.2, { live: "saved", earned: ["a", "b"] }),
+    ]
+    const stateOf = (all: readonly JudgeLine[], id: string) =>
+      bookOf(all, settings).candidates.get(id)?.state
+    expect(stateOf(lines, "b")).toBe("proven")
+    const off: JudgeLine[] = [
+      ...lines,
+      ...reading(3, daysFrom(40), {}, { canary: "alarm" }),
+    ]
+    expect(stateOf(off, "a")).toBe("proven")
+    expect(stateOf(off, "b")).toBe("in doubt")
+    expect(readingsDue(off, settings)).toEqual([
+      // Nobody has read it yet, and this judge never will.
+      ...[{ id: "b", why: "first reading off", waitsFor: "another judge" }].map(
+        (one) => ({ ...one, reading: 2, readDays: daysFrom(20) })
+      ),
+      {
+        ...{ id: "c", why: "never read", reading: null },
+        ...{ waitsFor: "another judge", readDays: [] },
+      },
+    ])
+    // Another judge reads it once it is frozen for it. Its days stay read.
+    const newer = { ...settings, form: "t2" }
+    expect(readingsDue(off, newer).find(({ id }) => id === "b")).toMatchObject({
+      waitsFor: "a new freeze",
+      readDays: daysFrom(20),
+    })
+    const again = [...off, freeze("b", { form: "t2" })]
+    expect(readingsDue(again, newer).find(({ id }) => id === "b")).toEqual({
+      ...{ id: "b", why: "never read", reading: null, waitsFor: null },
+      readDays: daysFrom(20),
+    })
+  })
+
+  it("says who is read next: new ones, and those in doubt until a reading begins", () => {
+    const due = (lines: readonly JudgeLine[]) =>
+      readingsDue(lines, settings).map(({ id, why, readDays }) => ({
+        ...{ id, why, readDays },
+      }))
+    const fresh = (id: string) => ({ id, why: "never read", readDays: [] })
+    expect(due(frozen)).toEqual(["a", "b", "c"].map(fresh))
+    const [started, answer] = reading(1, daysFrom(0), {
+      a: "passed",
+      b: "passed",
+    })
+    // One that has begun is done again as it is.
+    expect(due([...frozen, started])).toEqual([fresh("c")])
+    const read = [...frozen, started, answer]
+    expect(due(read)).toEqual([fresh("c")])
+    const live = [
+      ...read,
+      ...reading(2, daysFrom(20), { a: "not passed" }),
+      forward(3, { live: "saved", doubted: [{ id: "b", admittedAt: 1 }] }),
+    ]
+    // `a` has a later word of its own. `b` may read no day that one of its batch has read.
+    const days = [...daysFrom(0), ...daysFrom(20)]
+    expect(due(live)).toEqual([
+      { id: "b", why: "live days", readDays: days },
+      fresh("c"),
+    ])
+    const [again] = reading(4, daysFrom(40), { b: "passed" })
+    expect(due([...live, again])).toEqual([fresh("c")])
+    // The checks of its batch were at fault, so its days are free again. Those of an earlier reading are not.
+    const lucky = [
+      ...frozen,
+      ...reading(1, daysFrom(0), { a: "not passed" }),
+      ...reading(2, daysFrom(20), { a: "passed" }, { fakesPassed: ["f"] }),
+    ]
+    expect(due(lucky)[0]).toEqual({
+      ...{ id: "a", why: "its batch", readDays: daysFrom(0) },
+    })
+    expect(readingProblem(lucky, "a", daysFrom(20), settings)).toBeNull()
+  })
+
+  it("does not wait for the answer to a start of an earlier judge, which refuses it", () => {
+    const [started] = reading(1, daysFrom(0), { a: "passed" })
+    const newer = { ...settings, form: "t2" }
+    const again = [freeze("a"), started, freeze("a", { form: "t2" })]
+    expect(readingsUnderWay(again, settings)).toEqual([
+      { at: started.at, ids: ["a"] },
+    ])
+    expect(readingsUnderWay(again, newer)).toEqual([])
+    expect(readingsDue(again, newer)).toEqual([
+      {
+        ...{ id: "a", why: "never read", reading: null, waitsFor: null },
+        readDays: daysFrom(0),
+      },
+    ])
+    // Everybody in it was refused, so nobody waits for an answer either.
+    const no = { ...head, kind: "refused", at: 2, of: started.at } as const
+    const refused = { ...no, id: "a", why: "no", hasRead: false }
+    expect(readingsUnderWay([...again, refused], settings)).toEqual([])
+  })
+
+  it("keeps days shut that a doubt may be about, also after a new freeze for another judge", () => {
+    const newer = { ...settings, form: "t2" }
+    const dueOf = (lines: readonly JudgeLine[]) =>
+      readingsDue(lines, newer).find(({ id }) => id === "a")
+    // Its own batch switches the first reading off, and `b` of that batch has read other days before.
+    const off = [
+      ...frozen,
+      ...reading(1, daysFrom(40), { b: "not passed" }),
+      ...reading(
+        2,
+        daysFrom(0),
+        { a: "passed", b: "passed" },
+        { fakesPassed: ["f", "g", "h", "i", "j", "k", "l"] }
+      ),
+    ]
+    const shut = [...daysFrom(0), ...daysFrom(40)]
+    expect(dueOf(off)).toMatchObject({
+      ...{ why: "first reading off", readDays: shut },
+    })
+    const again = [...off, freeze("a", { form: "t2" })]
+    expect(dueOf(again)).toMatchObject({ why: "never read", readDays: shut })
+    expect(readingProblem(again, "a", daysFrom(0), newer)).toContain("has read")
+    expect(readingProblem(again, "a", daysFrom(80), newer)).toBeNull()
   })
 
   it("lets a key read a day once, and another key not at all on a day that was open", () => {

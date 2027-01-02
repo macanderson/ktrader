@@ -66,7 +66,7 @@ export function scoresOf(row: StrategyRow): {
   return {
     scores: null,
     unscored: night
-      ? nightLacks(line)
+      ? nightLacks(line, row.neverTested)
       : row.nightly.length > 0
         ? "The nights do not test it on these contracts"
         : "No test has scored it on these contracts",

@@ -1,9 +1,13 @@
+import { planFor } from "@ktrader/core"
+import { planKey } from "@ktrader/core/plan-key"
 import type { BotMove, BotRelease } from "@ktrader/core/release"
 import { MOVE_ASK_MS, RELEASE_SILENT_MS } from "@ktrader/core/release"
+import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
 import { describe, expect, it } from "vitest"
 
 import {
   lookProblem,
+  moveTo,
   pickWords,
   releaseNews,
   strategiesToPick,
@@ -156,5 +160,33 @@ describe("the server that looks for new versions", () => {
     expect(lookProblem(release({ problem: "It cannot." }), NOW)).toBe(
       "It cannot."
     )
+  })
+})
+
+describe("the press that moves both bots", () => {
+  const { commit } = NEW
+  const PLAN = planFor(LEARNED_ODDS)
+  const pressed = (
+    strategies: BotMove["strategies"],
+    plans?: Parameters<typeof moveTo>[2]
+  ) => moveTo(commit, strategies, plans).onPlan
+
+  it("names the plan of each bot that gets a new strategy, and of no other", () => {
+    const plans = { paper: null, real: PLAN }
+    const both = { paper: "new@1", real: "new@1" }
+    expect(moveTo(commit, both, plans)).toEqual({
+      ...{ kind: "move", commit, strategies: both },
+      onPlan: { paper: "none", real: planKey(PLAN) },
+    })
+    expect(pressed({ paper: null, real: "new@1" }, plans)).toEqual({
+      real: planKey(PLAN),
+    })
+    expect(pressed({ paper: null, real: null }, plans)).toBeUndefined()
+  })
+
+  it("names no plan that a bot could have when nobody could tell which one it has", () => {
+    const strategies = { paper: null, real: "new@1" }
+    for (const plans of [undefined, { paper: PLAN }])
+      expect(pressed(strategies, plans)).toEqual({ real: "not-told" })
   })
 })

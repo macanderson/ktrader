@@ -291,8 +291,9 @@ for is developed elsewhere:
 | `macanderson/ktrader-data`      | Private. Research data and results, permissions, legal questions and customer matters                                      |
 
 - No new paid model or strategy is added to this repository.
-- The private package has the same shape as the sample. The engine and the bot load it by name from a setting when they
-  start. They refuse to start when a named package is missing.
+- The private package has the same shape as the sample. The engine and the bot load it by name from a setting. The engine
+  refuses to start when a named package is missing. The bot trades on, and a strategy that needs the package buys nothing
+  and says why (`docs/bot.md`, "Strategies that go by a package").
 - The web app and the stream never load it. They read names and versions from Postgres. A customer can read a
   strategy's name and version, never its rule.
 - The public repository installs, builds and passes CI without the package and without a token for it. The

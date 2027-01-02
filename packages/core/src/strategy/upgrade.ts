@@ -163,7 +163,8 @@ const shape = z.looseObject({
       minEdge: number,
       maxEdge: number.optional(),
       odds: z.enum(["blended", "model"]),
-      numbers: z.literal("nightly").optional(),
+      numbers: z.enum(["nightly", "package"]).optional(),
+      modelVersion: z.string().optional(),
       waitsForMinute: z.literal(true).optional(),
     }),
     z.looseObject({

@@ -29,8 +29,10 @@ import { contentHash } from "./canonical"
  * 9: a rule can sell everything once the bid is at a line or below it (`exit.stopLine`),
  *    also a rule that buys in turns.
  * 10: a rule can say how often it decides: in its turns, or at every change (`pace`).
+ * 11: the odds can come from a package of contract types, by one version of its model
+ *    (`entry.numbers` "package" and `entry.modelVersion`).
  */
-export const ENGINE_VERSION = 10
+export const ENGINE_VERSION = 11
 
 /** What engines 1 to 3 can read. Never change these numbers: they are in the code of bots that run. */
 const MOST_BUYS_OF_ENGINE_3 = 100
@@ -73,6 +75,7 @@ export function engineNeeded({
   exit,
   pace,
 }: Asks): number {
+  if (entry.kind === "edge" && entry.numbers === "package") return 11
   if (pace !== undefined) return 10
   if (exit?.stopLine !== undefined) return 9
   if (entry.kind === "edge" && entry.waitsForMinute !== undefined) return 8

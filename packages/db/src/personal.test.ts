@@ -205,6 +205,11 @@ const writes: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
       checkedTs: null,
     }),
 }
+/** What writes once more when it runs twice: a list of steps can hold the same words two times. */
+const additions: typeof writes = {
+  addSteps: (who, n) =>
+    personal.addSteps(db, who, experimentWish().id, [{ text: `more ${n}` }]),
+}
 /** These need something to work on. */
 const deletions: typeof writes = {
   saveSetting: (who) => personal.saveSetting(db, who, "theme", null, NOW),
@@ -300,9 +305,9 @@ describe("every function", () => {
     tables.map((rows) => rows.filter((row) => row.user_id !== userId))
 
   it("is in one of the lists above", () => {
-    expect(Object.keys({ ...writes, ...deletions, ...reads }).sort()).toEqual(
-      Object.keys(personal).sort()
-    )
+    expect(
+      Object.keys({ ...writes, ...additions, ...deletions, ...reads }).sort()
+    ).toEqual(Object.keys(personal).sort())
     expect(personalTables).toHaveLength(14)
   })
 
@@ -312,7 +317,7 @@ describe("every function", () => {
   ])(
     "writes only its owner's rows, and the same ones when it runs twice (two people save %s)",
     async (_, other) => {
-      const check = async (list: typeof writes) => {
+      const check = async (list: typeof writes, isSameTwice = true) => {
         for (const [name, write] of Object.entries(list))
           for (const [who, n] of [
             [first, 1],
@@ -325,6 +330,7 @@ describe("every function", () => {
             expect(without(after, who), `${name} for others`).toEqual(
               without(before, who)
             )
+            if (!isSameTwice) continue
             await write(who, n)
             expect(await everything(), `${name} twice`).toEqual(after)
           }
@@ -335,6 +341,7 @@ describe("every function", () => {
         expect(
           without(await everything(), who).map((rows) => rows.length)
         ).toEqual(personalTables.map(() => 1))
+      await check(additions, false)
       await check(deletions)
     }
   )

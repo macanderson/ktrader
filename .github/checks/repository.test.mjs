@@ -98,8 +98,96 @@ describe("the images of the servers", () => {
     })
 })
 
+describe("the version of Node", () => {
+  const read = (path) => readFileSync(join(ROOT, path), "utf8")
+  // One place names it. CI reads the file itself; what cannot is compared with it here.
+  const major = read(".nvmrc").trim()
+  /** @param {RegExp} name */
+  const files = (name) => tracked.filter((path) => name.test(path))
+  /** Fails with the file and what it names, when any of `found` is another version. */
+  const same = (file, found) => {
+    for (const version of found)
+      assert.equal(
+        version,
+        major,
+        `${file} names Node ${version}, and .nvmrc names ${major}.`
+      )
+  }
+
+  it("is a major version and nothing else", () => assert.match(major, /^\d+$/))
+
+  it("is what every package asks for", () => {
+    const named = files(/(^|\/)package\.json$/).flatMap((file) => {
+      const { engines } = JSON.parse(read(file))
+      if (!engines?.node) return []
+      same(file, [engines.node.replace(/\.x$/, "")])
+      return [file]
+    })
+    // Vercel takes the one of apps/web, and no setting of its project.
+    assert.ok(named.includes("apps/web/package.json"))
+    assert.doesNotMatch(read("terraform/live/frontend/main.tf"), /node_version/)
+  })
+
+  it("has the types of that version", () => {
+    for (const file of ["pnpm-workspace.yaml", "infra/package.json"]) {
+      const found = [...read(file).matchAll(/@types\/node"?: "?\^(\d+)/g)]
+      assert.equal(found.length, 1, file)
+      same(file, [found[0][1]])
+    }
+  })
+
+  it("is what every image, server, command and text names", () => {
+    const names = [
+      /\bnode:(\d+)-/g,
+      /\bnode[ -]v?(\d+)\.\d+\.\d+/g,
+      /\bsetup_(\d+)\.x/g,
+      /\bNode(?:\.js)? v?(\d{2})\b/g,
+      /\bnodejs-?(\d{2})\b/g,
+    ]
+    // The package of Amazon Linux, which has its own versions. It runs a stand-in in a test's container.
+    const other = { "terraform/live/lake/tests/boot.sh": /\bnodejs22\b/g }
+    for (const file of files(/(Dockerfile|\.(sh|ya?ml|md|tf|tpl|mjs|ts))$/))
+      // A decision record is never changed.
+      if (!file.startsWith("docs/adr/")) {
+        const text = read(file).replace(other[file] ?? /(?!)/, "")
+        for (const name of names)
+          same(
+            file,
+            [...text.matchAll(name)].map(([, version]) => version)
+          )
+      }
+  })
+
+  it("is what CI runs", () => {
+    for (const file of files(/^\.github\/(workflows|actions)\//)) {
+      const text = read(file)
+      assert.equal(
+        text.match(/node-version-file: \.nvmrc$/gm)?.length ?? 0,
+        text.match(/uses: actions\/setup-node@/g)?.length ?? 0,
+        `${file}: every setup-node takes "node-version-file: .nvmrc".`
+      )
+    }
+  })
+
+  it("makes every task of turbo due when it changes", () => {
+    // A result of another Node would count as one of this one otherwise.
+    const { globalDependencies } = JSON.parse(read("turbo.json"))
+    assert.ok(globalDependencies.includes(".nvmrc"))
+  })
+
+  it("installs pnpm without Corepack, which Node no longer brings", () => {
+    for (const file of files(/(^|\/)Dockerfile$/)) {
+      const text = read(file)
+      if (!/\bpnpm\b/.test(text)) continue
+      assert.doesNotMatch(text, /corepack enable/, file)
+      assert.match(text, /npm install --global .*packageManager/, file)
+    }
+  })
+})
+
 describe("the migrations on a real Postgres", () => {
-  const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")
+  const MIGRATIONS = ".github/checks/migrations.sh"
+  const check = readFileSync(join(ROOT, MIGRATIONS), "utf8")
 
   it("run on the version of production, in an image that is pinned by its hash", () => {
     const [, version] =
@@ -111,9 +199,9 @@ describe("the migrations on a real Postgres", () => {
       ) ?? []
     assert.ok(version, "terraform/live/data/server/install.sh names no version")
     assert.match(
-      ci,
-      new RegExp(`image: postgres:${version}@sha256:[0-9a-f]{64}\\n`),
-      `The job "migrations" of ci.yml has to use postgres:${version}, as production does, with its hash.`
+      check,
+      new RegExp(`^image=postgres:${version}@sha256:[0-9a-f]{64}$`, "m"),
+      `${MIGRATIONS} has to use postgres:${version}, as production does, with its hash.`
     )
   })
 })

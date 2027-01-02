@@ -45,7 +45,7 @@ the answer.
 
 ## Local development
 
-You need [Node.js 22](https://nodejs.org) and Git. You don't need a Kalshi
+You need [Node.js 26](https://nodejs.org) (`.nvmrc`) and Git. You don't need a Kalshi
 account, a database or any keys.
 
 **1. Get the code**
@@ -57,10 +57,10 @@ cd ktrader
 
 **2. Install**
 
-Corepack comes with Node.js 22. It picks the pnpm version this repository uses.
+The first line installs the pnpm version this repository uses.
 
 ```bash
-corepack enable
+npm install --global "$(node -p 'require("./package.json").packageManager')"
 pnpm install
 ```
 
@@ -208,8 +208,8 @@ build folder. Before the first browser test, install its browser:
 pnpm --filter web exec playwright install chromium
 ```
 
-Every pull request runs lint, type checks, unit tests and the build in
-[CI](.github/workflows/ci.yml).
+[CI](.github/workflows/ci.yml) runs lint, type checks, all tests and the build for a pull request,
+as far as its files can change their result: `node .github/ci/plan.mjs` says what is due.
 
 ## House rules
 

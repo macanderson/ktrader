@@ -98,6 +98,7 @@ const SHOWN: [sample: string | null, paths: string[]][] = [
       "/lab",
       "/lab/changes",
       "/lab/experiments",
+      "/lab/search",
       "/lab/strategies",
       "/lab/strategies/learned-odds",
       "/lab/gaps",

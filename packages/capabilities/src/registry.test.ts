@@ -26,6 +26,11 @@ const CHANGES = [
   "own_price_save",
   "settings_save",
   "agent_settings_save",
+  "factory_set",
+  "factory_take",
+  "factory_report",
+  "factory_write",
+  "search_set",
   "job_run",
   "rule_commit",
   "rule_delete",
@@ -63,6 +68,13 @@ const CHANGES = [
   "user_rename",
   "user_switch_off",
   "user_switch_on",
+  "artifact_create",
+  "artifact_revise",
+  "artifact_rename",
+  "artifact_delete",
+  "statement_save",
+  "statement_entries_add",
+  "statement_entry_remove",
 ]
 
 it("knows what changes something", () => {
@@ -85,6 +97,9 @@ const WITHOUT_WHY: Readonly<Record<string, string>> = {
   rule_commit: "saves a rule for a test, and the test is the reason",
   backtest_look: "a test, which changes nothing that trades",
   candidate_write: "has a claim of its own",
+  factory_take: "asks for work",
+  factory_report: "says what came of the work",
+  factory_write: "each row says what it is about",
   experiment_register: "has a hypothesis of its own",
   experiment_record_result: "is what came of a hypothesis",
   experiment_import: "copies an old record",
@@ -112,6 +127,13 @@ const WITHOUT_WHY: Readonly<Record<string, string>> = {
   user_rename: "a name changes nothing else",
   user_switch_off: "is the owner's own request",
   user_switch_on: "is the owner's own request",
+  artifact_create: "is a text to keep, and changes nothing that trades",
+  artifact_revise: "adds a version of a text, and the older ones stay",
+  artifact_rename: "a name changes nothing else",
+  artifact_delete: "tidies a list, and the log of changes stays",
+  statement_save: "is a text to keep, and changes nothing that trades",
+  statement_entries_add: "each line says what it was, and no money moves",
+  statement_entry_remove: "takes back a line, and the log of changes stays",
 }
 
 it("asks for the reason and the expected result of every change to a bot, a strategy or a setting", () => {

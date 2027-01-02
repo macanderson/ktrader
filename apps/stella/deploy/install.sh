@@ -35,8 +35,8 @@ fetch() {
 }
 link() { ln -sfn "$1" "/usr/local/bin/${2:-$(basename "$1")}"; }
 
-fetch node 22.24.0 2c80687029b236cb3db838be270e061391b6cee0bf32ac9aa303a3f15c405152 \
-  https://nodejs.org/dist/v22.24.0/node-v22.24.0-linux-arm64.tar.xz
+fetch node 26.15.1 47740c479c839dec174bfffccda8207540211c4d33031759fa168472f2fa6420 \
+  https://nodejs.org/dist/v26.15.1/node-v26.15.1-linux-arm64.tar.xz
 fetch stella 0.9.539 2baeccc9bbf85c847bf5437685ec0b9d0664c410734630af34370beef6b0c3aa \
   https://github.com/macanderson/stella/releases/download/v0.9.539/stella-0.9.539-aarch64-unknown-linux-gnu.tar.gz
 fetch gh 2.89.0 9e64a623dfc242990aa5d9b3f507111149c4282f66b68eaad1dc79eeb13b9ce5 \
@@ -45,13 +45,26 @@ fetch terraform 1.17.2 858e08c181a76b6b223e8c767a8e983922eebe2d062db949a2de66ce0
   https://releases.hashicorp.com/terraform/1.17.2/terraform_1.17.2_linux_arm64.zip
 fetch aws 2.44.11 663700dbba5c4ec99927bf5b05e136d57f58914f5cf19df19837a0b567d5064b \
   https://awscli.amazonaws.com/awscli-exe-linux-aarch64-2.44.11.zip
-for name in node npm npx corepack; do link "$tools/node-22.24.0/bin/$name"; done
+for name in node npm npx; do link "$tools/node-26.15.1/bin/$name"; done
 link "$tools/stella-0.9.539/stella"
 link "$tools/gh-2.89.0/bin/gh"
 link "$tools/terraform-1.17.2/terraform"
 link "$tools/aws-2.44.11/aws/dist/aws"
 link "$(cd .. && pwd)/bin/coding-session.mjs" coding-session
-corepack enable --install-directory /usr/local/bin pnpm yarn
+# from_npm <name> <version>: like fetch, for a program that npm has.
+from_npm() {
+  [[ ! -d $tools/$1-$2 ]] || return 0
+  rm -rf "$tools/$1.half"
+  npm install --global --prefix "$tools/$1.half" "$1@$2"
+  mv "$tools/$1.half" "$tools/$1-$2"
+}
+# Node brings no Corepack any more. pnpm is the version that package.json names, and switches itself to
+# the one that another repository names. Corepack is here for the yarn of other repositories.
+pnpm=$(node -p 'require("../../../package.json").packageManager.split("+")[0].split("@")[1]')
+from_npm pnpm "$pnpm"
+for name in pnpm pnpx; do link "$tools/pnpm-$pnpm/bin/$name"; done
+from_npm corepack 0.37.0
+"$tools/corepack-0.37.0/bin/corepack" enable --install-directory /usr/local/bin yarn
 if [[ ! -d $tools/uv-0.14.0 ]]; then
   python3 -m venv "$tools/uv.half"
   "$tools/uv.half/bin/pip" install --quiet --no-deps --require-hashes --requirement /dev/stdin <<'X'
@@ -101,7 +114,7 @@ if [[ ! -e /swapfile ]]; then
   swapon /swapfile
 fi
 
-(cd ../../.. && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm install --frozen-lockfile --ignore-scripts --prod --filter stella)
+(cd ../../.. && pnpm install --frozen-lockfile --ignore-scripts --prod --filter stella)
 
 install -m 0644 units/* /etc/systemd/system/
 systemctl daemon-reload

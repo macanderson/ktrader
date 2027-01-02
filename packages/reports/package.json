@@ -1,0 +1,33 @@
+{
+  "name": "@ktrader/reports",
+  "version": "0.0.0",
+  "description": "ktrader's one template for reports: the look on a screen, isolated from the app, and the pages on paper with their PDF",
+  "type": "module",
+  "private": true,
+  "sideEffects": false,
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "lint": "eslint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --passWithNoTests --testTimeout 60000",
+    "samples": "tsx src/write-samples.ts"
+  },
+  "dependencies": {
+    "@ktrader/capabilities": "workspace:*",
+    "@ktrader/charts": "workspace:*",
+    "@ktrader/ui": "workspace:*",
+    "@pdf-lib/fontkit": "1.1.1",
+    "pdf-lib": "1.17.1"
+  },
+  "devDependencies": {
+    "@ktrader/eslint-config": "workspace:*",
+    "@ktrader/typescript-config": "workspace:*",
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "tsx": "^4.23.16",
+    "typescript": "catalog:",
+    "vitest": "catalog:"
+  }
+}

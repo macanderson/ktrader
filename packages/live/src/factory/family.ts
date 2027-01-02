@@ -3,26 +3,17 @@
  * own readings. The two rules, one key or half of the same moments, are in `isFamily`.
  */
 import { bookOf, readersOn } from "@ktrader/core/factory/book"
-import type {
-  BookSettings,
-  FreezeLine,
-  JudgeLine,
-} from "@ktrader/core/factory/book"
+import type { FreezeLine, JudgeLine } from "@ktrader/core/factory/book"
 import { ProgramError, runProgram } from "@ktrader/core/factory/program"
 import type { ProgramRun } from "@ktrader/core/factory/program"
 import { isFamily, momentsOf } from "@ktrader/core/factory/reading"
-import {
-  PROGRAM_BATCH,
-  PROGRAM_JUDGE_FORM,
-} from "@ktrader/core/factory/settings"
+import { BOOK } from "@ktrader/core/factory/settings"
 import { BOT_REACTION } from "@ktrader/core/rule"
 
 import { RESULT_WAIT_MS } from "../bars"
 import { DAY, daysFor, sealedFor, startOf } from "./judge-days"
 import type { Days, JudgeSetup } from "./judge-days"
 import { startProcess } from "./process"
-
-export const BOOK: BookSettings = { form: PROGRAM_JUDGE_FORM, ...PROGRAM_BATCH }
 
 export const frozenOf = (
   lines: readonly JudgeLine[],

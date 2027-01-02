@@ -23,6 +23,9 @@ const A_SETTING = "changes a setting, and the log shows it whole"
 const A_SESSION = "names a session by its title, and holds nothing of it"
 const A_USER = "is about somebody who may sign in, and no command of the Lab"
 const AN_ISSUE = "writes a text to GitHub, and no command of the Lab"
+const A_FACTORY =
+  "belongs to the ledger of the factory, where nothing is kept from agents but under a seal"
+const A_REPORT = "belongs to the library of reports, and no command of the Lab"
 const A_RULE = "is about a rule for a test, and no command of the Lab"
 /** The changes without a line in `RESEARCH_LOG`, each with the reason. `experiment` of `why.ts` is only the id that led to one. */
 const WITHOUT_LINE: Readonly<Record<string, string>> = {
@@ -45,7 +48,12 @@ const WITHOUT_LINE: Readonly<Record<string, string>> = {
   own_price_save: "is a note of what the owner paid",
   settings_save: A_SETTING,
   agent_settings_save: A_SETTING,
+  search_set: A_SETTING,
   gap_scan_switch: A_SETTING,
+  factory_set: A_SETTING,
+  factory_take: A_FACTORY,
+  factory_report: A_FACTORY,
+  factory_write: A_FACTORY,
   shared_strategy_start: "is a user's own start, and names no result",
   shared_strategy_stop: "stops a user's own bot, and holds nothing else",
   job_run: "names a job and nothing else",
@@ -55,6 +63,15 @@ const WITHOUT_LINE: Readonly<Record<string, string>> = {
   candidate_write: "belongs to the list of candidates, which has its own rules",
   coding_send: "belongs to a session, and names no experiment",
   coding_stop: "belongs to a session, and names no experiment",
+  artifact_create: A_REPORT,
+  artifact_revise: A_REPORT,
+  artifact_rename: A_REPORT,
+  artifact_delete: A_REPORT,
+  statement_save: A_REPORT,
+  statement_entries_add:
+    "is a line of the owner's cash, and names no experiment",
+  statement_entry_remove:
+    "is a line of the owner's cash, and names no experiment",
   session_archive: A_SESSION,
   session_topic_set: A_SESSION,
   session_delete: A_SESSION,

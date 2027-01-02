@@ -26,7 +26,11 @@ const OPEN = [
   // The certificate of an authority, never its key.
   "DATABASE_CA",
   "DATABASE_POOL_SIZE",
+  // Switches of the browser tests.
+  "E2E_BUILT",
   "E2E_FRONTEND_DIR",
+  "E2E_NO_FRONTEND",
+  "E2E_NO_TYPES",
   "JOURNAL_KEEP_DAYS",
   "JOURNAL_LIMIT_MB",
   "KTRADER_ADDRESS",

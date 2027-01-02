@@ -258,7 +258,7 @@ describe("the test of one candidate, in plain words", () => {
     })
   })
 
-  it.each(["more_contracts", "below_least", "no_number"] as const)(
+  it.each(["more_contracts", "below_least", "no_number", "time_over"] as const)(
     "tells when a test ended by %s, and no way to a place from there",
     async (why) => {
       const entry = await entryOf(wish(ALWAYS))

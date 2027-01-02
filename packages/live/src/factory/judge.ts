@@ -29,6 +29,7 @@ import { couldSee } from "@ktrader/core/factory/reading"
 import {
   ACCEPTED_FALSE,
   AGREEMENT,
+  BOOK,
   PROGRAM_BATCH,
   PROGRAM_JUDGE_FORM,
 } from "@ktrader/core/factory/settings"
@@ -45,15 +46,7 @@ import {
   unrecorded,
 } from "./judge-days"
 import type { Days, JudgeSetup } from "./judge-days"
-import {
-  BOOK,
-  during,
-  frozenOf,
-  isOfFamily,
-  movesOn,
-  runOn,
-  seenOn,
-} from "./family"
+import { during, frozenOf, isOfFamily, movesOn, runOn, seenOn } from "./family"
 import { sealNumbers } from "./numbers-seal"
 import { startProcess } from "./process"
 

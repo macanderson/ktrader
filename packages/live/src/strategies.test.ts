@@ -23,11 +23,14 @@ import { UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 import { describe, expect, it } from "vitest"
 
 import type { BarsLoader } from "./bars"
+import { NIGHTLY_COINS } from "./jobs/nights"
 import { keepNewsDays } from "./news-days"
 import type { FollowedVersion } from "./strategies"
 import {
   advanceStrategies,
   documentOf,
+  isVersionFollowed,
+  neverFollowedProblem,
   readStrategies,
   seriesOfMarket,
 } from "./strategies"
@@ -90,6 +93,62 @@ async function statsOf(store: DocumentStore, { hash }: FollowedVersion) {
   const found = record?.versions.find((one) => one.hash === hash)
   return found && { ...summarizeDays(found.days), from: found.from }
 }
+
+describe("isVersionFollowed", () => {
+  const on = (id: string, ...series: string[]) => {
+    const version = findVersion(id)
+    if (!version) throw new Error(`No version ${id} in the catalog.`)
+    return series.map((one) => isVersionFollowed(version, one))
+  }
+
+  it("is true where a version gets a test", () => {
+    expect(on("learned-odds@4", "KXBTC15M", "KXETH15M", "KXZEC15M")).toEqual([
+      true,
+      true,
+      true,
+    ])
+    expect(on("learned-odds@12", "KXBTC15M", "KXETH15M")).toEqual([true, true])
+    expect(on("pace-test@1", "KXETH15M")).toEqual([true])
+    expect(on("patient-favorite@1", "KXBTCD")).toEqual([true])
+  })
+
+  it("is false where none ever comes", () => {
+    // One price a minute cannot answer it.
+    expect(on("pace-test@2", "KXETH15M")).toEqual([false])
+    // Nothing follows these contracts, or not with such a rule.
+    expect(
+      on("learned-odds@12", "KXINX15M", "KXGOLD15M", "KXINXU", "KXBTCD")
+    ).toEqual([false, false, false, false])
+    // No coin without numbers of its own gets a night.
+    expect(on("learned-odds@12", "KXZEC15M", "KXNEAR15M")).toEqual([
+      false,
+      false,
+    ])
+    expect(NIGHTLY_COINS.map(({ id }) => id)).not.toContain("ZEC")
+  })
+})
+
+describe("neverFollowedProblem", () => {
+  const why = (id: string) => {
+    const version = findVersion(id)
+    if (!version) throw new Error(`No version ${id} in the catalog.`)
+    return neverFollowedProblem(version)
+  }
+
+  it("says why nothing ever follows a version", () => {
+    expect(why("pace-test@2")).toContain("It decides at every change")
+    expect(why("big-orders@1")).toContain("do not say how large orders were")
+    const range = ruleWith({ market: "range" })
+    expect(neverFollowedProblem(versionOf(range))).toBe(
+      "Nobody saves the days of this kind of contract."
+    )
+  })
+
+  it("is null for a version that is followed somewhere, also where some series never have it", () => {
+    for (const id of ["learned-odds@4", "learned-odds@12", "above-98@1"])
+      expect(why(id)).toBeNull()
+  })
+})
 
 describe("advanceStrategies", () => {
   it("follows a rule for up-or-down contracts on every coin, each coin by itself", async () => {

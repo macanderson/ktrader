@@ -1,4 +1,7 @@
-/** The deploy step as the build on Vercel starts it, and as our own server does. What it does to the tables is tested in migrations.test.ts. */
+/**
+ * The step that brings the tables up to date, as our own server starts it. What it does to the tables is tested in
+ * migrations.test.ts, and that the build on Vercel leaves it alone in apps/web/app/api/cron/vercel.test.ts.
+ */
 import { spawnSync } from "node:child_process"
 import { readdirSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
@@ -91,11 +94,7 @@ it("has its scripts inside the type check", () => {
       expect(listed).toContain(`/packages/db/scripts/${script}`)
 })
 
-it("is nothing that Vercel runs: the backend's server applies the migrations", () => {
-  const { buildCommand } = JSON.parse(
-    readFileSync(inPackage("../../apps/web/vercel.json"), "utf8")
-  ) as { buildCommand: string }
-  expect(buildCommand).not.toContain("migrate")
+it("has its command in package.json", () => {
   const { scripts } = JSON.parse(
     readFileSync(inPackage("package.json"), "utf8")
   ) as { scripts: Record<string, string> }

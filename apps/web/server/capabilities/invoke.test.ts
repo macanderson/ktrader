@@ -383,11 +383,20 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
   // No provider has a key here.
   agent_settings_save: [{ effort: "high" }, /has no key/],
   job_run: [{ job: "news" }, null],
+  search_set: [{ minutesADay: 30 }, null],
   rule_commit: [{ name: "Mine", rule: defaultPlan().rule }, null],
   rule_delete: [{ ruleId: "gone" }, /no saved rule/],
   strategy_delete: [{ strategies: ["version:learned-odds@2"] }, null],
   strategy_restore: [{ strategies: ["version:gone@1"] }, /not there any more/],
   gap_scan_switch: [{ isOn: true }, null],
+  factory_set: [{ isOn: true }, null],
+  // `factory.test.ts` has a database for them.
+  factory_take: [{}, /No database/],
+  factory_report: [
+    { id: "test:a", how: "done", cost: 0, usage: 0 },
+    /No database/,
+  ],
+  factory_write: [{ lines: [{}] }, /No database/],
   // `server/sharing/sharing.test.ts` has users and a database for these. The owner has other bots.
   strategy_share: [
     {
@@ -467,6 +476,36 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     },
     /No database/,
   ],
+  // `artifacts.test.ts` makes some.
+  artifact_create: [
+    {
+      ...{ title: "A report", kind: "other" },
+      blocks: [
+        {
+          ...{ type: "figures", source: { tool: "bot_start" } },
+          items: [{ label: "A number", field: "n" }],
+        },
+      ],
+    },
+    /^Block 1: /,
+  ],
+  artifact_revise: [
+    { id: "gone", blocks: [{ type: "text", text: "Words." }] },
+    /no report with this id/,
+  ],
+  artifact_rename: [{ id: "gone", title: "New" }, /no report with this id/],
+  artifact_delete: [{ id: "gone" }, /no report with this id/],
+  // `statement.test.ts` makes one.
+  statement_save: [{}, /not connected|key/],
+  statement_entries_add: [
+    {
+      entries: [
+        { day: "2026-02-31", kind: "interest", amount: "1", note: "Monthly" },
+      ],
+    },
+    /no day 2026-02-31/,
+  ],
+  statement_entry_remove: [{ id: "entered:gone" }, /No line with this id/],
   // `coding.test.ts` has a server for them.
   coding_start: [{ title: "Fix it", task: "Fix it." }, /no server/],
   coding_send: [{ id: "abcd1234", text: "Go on." }, /no server/],
@@ -525,6 +564,7 @@ describe("every capability", () => {
   )
 
   const INPUTS: Partial<Record<CapabilityName, object>> = {
+    artifact_read: { id: "gone" },
     market_read: { ticker: "KXBTC15M-26DEC281430-30" },
     strategy_read: { strategy: "saved:none" },
     bot_status: { bot: "real" },

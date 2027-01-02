@@ -14,7 +14,7 @@ import { PARTS } from "@ktrader/core/learning/trust"
 import { MIN_DAYS, MIN_TRADES } from "@ktrader/core/sim/stats"
 import type { Night, PartTrust } from "@ktrader/core/learning/trust"
 import type { Micros } from "@ktrader/core/units"
-import { coinOfTicker, seriesOf } from "@ktrader/kalshi/coins"
+import { coinOf, coinOfTicker, seriesOf } from "@ktrader/kalshi/coins"
 import { factsOf } from "@ktrader/kalshi/contract-kinds"
 import { parseMarket } from "@ktrader/kalshi/tickers"
 import {
@@ -110,18 +110,21 @@ const readTicker = (ticker: string) => {
   return market && coin && { ...market, coin }
 }
 
-/** "KXINXU-26DEC09H1500-T6899.9999": an hourly level of something that is no coin. Kalshi writes the hour with an H. */
+/** "KXETHD-26DEC0915-T2999.99", or "KXINXU-26DEC09H1500-T6899.9999": Kalshi writes the hour of an index with an H. */
 const LEVEL_TICKER =
   /-\d\d[A-Z]{3}\d\dH?([01]\d|2[0-3])(?:00)?-T(\d+(?:\.\d+)?)$/
 
-/** "3 PM above 6,900", for whoever follows a market that `parseMarket` does not read. */
+/** "3 PM above 6,900", or "3 PM above $3,000" for a coin, for whoever follows a market that `parseMarket` does not read. */
 function levelMoment(ticker: string): string | null {
   const [, hour, level] = LEVEL_TICKER.exec(ticker) ?? []
   if (hour === undefined || level === undefined) return null
+  const coin = coinOf(factsOf(ticker).asset.id)
   // An index has points, so there is no dollar sign. The strike lies a hair below the level it means.
-  const points = Number(Number(level).toFixed(2)).toLocaleString("en-US")
+  const words = coin
+    ? strike(Number(level), coin.decimals)
+    : Number(Number(level).toFixed(2)).toLocaleString("en-US")
   const clock = Number(hour)
-  return `${((clock + 11) % 12) + 1} ${clock < 12 ? "AM" : "PM"} above ${points}`
+  return `${((clock + 11) % 12) + 1} ${clock < 12 ? "AM" : "PM"} above ${words}`
 }
 
 /** Which contract of its type a ticker is: "3:45 – 4:00 PM", "4 PM above $50,300". For a list of one type alone. */

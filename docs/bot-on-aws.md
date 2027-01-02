@@ -155,6 +155,8 @@ bots with real money and fifty paper bots need in the tests:
 | Each thread of ten paper bots                                   | 100 MB |
 | Each bot with real money, in a thread of its own                | 40 MB  |
 | The process that learns in place of the web app, while it works | 330 MB |
+| The process with packages of contract types, once one is asked  | 370 MB |
+| The process that makes what their models remember, once wanted  | 370 MB |
 
 A paper bot more takes less than 1 MB of its thread and about a tenth of a second of a processor a
 minute, measured with 28 of them on four series each.
@@ -456,7 +458,9 @@ New versions reach the server by themselves, and the bot moves when you say so.
    the newest image that changes something about the bot and puts it into the place
    that is free. It writes what it found into `bot/<owner>/release.json`.
 3. The Bot page says that a new version is ready. Its window lists the changes and any
-   new strategy version. Each bot keeps its strategy unless you pick another one there.
+   new strategy version, with what each bot trades now. Each bot keeps its strategy unless
+   you pick another one there. One whose strategies change before the move has ended keeps
+   those, and the page says so then.
 4. "Move both bots" writes your click into the same document, and the server sees it
    within a minute. It starts the new version next to the old one, as described below,
    and then waits until both bots are seen trading in it. When one of them does not
@@ -479,6 +483,12 @@ that the server cannot fetch new versions. CI warns about it too.
 
 **When nothing new shows up**, the panel "Version" under Settings says why. On the server,
 `journalctl -u ktrader-bot-releases -n 50` has the details.
+
+**The image has no private package.** It is public, and everybody can read what is in it. A
+strategy that goes by the odds of ktrader's own package therefore buys nothing on this server and
+says so (`docs/bot.md`, "Strategies that go by a package"). Never add that package to this image, to
+this repository or to a log of its CI. `docs/bot-private-package.md` is the design of the way it
+gets there.
 
 **By hand.** On your own computer, in the folder of this repository:
 

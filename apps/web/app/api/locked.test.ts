@@ -23,6 +23,11 @@ import {
   OTHER_MADE_UP_KEY,
 } from "../../lib/owner/testing"
 
+import { GET as getArtifactPaper } from "./artifacts/[id]/paper/route"
+import { GET as getArtifactPdf } from "./artifacts/[id]/pdf/route"
+import { GET as getArtifactPicture } from "./artifacts/[id]/picture/route"
+import { GET as getArtifact } from "./artifacts/[id]/route"
+import { GET as getArtifacts, POST as postArtifacts } from "./artifacts/route"
 import { GET as getSessionOf } from "./agent/sessions/[id]/route"
 import {
   GET as getSessions,
@@ -34,6 +39,7 @@ import {
 } from "./agent/settings/route"
 import { GET as getChat } from "./agent/chat/route"
 import { POST as postMessage } from "./agent/message/route"
+import { POST as postQueue } from "./agent/queue/route"
 import { POST as postStop } from "./agent/stop/route"
 import { GET as getBacktest } from "./backtest/route"
 import { POST as postRule } from "./backtest/rules/route"
@@ -63,7 +69,10 @@ import { GET as getKalshiKey, POST as postKalshiKey } from "./kalshi/key/route"
 import { POST as postMcp } from "./mcp/route"
 import { GET as getPage } from "./pages/[name]/route"
 import { GET as getHealth } from "./recorder/health/route"
+import { GET as getEntries, POST as postEntries } from "./reports/entries/route"
+import { GET as getStatementCsv } from "./reports/statement/csv/route"
 import { GET as getStatementPdf } from "./reports/statement/pdf/route"
+import { POST as postStatementSave } from "./reports/statement/save/route"
 import { GET as getStatement } from "./reports/statement/route"
 import { POST as signOutEverywhere } from "./session/everywhere/route"
 import { GET as getSession } from "./session/route"
@@ -161,8 +170,33 @@ const NOT_THE_OWNERS: Record<string, string> = {
     "What a browser blocked. It holds nothing of the owner's.",
 }
 
+const REPORT = { params: Promise.resolve({ id: "abc" }) }
 /** Every address that serves the owner, asked the way its page asks it. A new route fails the test below until it is here. */
 const ROUTES: [string, () => Response | Promise<Response>][] = [
+  ["GET /api/artifacts", () => getArtifacts(get("/api/artifacts"))],
+  [
+    "POST /api/artifacts",
+    () =>
+      postArtifacts(
+        post("/api/artifacts", { do: "delete", id: "abc" }, SAME_SITE)
+      ),
+  ],
+  [
+    "GET /api/artifacts/[id]",
+    () => getArtifact(get("/api/artifacts/abc"), REPORT),
+  ],
+  [
+    "GET /api/artifacts/[id]/paper",
+    () => getArtifactPaper(get("/api/artifacts/abc/paper"), REPORT),
+  ],
+  [
+    "GET /api/artifacts/[id]/pdf",
+    () => getArtifactPdf(get("/api/artifacts/abc/pdf"), REPORT),
+  ],
+  [
+    "GET /api/artifacts/[id]/picture",
+    () => getArtifactPicture(get("/api/artifacts/abc/picture"), REPORT),
+  ],
   ["GET /api/bot", () => getBot()],
   ["GET /api/bot/accounts", () => getAccounts()],
   ["GET /api/bot/activity", () => getBotActivity()],
@@ -290,6 +324,10 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
     () => postMessage(post("/api/agent/message", {}, SAME_SITE)),
   ],
   [
+    "POST /api/agent/queue",
+    () => postQueue(post("/api/agent/queue", {}, SAME_SITE)),
+  ],
+  [
     "POST /api/agent/stop",
     () => postStop(post("/api/agent/stop", {}, SAME_SITE)),
   ],
@@ -326,6 +364,19 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
   [
     "GET /api/reports/statement/pdf",
     () => getStatementPdf(get("/api/reports/statement/pdf")),
+  ],
+  [
+    "GET /api/reports/statement/csv",
+    () => getStatementCsv(get("/api/reports/statement/csv")),
+  ],
+  [
+    "POST /api/reports/statement/save",
+    () => postStatementSave(post("/api/reports/statement/save", {})),
+  ],
+  ["GET /api/reports/entries", () => getEntries(get("/api/reports/entries"))],
+  [
+    "POST /api/reports/entries",
+    () => postEntries(post("/api/reports/entries", { remove: "entered:x" })),
   ],
   ["GET /api/start", () => getStart()],
   ["GET /api/stream", () => getStream(get("/api/stream"))],

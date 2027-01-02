@@ -103,6 +103,11 @@ const PAGES: Record<
     reader: "overviewOf",
     loader: "lib/lab/experiments/load.ts",
   },
+  labSearch: {
+    names: ["search_read"],
+    reader: "readSearch",
+    loader: "lib/lab/search/load.ts",
+  },
   labGaps: {
     names: ["gap_scan_read"],
     reader: "gapScanOf",

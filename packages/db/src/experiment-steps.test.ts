@@ -2,7 +2,7 @@
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest"
 
 import { type Db, ensureSchema } from "./client"
-import { finishStep, listSteps, setSteps } from "./experiment-steps"
+import { addSteps, finishStep, listSteps, setSteps } from "./experiment-steps"
 import { registerExperiment } from "./experiments"
 import {
   openTestDatabase,
@@ -69,6 +69,35 @@ it("keep what is done through a new list, and a list without it is refused", asy
   expect(await list()).toEqual(kept)
 })
 
+it("can be added behind the ones that are there, which stay as they are", async () => {
+  const add = (...texts: string[]) =>
+    addSteps(
+      db,
+      owner,
+      experimentId,
+      texts.map((text) => ({ text }))
+    )
+  expect(await add("Collect")).toEqual({
+    added: true,
+    steps: [step(1, "Collect")],
+  })
+  await finishStep(db, owner, experimentId, 1, NOW + 1)
+  const all = [
+    step(1, "Collect", { doneTs: NOW + 1 }),
+    step(2, "Judge"),
+    // The same words once more are another step.
+    step(3, "Collect"),
+  ]
+  expect(await add("Judge", "Collect")).toEqual({ added: true, steps: all })
+  expect(await list()).toEqual(all)
+  expect(await add(...Array.from({ length: 98 }, () => "Look"))).toEqual({
+    added: false,
+    problem: "too_many",
+    count: 3,
+  })
+  expect(await list()).toEqual(all)
+})
+
 it("are done once, and the first time is the one that counts", async () => {
   await set({ text: "Collect" }, { text: "Judge" })
   const finished = {
@@ -106,6 +135,10 @@ it("can have been done before they were written down, and never later than now",
 it("belong to an experiment that is there", async () => {
   expect(await setSteps(db, owner, "none", [{ text: "Collect" }])).toEqual({
     set: false,
+    problem: "no_experiment",
+  })
+  expect(await addSteps(db, owner, "none", [{ text: "Collect" }])).toEqual({
+    added: false,
     problem: "no_experiment",
   })
   expect(await listSteps(db, owner, "none")).toEqual([])

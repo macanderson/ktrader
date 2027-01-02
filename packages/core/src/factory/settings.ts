@@ -28,7 +28,7 @@ export const FIRST_READING_ADMITS = ADMITTING_FORMS.includes(PROGRAM_JUDGE_FORM)
  *   half of what it should is shown within 5.
  * - `margin` 3: an honest judge is still on after 120 batches in 96.4% of runs (limit 95%). One that lets one fake
  *   of twenty pass is off within 8 batches in 95%. So when the sum switches the first reading off, the admissions of
- *   the last 8 batches go back into doubt (ktrader-data#242).
+ *   the last `recall` batches go back into doubt, the one that switched it off among them (`bookOf`).
  * - `canaryBar` 3.82: 3.72 times the spread of an honest canary that trades for nothing. 0 alarms in 300 honest
  *   batches, 300 in 300 whose lab was one minute early.
  */
@@ -38,8 +38,12 @@ export const PROGRAM_BATCH = {
   plantSize: 1.25,
   margin: 3,
   misses: 2,
+  recall: 8,
   canaryBar: 3.82,
 } as const
+
+/** How `bookOf` and `readingsDue` read the ledger for the judge of today. */
+export const BOOK = { form: PROGRAM_JUDGE_FORM, ...PROGRAM_BATCH } as const
 
 /**
  * How many live days a candidate gets for 28 that were read, and how many errors they have to lie above nothing.
@@ -49,3 +53,36 @@ export const PROGRAM_BATCH = {
  * 95% and 5%. 56 days were too few: 93.6% of the true ones.
  */
 export const AGREEMENT = { days: 70, bar: 2.2 } as const
+
+/**
+ * Start values of the loop (`loop.ts`), from the spec of the factory in the private repository. None is a limit that
+ * anybody set: what may be spent and how many work at once is in `LoopWish`. Each gives way to one that solves more
+ * planted tests for a dollar.
+ */
+export const LOOP = {
+  /** A worker that says nothing for this long is taken for dead. One that works longer says so in between. */
+  leaseMs: 15 * 60_000,
+  /** In a row. Then the ticket sleeps, and a repair of it is asked for. */
+  failures: 3,
+  /** How long a repair sleeps that failed so often itself. */
+  repairSleepMs: 7 * 86_400_000,
+  /** Without a finished test, and without a new idea, this long is a fault. */
+  idleTestMs: 48 * 3_600_000,
+  idleIdeaMs: 7 * 86_400_000,
+  /** New ideas are asked for while fewer wait for their test. */
+  ideasAhead: 5,
+  /** From this day of a month on, a batch with fakes and plants is asked for when the month has had none. */
+  plantsFromDay: 20,
+  /** A reading that began this long ago and has no answer was left by whoever began it. */
+  answerMs: 86_400_000,
+  /** What one ticket may cost is the dearest of its job in this time. */
+  dearestMs: 7 * 86_400_000,
+  /** Letters of a task and of its parts, and of an error. A row takes 20,000, and a task holds two parts or an error. */
+  taskLetters: 19_000,
+  partLetters: 9_000,
+  errorLetters: 4_000,
+  /** What a run counts when nobody says what it cost and nothing is known yet: 2 dollars, a million tokens. */
+  assumed: { cost: 2_000_000, usage: 1_000_000 },
+  /** The record that an engine or a kind of payer without one starts from: one of its ideas in twenty passes. */
+  prior: { passed: 1, tried: 20 },
+} as const

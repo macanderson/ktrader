@@ -3,7 +3,9 @@
  *
  * The names come from the setting CONTRACT_PACKAGES. The engine reads it, and does not
  * start when a package that it names is missing: a process that quietly leaves out a
- * contract type would look healthy and send no signal for it. The bot does not read it yet.
+ * contract type would look healthy and send no signal for it. The bot loads them in a process
+ * of their own (`apps/bot/src/package-odds-main.ts`) and trades on without one: only the
+ * strategies that go by its odds then buy nothing, and say why.
  */
 import { packageProblems } from "./package"
 import type { ContractPackage } from "./package"

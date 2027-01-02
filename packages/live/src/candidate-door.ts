@@ -15,6 +15,7 @@ import { modelOf } from "@ktrader/core/pricing/volatility-coins"
 import { parseRule } from "@ktrader/core/rules/schema"
 import { savedDaysProblem } from "@ktrader/core/sim/backtest"
 import { needsOf } from "@ktrader/core/watch/candidate-day"
+import { candidateDropsAt } from "@ktrader/core/watch/candidate-judge"
 import type {
   CandidateEntry,
   CandidateWish,
@@ -55,6 +56,11 @@ export const entryCountsFrom = ({
   series,
 }: Pick<CandidateEntry, "ts" | "series">): number =>
   Math.max(ts, ...series.map(seriesCountsFrom))
+
+/** When an entry is dropped unless it has earned its place by then: `candidateDropsAt`. */
+export const entryDropsAt = (
+  entry: Pick<CandidateEntry, "ts" | "series">
+): number => candidateDropsAt(entryCountsFrom(entry))
 
 /** A series that a candidate can name. */
 export interface OpenSeries {

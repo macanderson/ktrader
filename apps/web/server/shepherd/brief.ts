@@ -21,6 +21,8 @@ const PARTS: readonly { capability: ReaderName; input: object }[] = [
   { capability: "strategies_list", input: {} },
   { capability: "watch_read", input: { days: 7 } },
   { capability: "candidates_list", input: {} },
+  // What the search for strategies found, and which candidate of it lacks a paper bot.
+  { capability: "search_read", input: {} },
   { capability: "system_health", input: {} },
   { capability: "approvals_list", input: {} },
   // What it had built, and whether the server for it is ready.

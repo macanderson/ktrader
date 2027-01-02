@@ -34,6 +34,7 @@ flowchart LR
 | `packages/ui`           | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)                     |
 | `packages/capabilities` | What the backend can do, as contracts. The log of what agents changed                 | core                                            |
 | `packages/charts`       | Draws charts for the agent: in a page, in an isolated report and on paper             | core, ui, capabilities                          |
+| `packages/reports`      | One template for every report: isolated on a screen, and its pages and PDF on paper   | core, ui, capabilities, charts                  |
 | `packages/agent`        | The agent's turn: Stella, and the model of one provider                               | nothing                                         |
 | `apps/web`              | Pages, route handlers, the worker, scheduled jobs                                     | everything above, billing, vault                |
 | `apps/bot`              | The trading process                                                                   | core, kalshi, feeds, live, db, contracts, vault |
@@ -50,6 +51,13 @@ The rows of `apps/engine`, `apps/stream`, `packages/contracts`, `packages/billin
 Lint enforces these tables from `packages/eslint-config/boundaries.js`, and a test there compares
 it with every row of both. `EXCEPTIONS` in it lists the imports that still break them: the web app
 may import the recorder only in the files named there.
+
+`packages/core` is one package on purpose, although a change of it runs nearly every test again. The bot
+loads all of it but the folders `capture`, `charts`, `factory`, `platform`, `variables` and `watch`, and its
+other folders import each other in a circle. Those six as packages of their own would save next to nothing:
+`packages/live` and `packages/db`, which the bot depends on, import five of them, and a commit that changes
+one mostly changes the rest as well. The count is in
+[issue 310](https://github.com/macanderson/ktrader/issues/310).
 
 `packages/kalshi`, `packages/live` and `packages/db` have server-only modules.
 `packages/kalshi` and `packages/db` close theirs to a browser in `package.json`, where their entry
@@ -103,8 +111,8 @@ in which nobody traded from one whose trades are not known.
 
 **Variables.** `packages/core/src/variables` works out numbers about a market second by second, for
 studies and for bots with the same code (its `README.md`). They hear every message through
-`onMarketEvent` of `openHub`, before the hub thins it out, or the same from recorded rows. No
-strategy reads one yet, so no bot listens.
+`onMarketEvent` of `openHub`, before the hub thins it out, or the same from recorded rows. A nightly
+workflow keeps what they are measured against in the document store. No strategy reads one yet, so no bot listens.
 
 One worker in the browser owns the stream and connects to public exchanges
 directly, so public data never passes through our server. It runs the engine and
@@ -155,6 +163,7 @@ them: in the address of a page, in `GET /api/bot/history` and in the capabilitie
 facet any of the chosen ids will do, and the facets narrow each other. A series without a row is
 "Other" and keeps its ticker as its asset, so it counts in the whole and never as Bitcoin. The row
 of a series whose asset is in `ASSETS` names contracts and does no more: nothing reads their prices.
+So do the rows of the hourly levels of every coin but Bitcoin: no bot hears them.
 
 A hub is about one series and its coin (`createHub({ of })`): the coin's
 own index, its own contracts, and its own estimate from the exchanges' price of that
@@ -175,7 +184,8 @@ that pages can only name is a row of `ASSETS` in the same file. A
 row whose settling price nobody here reads stays a row (`isFollowed` in `coins.ts`).
 
 Their price of this moment comes from `startUnderlyingRates` in `packages/live/src/underlying-rate.ts`, by
-the second and for the owner alone. Nothing starts it yet. How old it is on a machine, without showing a
+the second and for the owner alone. A thread of the bot starts it once a strategy of a package asks about such a
+price (`docs/bot-private-package.md`). How old it is on a machine, without showing a
 price: `pnpm --filter @ktrader/live rate EURUSD,GOLD 10 5`. The past of the same prices:
 `docs/jobs.md`, "The underlying-values job".
 
@@ -212,7 +222,8 @@ settled on, so Bitcoin is traded on it while the official index is away. No othe
 coin's estimate was checked (`estimateChecked` in the coin's row). Such a coin is
 traded on its official index alone: its engine never hears the estimate, and while
 the index has not come for five seconds the bot opens nothing on the coin's
-contracts and cancels the bids that wait there. `desk.problem` says why in one
+contracts and cancels the bids that wait there. An underlying that only a package prices comes
+once a minute through `Desk.hear`, and there it is 63 seconds. `desk.problem` says why in one
 sentence. So nothing is bought on a price that nobody vouches for. What the bot
 holds there it still sells, by the strategy's exit plan or after a stop, because the
 contract's own price comes from Kalshi's order book. A rule that buys in turns sells
@@ -452,6 +463,9 @@ can be compared by it.
 they are judged on. `planted-days.ts` copies saved days so that a rule is worth nothing in them, or earns an
 edge of a known size. `planted-batch.ts` hides both among real candidates and reads the judge's words: a
 fake that passes, or a plant that is missed too often, puts the results since the last good check in doubt.
+When more fakes pass than luck explains, or the canary finds the lab early, that judge's first reading is off for
+good and the admissions of its last batches go back into doubt (`bookOf`). `readings-due.ts` lists who has to be
+read next, and on which days not. `judge list` prints it. The ledger and the loop around the judge: `docs/factory.md`.
 
 **How far to trust a result.** `runChecks` (`packages/core/src/sim/robust.ts`) asks what the
 numbers of a run do not say by themselves. It replays the same rule on the same markets, so
@@ -611,7 +625,9 @@ nothing else. A version that is new in the list gets the last 45 days too.
 
 The saved prices are one a minute. A version that they cannot answer (`savedDaysProblem`
 in `packages/core/src/sim/backtest.ts`) is not followed: the replay would trade it on
-another signal than the bot's. The page then says why it has no test.
+another signal than the bot's. The page then says why it has no test. `isVersionFollowed` in
+`packages/live/src/strategies.ts` answers for the job and the pages whether a version is followed on a series,
+and `neverFollowedProblem` beside it why one is followed nowhere.
 
 All price levels of an hour settle on one number, so an hour counts as one result however
 many levels a rule traded. The hour that ends at 5 PM in New York is left out, because its
@@ -650,8 +666,10 @@ followed, before the result is known. When a contract settles it writes the
 - **Private Blob store, `journal-archive/`**: every prediction since the archive began, one
   file an hour.
 - **Private Blob store, `underlyings/`**: the prices that Kalshi settles its currency, index,
-  yield, metal and oil contracts on. For studies: no page and no bot reads them (`docs/jobs.md`,
-  "The underlying-values job").
+  yield, metal and oil contracts on. For studies, and for the one process of the bot that makes the
+  memory of a package's model. No page reads them (`docs/jobs.md`, "The underlying-values job").
+- **Private Blob store, `memories/`**: what the models of private packages remember, one file for each
+  version of a model (`docs/bot-private-package.md`, "The memory of a model").
 - **Our own Postgres** (`terraform/live/data`): the predictions that pages read, all results and
   everything personal. The journal is written in batches every 15 minutes.
   Old days of the predictions, size classes and big orders can move to `journal-packed/` in
@@ -671,6 +689,10 @@ reads what it wrote (`docs/jobs.md`).
 A new store starts learning 45 days back, so it knows less than a rule that was tested on
 months of prices. `trust/earlier/<series>.json` closes that gap: it holds what the days
 before had taught, worked out by a study, and `advanceTrust` adds it once.
+
+**From the index to a trade by the odds of a package.** The bot's process loads the packages of
+contract types in a process of their own, and the threads that trade ask it over a channel
+without waiting: `docs/bot.md`, "Strategies that go by a package".
 
 **From the index to a trade by the nightly numbers.** The nights job reads each coin's
 index and keeps the nights (`docs/jobs.md`, "The nights job"). The odds that they give
@@ -890,22 +912,22 @@ The app is laid out by asset class (crypto, stock indexes), then by contract typ
 contract type its place in every list and a page of its own. No page
 names a series, except for the live odds that only Bitcoin's contracts have (`hasLiveOdds`).
 
-| Page                    | Answers                                                                                    |
-| ----------------------- | ------------------------------------------------------------------------------------------ |
-| `/`                     | How each account does, whether that gets better or worse, and every market being traded    |
-| `/markets`              | Which contract types there are, and who trades each                                        |
-| `/markets/<contract>`   | One contract type: both bots, the live odds, each strategy against its test, newest trades |
-| `/bots`                 | Every bot: its share of the capital, its trades and its profit against the tests           |
-| `/bot`                  | One bot: the profit and loss of its run against the tests, what it does now, its settings  |
-| `/strategies`           | What can be traded, best first in each asset class, and the record of paper and real money |
-| `/strategies/<version>` | One version: every run it took part in, its tests, and its rule                            |
-| `/lab`                  | What the research found: unused results, what runs or waits, the newest, each subject      |
-| `/lab/experiments`      | Every experiment of the registry, newest first, and each on `/lab/experiments/<id>`        |
-| `/lab/changes`          | Every change to the trading, with its reason and what came of it                           |
-| `/lab/strategies`       | The strategies of the code catalog, and the versions of each on `/lab/strategies/<id>`     |
-| `/lab/gaps`             | What the gap scanner finds on paper, and its switch (`docs/gap-scan.md`)                   |
-| `/lab/odds`             | How ktrader makes up its mind, and how good its odds have been                             |
-| `/shared`               | For a member: what is shared with them, and their bot (`docs/shared-strategies.md`)        |
+| Page                    | Answers                                                                                                                   |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `/`                     | How each account does, whether that gets better or worse, and every market being traded                                   |
+| `/markets`              | Which contract types there are, and who trades each                                                                       |
+| `/markets/<contract>`   | One contract type: both bots, the live odds, each strategy against its test, newest trades                                |
+| `/bots`                 | Every bot: its share of the capital, its trades and its profit against the tests                                          |
+| `/bot`                  | One bot: the profit and loss of its run against the tests, what it does now, its settings                                 |
+| `/strategies`           | What can be traded, best first in each asset class, and the record of paper and real money                                |
+| `/strategies/<version>` | One version: every run it took part in, its tests, and its rule                                                           |
+| `/lab`                  | What the research found: unused results, what runs or waits, the newest, each subject                                     |
+| `/lab/experiments`      | Every experiment of the registry, newest first, and each on `/lab/experiments/<id>`. `/lab/experiments/new` registers one |
+| `/lab/changes`          | Every change to the trading, with its reason and what came of it                                                          |
+| `/lab/strategies`       | The strategies, and on `/lab/strategies/<id>` each version, what is new in it, and its tests                              |
+| `/lab/gaps`             | What the gap scanner finds on paper, and its switch (`docs/gap-scan.md`)                                                  |
+| `/lab/odds`             | How ktrader makes up its mind, and how good its odds have been                                                            |
+| `/shared`               | For a member: what is shared with them, and their bot (`docs/shared-strategies.md`)                                       |
 
 `contractPath` in `apps/web/app/trading/contracts.ts` makes the address, such as
 `/markets/btc-updown-15`. `/levels` leads to the page that took its place.
@@ -1085,6 +1107,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | bot      | Practice trading on Kalshi's demo exchange                          |
 | `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | bot      | Another key for real orders, in place of the first                  |
 | `KALSHI_TRADE_SUBACCOUNT`                             | web, bot | The account of real orders until one is picked                      |
+| `CONTRACT_PACKAGES`                                   | bot      | Odds from packages of contract types (`docs/bot.md`)                |
 | `VAULT_PUBLIC_KEY`                                    | web      | Keeping a person's own Kalshi key (`docs/operations.md`)            |
 | `DATABASE_URL`                                        | web, bot | Permanent journal, saved rules, bot history                         |
 | `DATABASE_OWNER_URL`                                  | web      | The login of the deploy step (`packages/db/scripts/README.md`)      |

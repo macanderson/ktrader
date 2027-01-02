@@ -71,6 +71,7 @@ start without a store that it shares with the web app or without a Kalshi key.
 | `KALSHI_DEMO_API_KEY_ID`, `KALSHI_DEMO_PRIVATE_KEY`   | none    | The key for the demo exchange                                       |
 | `BOT_SHIFT_MINUTES`                                   | none    | 1 to 1440. The process hands over after this long                   |
 | `DATABASE_URL`                                        | none    | With it, runs, orders, fills and the equity curve go to the journal |
+| `CONTRACT_PACKAGES`                                   | none    | Packages with odds: see "Strategies that go by a package"           |
 
 `DATABASE_URL` holds the login of the app, `ktrader_runtime`, and not that of the owner of the
 tables: the bot cannot make or change a table (`packages/db/scripts/README.md`).
@@ -378,7 +379,7 @@ one strategy of a run that traded several. A page never sends a rule.
 
 **No button undoes a change that its page has not seen.** The editor of the strategies, "Assign",
 the setups with real money and the proposals name the plan that its page read (`onPlan`, by `planKey` in
-`apps/web/app/bot/plan-set.ts`). Once the bot has another plan, the server refuses the command
+`packages/core/src/plan-key.ts`). Once the bot has another plan, the server refuses the command
 with `plan_changed`, leaves the plan as it is, and answers with the bot as it stands (`botNow`).
 The page shows that plan beside what the person had entered, asks again about it, and the next
 press is made for it (`madeFor`). A proposal fits one plan only, so there the page brings new
@@ -387,9 +388,13 @@ proposals instead. The paper run has a name of its own, also when its rule was a
 A press that is repeated because its answer was lost finds the plan that it asks for in place. It
 is done then, and nothing changes: a paper run that began on that rule since goes on.
 
-**One way in does not check yet**: a strategy that is picked while both bots move to a new version
-(`move`) is assigned by the new version itself, minutes later, whatever the bot has by then
-(`assignPicks` in `apps/bot/src/release.ts`). Issue 472 is for that.
+"Move both bots" is checked twice, because the new version assigns a picked strategy itself, minutes
+after the press. The press names the plan of each bot that gets one (`moveTo` in
+`apps/web/app/bot/release.ts`), and the server refuses it as above, for both bots at once. The move
+keeps those names (`BotMove.onPlan`), and the new version compares them again at the end
+(`assignPicks` in `apps/bot/src/release.ts`). A bot that has another plan by then keeps it, the move
+still ends well, and the Bot page says which strategy was not assigned and why. An agent reads the same
+in `versions.lastMove.problem` of `bot_status`.
 
 Two commands name no plan, both on paper, because they replace everything on purpose:
 `start_over`, and `paper_run`, which puts its frozen rule, its limits and a new account in place
@@ -662,6 +667,46 @@ the newest night is more than a day and a half old, the bot trades on with it, w
 age into its log once an hour, and the server sends a message (`docs/operations.md`). Each
 signal line names its night, `nightTs`, and until when the trust in its odds had learned,
 `through`. A line of the usual numbers has `through` alone.
+
+**Strategies that go by a package** (`entry.numbers` is `"package"`). Their odds come from a
+package of contract types (`packages/contracts/README.md`), which the setting
+`CONTRACT_PACKAGES` names. `entry.modelVersion` is the version of the model that the strategy
+was made for. It needs engine 11, so an older bot refuses the strategy.
+
+- **Series that only such a strategy can trade** are those of an underlying that no code here prices
+  (`PACKAGE_SERIES` in `packages/kalshi/src/coins.ts`): Kalshi's 15-minute currency pairs. A paper bot can be
+  given them. The bot reads no last hours of them and asks for no index on Kalshi's channel, and it opens
+  nothing there while its desk has no price of the underlying, or one older than 63 seconds. The price comes from
+  Kalshi's charts once a minute, from the first look of such a strategy on (`docs/bot-private-package.md`).
+- **Where the package runs.** In a process of its own, one for the whole bot, whatever the number of bots
+  (`package-odds-main.ts` in `apps/bot/src`). So a package that runs out of memory takes no bot with it. The
+  first question starts it. A bot in which no strategy goes by a package starts no such process, loads nothing
+  and asks nobody.
+- **A thread that trades never waits for it.** It asks over a channel at most every 200 ms for each
+  contract and uses the last answer, which may be 2 seconds old at most (`package-odds.ts`). So a
+  model may work for seconds: meanwhile there are no odds for those contracts, and all else goes on.
+- **Without odds** such a strategy buys nothing, takes back the bids that wait, and still sells
+  at its prices. The log says why once an hour, and `problem` does when no strategy of the run can
+  buy. That is so at once when the package is not installed, cannot be loaded, fails or has another
+  version of the model, and after 10 seconds when no answer comes or the model has no odds.
+  The model's own reason is passed on.
+- **It mends itself.** A model that failed is made anew after a minute. A process that ended, or that
+  was ended because it gave no answer for a minute, is started again a minute after its last start
+  at the earliest. The pause doubles with each failure in a row, up to 15 minutes. The log says each reason
+  once an hour (`package-process.ts`).
+- **A turn waits for its minute.** At a turn on the whole minute the last answer is about the minute
+  before. So the turn waits up to 4 seconds until the odds have a reading from the end of its minute, whether the
+  rule has `waitsForMinute` or not.
+- **What the package gets**: the contract, its prices and every reading of the index, in order, also those of
+  hours without a question. A model that is made anew hears them again. The seconds of an underlying that is no coin
+  come from Kalshi's charts (`underlying-seconds.ts`), and only while such a strategy asks. What it cannot hear, such
+  as saved state, is its memory: one more process makes and keeps it, once a model wants one (`package-keeper.ts`,
+  `docs/bot-private-package.md`). The one with the odds gets the setting with the names of the packages and no key
+  of the bot.
+- **Cost.** With the sample: 50 MB and 0.15 seconds of a processor at the start, then about 0.15 ms
+  from a question to its answer. The heap may grow to 256 MB. Its process has the low priority of
+  paper bots and is the first to go when memory runs out.
+- **No test on past days** has such odds, so a backtest refuses the strategy and says so.
 
 **The count of turns.** `counts` (`packages/core/src/records/turn-counts.ts`) has one
 number for each thing that can come of a turn: bought, or the reason why not. A ladder
@@ -1028,16 +1073,32 @@ no limit and no gate.
 - _Signals_: `startMarket` replays the saved minute bars for each published strategy, and each order
   that opens a position is a signal, at one contract and after fees. What the bot wrote down and the
   bars did not show counts too. Each signal is taken or has one cause. `causes.ts` maps every outcome of a turn
-  to a cause, and a new outcome does not compile until it is there.
+  to a cause, and a new outcome does not compile until it is there. Of a bid and the order for the rest the last one
+  that left says why, and an order that was turned down goes by that (`causeOfLine`).
+- _Too slow_: the price was too old, the order came when the offer was gone or its own time was over, or the bot did
+  not get it out in time. `orderDelays` has the middle and the slowest tenth of these orders beside those of each
+  order that bought, from the same `times` as `bot_delays`. An order that never left has no times and is in
+  neither. Where both took as long, the seconds alone do not explain the miss.
 - _Turns_: the signal log has only the turns that wanted an order, so the bot keeps the rest in
   `turns/<hour>.json` (`apps/bot/src/turn-log.ts`), about once a minute, and no trade waits for it. For
   a bot from before that, a signal that is not in its log is `filtered_out` and counted in `assumed`.
   What each turn was decided by is in "Notes for studies".
+- _A strategy without turns_ decides at every look, so the bot counts none. The ledger goes by the first look of each
+  minute, which is in the notes for studies (`capture/looks.ts`, `readStudyTurns`). A replay of bars a minute shows a
+  signal at that same moment. Where the rule still wanted to buy, the last refusal in the log says why, because the same
+  refusal is written down once. An order on that market ends it: after one the bot writes the refusal again. `assumed` is left
+  for what was before the first look, for a day on which the bot lost notes, and for refusals with different causes, of which nobody knows which one held.
 - _Totals_ count one side of one contract in one minute once, however many versions wanted it: taken
   when one took it, and otherwise missed for the cause that is nearest to a trade. `parts` has each strategy
   on each series by itself, so the parts add up to more than the totals.
-- _Coverage_ is of the saved series that are not sealed. A market counts as priced when it has our own odds and a published
-  strategy could be replayed on it. A series or a strategy that lacks its data is named and is in no sum.
+- _Coverage_ is of the saved series that are not sealed. A market counts as priced when a published strategy that goes by
+  our odds was replayed on it and results had tested those odds when it opened: 14 days of them, so that the trust in
+  the odds says something (`isTested`, `learning/trust.ts`). The fixed and the nightly numbers are tested apart.
+  Tested says nothing about who was right. `untested` has the markets whose odds nobody had tested. A series that lacks its data
+  is named and is in no sum.
+- _Strategies that bars a minute cannot answer_ (`savedDaysProblem`) are in the ledger with what the bot wrote down of
+  them, and `notReplayed` says why there is no more. What they missed unseen is unknown, so it is in no sum. The recorded hours can answer
+  them once they are read. `parts` marks each strategy and series of that kind (`isReplayed`).
 - _Seals_: the ledger asks the app's seal (`packages/live/src/jobs/seal.ts`) for the one who asks, and has
   no list of its own. Of a sealed day it shows the bot's own trades alone and reads nothing. Bitcoin's hourly
   levels are open. Of a series of no coin that ktrader follows, such as the currencies under a running
@@ -1582,7 +1643,7 @@ to the paper exchange too, when the books take it (`Venue.settle`).
 ## Notes for studies
 
 The bot saves what studies of fills need to know of its own orders and decisions, for real money, on the demo
-exchange and on paper. Nothing in the app reads it, and the bot decides nothing from it. Each field, its unit and
+exchange and on paper. Of the app only the capture ledger reads it, and nothing is decided from it. Each field, its unit and
 whose clock it is on: `packages/core/src/records/study-log.ts`.
 
 - _Where_: `bot/<owner>/study/<yyyy-mm-dd>/<hh-mm-ss.mmm>.jsonl` in the shared store, in UTC, in the folder of each
@@ -1593,8 +1654,8 @@ whose clock it is on: `packages/core/src/records/study-log.ts`.
 - _`kind: "turn"`_: one for every turn that `turns/<hour>.json` counts, of every strategy and series, whether it
   wanted an order or not: the outcome, the reason in words, what the rule worked out for both sides (`reading`) and
   what it saw (`input`). When a turn is taken again, the last line counts. A rule without turns decides at every
-  look, several times a second. Of it one look a minute is kept, with `outcome: null`, and the capture ledger does
-  not count those. A turn while the bot was off has no line: nothing was decided.
+  look, several times a second. Of it one look a minute is kept, with `outcome: null`, and the capture ledger goes
+  by those where the rule wrote no signal down. A turn while the bot was off has no line: nothing was decided.
 - _`kind: "order"`_: one for every order that left, once it is over: its moments (`times`, the same as in
   `order_times`), what the bot's own book held at its price before it was sent (`before`) and after it was accepted
   (`accepted`), and one of these two:

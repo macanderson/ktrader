@@ -8,6 +8,7 @@
  *
  * In this order: the lines of the ledger, what is said of a candidate (`Standing`, `bookOf`), then the days:
  * how often they were opened and by whom (`triesOn`, `readersOn`), and who may read them (`readingProblem`).
+ * Who has to be read again: `readings-due.ts`.
  */
 import { MIN_DAYS } from "../sim/stats"
 import { reviewChecks } from "./planted-batch"
@@ -138,6 +139,16 @@ export interface WitnessLine extends Line {
   missing: readonly string[]
 }
 
+/**
+ * The check of a batch in which no candidate was read: the one that every month gets that had no other. It speaks for its
+ * judge as the check of a reading does, and puts the readings around it in doubt in the same way. The judge never
+ * writes it: `linesIn` of `ledger.ts` makes it out of a row of the kind plant.
+ */
+export interface CheckLine extends Line {
+  kind: "check"
+  check: PlantCheck
+}
+
 export type JudgeLine =
   | FreezeLine
   | StartedLine
@@ -145,11 +156,25 @@ export type JudgeLine =
   | RefusedLine
   | ForwardLine
   | WitnessLine
+  | CheckLine
+
+/**
+ * Why a reading counts no more. "its batch": the check of its batch or those around it (`reviewChecks`). "first reading
+ * off": one of the last `recall` batches before its judge was found to let too much through, or its lab to be early.
+ * "live days": one of those that it admitted did worse live.
+ */
+export interface Doubt {
+  /** `at` of the reading. */
+  reading: number
+  why: "its batch" | "first reading off" | "live days"
+}
 
 export interface Standing {
   frozen: FreezeLine
   /** "stopped": the forward judge ended its test, whatever it had earned before. */
   state: "frozen" | Word | "in doubt" | "proven" | "stopped"
+  /** Of its newest reading. Null for one that counts. */
+  doubt: Doubt | null
   /** The judge and its witness do not say the same. It blocks nothing. */
   isDisputed: boolean
   /** Counts from 1, never given twice: `candidateBar`. Admitted again after a doubt it gets the next one. Null before. */
@@ -169,6 +194,8 @@ export interface Standing {
 
 export interface Book {
   firstReading: Review["firstReading"]
+  /** Every reading that counts no more, by its `at`, whether its candidates have a later one or not. */
+  doubted: Map<number, Doubt["why"]>
   candidates: Map<string, Standing>
 }
 
@@ -177,22 +204,32 @@ export interface BookSettings {
   form: string
   misses: number
   margin: number
+  /** How many batches go back into doubt when the first reading is switched off, the last one among them. */
+  recall: number
 }
 
 const readingsIn = (lines: readonly JudgeLine[]): ReadingLine[] =>
   lines.flatMap((line) => (line.kind === "reading" ? [line] : []))
 
-function reviewOf(
+/** All checks of one form of the judge, with the time that the ledger gives them. */
+function checksIn(lines: readonly JudgeLine[], form: string): PlantCheck[] {
+  let last = -Infinity
+  return lines.flatMap((line) => {
+    if (line.kind !== "reading" && line.kind !== "check") return []
+    if (line.form !== form) return []
+    // The ledger alone says when: a job that started first can end last. Whoever writes the check of a month gives its
+    // time, so it can be that of another one. Then it comes right behind: two checks never have one time.
+    const at = line.kind === "check" ? Math.max(line.at, last + 0.001) : line.at
+    last = at
+    return [{ ...line.check, at }]
+  })
+}
+
+const reviewOf = (
   lines: readonly JudgeLine[],
   form: string,
   settings: BookSettings
-): Review {
-  const checks = readingsIn(lines)
-    .filter((line) => line.form === form)
-    // The ledger alone says when: a job that started first can end last.
-    .map(({ check, at }) => ({ ...check, at }))
-  return reviewChecks(checks, settings)
-}
+): Review => reviewChecks(checksIn(lines, form), settings)
 
 const isInDoubt = (review: Review, { at }: ReadingLine): boolean =>
   review.inDoubt.some(
@@ -213,6 +250,22 @@ const refutedIn = (lines: readonly JudgeLine[]): Set<number> =>
     )
   )
 
+/**
+ * The readings, by `at`, that go back into doubt because this judge's first reading was switched off: its last
+ * `recall` batches up to the one that did it, and all that had begun by then and ended later. A judge that lets too
+ * much through is found out only after some batches, and what it let in until then is as doubtful as the last.
+ */
+function recalledBy(
+  lines: readonly JudgeLine[],
+  form: string,
+  { offAt }: Review,
+  { recall }: BookSettings
+): Set<number> {
+  if (offAt === null) return new Set()
+  const ats = checksIn(lines, form).map(({ at }) => at)
+  return new Set(ats.slice(Math.max(0, ats.indexOf(offAt) + 1 - recall)))
+}
+
 /** All that the lines say, the oldest first. */
 export function bookOf(
   lines: readonly JudgeLine[],
@@ -231,6 +284,18 @@ export function bookOf(
     )
   )
   const refuted = refutedIn(lines)
+  const recalled = new Set(
+    [...reviews].flatMap(([form, review]) => [
+      ...recalledBy(lines, form, review, settings),
+    ])
+  )
+  const doubtOf = (line: ReadingLine): Doubt["why"] | null => {
+    const review = reviews.get(line.form)
+    // What shuts more days to a second reading goes first: `readings-due.ts`.
+    if (refuted.has(line.at)) return "live days"
+    if (recalled.has(line.at)) return "first reading off"
+    return !review || isInDoubt(review, line) ? "its batch" : null
+  }
   let places = 0
   for (const [at, line] of lines.entries()) {
     // Frozen again for a later judge it starts anew. The days that it has read stay read: `openingsOn`.
@@ -241,6 +306,7 @@ export function bookOf(
       candidates.set(line.id, {
         frozen: line,
         state: "frozen",
+        doubt: null,
         isDisputed: false,
         place: null,
         admittedAt: null,
@@ -248,9 +314,8 @@ export function bookOf(
         admittedTo: null,
       })
     if (line.kind === "reading" && !replays.has(line.of)) {
-      const review = reviews.get(line.form)
-      const isDoubted =
-        !review || isInDoubt(review, line) || refuted.has(line.at)
+      const why = doubtOf(line)
+      const isDoubted = why !== null
       // As the ledger stood then: a place that was given is never taken back.
       const then = reviewOf(lines.slice(0, at + 1), line.form, settings)
       const isOn = then.firstReading === "on" && !isInDoubt(then, line)
@@ -259,6 +324,7 @@ export function bookOf(
         if (!one) continue
         if (one.state !== "proven" && one.state !== "stopped")
           one.state = isDoubted ? "in doubt" : word
+        one.doubt = why === null ? null : { reading: line.at, why }
         const isAdmitted =
           word === "passed" &&
           isOn &&
@@ -300,6 +366,12 @@ export function bookOf(
   const review = reviews.get(settings.form)
   return {
     firstReading: review?.firstReading ?? "on",
+    doubted: new Map(
+      readingsIn(lines).flatMap((line) => {
+        const why = doubtOf(line)
+        return why === null ? [] : [[line.at, why] as const]
+      })
+    ),
     candidates,
   }
 }
@@ -427,6 +499,33 @@ export const readersOn = (
     return ids.map((id) => ({ id, isDoubted }))
   })
 
+/**
+ * Who the days of a candidate may be at fault with: everybody in a batch of it that was put in doubt by live days, or
+ * because the first reading was switched off. The days themselves may have been saved wrong or be kind by luck, so what
+ * one of them has read stays shut, also after the candidate was frozen again for another judge. A doubt of its batch alone
+ * comes from the checks of that batch and shuts nothing.
+ */
+export function shutWith(
+  lines: readonly JudgeLine[],
+  { doubted }: Book,
+  id: string
+): Set<string> {
+  const replays = new Set(
+    lines.flatMap((line) =>
+      line.kind === "started" && line.isReplay ? [line.at] : []
+    )
+  )
+  return new Set(
+    readingsIn(lines).flatMap(({ at, of, results }) => {
+      const why = doubted.get(at)
+      const isShut = why === "live days" || why === "first reading off"
+      return isShut && !replays.has(of) && results.some((one) => one.id === id)
+        ? results.map((one) => one.id)
+        : []
+    })
+  )
+}
+
 /** Why this candidate gets no first reading on these days, as far as the ledger says it. Null when it may. */
 export function readingProblem(
   lines: readonly JudgeLine[],
@@ -434,7 +533,8 @@ export function readingProblem(
   days: readonly number[],
   settings: BookSettings
 ): string | null {
-  const { firstReading, candidates } = bookOf(lines, settings)
+  const book = bookOf(lines, settings)
+  const { firstReading, candidates } = book
   const one = candidates.get(id)
   if (!one) return "It was never frozen."
   if (firstReading === "off")
@@ -446,9 +546,11 @@ export function readingProblem(
     return `A reading takes ${MIN_DAYS.toString()} different days at least.`
   if (openUntil !== null && days.some((day) => !(day >= openUntil)))
     return "One of these days was open when it was made."
+  // The days of its own batch. `readings-due.ts` also leaves out what the others of that batch have read elsewhere.
+  const isShut = shutWith(lines, book, id).has(id)
   for (const reader of readersOn(lines, days, settings)) {
     if (reader.id === id) {
-      if (reader.isDoubted) continue
+      if (reader.isDoubted && !isShut) continue
       return "It has read one of these days."
     }
     if (candidates.get(reader.id)?.frozen.key === key)

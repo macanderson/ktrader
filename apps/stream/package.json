@@ -9,7 +9,8 @@
     "start": "tsx src/main.ts",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests --testTimeout 60000"
+    "test": "vitest run --passWithNoTests --testTimeout 60000",
+    "image": "bash ../../.github/checks/stream-image.sh"
   },
   "dependencies": {
     "@ktrader/core": "workspace:*",
@@ -29,6 +30,6 @@
     "vitest": "catalog:"
   },
   "engines": {
-    "node": "22.x"
+    "node": "26.x"
   }
 }
