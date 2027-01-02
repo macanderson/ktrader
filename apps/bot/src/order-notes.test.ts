@@ -38,7 +38,7 @@ afterEach(stopAll)
 
 const START = OPEN + 60_000
 const said = (position: string): QueueAnswer => ({
-  ...{ position, error: null, isLimited: false },
+  ...{ position, error: null, reach: "answered", isLimited: false },
 })
 const bid: OrderRequest = {
   ...{ clientId: "mrun1-m-1", ticker: "TEST-1", book: "bid", price: 4_800 },
@@ -242,12 +242,40 @@ describe("the place in the line of an order that waits", () => {
     expect(silent.notes[0]?.queue).toMatchObject([nothing, nothing])
   })
 
+  it("has a time of an answer only when one came, and keeps its pace when nothing was sent", async () => {
+    const reaches = (["sent", "kept", "answered"] as const).map(
+      (reach): QueueAnswer => ({
+        ...{ position: null, error: reach, reach, isLimited: false },
+      })
+    )
+    const desk = following(() =>
+      Promise.resolve(reaches.shift() ?? said("3.00"))
+    )
+    void desk.gateway.place(bid)
+    desk.tell("resting")
+    await desk.goTo(1_700)
+    desk.tell("canceled")
+    await desk.goTo(3_000)
+    expect(desk.asked).toEqual([0, 500, 1_000, 1_500, 1_700 + END_AFTER_MS])
+    const ts = expect.any(Number) as number
+    expect(desk.notes[0]?.queue).toMatchObject([
+      { error: "sent", askedTs: ts, answeredTs: null },
+      { error: "kept", askedTs: null, answeredTs: null },
+      { error: "answered", askedTs: ts, answeredTs: ts },
+      { position: "3.00", askedTs: ts, answeredTs: ts },
+      { position: "3.00", askedTs: ts, answeredTs: ts },
+    ])
+  })
+
   it("is asked for less often after the rate limit was near", async () => {
     const limited = "Not asked: the rate limit is near."
     const desk = following(() =>
       Promise.resolve(
         desk.asked.length === 1
-          ? { position: null, error: limited, isLimited: true }
+          ? {
+              ...{ position: null, error: limited },
+              ...{ reach: "kept", isLimited: true },
+            }
           : said("3.00")
       )
     )
@@ -260,7 +288,7 @@ describe("the place in the line of an order that waits", () => {
     expect((second ?? 0) - (first ?? 0)).toBeGreaterThanOrEqual(2_000)
     expect((third ?? 0) - (second ?? 0)).toBe(500)
     expect(desk.notes[0]?.queue?.[0]).toMatchObject({
-      ...{ answeredTs: null, position: null, error: limited },
+      ...{ askedTs: null, answeredTs: null, position: null, error: limited },
     })
   })
 

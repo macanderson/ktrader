@@ -475,7 +475,7 @@ export class KalshiGateway implements OrderGateway {
   }
 
   async queuePositionOf(orderId: string): Promise<QueueAnswer> {
-    const { status, body, code, message } = await this.portfolio
+    const { status, body, code, message, signedTs } = await this.portfolio
       .queuePosition(orderId, QUEUE_READ)
       // Nothing that goes wrong with a note may reach the trading.
       .catch((error: unknown) => ({
@@ -483,19 +483,21 @@ export class KalshiGateway implements OrderGateway {
         ...{ code: null, message: String(error) },
       }))
     const isLimited = status === 429 || code === NOT_ASKED.code
+    const isSent = signedTs !== NOT_ASKED.signedTs
+    const reach = status !== null ? "answered" : isSent ? "sent" : "kept"
     const said =
       status === 200 && typeof body === "object" && body !== null
         ? (body as Row).queue_position_fp
         : undefined
     if (typeof said === "string" && /^\d+(\.\d+)?$/.test(said))
-      return { position: said, error: null, isLimited }
+      return { position: said, error: null, reach, isLimited }
     const error =
       status === null
         ? message
         : status === 200
           ? "The answer has no queue position."
           : [status, code ?? message].join(" ")
-    return { position: null, error, isLimited }
+    return { position: null, error, reach, isLimited }
   }
 
   private async send(request: OrderRequest): Promise<Order> {

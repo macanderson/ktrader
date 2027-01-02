@@ -922,7 +922,10 @@ describe("the place in the line", () => {
   it("is what Kalshi says, in its own words, also of an order that is over", async () => {
     const { gateway, request } = await setUp()
     const order = await gateway.place(request())
-    const position = { position: "10.00", error: null, isLimited: false }
+    const position = {
+      ...{ position: "10.00", error: null },
+      ...{ reach: "answered", isLimited: false },
+    }
     expect(await gateway.queuePositionOf(order.orderId ?? "")).toEqual(position)
     await gateway.cancel(order)
     expect(await gateway.queuePositionOf(order.orderId ?? "")).toEqual(position)
@@ -937,6 +940,7 @@ describe("the place in the line", () => {
     expect(await gateway.queuePositionOf("unknown")).toEqual({
       position: null,
       error: "404 not_found",
+      reach: "answered",
       isLimited: false,
     })
     exchange.trouble(QUEUE, { kind: "answer wrong", status: 200, body: {} })
@@ -948,11 +952,13 @@ describe("the place in the line", () => {
     expect(await missing()).toMatchObject({
       position: null,
       error: "The connection to Kalshi failed.",
+      reach: "sent",
     })
     exchange.trouble(QUEUE, { kind: "refused", status: 429, code: "too_many" })
     expect(await missing()).toEqual({
       position: null,
       error: "429 too_many",
+      reach: "answered",
       isLimited: true,
     })
     // From then on the next ones stay back until the budget has filled up again.
@@ -967,6 +973,7 @@ describe("the place in the line", () => {
     expect(await gateway.queuePositionOf(orderId ?? "")).toEqual({
       position: null,
       error: "Not asked: the rate limit is near.",
+      reach: "kept",
       isLimited: true,
     })
     expect(asked(exchange)).toBe(before)
