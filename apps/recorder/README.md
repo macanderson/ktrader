@@ -608,6 +608,41 @@ for await (const line of hour.lines()) {
 into this one. Pass them on, or a book may be claimed for a time that is in
 doubt.
 
+## Fills against the recorded books
+
+A fill on paper is an assumed one. `read fills` holds every order of a bot that filled against
+the recorded books and trades (`src/fills.ts`), and prints sums: no market, no time, no order.
+
+```bash
+# The signal log of the bot, one line each. The lake gives only what is old enough (apps/lake/README.md)
+apps/lake/ask/lake ask "SELECT body FROM bot_log WHERE bot = 'paper' AND type = 'signal_log' ORDER BY seq" \
+  --format TSVRaw --purpose "<the plan, and why>" > /tmp/paper.jsonl
+
+pnpm --filter recorder read -- fills paper /tmp/paper.jsonl
+```
+
+- `takenAtOnce`: how many of the contracts the book had on offer up to the limit of the order
+  (`onOfferInTheBook`), and what the order paid above the book for those (`paidOverTheBook`, below zero
+  when it paid less). On paper an offer counts once for all orders, until its price was gone.
+- `waited.filledForSure`: as many contracts were traded as stood before the order and it got, or
+  somebody traded or offered past its price. `onlyIfOthersLeft`: fewer were traded, so others
+  before it must have left the line, which nobody can see. `nobodyTradedThere`: the fill has
+  nothing to stand on.
+- `bookNotKnown`: a gap, or before the first whole book. `arrivalNotKnown`: it waited, and the
+  log does not say since when. With real money only the time that Kalshi gave counts (`exchangeTs`), which
+  the log of an older bot lacks. Both are in no other number.
+- When the log was changed under the bot, a new one begins at line 1. Lines of both are counted, but the lake
+  can lack some of them (https://github.com/macanderson/ktrader/issues/533): look for `signal_log_restarted` in the live log first.
+- `soldAtTheTarget` has the sales that waited at a profit target. A sale of any other kind has no
+  signal in the log and is not here.
+- `real` in place of `paper` is for the bot with real money. Its orders are in the recorded book, so
+  nearly all of its fills have to be borne out: run it first, as the check of this check.
+
+The book is the one right before the order arrived, by Kalshi's clock. What the order would have
+moved, nobody knows. **It opens no sealed hour, and `--unseal` changes nothing about that**: an
+order that needs one is counted in `notOpened`. Only those two bots may be asked about, because in
+a blind test the time of an order is a signal.
+
 ## The nightly line
 
 Each night at `RECORDER_NIGHTLY_UTC_HOUR` the recorder checks the day before
@@ -815,6 +850,7 @@ that could not be checked. Look at each one on the first day.
 | `src/pack.ts`, `src/archive.ts`               | Compressing an hour, the manifest, the two copies                           |
 | `src/stores.ts`                               | A folder, the Blob store, memory                                            |
 | `src/reader.ts`, `src/replay.ts`              | Reading with the seal. Rebuilding order books                               |
+| `src/fills.ts`, `src/cli/read-fills.ts`       | Whether the recorded books bear out the fills of a bot                      |
 | `src/nightly.ts`, `src/notify.ts`             | The nightly check and its one line                                          |
 | `src/lock.ts`, `src/health.ts`, `src/disk.ts` | One recorder at a time, health, free disk space                             |
 | `src/room.ts`, `src/stored-hours.ts`          | The warning before the disk is full. Which hours the store has              |

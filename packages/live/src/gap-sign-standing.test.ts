@@ -18,6 +18,8 @@ import {
 import type { SavedGapSign } from "./gap-signs"
 import { blobLike } from "./jobs/testing/market"
 import { dayOf, placeAt, planOf, signAfter, steady } from "./testing/gap-days"
+import { readWatchRecords, signTests } from "./sign-tests"
+import { signTestsTold } from "./trial-sign-standing"
 import { watchStateDocument } from "./watch-state"
 
 const NOW = Date.UTC(2027, 0, 4, 12)
@@ -270,6 +272,8 @@ describe("readWatchStanding", () => {
       dividedAmong: { gapSigns: 4, resultSigns: 0 },
       signs: gapSignStandings({ signs: { "eth-15m": eth } }, 2, signs),
       resultSigns: [],
+      onTrial: { fallSigns: [], signalDays: [] },
+      tests: signTestsTold(signTests(await readWatchRecords(store), NOW)),
       problems: [],
     })
   })
@@ -321,6 +325,19 @@ describe("readWatchStanding", () => {
       ["not_begun", null],
       ["filling", null],
     ])
+  })
+
+  it.each([
+    ["watch/results.json", /on the bots' results could not be read/],
+    ["watch/fall-signs.json", /signs on trial could not be read/],
+    ["watch/signal-days.json", /signs on trial could not be read/],
+    ["watch/verdicts.json", /count as not judged.*watch\/verdicts\.json/],
+    ["watch/failed-signs.json", /may send messages again/],
+  ])("says so when %s cannot be read", async (name, says) => {
+    const store = blobLike()
+    await store.write(name, "{")
+    const { problems } = await readWatchStanding(store, 2, NOW, signs)
+    expect(problems).toEqual([expect.stringMatching(says)])
   })
 
   it("says that the watch needs file storage where there is none", async () => {

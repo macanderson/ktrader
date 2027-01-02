@@ -373,6 +373,10 @@ const moduleOf = (file) => {
 
 /** The files that say what the jobs do. */
 const JOBS = /^\.github\/(workflows|actions|ci)\//
+/** The scripts that the job of the browser tests runs beside them. */
+const BROWSER_SCRIPTS = [
+  ...new Set(job("browser").match(/\.github\/ci\/[\w-]+\.sh/g)),
+].sort()
 
 describe("what makes a check due", () => {
   /** @param {string} task @param {string[]} due @param {string[]} not */
@@ -381,9 +385,13 @@ describe("what makes a check due", () => {
     assert.deepEqual(
       tracked.filter((file) => JOBS.test(file) && counted.has(file)),
       /#(image|e2e:part)$/.test(task)
-        ? [".github/actions/setup/action.yml", CI]
+        ? [
+            ".github/actions/setup/action.yml",
+            ...(task.endsWith("#e2e:part") ? BROWSER_SCRIPTS : []),
+            CI,
+          ]
         : [],
-      `${task}: what it counts of the jobs themselves`
+      `${task}: what it counts of the jobs themselves. Its "inputs" are in turbo.json.`
     )
     for (const folder of due)
       assert.equal(count(counted, folder), "all", `${task}: ${folder}`)

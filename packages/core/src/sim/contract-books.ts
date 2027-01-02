@@ -371,7 +371,11 @@ export interface ContractBooks {
  * @param market The name of the hour, for a strike of one: see `BacktestTrade.market`.
  */
 export function openBooks(
-  { ticker, closeTs, result }: MarketBars,
+  {
+    ticker,
+    closeTs,
+    result,
+  }: Pick<MarketBars, "ticker" | "closeTs" | "result">,
   fees: FeeSchedule,
   booked: Booked,
   exitOf: (order: Order) => ExitReason,

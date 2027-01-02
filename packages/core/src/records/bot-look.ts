@@ -10,13 +10,12 @@
  * (`learning/margins.ts`): the trades of a day share their luck.
  */
 import type { PriceAfter, SignalCost, SignalEntry, SignalLine } from "../bot"
-import { signalCosts } from "../bot"
+import { isSaleSignal, signalCosts } from "../bot"
 import { eventOf, growthOf, worthByResult } from "../capture/growth"
 import type { Growth } from "../capture/growth"
 import { marginOf, tradingDay } from "../learning/margins"
 import type { Weighed } from "../learning/margins"
 import type { Random } from "../math/random"
-import { isSaleOrder } from "../orders"
 import { ledgerStats } from "../strategy/compare"
 import { CENT, PRICE_ONE } from "../units"
 import type { Micros, Qty } from "../units"
@@ -199,7 +198,12 @@ function partOf(
   const priceAfter = { ...PRICES_AFTER }
   for (const { cost } of open) priceAfter[cost.after3m]++
   const over = trades.flatMap(({ trade }) => (trade.pnl === null ? [] : trade))
-  const stats = over.length === 0 ? null : ledgerStats(over)
+  // The leg of a run is no name across runs, and two rules are never set off against each other.
+  const hashes = new Map(trades.map(({ hash, trade }) => [trade, hash]))
+  const stats =
+    over.length === 0
+      ? null
+      : ledgerStats(over, (trade) => hashes.get(trade) ?? null)
   return {
     orders: orders.length,
     filled: bought.length,
@@ -261,7 +265,7 @@ export function readRuns(
     const costs = new Map(signalCosts(run.signals).map((one) => [one.seq, one]))
     for (const { seq, line } of run.signals) {
       if (line.kind !== "signal" || !isIn(line.closeTs)) continue
-      if (isSaleOrder({ reduceOnly: false, reason: line.reason })) continue
+      if (isSaleSignal(line)) continue
       signals.push(line)
       const { order, leg = null } = line
       const cost = costs.get(seq)

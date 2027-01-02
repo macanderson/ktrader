@@ -163,6 +163,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         ".env*",
+        "$TURBO_ROOT$/.github/ci/throwaway-postgres.sh",
         "$TURBO_ROOT$/.github/workflows/ci.yml",
         "$TURBO_ROOT$/.github/actions/setup/action.yml"
       ]

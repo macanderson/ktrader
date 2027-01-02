@@ -78,7 +78,7 @@ const NUMBERS: Numbers = undefined
  * have filled its past (`fillDays`): where fewer are saved before it, the days from it
  * on go on filling, and the first day after them scores (`addGapDay`).
  */
-const FIRST_DAY = Date.UTC(2026, 11, 30)
+export const FIRST_DAY = Date.UTC(2026, 11, 30)
 
 /**
  * By series: the series that the watch waits with, each with the moment at which the
@@ -267,19 +267,22 @@ export const isDetector = shape<EDetector>({
   refused: isCount,
 })
 
+/** For every document that keeps a day sign. */
+export const isDaySign = shape<DaySign>({
+  past: listOf(shape({ place: isInteger, value: isAmount, kind: isText })),
+  lastPlace: orNull(isInteger),
+  readings: isCount,
+  detector: isDetector,
+  counted: isCount,
+  refused: isCount,
+  alarms: isCount,
+  lastAlarmPlace: orNull(isInteger),
+})
+
 const isState = shape<GapSign>({
   fill: listOf(shape({ place: isInteger, day: isGapDay })),
   cuts: orNull(isCuts),
-  sign: shape<DaySign>({
-    past: listOf(shape({ place: isInteger, value: isAmount, kind: isText })),
-    lastPlace: orNull(isInteger),
-    readings: isCount,
-    detector: isDetector,
-    counted: isCount,
-    refused: isCount,
-    alarms: isCount,
-    lastAlarmPlace: orNull(isInteger),
-  }),
+  sign: isDaySign,
   lastPlace: orNull(isInteger),
 })
 

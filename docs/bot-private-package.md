@@ -63,8 +63,8 @@ the time, and gives the new memory and when to call it next, such as after the c
   a series with their results and the prices of each minute, from Kalshi, its archive too. So a memory that is days
   behind, because no strategy used it, catches up by itself. It reads at the pace of `quickRest`.
 - **The same odds after a restart.** The memory goes to the model with every second that its underlyings
-  (`ContractType.underlyings`) had since `sinceTs`. A running model gets a newer one without them. After a gap of
-  more than a minute in the live price it asks for its memory again, because the seconds in the gap come with it.
+  (`ContractType.underlyings`) had since `sinceTs`. A running model gets a newer one without them. When the
+  live price lacks the reading of a whole minute, it asks for its memory again, because what is missing comes with it.
 - **When making it fails,** the last one stays, the log says why, and it is tried again every minute. What is missing
   for good is told in `problem`. The model knows how old its memory is and says when it is too old.
 - **When saving it fails,** the models get the new one all the same. The log says that it is not saved, and only the

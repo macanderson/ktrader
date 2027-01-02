@@ -16,7 +16,7 @@ import {
   type Comparison,
   compareTogether,
   compareWithTest,
-  liveDays,
+  boughtDays,
 } from "@ktrader/core/strategy/compare"
 import type { LegTally } from "@ktrader/core/strategy/run-legs"
 import { newYorkDay } from "@ktrader/core/time"
@@ -320,7 +320,7 @@ export function tradingOf(
     return {
       // Trades that no strategy can be named for count too.
       duty: nearest(duties) ?? (own.length > 0 ? "past" : null),
-      returns: returnsOf(liveDays(own), now),
+      returns: returnsOf(boughtDays(own), now),
       open: holding[side].filter((one) => one === of).length,
       verdict: loudest(
         there
@@ -330,7 +330,7 @@ export function tradingOf(
     }
   }
   const botOf = (side: BotSide): BotTrading => {
-    const days = liveDays(fills[side])
+    const days = boughtDays(fills[side])
     return {
       account: accountOf(readings[side]),
       ...stateOf(readings[side]),

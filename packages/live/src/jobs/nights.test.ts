@@ -298,6 +298,26 @@ describe("runNights", () => {
     expect((await readNights(store, "ETH"))?.through).toBe(NIGHT + DAY)
   })
 
+  it("leaves no newer day without a source for one short failure, while an earlier day is stuck", async () => {
+    const store = await lastNight(ETHER)
+    const clock = clockAt(NIGHT + 5 * MINUTE)
+    const { openIndex } = index(clock, (coin, to, isPatient) => {
+      const isDown = to === NIGHT || clock.now() < NIGHT + DAY + 10 * MINUTE
+      if (isDown && isPatient) throw new Error("The chart did not load.")
+      // What was read without the source that is down.
+      const day = dayOf(coin, to)
+      return isDown ? { ...day, closes: day.closes.map(() => null) } : day
+    })
+    await run(store, clock, openIndex)
+    for (const minutes of [5, 20]) {
+      clock.pass(NIGHT + DAY + minutes * MINUTE - clock.now())
+      await run(store, clock, openIndex)
+    }
+    const days = await readIndexDays(store, "ETH", NIGHT - DAY, NIGHT + DAY)
+    expect(days?.map(({ closes }) => closes[0])).toEqual([null, 3_000])
+    expect((await readNights(store, "ETH"))?.through).toBe(NIGHT + DAY)
+  })
+
   it("goes on without a source that stays down, with every night after the first day", async () => {
     const store = await lastNight(ETHER)
     const clock = clockAt(NOW)
