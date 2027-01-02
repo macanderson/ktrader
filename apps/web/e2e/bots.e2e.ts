@@ -140,9 +140,11 @@ test.describe("Bots", () => {
     await ask(context, "many", true)
     const main = await openAt(page, "/bots")
     const paper = panel(main, "Paper")
-    const names = STRATEGY_VERSIONS.map(({ id }) => id).filter(
-      // What the paper bots of the scene trade alone.
-      (id) => !["learned-odds@12", "learned-odds@13", "above-98@1"].includes(id)
+    const names = STRATEGY_VERSIONS.filter(
+      ({ id, rule }) =>
+        // What the paper bots of the scene trade alone, and the versions that wait for a test of two bots.
+        !["learned-odds@12", "learned-odds@13", "above-98@1"].includes(id) &&
+        rule.pace === undefined
     )
     await expect(paper).toContainText(
       `${names.length} strategy versions have no paper bot`

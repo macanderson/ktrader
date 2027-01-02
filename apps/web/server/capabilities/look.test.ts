@@ -241,7 +241,7 @@ it("says so when nobody can look at the days", async () => {
   const bad = { ok: false, refusal: { reason: "bad_request" } }
   expect(await ask({ to: "2026-02-31" })).toMatchObject(bad)
   expect(await ask({ from: "2026-02-03", to: "2026-02-01" })).toMatchObject(bad)
-  expect(await ask({ from: "2026-01-01", to: "2026-02-01" })).toMatchObject(bad)
+  expect(await ask({ from: "2026-01-01", to: "2026-02-15" })).toMatchObject(bad)
   tools = testTools()
   expect(await ask()).toMatchObject({
     ...{ ok: false, refusal: { reason: "no_database" } },
