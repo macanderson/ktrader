@@ -2,7 +2,14 @@ import type { ApprovalCard } from "@ktrader/capabilities/approval"
 import { expect, it } from "vitest"
 
 import { isTurnAsked, type TurnSent } from "./conversation"
-import { ask, historyOf, parseThread, receive, type Thread } from "./thread"
+import {
+  arrive,
+  ask,
+  historyOf,
+  parseThread,
+  receive,
+  type Thread,
+} from "./thread"
 
 const EMPTY: Thread = { id: "talk", items: [] }
 const card: ApprovalCard = {
@@ -129,4 +136,34 @@ it("starts anew when what was stored is not a conversation", () => {
   expect(parseThread(JSON.stringify(EMPTY))).toEqual(EMPTY)
   for (const text of [null, "", "{", "[]", '{"id":1}'])
     expect(parseThread(text)).toBeNull()
+})
+
+it("takes each part once, also from two connections", () => {
+  const at = (parts: number) => ({ turn: 0, parts })
+  const parts = [
+    { type: "asked", id: "m", text: "Hello" },
+    { type: "text", text: "Hi" },
+    { ...end, text: "Hi" },
+  ] as const
+  let thread: Thread = { ...EMPTY, pending: { id: "m", text: "Hello" } }
+  for (const [index, part] of [...parts.entries(), ...parts.entries()])
+    thread = arrive(thread, part, at(index + 1))
+  expect(thread.items.map(({ kind }) => kind)).toEqual([
+    "user",
+    "agent",
+    "cost",
+  ])
+  expect(thread).not.toHaveProperty("pending")
+  expect(thread).not.toHaveProperty("running")
+  expect(thread.place).toEqual(at(3))
+})
+
+it("tells the model of a change that an answer made and never spoke of", () => {
+  const thread = after(EMPTY, {
+    type: "approval",
+    approval: { ...card, state: "done", outcome: "Started the bot." },
+  })
+  expect(historyOf(thread)).toEqual([
+    { role: "event", text: "Start the bot: Started the bot." },
+  ])
 })

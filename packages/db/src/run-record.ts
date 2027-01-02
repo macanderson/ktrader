@@ -8,6 +8,7 @@ import { botOfRun } from "@ktrader/core/bots/run-id"
 import type { Ending } from "@ktrader/core/market"
 import { endingAt } from "@ktrader/core/market"
 import { isSaleOrder } from "@ktrader/core/orders"
+import type { StrikeEdges } from "@ktrader/core/records/position-marks"
 import type { LedgerFill } from "@ktrader/core/records/run-ledger"
 import { and, desc, eq, inArray } from "drizzle-orm"
 
@@ -27,6 +28,8 @@ export interface RunFills {
   plans: Map<string, BotPlan>
   /** How the markets ended whose result is known. */
   results: Map<string, Ending>
+  /** The strikes of the markets that ended with one. A market that is still open has none here: its ticker or Kalshi says it. */
+  strikes: Map<string, StrikeEdges>
 }
 
 /** More than all bots bring in months. Beyond it the newest fills are read. */
@@ -45,7 +48,8 @@ export async function listRunFills(
 ): Promise<RunFills> {
   const plans = new Map<string, BotPlan>()
   const results = new Map<string, Ending>()
-  if (runs.length === 0) return { of: () => [], plans, results }
+  const strikes = new Map<string, StrikeEdges>()
+  if (runs.length === 0) return { of: () => [], plans, results, strikes }
   const { runId, clientId, ticker, book, price, qty, fee, ts } = botFills
   const markets = db
     .selectDistinct({ ticker })
@@ -67,6 +71,9 @@ export async function listRunFills(
       mode: botRuns.mode,
       plan: botRuns.plan,
       result: outcomes.result,
+      kind: outcomes.kind,
+      floor: outcomes.floorStrike,
+      cap: outcomes.capStrike,
     })
     .from(botFills)
     .innerJoin(
@@ -97,8 +104,16 @@ export async function listRunFills(
   const placeOf = (run: { id: string; mode: RunMode }, market: string) =>
     `${run.mode} ${botOfRun(run)} ${market}`
   const traded = new Map<string, Set<string>>()
-  for (const { mode, plan, result, reduceOnly, reason, ...fill } of rows) {
+  for (const row of rows) {
+    const { mode, plan, result, reduceOnly, reason, kind, ...rest } = row
+    const { floor, cap, ...fill } = rest
     if (!plans.has(fill.runId)) plans.set(fill.runId, planOfRun(plan))
+    if (floor !== null || cap !== null)
+      // An hourly level pays only above it: `specFrom` of packages/kalshi says the same of a market that is open.
+      strikes.set(fill.ticker, {
+        ...{ floor, cap },
+        ...(kind === "above" && { floorInclusive: false }),
+      })
     if (result === null) open.add(fill.ticker)
     else results.set(fill.ticker, result)
     const place = placeOf({ id: fill.runId, mode }, fill.ticker)
@@ -124,6 +139,7 @@ export async function listRunFills(
       [...(traded.get(id) ?? [])].flatMap((place) => held.get(place) ?? []),
     plans,
     results,
+    strikes,
   }
 }
 

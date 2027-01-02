@@ -19,6 +19,7 @@ import { timePassed } from "./clock"
 import { selfLearningStarter } from "./self-learning-process"
 import { runBot } from "./start"
 import type { BotClients } from "./start"
+import { yieldToReal } from "./thread-priority"
 import { placeOf, runThreads } from "./threads"
 import { channelWire, linesWritten, taskOfThread, workersOf } from "./workers"
 
@@ -37,6 +38,7 @@ const clients: BotClients = {
 }
 const wire = channelWire("ktrader-bot")
 const task = taskOfThread()
+if (task) yieldToReal(task.thread)
 const code = task
   ? await runBot(process.env, clients, placeOf(task, wire))
   : await runThreads(process.env, clients, wire, workersOf(import.meta.url))

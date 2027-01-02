@@ -13,6 +13,7 @@ profile `ktrader`, or keys in the environment. Each folder of `live/` has a stat
 - `live/backend`: the web app as ktrader's backend, and the DNS records of its two addresses.
   `terraform/run.sh backend plan`, and `live/backend/README.md`.
 - `live/frontend`: the project at Vercel that shows the pages. `terraform/run.sh frontend plan`.
+- `live/cost`: the mail when all storage costs more than it may. `terraform/run.sh cost plan`, and `live/cost/README.md`.
 - `live/lake`: every recorded row as Parquet, and the ClickHouse server that asks it.
   `node terraform/live/lake/up.mjs`, and `live/lake/README.md`.
 

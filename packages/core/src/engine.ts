@@ -6,7 +6,7 @@
  * it live data; the rule cannot tell which one it is talking to.
  */
 import type { KalshiAccount } from "./kalshi-account"
-import type { MarketSpec } from "./market"
+import type { Book, MarketSpec, Print } from "./market"
 import type { Order, OrderRequest, Position, RunMode, Fill } from "./orders"
 import type { Micros, Price, Qty } from "./units"
 
@@ -22,6 +22,21 @@ export interface Lookback {
    * looks like a real one.
    */
   bigNet(seconds: number): Micros | null
+}
+
+/**
+ * What the live feed has brought about one market, as exact as it came. Only the bot has it,
+ * and only for a rule with a pace of its own (`Rule.pace`): `apps/bot/src/live-inputs.ts`.
+ */
+export interface LiveMarket {
+  /** The whole book with its sizes. Null while it is not known exactly, as after a gap in the messages. */
+  book: Book | null
+  /** The newest trades, oldest first, each with its size and the side that took it. */
+  prints: readonly Print[]
+  /** Whether no trade is missing among them. */
+  arePrintsWhole: boolean
+  /** Milliseconds since each of them was last heard of. Null for what never came. */
+  ages: { book: number | null; prints: number | null; index: number | null }
 }
 
 /** Everything a rule may use at one moment. All of it was known at `ts`. */
@@ -70,6 +85,8 @@ export interface MarketView {
   position: Position
   /** This rule's own open orders on this market. */
   orders: readonly Order[]
+  /** Left out where nobody listens to the live feed, as in every test on saved data. */
+  live?: LiveMarket
 }
 
 export type Intent =

@@ -3,6 +3,7 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import * as React from "react"
 
+import { botsPositions } from "@ktrader/core/bot"
 import { EVERY_CONTRACT } from "@ktrader/kalshi/contract-choice"
 import { createClock, useNow } from "@ktrader/ui/hooks/use-now"
 
@@ -23,6 +24,7 @@ import { LiveLog } from "./live-log"
 import { withBot } from "./side"
 import { createDesk, type Reply } from "./store"
 import { runAddress, type Tab, tabAddress, tabOf } from "./tabs"
+import { useMarks } from "./use-marks"
 import { readingProblems } from "./words"
 
 /** This device's clock as it is, which is the one that `heardAt` was read from. `useClock` is put right by the server's, so the two differ on a device whose clock is wrong. */
@@ -68,6 +70,11 @@ export function Desk({
   const ledger = useLater(withBot("/api/bots/run", initial.bot), first)
   const clock = useNow(device)
   const { reading, heardAt } = state
+  // Only the tab of what trades now shows them, and only for a bot that holds something.
+  const marks = useMarks(
+    initial.bot,
+    tab === "live" && botsPositions(reading.status).some(({ qty }) => qty !== 0)
+  )
   // The server's clock at the reading, plus the time that has passed here since it arrived.
   const now =
     heardAt === null || clock === null
@@ -124,6 +131,7 @@ export function Desk({
       liveLog={<LiveLog bot={initial.bot} />}
       report={<PeriodReportPanel bot={initial.bot} now={now} />}
       watch={<WatchPanel bot={initial.bot} />}
+      marks={marks.value}
       handlers={{
         onCommand: desk.send,
         onCheck: (from) => void desk.checkLog(from),

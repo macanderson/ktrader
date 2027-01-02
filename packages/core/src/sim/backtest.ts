@@ -30,6 +30,7 @@ import type { KnownEvent } from "../news"
 import type { PlanMarket } from "../plan-legs"
 import { marketsWith, numbersOf } from "../pricing/nightly"
 import { STANDARD_FEES } from "../risk/account"
+import { followsChanges } from "../rule"
 import type { Reaction, Rule } from "../rule"
 import { isLadder } from "../rules/ladder"
 import { parseRule } from "../rules/schema"
@@ -665,11 +666,18 @@ export function barsProblem(
     order,
     exit,
     every,
+    pace,
     filters: { secondsLeft },
-  }: Pick<Rule, "market" | "entry" | "order" | "exit" | "every" | "filters">,
+  }: Pick<
+    Rule,
+    "market" | "entry" | "order" | "exit" | "every" | "pace" | "filters"
+  >,
   step: number
 ): string | null {
   const tooFew = `This data has one price every ${step} seconds, too few for this rule.`
+  // It would be tested as if it looked once a bar, and that is the rule at the other pace.
+  if (followsChanges({ pace }) && step > 1)
+    return `${tooFew} It decides at every change of the market.`
   const times: [words: string, seconds: number | null][] = [
     ["Its signal looks back", "seconds" in entry ? entry.seconds : null],
     ["Its orders wait", order.kind === "wait" ? order.cancelAfter : null],

@@ -68,6 +68,7 @@ import { changesForAgent } from "./sealed-changes"
 import { readChanges } from "./store"
 import {
   plainDelayDay,
+  plainEngine,
   plainReaction,
   plainSpeed,
   plainTiming,
@@ -396,6 +397,7 @@ export const recordReaders: Pick<
     if (!answer.ok) return answer
     return yes({
       time: at(now),
+      engine: plainEngine(answer.value.engine),
       reaction: plainReaction(answer.value.reaction),
       days: answer.value.days.map(plainDelayDay),
       readToTheFirstDay: answer.value.isWhole,

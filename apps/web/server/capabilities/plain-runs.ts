@@ -252,6 +252,16 @@ const plainLedgerTrade = (trade: LedgerTrade) => ({
   edgeAtTheTradeCents: averageInCents(trade.edge),
   oddsAtTheTradePercent: inPercent(trade.odds),
   gainAfter3MinutesCents: averageInCents(trade.gain3m),
+  coinDollarsAtTheBuy: trade.spot && Math.round(trade.spot * 1e6) / 1e6,
+  strike: trade.strike && {
+    yesWinsFromDollars: trade.strike.floor,
+    yesWinsUpToDollars: trade.strike.cap,
+  },
+  distanceToTheStrikeAtTheBuy: trade.gap && {
+    dollars: Math.round(trade.gap.dollars * 1e6) / 1e6,
+    percent: Math.round(trade.gap.share * 1e6) / 1e4,
+    sideThatWinsIfItStays: trade.gap.side,
+  },
 })
 
 export const plainLedger = (

@@ -501,6 +501,20 @@ describe("with a key", () => {
     expect(feed.isStopped).toBe(true)
   })
 
+  it("hands out the book of this moment, and none where the feed knows none exactly", () => {
+    const feed = fakeFeed()
+    const book: Book = { ticker: FIRST, ts: NOON, bids: [], asks: [] }
+    const { hub } = start(NOON + 5 * MINUTE, {
+      openFeed: (sink) => ({
+        ...feed.open(sink),
+        book: (ticker) => (ticker === FIRST ? book : null),
+      }),
+    })
+    expect(hub.book?.(FIRST)).toBe(book)
+    expect(hub.book?.(THIRD)).toBeNull()
+    expect(start(NOON + 5 * MINUTE).hub.book?.(FIRST)).toBeNull()
+  })
+
   it("passes on what is announced at once", async () => {
     const feed = fakeFeed()
     const { events } = start(NOON + 5 * MINUTE, { openFeed: feed.open })

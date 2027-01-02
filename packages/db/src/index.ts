@@ -68,6 +68,7 @@ export {
   hourOfTurn,
   mergeTurns,
   readFrames,
+  readDecisions,
   readTurns,
   type RunTurn,
   type SavedTurns,

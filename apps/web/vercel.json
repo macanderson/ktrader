@@ -26,10 +26,12 @@
     "app/api/mcp/route.ts": {
       "maxDuration": 800
     },
-    "app/api/agent/turn/route.ts": {
+    "app/api/agent/chat/route.ts": {
       "maxDuration": 300,
       "supportsCancellation": true
     },
+    "app/api/agent/message/route.ts": { "maxDuration": 800 },
+    "app/api/agent/stop/route.ts": { "maxDuration": 60 },
     "app/api/cron/minute/route.ts": { "maxDuration": 300 },
     "app/api/cron/news/route.ts": { "maxDuration": 60 },
     "app/api/cron/history/route.ts": { "maxDuration": 800 },
