@@ -9,7 +9,7 @@ terraform {
     }
     vercel = {
       source  = "vercel/vercel"
-      version = "~> 4.0"
+      version = "~> 5.34"
     }
   }
   # run.sh adds the bucket.
