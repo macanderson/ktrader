@@ -16,7 +16,6 @@
  */
 import type {
   Book,
-  BookLevel,
   BookSide,
   Price,
   Print,
@@ -187,19 +186,29 @@ export function checkFills(
     Object.assign(track, { unknown: why, ...nothing, ...never })
   }
 
-  /** What others offer to an order up to its limit, the best first, without what our own orders on paper took of it. */
-  function offersTo(
+  /**
+   * What an order that wants `qty` gets of the offers up to its limit, the best first, and what that
+   * costs. An offer that an order on paper took is gone for the orders after it.
+   */
+  function takeOffers(
     { book, limit, ticker }: FilledOrder,
-    { bids, asks }: Book
-  ): BookLevel[] {
+    { bids, asks }: Book,
+    qty: Qty
+  ): { there: Qty; cost: number } {
     const side = OPPOSITE[book]
-    const gone = used.get(ticker)
-    return (side === "ask" ? asks : bids)
-      .filter(({ price }) => meets(book, limit, price))
-      .map(({ price, qty }) => ({
-        price,
-        qty: Math.max(0, qty - (gone?.get(`${side} ${price}`) ?? 0)),
-      }))
+    const gone = used.get(ticker) ?? new Map<string, Qty>()
+    let [there, cost] = [0, 0]
+    for (const level of side === "ask" ? asks : bids) {
+      if (there === qty || !meets(book, limit, level.price)) break
+      const name = `${side} ${level.price}`
+      const before = gone.get(name) ?? 0
+      const got = Math.min(qty - there, Math.max(0, level.qty - before))
+      there += got
+      cost += got * level.price
+      if (isPaper && got > 0) gone.set(name, before + got)
+    }
+    if (gone.size > 0) used.set(ticker, gone)
+    return { there, cost }
   }
 
   function take(track: Track): void {
@@ -211,17 +220,7 @@ export function checkFills(
       .filter(({ maker }) => !maker)
       .sort((a, b) => (book === "bid" ? a.price - b.price : b.price - a.price))
     const qty = sum(paid.map((fill) => fill.qty))
-    let [there, cost] = [0, 0]
-    for (const level of offersTo(track.order, shown)) {
-      const got = Math.min(qty - there, level.qty)
-      there += got
-      cost += got * level.price
-      if (isPaper && got > 0) {
-        const gone = used.get(ticker) ?? new Map<string, Qty>()
-        const name = `${OPPOSITE[book]} ${level.price}`
-        used.set(ticker, gone.set(name, (gone.get(name) ?? 0) + got))
-      }
-    }
+    const { there, cost } = takeOffers(track.order, shown, qty)
     let [left, spent] = [there, 0]
     for (const fill of paid) {
       const part = Math.min(left, fill.qty)
@@ -246,20 +245,20 @@ export function checkFills(
     lookAtOffers(track)
   }
 
-  /** Whoever offers at the price of an order that waits trades with it. Only when nobody saw the order can that stay in the book. */
-  function lookAtOffers({ order, seen }: Track): void {
-    const shown = replay.book(order.ticker)
-    if (!shown || !seen) return
-    const offered = sum(offersTo(order, shown).map(({ qty }) => qty))
-    seen.offered = Math.max(seen.offered, offered)
+  /** Whoever offers at the price of an order that waits trades with it. Nobody saw one on paper, so there the offer went into the book instead. */
+  function lookAtOffers(track: Track): void {
+    const { order, waited, seen } = track
+    const shown = isPaper ? replay.book(order.ticker) : null
+    if (!shown || !waited || !seen) return
+    seen.offered += takeOffers(order, shown, waited.qty - reached(track)).there
   }
 
-  /** How many contracts of the trades so far were this order's. */
+  /** How many contracts of the offers and trades so far were this order's. */
   const reached = ({ waited, seen }: Track): Qty =>
     waited && seen
       ? Math.min(
           waited.qty,
-          seen.past + Math.max(0, seen.atPrice - waited.ahead)
+          seen.offered + seen.past + Math.max(0, seen.atPrice - waited.ahead)
         )
       : 0
 
@@ -267,9 +266,9 @@ export function checkFills(
     const { waited, seen } = track
     if (waited && seen)
       waited.verdict =
-        Math.max(reached(track), seen.offered) >= waited.qty
+        reached(track) >= waited.qty
           ? "sure"
-          : seen.past + seen.atPrice + seen.offered > 0
+          : seen.prints.size > 0 || seen.offered > 0
             ? "maybe"
             : "never"
     track.isOver = true
@@ -289,21 +288,23 @@ export function checkFills(
     if (track.toTs < ts) leave(track)
   }
 
-  /** A trade goes to the orders that wait, the one that came first before the others. On paper one contract of it can fill only one of them. */
+  /** A trade goes to the orders that wait, one after the other. On paper one contract of it can fill only one of them. */
   function trade(waiting: readonly Track[], print: Print): void {
     if (print.block) return
     // Whoever buys YES trades with the offers. Whoever buys NO trades with the bids.
     const book = print.taker === "yes" ? "ask" : "bid"
     let left = print.qty
     for (const track of waiting) {
+      if (track.order.book !== book) continue
       const { order, seen } = track
-      if (!seen || order.book !== book || seen.prints.has(print.id)) continue
+      const isPast = print.price !== order.limit
+      if (!seen || seen.prints.has(print.id)) continue
       if (print.ts <= (order.arrivedTs ?? Infinity)) continue
+      if (isPast && !meets(book, order.limit, print.price)) continue
       const before = reached(track)
-      if (print.price === order.limit) seen.atPrice += left
-      else if (meets(book, order.limit, print.price)) seen.past += left
-      else continue
+      // One that got nothing of it still saw a trade at its price.
       seen.prints.add(print.id)
+      seen[isPast ? "past" : "atPrice"] += left
       if (isPaper) left -= reached(track) - before
     }
   }
@@ -326,7 +327,16 @@ export function checkFills(
     for (const track of open) reach(track, ts)
     replay.apply(line)
     if (open.length === 0) return
-    const waiting = open.filter(({ isOver, seen }) => !isOver && seen)
+    // The best price is the first to trade, and at one price who came first.
+    const waiting = open
+      .filter(({ isOver, seen }) => !isOver && seen)
+      .sort(({ order: a }, { order: b }) =>
+        a.book === b.book
+          ? (a.book === "bid" ? -1 : 1) * (a.limit - b.limit)
+          : a.book === "bid"
+            ? -1
+            : 1
+      )
     if (line.t === "trade") {
       if (waiting.length > 0) trade(waiting, printFrom(line.msg))
       return
