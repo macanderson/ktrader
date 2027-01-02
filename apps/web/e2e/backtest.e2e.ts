@@ -13,6 +13,7 @@ import { triesBar, verdictAfterTries } from "@ktrader/core/tries"
 import { DOLLAR } from "@ktrader/core/units"
 import {
   dayOfYear,
+  eachDollars,
   perContract,
   plainDollars,
   rangeEach,
@@ -94,6 +95,11 @@ const settings = (page: Page): Locator =>
   main(page).getByRole("region", { name: "Test settings" })
 const result = (page: Page): Locator =>
   main(page).getByRole("region", { name: "Result" })
+/** One number of the result, with its name and its note. */
+const tile = (page: Page, name: string): Locator =>
+  result(page)
+    .locator("dl > div")
+    .filter({ has: page.getByText(name, { exact: true }) })
 const oneContract = (page: Page): Locator =>
   main(page).getByRole("region", { name: "On one contract" })
 const trust = (page: Page): Locator =>
@@ -233,8 +239,16 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   const sure = await explained(verdict, "how sure the end is")
   expect(sure).toContain("In 9 of 10 reshuffled histories")
   expect(sure).toContain(followed)
-  await expect(verdict).toContainText(
-    `It had ${OPEN_DAYS} days of data, Sep 7 to Oct 11, 2026.`
+  // What it rests on, as numbers.
+  await expect(tile(page, "Days of data")).toContainText(
+    `${OPEN_DAYS}Sep 7 to Oct 11, 2026`
+  )
+  await expect(tile(page, "Days without data")).toContainText(
+    "0Every day has some"
+  )
+  await expect(tile(page, "Tries so far")).toContainText("1On this data")
+  await expect(tile(page, "Needed each")).toContainText(
+    `${eachDollars(bar.margin)}To be more than luck. It made ${signedEachDollars(first.all.net)}`
   )
   const leftOut = await explained(verdict, "what this test leaves out")
   expect(leftOut).toContain(holes)
@@ -250,7 +264,7 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   await expect(
     each.getByText(first.all.trades.toLocaleString("en-US"), { exact: true })
   ).toBeVisible()
-  const tries = await explained(each, "On one contract")
+  const tries = await explained(verdict, "Needed each")
   expect(tries).toContain("No run came before this one.")
   expect(tries).toContain(
     `After 1 try, a result has to make ${perContract(bar.margin)} to be more than luck.`
@@ -323,7 +337,7 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
 
   await run(page)
   const again = triesBar(expected(2).all, 2)
-  const later = await explained(each, "On one contract")
+  const later = await explained(verdict, "Needed each")
   expect(later).toContain("1 run came before this one.")
   expect(later).toContain(
     `After 2 tries, a result has to make ${perContract(again.margin ?? 0)} to be more than luck.`
@@ -653,13 +667,13 @@ test("counts the runs of a second tab", async ({ page, context, sample }) => {
   await open(second, sample.origin)
 
   await run(page)
-  expect(await explained(oneContract(page), "On one contract")).toContain(
+  expect(await explained(result(page), "Needed each")).toContain(
     "No run came before this one."
   )
   // The second tab was opened before that run, and still its own run is the second.
   await expect(settings(second)).toContainText("Run 1 on this data.")
   await run(second)
-  const tries = await explained(oneContract(second), "On one contract")
+  const tries = await explained(result(second), "Needed each")
   expect(tries).toContain("1 run came before this one.")
   expect(tries).toContain("After 2 tries,")
 
@@ -670,6 +684,66 @@ test("counts the runs of a second tab", async ({ page, context, sample }) => {
       .getByRole("region", { name: "Rules tried" })
       .getByRole("listitem")
   ).toHaveCount(2)
+})
+
+test("hands a test to the server, which goes on without the page", async ({
+  page,
+  sample,
+}, testInfo) => {
+  const form = settings(page)
+  const onServer = form.getByRole("button", { name: "Run on the server" })
+  const tried = main(page).getByRole("region", { name: "Rules tried" })
+  await open(page, sample.origin)
+  // The first questions get the answer that it is at work, as a longer test gives.
+  const job = "**/api/backtest/jobs/*"
+  await page.route(job, (route) =>
+    route.fulfill({
+      json: {
+        ...{ state: "running", run: "any" },
+        ...{ startedTs: Date.now(), endsBy: Date.now() + 800_000 },
+      },
+    })
+  )
+  await onServer.click()
+  await expect(form).toContainText("Running on the server since")
+  await expect(form).toContainText("You can close this page")
+  await expect(tried.getByRole("button", { name: /^Open / })).toBeDisabled()
+  expect(await accessibilityProblems(page)).toEqual([])
+  await page.screenshot({
+    path: testInfo.outputPath("on-the-server.png"),
+    fullPage: true,
+  })
+  await form.getByRole("button", { name: "Stop waiting" }).click()
+  await expect(form).toContainText("The test goes on without this page")
+  await page.unroute(job)
+
+  await page.reload()
+  await expect(form).toContainText("Run 2 on this data.")
+  await expect(result(page)).toHaveCount(0)
+  await tried.getByRole("button", { name: /^Open / }).click()
+  // The same numbers as in the browser, with the chart and the checks.
+  const { end } = moneyOf(expected(1))
+  await expect(
+    result(page).getByText(plainDollars(end), { exact: true })
+  ).toBeVisible()
+  await expect(trust(page)).toContainText(checksSummary(trustLines(1)))
+  await expect(
+    main(page).getByRole("slider", { name: /What the account was worth/ })
+  ).toBeVisible()
+  await expect(form.getByRole("alert")).toHaveCount(0)
+  // Reading it is no new try.
+  await expect(form).toContainText("Run 2 on this data.")
+  expect(await accessibilityProblems(page)).toEqual([])
+  await page.screenshot({
+    path: testInfo.outputPath("opened.png"),
+    fullPage: true,
+  })
+
+  // Whoever waits gets the result without another click.
+  await allDays(page)
+  await onServer.click()
+  await expect(tile(page, "Tries so far")).toContainText("2On this data")
+  await expect(form).toContainText("Run 3 on this data.")
 })
 
 test("keeps the locked weeks shut, whatever the browser's clock says", async ({
@@ -878,7 +952,7 @@ test("takes a committed rule to the locked weeks once, and no second time", asyn
       }
     )
   ).toBeVisible()
-  expect(await explained(oneContract(page), "On one contract")).toContain(
+  expect(await explained(result(page), "Needed each")).toContain(
     "1 run came before this one."
   )
   await expect(

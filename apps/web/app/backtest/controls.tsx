@@ -492,13 +492,13 @@ function RunRow({
           <ProgressLabel>
             {progress.phase === "opening"
               ? "Asking the server for the result"
-              : `The server runs the test since ${timeOfDay(progress.startedTs)}`}
+              : `Running on the server since ${timeOfDay(progress.startedTs)}`}
           </ProgressLabel>
           <ProgressValue>
             {() =>
               progress.phase === "opening"
                 ? ""
-                : `Over by ${timeOfDay(progress.endsBy)}. You can close this page`
+                : `Done by ${timeOfDay(progress.endsBy)} at the latest. You can close this page`
             }
           </ProgressValue>
         </Progress>

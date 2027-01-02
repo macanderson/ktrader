@@ -397,7 +397,7 @@ function Verdict({
   return (
     <section
       aria-label="Result"
-      className="relative isolate grid gap-x-12 gap-y-7 overflow-hidden rounded-xl border bg-card p-5 md:p-7 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]"
+      className="relative isolate grid grid-cols-[minmax(0,1fr)] gap-x-12 gap-y-7 overflow-hidden rounded-xl border bg-card p-5 md:p-7 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]"
     >
       <CroppedMark className="-top-[42%] -right-[8%] h-[180%] text-muted" />
       <StrategyHeading strategy={strategy} />
