@@ -7,6 +7,11 @@
 export interface TokenBudget {
   /** Waits for `cost` tokens and takes them. Callers are served in the order they asked. */
   take(cost: number, signal?: AbortSignal): Promise<void>
+  /**
+   * Takes `cost` tokens only when nobody waits and at least `keep` stay for the others.
+   * False when not, and then nothing was taken. For reads that nothing depends on.
+   */
+  tryTake(cost: number, keep: number): boolean
   /** Kalshi knows better: it told us how many tokens are really left. */
   correct(remaining: number): void
 }
@@ -24,6 +29,8 @@ export interface BudgetOptions extends Pace {
    * larger than what Kalshi takes from one address at a time.
    */
   burst?: Pace
+  /** Asked each time in place of `perSecond`, for a pace that changes while it is used. */
+  perSecondNow?: () => number
   now?: () => number
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
 }
@@ -68,6 +75,7 @@ export function createBudget({
   capacity,
   perSecond,
   burst,
+  perSecondNow,
   now = Date.now,
   sleep = wait,
 }: BudgetOptions): TokenBudget {
@@ -77,8 +85,12 @@ export function createBudget({
   )
   let countedTs = now()
   let line: Promise<unknown> = Promise.resolve()
+  /** Callers of `take` that are not served yet. */
+  let inLine = 0
 
   const refill = (): void => {
+    const [own] = buckets
+    if (own && perSecondNow) own.perSecond = perSecondNow()
     const ts = now()
     const seconds = Math.max(0, ts - countedTs) / 1_000
     for (const bucket of buckets)
@@ -113,10 +125,22 @@ export function createBudget({
 
   return {
     take(cost, signal) {
-      const turn = line.then(() => serve(cost, signal))
+      inLine++
+      const turn = line
+        .then(() => serve(cost, signal))
+        .finally(() => {
+          inLine--
+        })
       // Someone giving up must not hold up those behind.
       line = turn.catch(() => undefined)
       return signal ? untilAborted(turn, signal) : turn
+    },
+    tryTake(cost, keep) {
+      if (inLine > 0) return false
+      refill()
+      if (buckets.some(({ tokens }) => tokens - cost < keep)) return false
+      for (const bucket of buckets) bucket.tokens -= cost
+      return true
     },
     correct(remaining) {
       refill()

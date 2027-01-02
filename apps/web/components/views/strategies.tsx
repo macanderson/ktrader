@@ -218,7 +218,10 @@ function Own({ rows }: { rows: readonly StrategyRow[] }) {
                 </span>
                 <KScorePair
                   scores={scoresOf(row)}
-                  unscored={lacks(newestTest(row)?.account ?? null)}
+                  unscored={lacks(
+                    newestTest(row)?.account ?? null,
+                    newestTest(row)?.stats
+                  )}
                 />
                 <ChevronRightIcon
                   aria-hidden="true"

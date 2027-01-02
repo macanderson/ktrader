@@ -41,6 +41,7 @@ import type { RunMode } from "./orders"
 import { holdsToResult } from "./rule"
 import type { Rule } from "./rule"
 import { edgeAt, entryCost, entryPrice } from "./rules/signal"
+import { onceForEach } from "./rules/hash"
 import { tradeHash } from "./rules/trade-hash"
 import { CONTRACT, DOLLAR, PRICE_ONE } from "./units"
 import type { Micros, Qty } from "./units"
@@ -78,11 +79,12 @@ export const DEFAULT_EDGE: EdgeFollowing = {
  * @param leg Where one bot trades several strategies at once: the id of this one. Then every strategy has a tally of its own, so one that loses its edge lowers its own stakes and no others.
  */
 export const tallyKey = (mode: RunMode, rule: Rule, leg?: string): string =>
-  [
-    mode,
-    ...(leg === undefined ? [] : [leg]),
-    tradeHash({ ...rule, size: { kind: "contracts", contracts: 1 } }),
-  ].join(":")
+  [mode, ...(leg === undefined ? [] : [leg]), unsizedHash(rule)].join(":")
+
+/** What a rule trades, whatever its size. */
+const unsizedHash = onceForEach((rule: Rule): string =>
+  tradeHash({ ...rule, size: { kind: "contracts", contracts: 1 } })
+)
 
 /**
  * The edge the rule expects of one contract that it buys on `side` right now: what

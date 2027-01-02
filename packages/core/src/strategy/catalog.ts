@@ -11,8 +11,13 @@
  */
 import type { PlanMarket } from "../plan-legs"
 import type { Rule, RuleMarket } from "../rule"
-import { ABOVE_98, ABOVE_98_BID_FIRST } from "../rules/above-98"
+import {
+  ABOVE_98,
+  ABOVE_98_BID_FIRST,
+  ABOVE_98_STOP_65,
+} from "../rules/above-98"
 import { FAVORITES, FAVORITES_PAY_MORE } from "../rules/favorites"
+import { onceForEach } from "../rules/hash"
 import { IDEAS } from "../rules/ideas"
 import { LADDER_ABOVE_98 } from "../rules/ladder-above-98"
 import {
@@ -20,9 +25,18 @@ import {
   LEARNED_ODDS,
   PATIENT_FAVORITE,
 } from "../rules/learned-odds"
+import {
+  ENTRIES_BY_CHANGE,
+  ENTRIES_BY_TURN,
+  EXITS_BY_CHANGE,
+  EXITS_BY_TURN,
+} from "../rules/pace-test"
 import { toBody } from "./body"
 import { contentHash } from "./canonical"
 import { engineGap } from "./version"
+
+/** The strategy whose versions are only there to be compared in pairs: `rules/pace-test.ts`. */
+export const PACE_TEST = "pace-test"
 
 export interface CatalogVersion {
   /** `<strategy>@<n>`, for example `learned-odds@2`. Names this version everywhere. */
@@ -62,8 +76,9 @@ export const CONTRACT_TYPES: Record<RuleMarket, string> = {
  * The name of what a rule does, whatever its size. Two rules with the same name are
  * the same strategy version, so runs and tests of any size count for it.
  */
-export const bodyHash = (rule: Rule): string =>
+export const bodyHash = onceForEach((rule: Rule): string =>
   contentHash(toBody(rule, CONTRACT_TYPES[rule.market]))
+)
 
 /**
  * The name of a set of strategies in one account: each strategy (`bodyHash`), what it
@@ -246,7 +261,7 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
     [
       {
         name: "First version",
-        note: "Buys the side ahead at 70¢ to 90¢ with two to five minutes left, then takes 4¢ or stops at 6¢.",
+        note: "Buys the side ahead at 70¢ to 90¢ with two to five minutes left, then takes 4¢, stops at 6¢ or sells after 60 seconds.",
         rule: IDEAS["late-favorite"],
       },
     ]
@@ -274,7 +289,7 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
     [
       {
         name: "First version",
-        note: "Buys against a move of 8¢ in a minute, then takes 5¢ or stops at 5¢.",
+        note: "Buys against a move of 8¢ in a minute, then takes 5¢, stops at 5¢ or sells after 2 minutes.",
         rule: IDEAS["snap-back"],
       },
     ]
@@ -288,7 +303,7 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
     [
       {
         name: "First version",
-        note: "Buys with a move of the coin's price within ten seconds, then takes 6¢ or stops at 4¢.",
+        note: "Buys with a move of the coin's price within ten seconds, then takes 6¢, stops at 4¢, or sells after 60 seconds or when the signal turns.",
         rule: IDEAS["follow-bitcoin"],
       },
     ]
@@ -302,7 +317,7 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
     [
       {
         name: "First version",
-        note: "Buys against the last window's large move as the next one opens, then takes 10¢ or stops at 10¢.",
+        note: "Buys against the last window's large move as the next one opens, then takes 10¢, stops at 10¢ or sells 60 seconds before the close.",
         rule: IDEAS["after-a-big-window"],
       },
     ]
@@ -316,7 +331,7 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
     [
       {
         name: "First version",
-        note: "Buys the side that large orders bought in the last minute, then takes 5¢ or stops at 5¢.",
+        note: "Buys the side that large orders bought in the last minute, then takes 5¢, stops at 5¢, or sells after 2 minutes or when the signal turns.",
         rule: IDEAS["big-orders"],
       },
     ]
@@ -330,7 +345,7 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
     [
       {
         name: "First version",
-        note: "Waits at the best bid of both sides, then takes 2¢ or stops at 4¢.",
+        note: "Waits at the best bid of both sides, then takes 2¢, stops at 4¢ or sells after 2 minutes.",
         rule: IDEAS["both-sides"],
       },
     ]
@@ -409,6 +424,11 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         note: "The same looks and the same odds. Waits one price step below the offer for 5 seconds first, then buys what is left while its price still has the edge. It buys once and holds to the result.",
         rule: ABOVE_98_BID_FIRST,
       },
+      {
+        name: "Once a window, out at 65¢",
+        note: "Buys as version 2 does. Once the best bid for what it holds is at 65¢ or less, it sells everything and stays out of that window. A loss then costs a part of the stake in place of all of it.",
+        rule: ABOVE_98_STOP_65,
+      },
     ]
   ),
   strategy(
@@ -423,6 +443,35 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "Once an hour",
         note: "Looks at four levels every minute in the last quarter of the hour. The first time one is good enough, it buys the best and holds to the result. Pays more only while the edge is still there.",
         rule: LADDER_ABOVE_98,
+      },
+    ]
+  ),
+  strategy(
+    {
+      id: PACE_TEST,
+      name: "Test of the pace",
+      note: "Two pairs of rules to compare on paper. In each pair one looks once a minute and one at every change of the market. Nobody knows yet whether looking faster earns more.",
+    },
+    [
+      {
+        name: "Buys once a minute",
+        note: "The side that costs 70¢ or more, when it looks at least 1¢ too cheap after the fee. Looks at the end of every minute, buys once a window and holds to the result.",
+        rule: ENTRIES_BY_TURN,
+      },
+      {
+        name: "Buys at every change",
+        note: "The same as version 1, and it looks at every change of the order book, every trade and every reading of the index.",
+        rule: ENTRIES_BY_CHANGE,
+      },
+      {
+        name: "Out at 50¢, looks once a minute",
+        note: "Buys as version 1 does, with a bid below the offer for 5 seconds first. Once a minute it looks whether the bid for what it holds is at 50¢ or less, and then sells everything.",
+        rule: EXITS_BY_TURN,
+      },
+      {
+        name: "Out at 50¢, looks at every change",
+        note: "The same as version 3. It looks at every change whether to sell, and it takes its first bid back as soon as the odds no longer beat its price.",
+        rule: EXITS_BY_CHANGE,
       },
     ]
   ),

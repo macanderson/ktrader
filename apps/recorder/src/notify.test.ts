@@ -143,7 +143,7 @@ describe("what the line may never carry", () => {
     ["ktrader recorder: the last trade was 42 cents.", "it holds a price"],
     ["ktrader recorder: 64000 USD at noon.", "it holds a price"],
     [
-      "ktrader recorder: coinbase prices are missing.",
+      "ktrader recorder: gemini prices are missing.",
       "it names an exchange we never use",
     ],
     [

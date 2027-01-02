@@ -22,6 +22,7 @@ import {
   bodyHash,
   findStrategy,
   findVersion,
+  PACE_TEST,
   setKey,
   STRATEGIES,
   STRATEGY_VERSIONS,
@@ -199,10 +200,40 @@ const PINS: [id: string, r1: string, r2: string, hash: string][] = [
     "29905ae7c0dc81262fc291fd57372c101ba012e62ac753fcf816bd3fcac735da",
   ],
   [
+    "above-98@3",
+    "r1-182b3d86918b8102b72d0002d9e3",
+    "r2-1554c26f5d4ddc00534939f848bc",
+    "44dc77c6893c31286478958ab5c56ad6d3ed6b97f058193392e4ccd4a0c8d40b",
+  ],
+  [
     "ladder-above-98@1",
     "r1-1921933fa58b0713bcd3b31891ad",
     "r2-0b80e548d2c7b612d98a7ef9cc45",
     "e56fc484d9fedd370b8c4135e5adbe0d60de8d74ac8f8a6e31a12a2dd971ca3c",
+  ],
+  [
+    "pace-test@1",
+    "r1-0813435a2f0dba16a3efd2b873ab",
+    "r2-0331a2796994061681d2363b719c",
+    "8514eecd632b61abc0212ab6732deadebddb7f388815ecbd1149843bf8782676",
+  ],
+  [
+    "pace-test@2",
+    "r1-19e23a5c2b53c61c0711dd99772e",
+    "r2-1d44e370d9db4016d1ac13c05685",
+    "8315170b1d354d93a9584b393a987797bef9208393cb1315b6cb07c2047af10f",
+  ],
+  [
+    "pace-test@3",
+    "r1-156117c47255d412982f9a260086",
+    "r2-1a5f74265166160b6e1bbc6d1a21",
+    "4917e3c6811ca0230d15b9bc6bb5524207cffce898c6097f6fba6e3e9ab78e1d",
+  ],
+  [
+    "pace-test@4",
+    "r1-191f6935a22ed208de3bb905a2d3",
+    "r2-1f35e999022ad80d72e9ffe297be",
+    "d7449e5bff0a10928e97fb06de0fecbe9846eccfdc1e00445d1541db5c9e8e8b",
   ],
 ]
 
@@ -218,7 +249,12 @@ const NIGHTLY_ONLY = [
   "learned-odds@13",
   "above-98@1",
   "above-98@2",
+  "above-98@3",
   "ladder-above-98@1",
+  "pace-test@1",
+  "pace-test@2",
+  "pace-test@3",
+  "pace-test@4",
 ]
 
 describe("the list of strategies", () => {
@@ -255,6 +291,7 @@ describe("the list of strategies", () => {
     ).toEqual([
       ["above-98@1", "r3-1151d1440f0e7e02256927775e6c"],
       ["above-98@2", "r3-08fa854eb6557e0dab7d248a01d6"],
+      ["above-98@3", "r3-18acdd3d4009530f17ef6a571b26"],
       ["ladder-above-98@1", "r3-1cdd1d5e83e19414e7b7bf26957c"],
     ])
   })
@@ -352,6 +389,27 @@ describe("the list of strategies", () => {
     }
   })
 
+  it("says in its line when a version sells by the clock or by its signal", () => {
+    const told: Record<number, string> = {
+      60: "sells after 60 seconds",
+      120: "sells after 2 minutes",
+    }
+    const early = STRATEGY_VERSIONS.filter(
+      ({ rule: { exit } }) =>
+        exit.after !== null || exit.beforeClose !== null || exit.onReversal
+    )
+    expect(early.length).toBeGreaterThan(0)
+    for (const { id, note, rule } of early) {
+      const { after, beforeClose, onReversal } = rule.exit
+      if (after !== null)
+        expect(note, id).toContain(told[after] ?? `${after} seconds`)
+      // In these rules a holding time is over by then, so only without one does the close show.
+      else if (beforeClose !== null)
+        expect(note, id).toContain(`${beforeClose} seconds before the close`)
+      if (onReversal) expect(note, id).toContain("when the signal turns")
+    }
+  })
+
   it("keeps the ideas that were once taken out, after the versions that came before them", () => {
     expect(STRATEGIES.map(({ id }) => id)).toEqual([
       "learned-odds",
@@ -360,6 +418,7 @@ describe("the list of strategies", () => {
       "hourly-learned-odds",
       "above-98",
       "ladder-above-98",
+      PACE_TEST,
     ])
     for (const [id, rule] of Object.entries(IDEAS))
       expect(findVersion(`${id}@1`)?.rule).toBe(rule)
@@ -448,10 +507,13 @@ describe("the list of strategies", () => {
       "learned-odds@12",
       "learned-odds@13",
       "above-98@2",
+      "above-98@3",
+      "pace-test@3",
+      "pace-test@4",
     ])
   })
 
-  it("needs a newer engine only where a bid goes first, there is a highest edge, the numbers come from the night, or an hour is one market", () => {
+  it("needs a newer engine only where a bid goes first, there is a highest edge, the numbers come from the night, an hour is one market, there is a stop line, or the rule has a pace", () => {
     const newer = STRATEGY_VERSIONS.filter(({ rule }) => engineNeeded(rule) > 1)
     expect(newer.map(({ id, rule }) => [id, engineNeeded(rule)])).toEqual([
       ["learned-odds@6", 3],
@@ -462,7 +524,12 @@ describe("the list of strategies", () => {
       ["learned-odds@13", 7],
       ["above-98@1", 5],
       ["above-98@2", 7],
+      ["above-98@3", 9],
       ["ladder-above-98@1", 6],
+      ["pace-test@1", 10],
+      ["pace-test@2", 10],
+      ["pace-test@3", 10],
+      ["pace-test@4", 10],
     ])
   })
 

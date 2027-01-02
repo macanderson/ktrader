@@ -1,6 +1,6 @@
 /**
  * The best prices of every coin on Kraken and Bitstamp, one connection for each
- * coin on each exchange. Coinbase, Gemini, Crypto.com and Bullish are never
+ * coin on each exchange. Gemini, Crypto.com and Bullish are never
  * connected to: every exchange is checked against `sources.ts` before its
  * socket is opened.
  */

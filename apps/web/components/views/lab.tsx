@@ -12,7 +12,6 @@ import * as React from "react"
 import { DataTable } from "@/components/data-table"
 import { HeldBackNote, Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
-import { PageHeader } from "@/components/page-header"
 import { RowsSkeleton } from "@/components/rows-skeleton"
 import {
   type HeldBack,
@@ -376,15 +375,6 @@ function Credits() {
         &rsquo;s Lightweight Charts™. Copyright © TradingView, Inc.
       </p>
     </footer>
-  )
-}
-
-export function LabHeader() {
-  return (
-    <PageHeader
-      title="Lab"
-      explain="How ktrader makes up its mind, and how good that has been."
-    />
   )
 }
 

@@ -37,6 +37,8 @@ export interface OrderRecord {
   /** What the caller gets to see. Replaced with every change, never modified. */
   order: Order
   phase: Phase
+  /** Whether a request for it went out in this run. */
+  isSent: boolean
   /** What Kalshi says has filled. The fills themselves can arrive a moment later. */
   saidFilled: Qty
   readonly fillIds: Set<string>
@@ -50,6 +52,8 @@ export interface OrderRecord {
   missing: number
   /** The owner has been told that nobody can say what became of it. */
   isReported: boolean
+  /** When Kalshi says it took the order in. Only measured. Null until it has said so. */
+  exchangeTs: number | null
 }
 
 export interface LogListener {
@@ -138,6 +142,7 @@ export class OrderLog {
         error: null,
       },
       phase: "queued",
+      isSent: false,
       saidFilled: 0,
       fillIds: new Set(),
       value: 0,
@@ -145,6 +150,7 @@ export class OrderLog {
       isUnanswered: false,
       missing: 0,
       isReported: false,
+      exchangeTs: null,
     }
     this.records.set(request.clientId, record)
     return record
@@ -160,6 +166,7 @@ export class OrderLog {
   }
 
   sent(record: OrderRecord): void {
+    record.isSent = true
     record.phase = "sent"
   }
 

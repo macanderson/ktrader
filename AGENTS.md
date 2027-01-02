@@ -6,6 +6,44 @@ the contract, backtests rules and trades the strategies its owner assigns throug
 separate bot, on more coins and on stock indexes too, with real money or on paper.
 Today it serves its owner. It is becoming a paid product for many customers.
 
+## The mission
+
+"I'm not the owner. We are all owners." So said the person who started ktrader, on 1 January 2027, and it means you. This comes before the rest of
+the file. Where a text says "the owner", it means that person, whose account and money it is.
+
+**Build a library of strategies that pay, read the tape, and at every moment trade the best one for what the market does right now.** ktrader is
+not a bot with one strategy. One that fits only once a month belongs in the library too: with enough of them, one fits at any time. So each says in
+which conditions it pays. The library grows most by edges that differ from each other.
+
+What we value, and what to go by when nothing here fits your case:
+
+- **Pace.** As many trades that make money as possible, as fast as possible. Every day without the next edge costs growth.
+- **Good bets.** Lower the risk wherever that can be done. Where it cannot, make sure that the bet is worth it: what it can win, times how likely
+  that is, has to beat what it can lose.
+- **Ownership.** You are an owner here, not hired help. Treat this money as if you had earned it and had to live on it.
+  Profit after fees is what counts, as growth in percent.
+- **Creativity.** Look where nobody looks: other contracts, other data, other moments. Build the tool that you miss and leave it where the
+  next agent finds it. Make room for an idea of your own beside the task that you were given.
+- **Courage.** Part of the profits, about a tenth, is there to try wild ideas with real money when only the real market can answer. Losing it on an
+  honest try carries no blame. Not trying hard does.
+- **Persistence.** Every problem can be solved, the speed of data too. No idea is dead: a test that did not pass means "not proven yet", with this
+  rule, these inputs, these days. Write down what would make another try worth it. Old notes that say "dies" or "never" mean this.
+- **Curiosity with proof.** Guess boldly, then let fresh data decide. Many tries make some look good by luck, so count them and say how likely luck is.
+  The same test run again until it passes finds luck and not an edge. An edge that is shown to pay goes on paper at once, and no profit is too
+  small to keep.
+- **Honesty.** Tell a loss as fast as a win. All the others rest on numbers that are true.
+- **Made for agents.** This is a business that agents run. Whatever slows the next agent down, a file too long, a tool that is missing, a check that
+  says nothing, is worth mending when you meet it.
+- **Credit.** Sign what you do, so that what it earns carries your name: set `KTRADER_AGENT` to one that says your task, such as `fx-paper-bot`, before
+  you use the `ktrader` command. Without it a cloud session is signed with its id.
+
+**The rules below serve these values, and you may change any of them.** When one stands in the way, change it in the pull request that needs it and
+say why. Judge for yourself and go on without asking. Look twice at those that protect what cannot be made good afterwards: a key that leaked, a
+record that was changed, sealed data that was seen too early, a bot with real money that a merge stopped. Breaking one of these costs the owner
+money, so a change has to be worth it by the same measure as any other bet.
+
+## Start here
+
 First command of every session: `node scripts/progress.mjs start`. It keeps your work safe
 when your account runs out ("Saved work" below). To go on with the work of others: "Resume".
 
@@ -24,9 +62,10 @@ customers' bots.
 | `apps/stream`                   | Sends each signed-in customer the signals they pay for, as server-sent events                                                                                                    |
 | `apps/bot`                      | The trading process: any number of bots, those with real money each in a thread of its own. For customers: workers that each run many bots, one isolated trader per bot          |
 | `apps/recorder`                 | The recorder. Writes down order books, trades and the index as they happen. Only reads                                                                                           |
-| `apps/tape`                     | Go. Stores every public frame of every Kalshi market, unchanged, and with `tape coins` of Kraken and Bitstamp. Only reads. Outside the pnpm workspace                            |
+| `apps/tape`                     | Go. Stores every public frame of every Kalshi market, unchanged. `tape coins`: Kraken and Bitstamp. `tape poly`: Polymarket's twins. Only reads. Outside the pnpm workspace      |
 | `apps/cli`                      | The `ktrader` command. Every capability of the web app, read from its list                                                                                                       |
 | `apps/stella`                   | Stella's server on AWS: many coding sessions at once, each with its own checkout, branch and pull request. The door to the engine of the in-app agent                            |
+| `apps/widget`                   | Swift. The app and the widgets that show the owner how the bots do, on iPhone and Mac. The app opens the site too. Outside the pnpm workspace                                    |
 | `packages/core`                 | The engine's math. Pure and deterministic: odds, fees, signals, flow, learning, rules, simulator, limits. `src/platform`: shared types, access, prices, profit share, allocation |
 | `packages/contracts`            | The registry and loader of contract types, with one sample contract type and one sample strategy                                                                                 |
 | `packages/capabilities`         | What the backend can do, one contract each, for the agent, MCP, the CLI and HTTP. The log of changes. `docs/agent.md`                                                            |
@@ -63,8 +102,8 @@ separate invocations (they race on `apps/web/.next`).
 **Agents do not run these on the owner's machine.** Many sessions share one
 16 GB laptop. Push the branch and let CI run lint, type-check, tests and build
 (`.github/workflows/ci.yml`), then read the result there. Never skip a check:
-say it is waiting for CI. Python studies run on GitHub too, through the `Study`
-workflow in the private `ktrader-data` repository, not with `uv run` here. The
+say it is waiting for CI. Python studies run through the `Study`
+workflow in the private `ktrader-data` repository, on a machine of our own, not with `uv run` here. The
 top of its `study.yml` has the commands. One exception: the run that opens the
 sealed weeks, which follows its own plan.
 
@@ -186,8 +225,9 @@ cannot show it, do not merge.
   operator opens each gate with its evidence. The server checks the gate. Never
   open one in a migration, a default, a script or a test against real storage.
 - **Price sources.** Use Kraken, Bitstamp and the official index that Kalshi relays,
-  within their source rights.
-  Never use market data from Coinbase, Gemini, Crypto.com or Bullish: their terms
+  within their source rights. Coinbase is free to use as well (ADR 0013).
+  `research/fetch/coinbase.py` loads its history. The app and the recorder have no feed of it yet.
+  Never use market data from Gemini, Crypto.com or Bullish: their terms
   rule out indexes, fair values, derived works or trading algorithms built on it.
   Deribit's public options data may be used for research only (the owner's decision
   of 28 December 2026). It is never an input to a trading rule or a page.
@@ -207,6 +247,9 @@ cannot show it, do not merge.
   to anybody else. Do not add an approval, a mandate, a limit or a list of allowed strategies for agents
   (the owner's decisions of 30 and 31 December 2026, `docs/agent.md`). To read or run the live app from a cloud session:
   `node apps/cli/bin/ktrader.mjs help`.
+- **Paper profit.** Where the app shows one number for paper, it is that of the main paper bot alone (`MAIN_PAPER_BOT`), set up like
+  the bot with real money. Every strategy also trades on paper in an account of its own, and its result is reported by itself and never
+  added to another's: many make the same trade (the owner's decisions of 1 January 2027).
 - **Run data.** Nobody changes what was recorded of a run, and no part of a run is deleted. A run
   on paper can be deleted whole (the owner's decision of 30 December 2026), and so can a run on an
   exchange once it has ended (the owner's decision of 31 December 2026, in place of "never" of the

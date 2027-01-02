@@ -5,6 +5,7 @@
  */
 import type { BacktestStats } from "@ktrader/core"
 import type { KScores, RunMoney, ScoreTone } from "@ktrader/core/account"
+import { MIN_DAYS } from "@ktrader/core/sim/stats"
 import {
   COMPARE_DAYS,
   COMPARE_TRADES,
@@ -24,7 +25,12 @@ import {
 } from "@ktrader/ui/lib/format"
 
 import type { BotSide } from "@/app/bot/side"
-import type { NightlyTest, OnCoin, StrategyRow } from "@/app/strategies/load"
+import type {
+  NightlyLine,
+  NightlyTest,
+  OnCoin,
+  StrategyRow,
+} from "@/app/strategies/load"
 import { nameInSentence } from "@/app/strategies/markets"
 
 export const BOT_NAMES: Record<BotSide, string> = {
@@ -64,10 +70,10 @@ export function kScoreWords({
   const of100 = (share: number): number => Math.round(share * 100)
   return {
     short: {
-      profit: `${became(start, middle)} in ${counted(days, "day")}`,
+      profit: "By the middle one of the replays",
       safety: `${of100(profitable)} of 100 replays made money`,
     },
-    profit: `In the middle of ${paths.toLocaleString("en-US")} replays, ${became(start, middle)} in ${counted(days, "day")}.`,
+    profit: `The score goes by the middle one of ${paths.toLocaleString("en-US")} replays: ${became(start, middle)} in ${counted(days, "day")}. The range says how far others ended from it.`,
     safety: `${of100(profitable)} of 100 replays ended above ${plainDollars(start)}. ${of100(dead)} of 100 died. A typical one fell ${percent(fall)} from its high on the way.`,
     // One sentence at most: what speaks most against a low score.
     warning:
@@ -110,6 +116,16 @@ const newerOf = (
   a: DatedTest | null | undefined,
   b: DatedTest | null | undefined
 ): DatedTest | null => (a && b ? (a.ts > b.ts ? a : b) : (a ?? b ?? null))
+
+/** Why the night could not test it, on the first coin where it could not. Null when it could. */
+export function nightProblem({
+  nightly,
+}: Pick<StrategyRow, "nightly">): string | null {
+  const [problem] = nightly.flatMap(({ line }) =>
+    line !== null && "problem" in line ? [line.problem] : []
+  )
+  return problem ?? null
+}
 
 /**
  * The newest test of a strategy: your backtest or the night's, whichever is newer.
@@ -302,6 +318,8 @@ export function testWords({
     return `No trade in its test since ${dayOfYear(Math.min(...since))}.`
   if (newest !== null)
     return `Its newest ${newest.kind === "nightly" ? "nightly test" : "backtest"} ended without a trade.`
+  const problem = nightProblem({ nightly })
+  if (problem !== null) return `No test. ${problem}`
   return ref.startsWith("version:")
     ? "No test of the last weeks yet. The scheduled jobs work them out, a day at a time."
     : "No saved test yet. Test it on the Backtest page."
@@ -434,10 +452,30 @@ export const testAddress = (ref: StrategyRow["ref"]): string | null =>
     ? `/backtest?rule=${encodeURIComponent(ref)}`
     : null
 
-/** What a test without scores lacks. */
-export const lacks = (account: RunMoney | null): string => {
+/**
+ * What a test without scores lacks. Scores take days on which the account of the test bet
+ * (`MIN_DAYS_TO_DRAW` in `packages/core/src/sim/account.ts`). `stats` count one contract at a
+ * time: a strategy can trade on enough days there while its account sees no edge to bet on.
+ */
+export const lacks = (
+  account: RunMoney | null,
+  stats: Pick<BacktestStats, "days"> | null = null
+): string => {
   if (account === null) return "Not tested yet"
-  return account.kScores === null ? "Too few days to score" : "Not scored yet"
+  if (account.kScores !== null) return "Not scored yet"
+  if (stats === null) return "Too few days to score"
+  return stats.days < MIN_DAYS
+    ? `Traded on ${counted(stats.days, "day")}, a score takes ${MIN_DAYS}`
+    : `Its test account bet on fewer than ${MIN_DAYS} days`
+}
+
+/** Why a nightly test has no scores. */
+export function nightLacks(line: NightlyLine | null): string {
+  if (line === null) return "No scores yet"
+  if ("problem" in line) return line.problem
+  return line.account === null
+    ? "This data cannot size its bets"
+    : lacks(line.account, line.stats)
 }
 
 /**
@@ -445,21 +483,21 @@ export const lacks = (account: RunMoney | null): string => {
  *
  * @param account What the test made. Null when there is no test.
  * @param problem Why it cannot be tested, where that is known.
+ * @param stats What one contract at a time made in that test, where that is known.
  */
 export const unscoredWords = (
   account: RunMoney | null,
-  problem: string | null = null
+  problem: string | null = null,
+  stats: Pick<BacktestStats, "days"> | null = null
 ): string =>
   account === null && problem !== null
     ? `K scores: none. ${problem}`
-    : `K scores: ${lacks(account).toLowerCase()}.`
+    : `K scores: ${lacks(account, stats).toLowerCase()}.`
 
 /** The same for a strategy, by its newest test. */
 export function noScoresWords(row: Tests): string {
-  const [problem] = row.nightly.flatMap(({ line }) =>
-    line !== null && "problem" in line ? [line.problem] : []
-  )
-  return unscoredWords(newestTest(row)?.account ?? null, problem)
+  const test = newestTest(row)
+  return unscoredWords(test?.account ?? null, nightProblem(row), test?.stats)
 }
 
 /** How many days of prices scores are read from, and which. */

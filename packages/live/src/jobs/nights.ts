@@ -58,7 +58,7 @@ const END_MARGIN_MS = 15 * SECOND
 const LEASE_MARGIN_MS = 30 * SECOND
 /** How long a coin waits for a source, from the first day that it does not give. After that it goes on without that source until it has read that day, so that no coin is stuck for good. */
 const PATIENCE_MS = DAY
-/** Days of the index that stay: what the next night rests on, and a few to spare. Beside them those that `jobs/earlier-days.ts` needs next. */
+/** Days of the index that stay: what the next night rests on, and a few to spare. Beside them those that `jobs/earlier-days.ts` and `jobs/earlier-datasets.ts` need next. */
 const DAYS_KEPT = 80
 
 /** The coins that get their nights: every one with numbers of its own, Bitcoin first. */
@@ -189,7 +189,8 @@ export async function runNights(
       if (one.state !== "open" || one.missing.length > 0) return
       const added = await learnCoin(store, one, newest)
       if (added > 0) did.nights[id] = added
-      await rememberNights(store, { nights: { [id]: newest } }, isStandIn)
+      const made = { nights: { [id]: newest }, madeTs: clock.now() }
+      await rememberNights(store, made, isStandIn)
       one.state = "learned"
       await removeIndexDays(
         store,

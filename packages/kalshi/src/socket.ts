@@ -16,6 +16,8 @@ import type {
   Print,
   Quote,
 } from "@ktrader/core"
+import { LiveBook } from "@ktrader/core/flow/orderbook"
+import type { MarketEvent } from "@ktrader/core/variables/events"
 
 import { BITCOIN, upDownOf } from "./coins"
 import { Connection, REAL_TIMERS } from "./connection"
@@ -29,7 +31,6 @@ import {
   quoteFromTicker,
 } from "./normalize"
 import type { MarketChange } from "./normalize"
-import { LiveBook } from "./orderbook"
 import type { KalshiCredentials } from "./sign"
 import { BITCOIN_SERIES, parseMarket, windowMs } from "./tickers"
 import {
@@ -60,7 +61,8 @@ const PING_AFTER = SECOND / 2
 const MOST_SLACK = SECOND / 10
 /** Kalshi pings after 10 quiet seconds. */
 const QUIET = 12 * SECOND
-const LATE = 1.5 * SECOND
+/** Messages that are this much later than they were sent make the feed call itself late. */
+export const LATE_MESSAGE_MS = 1.5 * SECOND
 /** The index comes once a second. */
 const INDEX_QUIET = 5 * SECOND
 /** The clock of the index may be this far ahead of the one that dates Kalshi's messages. A reading from further ahead has a wrong date. */
@@ -101,6 +103,13 @@ export type SocketEvent =
 export interface SocketOptions {
   credentials: KalshiCredentials
   onEvent: (event: SocketEvent) => void
+  /**
+   * Every change of a book, every trade and every reading of the index as it arrives, for the
+   * variables (`packages/core/src/variables`). `onEvent` gives a book ten times a second at most,
+   * and what came and went in between cannot be seen there. Left out, nothing is made for it.
+   * It runs in the socket's own turn, so it may not throw.
+   */
+  onMarketEvent?: (event: MarketEvent) => void
   /** The id of the official index to receive, as `Coin.index` has it. Bitcoin's unless told otherwise. */
   index?: string
   /** The series whose news to pass on. Bitcoin's three unless told otherwise. */
@@ -137,6 +146,8 @@ export interface SocketStatus {
   lastTs: number | null
   /** How long messages take to get here. */
   delayMs: number | null
+  /** When the last message came that says so. See `Connection.delayTs`. */
+  delayTs?: number | null
   /** How far Kalshi's clock is ahead of ours, at least. See `Connection.clockGapMs`. */
   clockGapMs: number | null
   /** What is wrong, as one sentence. */
@@ -152,6 +163,7 @@ export class KalshiSocket {
   private readonly connection: Connection
   private readonly now: () => number
   private readonly emit: (event: SocketEvent) => void
+  private readonly onMarketEvent: ((event: MarketEvent) => void) | undefined
   private readonly timers: Timers
   private readonly indexId: string
   private readonly series: ReadonlySet<string>
@@ -185,9 +197,18 @@ export class KalshiSocket {
   private index: { tick: IndexTick; setBacks: number } | null = null
   private indexDelayMs: number | null = null
 
-  constructor({ onEvent, url, now, index, series, ...options }: SocketOptions) {
+  constructor({
+    onEvent,
+    onMarketEvent,
+    url,
+    now,
+    index,
+    series,
+    ...options
+  }: SocketOptions) {
     this.now = now ?? Date.now
     this.emit = onEvent
+    this.onMarketEvent = onMarketEvent
     this.timers = options.timers ?? REAL_TIMERS
     this.indexId = index ?? BITCOIN.index
     this.series = new Set(series ?? BITCOIN_SERIES)
@@ -222,6 +243,7 @@ export class KalshiSocket {
    * leaves no hole.
    */
   follow({ books = [], quotes = [], trades = [] }: Followed): void {
+    const before = [...this.booked, ...this.taped]
     this.booked = new Set(books)
     this.quoted = new Set(quotes)
     this.taped = new Set(trades)
@@ -229,6 +251,9 @@ export class KalshiSocket {
     keepOnly(this.missing, this.booked)
     keepOnly(this.summaries, this.quoted)
     keepOnly(this.tradesUntil, this.taped)
+    for (const ticker of new Set(before))
+      if (!this.booked.has(ticker) && !this.taped.has(ticker))
+        this.onMarketEvent?.({ type: "end", ticker, seenTs: this.now() })
     const priced = new Set([...this.booked, ...this.quoted])
     keepOnly(this.lastPrices, priced)
     keepOnly(this.told, priced)
@@ -243,7 +268,7 @@ export class KalshiSocket {
   }
 
   status(): SocketStatus {
-    const { isRefused, heardTs, delayMs, clockGapMs } = this.connection
+    const { isRefused, heardTs, delayMs, delayTs, clockGapMs } = this.connection
     const now = this.now()
     const problem = this.problem(now)
     return {
@@ -251,6 +276,7 @@ export class KalshiSocket {
       isRefused,
       lastTs: heardTs,
       delayMs,
+      delayTs,
       clockGapMs,
       problem,
       index: {
@@ -277,6 +303,7 @@ export class KalshiSocket {
           this.onBook(frame)
         },
         onBreak: () => {
+          this.tellGap("book", [...this.booked])
           for (const ticker of this.booked) this.dropBook(ticker)
           this.askForBooks()
         },
@@ -307,6 +334,7 @@ export class KalshiSocket {
           const print = printFrom(msg)
           this.tradesTs = this.asOf()
           if (!this.taped.has(print.ticker)) return
+          this.onMarketEvent?.({ type: "print", print, seenTs: this.now() })
           this.emit({ type: "prints", prints: [print] })
           // Block trades are agreed on privately, at a price of their own.
           if (print.block) return
@@ -315,6 +343,7 @@ export class KalshiSocket {
         },
         onOpen: (tickers) => {
           this.tradesTs = this.asOf()
+          this.tellComplete(tickers)
           this.reportGaps(tickers)
         },
         onBreak: () => {
@@ -323,11 +352,15 @@ export class KalshiSocket {
           )
           for (const [ticker] of running)
             this.tradesUntil.set(ticker, this.tradesTs - TRADE_OVERLAP)
-          this.reportGaps(
-            running
-              .map(([ticker]) => ticker)
-              .filter((ticker) => this.connection.has(TRADES, ticker))
+          const still = running
+            .map(([ticker]) => ticker)
+            .filter((ticker) => this.connection.has(TRADES, ticker))
+          this.tellGap(
+            "trades",
+            running.map(([ticker]) => ticker)
           )
+          this.tellComplete(still)
+          this.reportGaps(still)
         },
       },
       {
@@ -351,6 +384,13 @@ export class KalshiSocket {
           const id = optional(readText, asRow(msg, INDEX), "index_id")
           if (id !== null && id !== this.indexId) return
           const reading = indexTickFrom(msg)
+          this.onMarketEvent?.({
+            type: "index",
+            index: this.indexId,
+            ts: reading.ts,
+            value: reading.value,
+            seenTs: this.now(),
+          })
           // No reading is newer than the message that brought it, whatever it says itself.
           // At its word, one from the future would stop all the later ones until its date has passed.
           const mostTs = sentTs ?? Infinity
@@ -377,7 +417,16 @@ export class KalshiSocket {
     return this.connection.asOfTs ?? this.now()
   }
 
-  private onBook({ type, msg }: Frame): void {
+  /** Always by name: a bot has a socket for each series, and one listener for all of them. */
+  private tellGap(stream: "book" | "trades", tickers: readonly string[]): void {
+    this.onMarketEvent?.({ type: "gap", stream, tickers, seenTs: this.now() })
+  }
+
+  private tellComplete(tickers: readonly string[]): void {
+    this.onMarketEvent?.({ type: "complete", tickers, seenTs: this.now() })
+  }
+
+  private onBook({ type, msg, sentTs, seq }: Frame): void {
     this.booksTs = this.booksHeardTs = this.now()
     const row = asRow(msg, type)
     const ticker = readText(row, "market_ticker")
@@ -385,7 +434,17 @@ export class KalshiSocket {
     if (type === "orderbook_snapshot") {
       const bids = readLevels(row, "yes_dollars_fp")
       const asks = readLevels(row, "no_dollars_fp")
-      this.books.set(ticker, new LiveBook(ticker, bids, asks, this.asOf()))
+      const book = new LiveBook(ticker, bids, asks, this.asOf())
+      book.seq = seq
+      this.books.set(ticker, book)
+      this.onMarketEvent?.({
+        type: "book",
+        ticker,
+        ts: sentTs,
+        bids,
+        asks,
+        seenTs: this.now(),
+      })
       this.missing.delete(ticker)
     } else {
       const book = this.books.get(ticker)
@@ -395,11 +454,21 @@ export class KalshiSocket {
       const price = readPrice(row, "price_dollars")
       const delta = readQty(row, "delta_fp")
       const ts = optional(readNumber, row, "ts_ms") ?? this.asOf()
+      this.onMarketEvent?.({
+        type: "change",
+        ticker,
+        ts,
+        side,
+        price,
+        delta,
+        seenTs: this.now(),
+      })
       if (!book.change(side, price, delta, ts)) {
         this.dropBook(ticker)
         this.askForBooks()
         return
       }
+      book.seq = seq
     }
     this.changedBooks.add(ticker)
     this.requote(ticker)
@@ -617,7 +686,7 @@ export class KalshiSocket {
     if (!isOpen) return connection.problem ?? "Connecting to Kalshi."
     if (heardTs !== null && now - heardTs > QUIET)
       return "Kalshi has gone quiet."
-    if (delayMs !== null && delayMs > LATE)
+    if (delayMs !== null && delayMs > LATE_MESSAGE_MS)
       return `Kalshi's messages arrive ${(delayMs / SECOND).toFixed(1)} seconds late.`
     const isWaiting =
       (this.booked.size > 0 && !connection.has(BOOKS)) ||

@@ -13,6 +13,8 @@ const SHORT: Record<NoProposalReason, string> = {
   bot_too_old: "the bot is too old for a better version of",
   too_few_days: "too few shared days for",
   tests_too_old: "tests too old for",
+  // For agents alone. The page is read by a person.
+  tests_sealed: "tests kept unseen for",
   no_other_version: "nothing to compare for",
   not_in_catalog: "nothing to compare for",
   no_series: "nothing to compare for",

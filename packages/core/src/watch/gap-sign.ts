@@ -30,7 +30,12 @@
  *
  * `GapSign` is plain numbers and texts, so a job stores it as it is.
  */
-import { addSignDay, daySignRuleProblem, startDaySign } from "./day-sign"
+import {
+  addSignDay,
+  daySignLine,
+  daySignRuleProblem,
+  startDaySign,
+} from "./day-sign"
 import type {
   DaySign,
   DaySignOutcome,
@@ -157,7 +162,7 @@ export function addGapDay(
     kind: null,
     high: null,
     level: eDetectorLevel(state.sign.detector),
-    share: alarmShare(state.sign.detector, rule.sign.runLength),
+    share: alarmShare(state.sign.detector, daySignLine(rule.sign)),
     alarm: false,
   })
   if (gapSignRuleProblem(rule) !== null) return unchanged("bad_rule")

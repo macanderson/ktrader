@@ -52,6 +52,7 @@ import {
   windowSpec,
 } from "@/app/kit/samples"
 import { sampleLedger } from "@/app/kit/sample-ledger"
+import { sampleMarks } from "@/app/kit/sample-marks"
 import type { BotData, BotHandlers } from "@/components/bot/data"
 import { BotHeader, BotView } from "@/components/views/bot"
 
@@ -479,6 +480,7 @@ const HANDLERS: BotHandlers = {
 
 /** The page with tabs that open. The gallery's address stays as it is. */
 function SampleBotView({ data }: { data: BotData }) {
+  const { status } = data.reading
   const [tab, setTab] = React.useState<Tab>("run")
   const [run, setRun] = React.useState<string | null>(null)
   return (
@@ -490,6 +492,7 @@ function SampleBotView({ data }: { data: BotData }) {
       askedRun={run}
       onAskedRun={setRun}
       handlers={HANDLERS}
+      marks={status && sampleMarks(status)}
     />
   )
 }

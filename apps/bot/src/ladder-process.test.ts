@@ -60,7 +60,7 @@ function started(store = sharedStore()) {
   const bot = processWith(
     {},
     {
-      readMinutes: () => Promise.resolve({ closes }),
+      readMinutes: () => Promise.resolve({ closes, statuses: [] }),
       openHub({ of }) {
         opened.push(of?.series)
         return {

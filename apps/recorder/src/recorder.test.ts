@@ -14,10 +14,11 @@ import type { Exchange } from "@ktrader/feeds/exchanges/exchange"
 import { fakeSockets } from "@ktrader/feeds/exchanges/fake-socket"
 import type { FakeSocket } from "@ktrader/feeds/exchanges/fake-socket"
 import type { Candle } from "@ktrader/kalshi/normalize"
-import { afterEach, describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { parseManifest } from "./archive"
 import type { Manifest } from "./archive"
+import { ContractRecorder } from "./contracts"
 import {
   DAY,
   fileName,
@@ -159,6 +160,7 @@ async function run(
       indexIds: { BTC: "BRTI" },
       flushMs: 20,
       minFreeBytes: 1_024 * MB,
+      lowFreeBytes: 20_480 * MB,
       verifyMs: 0,
       listMs: 5 * MINUTE,
       nightlyUtcHour: 6,
@@ -462,7 +464,12 @@ describe("the recorder as a whole", () => {
     }
     test.clock.jump(MINUTE)
     await until(async () => (await report()) !== null, "the first report")
-    expect(await report()).toMatchObject({ recording: true, secondCopy: true })
+    // Nothing was recorded before this test began, and nothing else was either.
+    expect(await report()).toMatchObject({
+      recording: true,
+      secondCopy: true,
+      hours: STREAMS.map((stream) => ({ stream, stored: 0 })),
+    })
     expect(await test.primary.read(SERVER_HEALTH)).toBeNull()
     // A store that is down does not disturb the recording.
     store.down = true
@@ -625,6 +632,22 @@ describe("health", () => {
     }, "the all-clear in the log")
   })
 
+  it("warns when the disk gets full, which is no problem yet, so that an update is not taken back for it", async () => {
+    const test = await run()
+    await flowing(test)
+    expect(test.recorder.health().warnings).toEqual([])
+    test.disk.free = 10_000 * MB
+    await until(() => {
+      test.clock.jump(6_000)
+      return logged(test, "warn: The disk is getting full: less than 10 GB ")
+    }, "the warning")
+    const { recording, problems, warnings } = test.recorder.health()
+    expect(recording).toBe(true)
+    expect(warnings).toEqual([expect.stringContaining("stops at 1 GB")])
+    // `comes_up` in deploy/aws/ktrader-recorder.sh takes an update back for a problem.
+    expect(problems.join(" ")).not.toContain("disk")
+  })
+
   it("says which exchange sends no prices", async () => {
     const test = await run()
     await flowing(test)
@@ -742,6 +765,28 @@ describe("when the disk is nearly full", () => {
 })
 
 describe("stopping and starting", () => {
+  it("writes what it settles about the books as it stops before the last line", async () => {
+    const test = await run()
+    await flowing(test)
+    const settle = vi
+      .spyOn(ContractRecorder.prototype, "stop")
+      .mockImplementation(function (this: ContractRecorder) {
+        // Any line will do.
+        this.unlist("lost connection", null)
+      })
+    try {
+      await test.recorder.stop("a test")
+      expect(
+        test
+          .wal(FAMILY)
+          .slice(-2)
+          .map(({ t }) => t)
+      ).toEqual(["gap", "stop"])
+    } finally {
+      settle.mockRestore()
+    }
+  })
+
   it("stops cleanly: a last line in every file, everything on disk, the lock given back", async () => {
     const test = await run()
     await flowing(test)
@@ -930,6 +975,11 @@ describe("the nightly check", () => {
     test.clock.jump(2 * HOUR)
     await new Promise((resolve) => setTimeout(resolve, 400))
     expect(test.posted).toHaveLength(1)
+
+    // A restart, as after every update, does not forget the line.
+    await test.recorder.stop("it was told to with SIGTERM")
+    const next = await test.again()
+    expect(next.health().nightly).toEqual({ day: "2027-01-05", line })
   }, 60_000)
 
   it("does not run before the first day of recording is over", async () => {
@@ -942,11 +992,34 @@ describe("the nightly check", () => {
   })
 })
 
+describe("an index that Kalshi does not send", () => {
+  it("is a note in health for a coin that was added, so an update at the server is not taken back for it", async () => {
+    const test = await run({ indexIds: { BTC: "BRTI", NEAR: "NEARUSD_RTI" } })
+    await flowing(test)
+    test.clock.jump(6_000)
+    const at = test.clock.now()
+    test.exchange.index(64_001, at)
+    await until(
+      () => only(test.wal("INDEX"), "index").at(-1)?.ts === at,
+      "Bitcoin's reading"
+    )
+    // `comes_up` in deploy/aws/ktrader-recorder.sh reads `ok`.
+    expect(test.recorder.health()).toMatchObject({
+      ok: true,
+      problems: [],
+      notes: [
+        "The official index of NEAR is not arriving. The order books are recorded all the same.",
+      ],
+      index: { NEAR: null },
+    })
+  })
+})
+
 describe("exchanges this project may not use", () => {
-  const coinbase: Exchange = {
-    id: "coinbase",
-    label: "Coinbase",
-    url: "wss://advanced-trade-ws.coinbase.com",
+  const gemini: Exchange = {
+    id: "gemini",
+    label: "Gemini",
+    url: "wss://api.gemini.com/v2/marketdata",
     subscribe: [],
     silenceMs: 10_000,
     read: () => null,
@@ -971,6 +1044,7 @@ describe("exchanges this project may not use", () => {
           indexIds: { BTC: "BRTI" },
           flushMs: 20,
           minFreeBytes: MB,
+          lowFreeBytes: MB,
           verifyMs: 0,
           listMs: 5 * MINUTE,
           nightlyUtcHour: 6,
@@ -992,9 +1066,9 @@ describe("exchanges this project may not use", () => {
         timing: PATIENT,
       })
     const connections = test.exchange.connections
-    await expect(start(() => [coinbase])).rejects.toThrow(ForbiddenSourceError)
-    await expect(start(() => [coinbase])).rejects.toThrow(
-      "Prices from coinbase must never be recorded. Remove it from the recorder's setup."
+    await expect(start(() => [gemini])).rejects.toThrow(ForbiddenSourceError)
+    await expect(start(() => [gemini])).rejects.toThrow(
+      "Prices from gemini must never be recorded. Remove it from the recorder's setup."
     )
     expect(sockets.made).toEqual([])
     expect(test.sockets).toHaveLength(made)

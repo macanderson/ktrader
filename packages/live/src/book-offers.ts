@@ -11,6 +11,11 @@
  * The scores job measures this and saves it. The Backtest page reads what is saved. Every
  * look is saved with its runs, because a run can be deleted after the job measured it: whoever
  * reads the looks leaves out those of the runs that are deleted by then.
+ *
+ * A look at a market that is sealed for agents (`jobs/seal.ts`) counts for nobody, people
+ * included: a result has to be the same for the page, a program and the nightly tests, and
+ * agents read all three. It is neither saved nor taken from a document of an older version.
+ * The bots go on reading their own logs. Once the seal is lifted, the next measurement has them.
  */
 import type { SignalEntry } from "@ktrader/core"
 import type { BookOffers } from "@ktrader/core/account"
@@ -33,10 +38,13 @@ import {
   isId,
   isMoment,
   listOf,
+  orMissing,
   recordOf,
   shape,
 } from "@ktrader/db/check"
 import { seriesOf } from "@ktrader/kalshi/coins"
+
+import { sealedAfter } from "./jobs/seal"
 
 /** With fewer looks at the books of a series nobody can say what they offer. */
 export const LEAST_LOOKS = 100
@@ -49,6 +57,8 @@ const LINES_READ = 40_000
 interface Look {
   size: Qty
   runs: string[]
+  /** When the market closes, which the seal goes by. Missing in a document from before 1 January 2027, 12:00 UTC. */
+  closeTs?: number
 }
 /** By series, the newest last. */
 type Looks = Record<string, Look[]>
@@ -61,13 +71,27 @@ interface SavedLooks {
 
 const isSaved = shape<SavedLooks>({
   ts: isMoment,
-  looks: recordOf(listOf(shape<Look>({ size: isCount, runs: listOf(isId) }))),
+  looks: recordOf(
+    listOf(
+      shape<Look>({
+        size: isCount,
+        runs: listOf(isId),
+        closeTs: orMissing(isMoment),
+      })
+    )
+  ),
 })
 
 export const looksDocument = ({ userId }: Viewer): JsonDocument<SavedLooks> =>
   jsonDocument(`strategies/${userId}/scores/offers.json`, (saved) =>
     isSaved(saved) ? saved : null
   )
+
+/** A look that does not say when its market closes counts as sealed in a series that has sealed markets. */
+const isOpenLook = (series: string, closeTs = Infinity): boolean => {
+  const sealed = sealedAfter(series, "agent")
+  return sealed === Infinity || closeTs <= sealed
+}
 
 /**
  * What the best price offered at every signal to buy. Strategies and bots that saw the same
@@ -77,21 +101,22 @@ export function looksIn(entries: readonly SignalEntry[]): Looks {
   const seen = new Map<string, Look & { ts: number; series: string }>()
   for (const { line } of entries) {
     if (line.kind !== "signal") continue
-    const { runId, ticker, side, quote } = line
+    const { runId, ticker, side, quote, closeTs } = line
+    const series = seriesOf(ticker)
+    if (!isOpenLook(series, closeTs)) continue
     const { ts } = quote
     const size = side === "yes" ? quote.askQty : quote.bidQty
     if (size <= 0) continue
     const key = `${ticker} ${side} ${ts}`
     const look = seen.get(key)
-    if (!look)
-      seen.set(key, { ts, series: seriesOf(ticker), size, runs: [runId] })
+    if (!look) seen.set(key, { ts, series, size, runs: [runId], closeTs })
     else if (!look.runs.includes(runId)) look.runs.push(runId)
   }
   const looks: Looks = {}
-  for (const { series, size, runs } of [...seen.values()].sort(
+  for (const { series, size, runs, closeTs } of [...seen.values()].sort(
     (a, b) => a.ts - b.ts
   ))
-    (looks[series] ??= []).push({ size, runs })
+    (looks[series] ??= []).push({ size, runs, closeTs })
   return Object.fromEntries(
     Object.entries(looks).map(([series, all]) => [
       series,
@@ -111,7 +136,14 @@ export function offersOf(
     Object.entries(looks)
       .map(
         ([series, all]) =>
-          [series, all.filter(isKept).map(({ size }) => size)] as const
+          [
+            series,
+            all
+              .filter(
+                (look) => isOpenLook(series, look.closeTs) && isKept(look)
+              )
+              .map(({ size }) => size),
+          ] as const
       )
       .filter(([, sizes]) => sizes.length >= LEAST_LOOKS)
   )

@@ -32,6 +32,7 @@
  * @property {number | null} ending The end of the permission that the owner was told of beforehand.
  * @property {number | null} inUse The end of the permission that the bot traded under at the last look.
  * @property {boolean} isStranded Whether the owner was told that all the cash is where the bot cannot use it.
+ * @property {number} lateTs When Kalshi's messages were last late, once the owner was told that they are. 0 when nothing is owed.
  *
  * @typedef {object} ServerFacts
  * @property {string} boot Another one after every start of the server.
@@ -48,8 +49,15 @@
  * @property {HealthAnswer | null} recorder From the web app, or from the recorder itself when it runs on this server.
  *
  * @typedef {object} Doubt
- * @property {string[]} last What was wrong in the round before.
- * @property {string[]} told What the owner was told of, until all is well.
+ * @property {string[]} last What was wrong in the round before, and what was told and that round could not speak of.
+ * @property {string[]} told What the owner was told of, until it was fine in two rounds in a row.
+ * @property {boolean} [isOwed] Whether "all is well" still has to come. `told` can be empty before that. Left out
+ * by an older version: then `told` says it.
+ *
+ * @typedef {object} Found What one answer says is wrong.
+ * @property {string[]} wrong Names that stay the same while it lasts. Empty when all is well.
+ * @property {string[]} says
+ * @property {(name: string) => boolean} [cannotSay] Names that this answer cannot call fine when `wrong` lacks them.
  *
  * @typedef {object} Memory
  * @property {number} healthTs The round that was looked at last.
@@ -60,6 +68,7 @@
  * @property {Pick<StandIn, "key" | "job">[]} standsIn What the owner was told that the bot's server learns in place of the web app. Empty once the web app learns all of it again.
  * @property {number} noMemoryTs The end of the learning for want of memory that the owner was told of last.
  * @property {Record<string, SideMemory>} bots By the ids of the bots (`@ktrader/core/bots/list`).
+ * @property {Record<string, number>} threads `lateTs` as in `SideMemory`, of the threads in `Facts.threads`.
  * @property {ServerFacts | null} server
  * @property {number} restartedTs When the bot was last started again by itself.
  * @property {string | null} ready The version that the owner was told of.
@@ -82,9 +91,14 @@
  * @property {number | null} startedTs When the owner last pressed Start. Null when nobody can tell.
  * @property {string} [name] What the messages call the bot. Left out for the two in `NAMES`.
  *
+ * @typedef {object} ThreadFacts A thread of paper bots that no watched bot is in.
+ * @property {BotStatus} status The newest one of its bots. They say the same of the thread.
+ * @property {string[]} bots The names of its bots.
+ *
  * @typedef {object} Facts
  * @property {number} now
  * @property {Record<string, SideFacts>} bots By their ids.
+ * @property {Record<string, ThreadFacts> | null} [threads] By their names. Null when nobody can tell.
  * @property {ServerFacts | null} server
  * @property {BotRelease | null} release
  * @property {Health | null} [health]
@@ -107,6 +121,8 @@ const LEFT_MS = { minute: LEARNING_OLD_MS, nights: NIGHT_LEFT_MS }
  * than the last contract. The other way round it is half a day at least.
  */
 const LEFT_TOO_MS = DAY / 2
+/** Messages of Kalshi that are late for longer than this in one spell are news. */
+const MESSAGES_LATE_MS = 60_000
 /** The bot tries to put an end right again and again. After this long it needs a look. */
 const COMEBACK_LATE_MS = 10 * 60_000
 
@@ -135,6 +151,7 @@ const NOTHING = {
   standsIn: [],
   noMemoryTs: 0,
   bots: {},
+  threads: {},
   server: null,
   restartedTs: 0,
   ready: null,
@@ -153,6 +170,7 @@ const NEW_SIDE = {
   ending: null,
   inUse: null,
   isStranded: false,
+  lateTs: 0,
 }
 
 /** What was remembered, or nothing when it cannot be read. @param {string} text @returns {Memory} */
@@ -195,6 +213,70 @@ const nextAfter = (reason) =>
 const REPEATS =
   "The bot goes on by itself each time, and the reason comes back. The next message comes once a run has gone on for an hour, or when the bot does not get back at all."
 
+/** @param {string} id @param {string} name @param {string} about @param {string} title @param {string[]} lines @returns {Message} */
+const messageOf = (id, name, about, title, lines) => ({
+  id: `${id}-${about}`.replaceAll(/[^\w.-]/g, "-"),
+  subject: `ktrader: ${name.replace("The", "the")} ${title}`,
+  text: lines.filter(Boolean).join("\n\n"),
+})
+
+/**
+ * Late messages of Kalshi come in spells. One message stands for all of them until an hour went well.
+ *
+ * @param {string} id
+ * @param {string} name
+ * @param {BotStatus} status
+ * @param {number} toldTs `lateTs` of the memory.
+ * @param {number} now
+ * @param {readonly string[]} [inThread] The names of the bots, when this is about a thread and not about one bot.
+ * @returns {{ lateTs: number, messages: Message[] }}
+ */
+function newsOfLate(id, name, status, toldTs, now, inThread) {
+  const { spell } = status.lateMessages ?? { spell: null }
+  const lastTs = Math.max(toldTs, spell?.lastTs ?? 0)
+  // A bot that is silent, or too old to say it, does not say that all is well.
+  const isWell =
+    status.lateMessages !== undefined && status.heartbeatTs - lastTs >= HOUR
+  if (toldTs > 0)
+    return isWell
+      ? {
+          lateTs: 0,
+          messages: [
+            messageOf(
+              id,
+              name,
+              `hears-in-time-${now}`,
+              "hears Kalshi in time again",
+              [
+                "No message of Kalshi has come late for an hour. You do not have to do anything.",
+              ]
+            ),
+          ],
+        }
+      : { lateTs: lastTs, messages: [] }
+  if (!spell || isWell || spell.lateMs <= MESSAGES_LATE_MS)
+    return { lateTs: 0, messages: [] }
+  const [misses, whose] = inThread
+    ? [
+        `Its bots buy nothing on prices that are too old, so they may miss trades. They are ${listed(inThread)}.`,
+        "The thread",
+      ]
+    : [
+        "It buys nothing on prices that are too old, so it may miss trades.",
+        "The bot's thread",
+      ]
+  return {
+    lateTs: lastTs,
+    messages: [
+      messageOf(id, name, `hears-late-${spell.sinceTs}`, "hears Kalshi late", [
+        `Since ${moment(spell.sinceTs)} Kalshi's messages have reached ${name.replace("The", "the")} late for ${Math.round(spell.lateMs / 1_000)} seconds in all, by up to ${(spell.worstMs / 1_000).toFixed(1)} seconds. ${misses}`,
+        `${whose} had work for ${spell.busy}% of the time since then and a processor for ${spell.processor}%. "What to do when an alarm goes off" in docs/operations.md says what that means.`,
+        "Another message comes when none has been late for an hour.",
+      ]),
+    ],
+  }
+}
+
 /**
  * @param {string} id
  * @param {SideFacts} facts
@@ -208,11 +290,7 @@ function newsOfBot(id, { status, before, startedTs, ...facts }, memory, now) {
   const messages = []
   /** @type {(about: string, title: string, lines: string[]) => void} */
   const say = (about, title, lines) => {
-    messages.push({
-      id: `${id}-${about}`.replaceAll(/[^\w.-]/g, "-"),
-      subject: `ktrader: ${name.replace("The", "the")} ${title}`,
-      text: lines.filter(Boolean).join("\n\n"),
-    })
+    messages.push(messageOf(id, name, about, title, lines))
   }
   const { runId, stopReason, state, note, problem, armedUntil } = status
   const isOn = runId !== null && stopReason === null
@@ -379,6 +457,11 @@ function newsOfBot(id, { status, before, startedTs, ...facts }, memory, now) {
       `The contracts of ${name.replace("The", "the")} are in a part of your Kalshi account that has no money in it. $${(elsewhere / DOLLAR).toFixed(2)} lies in another part, where the bot cannot use it.`,
       `${status.cashStuck ?? "This version of the bot moves no money."} It buys nothing until the money is there. You can move it yourself: ${MOVE_CASH}. After that the bot goes on by itself.`,
     ])
+
+  // What the bot `paper` says here holds for each bot of its thread. `Facts.threads` has the others.
+  const late = newsOfLate(id, name, status, memory.lateTs, now)
+  next.lateTs = late.lateTs
+  messages.push(...late.messages)
   return { memory: next, messages }
 }
 
@@ -407,17 +490,20 @@ function inMaintenance(ts) {
 }
 
 /**
- * What is wrong by the answer about the jobs, as names that stay the same while it lasts.
- * Empty when all is well, and null when this answer cannot say.
+ * What is wrong by the answer about the jobs. Null when this answer is no news either way.
+ * An answer of a web app that is away, shuts the server out or cannot read the jobs'
+ * records is no look at the jobs: it speaks of no name that was told before.
  *
  * @param {HealthAnswer} answer
  * @param {number} ts
- * @returns {{ wrong: string[], says: string[] } | null}
+ * @returns {Found | null}
  */
 function jobsWrong({ status, body }, ts) {
+  const cannotSay = () => true
   if (status === 401 || status === 403)
     return {
       wrong: ["refused"],
+      cannotSay,
       says: [
         "The web app does not accept the secret of the jobs, so nobody can tell how they are doing. JOBS_SECRET in Parameter Store has to be the same as CRON_SECRET in Vercel's settings.",
       ],
@@ -425,20 +511,32 @@ function jobsWrong({ status, body }, ts) {
   if (typeof body?.ok !== "boolean")
     return {
       wrong: ["away"],
+      cannotSay,
       says: [
         `The web app does not answer as it should${status === 0 ? "" : ` (status ${status.toString()})`}, so nobody can tell how the jobs are doing. The bots do not need it to trade. If it works in your browser, look at WEB_ADDRESS in Parameter Store.`,
       ],
     }
   if (body.ok) return { wrong: [], says: [] }
+  // `apps/web/app/api/jobs/health/health.ts` leaves `late` out when it cannot read the records,
+  // and without file storage there are none.
+  if (!Array.isArray(body.late) || texts(body.missing).includes("file_storage"))
+    return { wrong: ["unread"], cannotSay, says: texts(body.problems) }
   const late = texts(body.late)
-  if (late.join() === "minute" && inMaintenance(ts)) return null
+  const isMinuteExcused = late.includes("minute") && inMaintenance(ts)
+  const named = isMinuteExcused ? late.filter((one) => one !== "minute") : late
+  if (isMinuteExcused && named.length === 0) return null
   return {
-    wrong: late.length > 0 ? late : ["other"],
+    // "other" is what no job's name says, such as a full database. Beside a late job
+    // the answer does not tell whether that is there too.
+    wrong: named.length > 0 ? named : ["other"],
+    cannotSay: (name) =>
+      (name === "other" && named.length > 0) ||
+      (name === "minute" && isMinuteExcused),
     says: texts(body.problems),
   }
 }
 
-/** The same for the recorder. @param {HealthAnswer} answer @returns {{ wrong: string[], says: string[] } | null} */
+/** The same for the recorder. @param {HealthAnswer} answer @returns {Found | null} */
 function recorderWrong({ status, body }) {
   // Asked on this server, no answer means that it is down.
   if (body === null && status === 0)
@@ -470,33 +568,47 @@ const HEALTH_NAMES = {
 
 /**
  * Tells what was wrong in two rounds in a row. A deployment or a restart ends one round
- * badly and is no news.
+ * badly and is no news. What was told and is fine in two rounds in a row is forgotten, also
+ * while something else stays wrong: else a job that never gets well would leave every other
+ * one with a single message for good. A round that cannot speak of a name is not one of the two.
  *
  * @param {"jobs" | "recorder"} what
- * @param {{ wrong: string[], says: string[] }} found
+ * @param {Found} found
  * @param {Doubt} memory
  * @param {number} ts
  * @returns {{ memory: Doubt, messages: Message[] }}
  */
-function newsOfHealth(what, { wrong, says }, { last, told }, ts) {
+function newsOfHealth(
+  what,
+  { wrong, says, cannotSay = () => false },
+  { last, told, isOwed = told.length > 0 },
+  ts
+) {
   const { bad, good, more } = HEALTH_NAMES[what]
   if (wrong.length === 0)
     return {
-      memory: { last: [], told: [] },
-      messages:
-        told.length === 0
-          ? []
-          : [
-              {
-                id: `${what}-well-${ts}`,
-                subject: good,
-                text: "What the last message about this named is over. You do not have to do anything.",
-              },
-            ],
+      memory: { last: [], told: [], isOwed: false },
+      messages: !isOwed
+        ? []
+        : [
+            {
+              id: `${what}-well-${ts}`,
+              subject: good,
+              text: "What the last message about this named is over. You do not have to do anything.",
+            },
+          ],
     }
   const fresh = wrong.filter((one) => last.includes(one) && !told.includes(one))
+  const unsaid = told.filter((one) => !wrong.includes(one) && cannotSay(one))
+  // It stands in the next round's `last`, so one good round after this one forgets nothing.
+  const next = [...wrong, ...unsaid]
+  const open = told.filter((one) => next.includes(one) || last.includes(one))
   return {
-    memory: { last: wrong, told: [...told, ...fresh] },
+    memory: {
+      last: next,
+      told: [...open, ...fresh],
+      isOwed: isOwed || fresh.length > 0,
+    },
     messages:
       fresh.length === 0
         ? []
@@ -666,7 +778,7 @@ function newsOfWebApp({ body }, heard) {
  */
 export function newsFor(
   memory,
-  { now, bots, server, release, health, learning }
+  { now, bots, threads = null, server, release, health, learning }
 ) {
   /** @type {Memory} */
   const next = { ...memory, bots: { ...memory.bots } }
@@ -696,6 +808,16 @@ export function newsFor(
       })
     if (isRestart) next.restartedTs = now
     next.server = server
+  }
+
+  // Only the threads that are there now: one that is gone never hears in time again.
+  if (threads) next.threads = {}
+  for (const [id, { status, bots: names }] of Object.entries(threads ?? {})) {
+    const name = `The thread ${id} of paper bots`
+    const toldTs = memory.threads[id] ?? 0
+    const news = newsOfLate(id, name, status, toldTs, now, names)
+    next.threads[id] = news.lateTs
+    messages.push(...news.messages)
   }
 
   for (const [id, facts] of Object.entries(bots)) {

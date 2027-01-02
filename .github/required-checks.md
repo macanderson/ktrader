@@ -10,15 +10,15 @@ Settings, Rules, Rulesets, New branch ruleset. Target: the default branch. Turn 
 - **Require a pull request before merging**, with 0 approvals. Nobody can approve their own.
 - **Require status checks to pass**, with these seven names:
 
-| Check                           | What it proves                                                                           |
-| ------------------------------- | ---------------------------------------------------------------------------------------- |
-| `Lint, type-check, test, build` | Lint with the import rules, types, unit tests, build, and the rules in `.github/checks/` |
-| `Browser tests`                 | All parts of the browser tests passed, on the production build                           |
-| `The AWS templates`             | Both servers' templates are valid. Each server reads only the keys of what runs on it    |
-| `New dependencies`              | A pull request adds no package with a known serious hole                                 |
-| `No secrets`                    | The new commits hold no key                                                              |
-| `The recorder's image`          | The image builds, starts, refuses to run without a key, and is replaced when it fails    |
-| `The bot's image`               | The same for the bot, and its sign of life                                               |
+| Check                           | What it proves                                                                                                                                    |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Lint, type-check, test, build` | Lint with the import rules, types, unit tests, those of `research/`, build, the rules in `.github/checks/`, and the migrations on a real Postgres |
+| `Browser tests`                 | All parts of the browser tests passed, on the production build                                                                                    |
+| `The AWS templates`             | Both servers' templates are valid. Each server reads only the keys of what runs on it                                                             |
+| `New dependencies`              | A pull request adds no package with a known serious hole                                                                                          |
+| `No secrets`                    | The new commits hold no key                                                                                                                       |
+| `The recorder's image`          | The image builds, starts, refuses to run without a key, and is replaced when it fails                                                             |
+| `The bot's image`               | The same for the bot, and its sign of life                                                                                                        |
 
 - **Require branches to be up to date before merging**. Two pull requests can each be green
   and break `main` together. With this on, the second one is tested again with the first in it.
@@ -34,9 +34,10 @@ that passed everything else.
 
 A check can only be chosen after it has run once, so merge the pull request that adds it first.
 
-No check here looks at the live database: CI has no login for it. A merge applies its own
-migrations in the production build on Vercel. When one fails, the build fails and the
-version before stays live. `packages/db/scripts/README.md` says more.
+No check here looks at the live database: CI has no login for it. A merge applies no
+migration, and neither does a build on Vercel: `ktrader-web update <commit>` on the backend's
+servers does, before that version starts. When one fails, the version before stays live.
+`packages/db/scripts/README.md` says more.
 
 ## 2. Turn on the dependency graph
 

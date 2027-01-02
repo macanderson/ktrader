@@ -351,6 +351,22 @@ describe("why nothing is proposed for a place", () => {
     }
   })
 
+  it("says that the newer days are kept unseen before it speaks of an old or a short test", () => {
+    for (const other of [
+      "sealed",
+      "too_old",
+      null,
+      { ...better, held: 5 },
+    ] as const) {
+      const sealed = [{ kind: "tests_sealed", series: AT }]
+      expect(why({ evidence: each("sealed", other) })).toEqual(sealed)
+      expect(why({ evidence: each(other, "sealed") })).toEqual(sealed)
+    }
+    expect(why({ evidence: each(same, "sealed") })).toEqual([
+      { kind: "none_better", compared: 1, notCompared: 1 },
+    ])
+  })
+
   it("names the better version that the engine of the bot cannot trade", () => {
     const canTrade = (rule: Rule) => rule !== BETTER.rule
     expect(why({ evidence: each(better, same), canTrade })).toEqual([
@@ -385,6 +401,11 @@ describe("why nothing is proposed for a place", () => {
       series: "KXSOL15M",
     })
     expect(reason("too_old", short(9))).toMatchObject({ series: AT })
+    for (const other of ["too_old", short(9), better] as const) {
+      const kind = "tests_sealed"
+      expect(reason("sealed", other)).toEqual({ kind, series: AT })
+      expect(reason(other, "sealed")).toEqual({ kind, series: "KXSOL15M" })
+    }
     // Solana cannot make up for Bitcoin any more.
     for (const sol of [short(14), "too_old", better] as const)
       expect(reason(same, sol)).toEqual({

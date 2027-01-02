@@ -1,4 +1,4 @@
-/** Each reason for which nothing is proposed, on the Strategies page and in `strategies_list`, from the same stored documents. */
+/** Each reason for which nothing is proposed, on the Strategies page and in `strategies_list`, from the same stored documents. Ethereum, because an agent reads no sealed day of Bitcoin. */
 import { DEFAULT_LIMITS, type Rule } from "@ktrader/core"
 import { findVersion } from "@ktrader/core/strategy/catalog"
 import { assignSet, type DocumentStore, writeBotStatus } from "@ktrader/db"
@@ -43,7 +43,17 @@ beforeEach(() => {
 /** Tests on a series in which the later one of the versions won more of its trades. */
 const followed = (
   ids: readonly string[],
-  { days = 30, series = "KXBTC15M" as const, late = 0, more = 1 } = {}
+  {
+    days = 30,
+    series = "KXETH15M",
+    late = 0,
+    more = 1,
+  }: {
+    days?: number
+    series?: "KXETH15M" | "KXBTC15M"
+    late?: number
+    more?: number
+  } = {}
 ) =>
   saveStrategies(tools.store, OWNER, series, {
     through: NOW - late * DAY,
@@ -134,11 +144,11 @@ describe("why nothing is proposed for a bot", () => {
       "The one version that could be compared did not do clearly better.",
       async () => {
         await followed([ON_DUTY.id, BETTER.id], { more: 0 })
-        await onDuty(["btc", ON_DUTY.rule, "KXBTC15M"])
+        await onDuty(["eth", ON_DUTY.rule, "KXETH15M"])
       },
       {
         strategy: "Learned odds 4",
-        contracts: ["Bitcoin"],
+        contracts: ["Ethereum"],
         versions: { compared: 1, notCompared: expect.any(Number) as number },
       },
     ],
@@ -147,7 +157,7 @@ describe("why nothing is proposed for a bot", () => {
       "Too few shared days to compare: 13 of 28.",
       async () => {
         await followed([ON_DUTY.id, BETTER.id], { days: 14 })
-        await onDuty(["btc", ON_DUTY.rule, "KXBTC15M"])
+        await onDuty(["eth", ON_DUTY.rule, "KXETH15M"])
       },
     ],
     [
@@ -156,32 +166,32 @@ describe("why nothing is proposed for a bot", () => {
       async () => {
         // The other versions of the strategy have no test at all.
         await followed([ON_DUTY.id, BETTER.id], { late: 5 })
-        await onDuty(["btc", ON_DUTY.rule, "KXBTC15M"])
+        await onDuty(["eth", ON_DUTY.rule, "KXETH15M"])
       },
     ],
     [
       "no_other_version",
       "There is no other version that would fit.",
-      () => onDuty(["btc", ALONE.rule, "KXBTC15M"]),
+      () => onDuty(["eth", ALONE.rule, "KXETH15M"]),
       { strategy: "First to 30¢ 1" },
     ],
     [
       "not_in_catalog",
       "A rule of your own has no other versions to compare it with.",
-      () => onDuty(["btc", OWN, "KXBTC15M"]),
+      () => onDuty(["eth", OWN, "KXETH15M"]),
       { strategy: "A rule of your own" },
     ],
     [
       "no_series",
       "The bot's plan names no contracts for it, so there is no test to compare.",
-      () => onDuty(["btc", ON_DUTY.rule]),
+      () => onDuty(["eth", ON_DUTY.rule]),
     ],
     [
       "bot_too_old",
       'Learned odds 12 did clearly better, but the bot on your server is too old for it. Update the bot first with "Move both bots" on the Bot page.',
       async () => {
         await followed([ON_DUTY.id, BETTER.id])
-        await onDuty(["btc", ON_DUTY.rule, "KXBTC15M"])
+        await onDuty(["eth", ON_DUTY.rule, "KXETH15M"])
         await writeBotStatus(tools.store, PAPER, {
           ...botStatus("paper"),
           engine: 1,
@@ -255,18 +265,18 @@ describe("why nothing is proposed for a bot", () => {
   it("counts the reasons of a bot that has several, and lists each strategy behind the icon", async () => {
     await followed([ON_DUTY.id, BETTER.id], { more: 0 })
     await onDuty(
-      ["btc", ON_DUTY.rule, "KXBTC15M"],
-      ["alone", ALONE.rule, "KXBTC15M"],
-      ["own", OWN, "KXETH15M", "KXSOL15M"]
+      ["eth", ON_DUTY.rule, "KXETH15M"],
+      ["alone", ALONE.rule, "KXETH15M"],
+      ["own", OWN, "KXBTC15M", "KXSOL15M"]
     )
     const { line, told: found } = await told()
     expect(line).toContain(
       "No suggestion for the paper bot. Of 3 strategies: no better version among those compared so far for 1, nothing to compare for 2."
     )
     for (const words of [
-      "Learned odds 4 on Bitcoin: The one version that could be compared",
-      "First to 30¢ 1 on Bitcoin: There is no other version",
-      "A rule of your own on Ethereum, Solana: A rule of your own has no",
+      "Learned odds 4 on Ethereum: The one version that could be compared",
+      "First to 30¢ 1 on Ethereum: There is no other version",
+      "A rule of your own on Bitcoin, Solana: A rule of your own has no",
     ])
       expect(line).toContain(words)
     expect(found.map(({ reason }) => reason)).toEqual([
@@ -278,35 +288,55 @@ describe("why nothing is proposed for a bot", () => {
 
   it("says it of the rest where one strategy has a proposal, and nothing where all have one", async () => {
     await followed([ON_DUTY.id, BETTER.id])
-    await onDuty(["btc", ON_DUTY.rule, "KXBTC15M"])
+    await onDuty(["eth", ON_DUTY.rule, "KXETH15M"])
     expect(await told()).toEqual({ line: "", told: [] })
     await onDuty(
-      ["btc", ON_DUTY.rule, "KXBTC15M"],
-      ["alone", ALONE.rule, "KXBTC15M"]
+      ["eth", ON_DUTY.rule, "KXETH15M"],
+      ["alone", ALONE.rule, "KXETH15M"]
     )
     // One is left, so the line names it.
     expect((await told()).line).toContain(
-      "No suggestion for First to 30¢ 1 on Bitcoin, which the paper bot trades. There is no other version"
+      "No suggestion for First to 30¢ 1 on Ethereum, which the paper bot trades. There is no other version"
     )
     await onDuty(
-      ["btc", ON_DUTY.rule, "KXBTC15M"],
-      ["alone", ALONE.rule, "KXBTC15M"],
-      ["eth", ALONE.rule, "KXETH15M"]
+      ["eth", ON_DUTY.rule, "KXETH15M"],
+      ["alone", ALONE.rule, "KXETH15M"],
+      ["btc", ALONE.rule, "KXBTC15M"]
     )
     const { line } = await told()
     expect(line).toContain(
       "No suggestion for the other strategies of the paper bot. There is no other version that would fit."
     )
     expect(line).toContain(
-      "(i) First to 30¢ 1 on Bitcoin; First to 30¢ 1 on Ethereum: There is no other version that would fit."
+      "(i) First to 30¢ 1 on Ethereum; First to 30¢ 1 on Bitcoin: There is no other version that would fit."
     )
+  })
+
+  it("tells an agent that Bitcoin's newest tests are kept unseen, and compares them for a person", async () => {
+    await followed([ON_DUTY.id, BETTER.id], { series: "KXBTC15M" })
+    await onDuty(["btc", ON_DUTY.rule, "KXBTC15M"])
+    const words =
+      "The newest tests are kept unseen for agents until the January test has its result, so nothing can be compared."
+    const { line, told: found } = await told()
+    expect(found).toMatchObject([{ reason: "tests_sealed", why: words }])
+    expect(line).toContain(words)
+
+    const { bot } = tools
+    tools.bot = async (side) => ({ ...(await bot(side)), caller: "person" })
+    const [paper, real] = await Promise.all([
+      tools.bot("paper"),
+      tools.bot("real"),
+    ])
+    const { proposals, noProposals } = await readStrategiesPage({ paper, real })
+    expect(proposals).toHaveLength(1)
+    expect(noProposals.filter(({ side }) => side === "paper")).toEqual([])
   })
 
   it("keeps what has to be done in sight beside other reasons", async () => {
     await followed([ON_DUTY.id, BETTER.id])
     await onDuty(
-      ["btc", ON_DUTY.rule, "KXBTC15M"],
-      ["alone", ALONE.rule, "KXBTC15M"]
+      ["eth", ON_DUTY.rule, "KXETH15M"],
+      ["alone", ALONE.rule, "KXETH15M"]
     )
     await writeBotStatus(tools.store, PAPER, {
       ...botStatus("paper"),
@@ -315,10 +345,10 @@ describe("why nothing is proposed for a bot", () => {
     const { line } = await told()
     const [inSight, behind] = line.split(ICON)
     expect(inSight).toContain(
-      'Of 2 strategies: the bot is too old for a better version of 1, nothing to compare for 1. Learned odds 4 on Bitcoin: Learned odds 12 did clearly better, but the bot on your server is too old for it. Update the bot first with "Move both bots" on the Bot page.'
+      'Of 2 strategies: the bot is too old for a better version of 1, nothing to compare for 1. Learned odds 4 on Ethereum: Learned odds 12 did clearly better, but the bot on your server is too old for it. Update the bot first with "Move both bots" on the Bot page.'
     )
     expect(behind?.trim()).toBe(
-      "First to 30¢ 1 on Bitcoin: There is no other version that would fit."
+      "First to 30¢ 1 on Ethereum: There is no other version that would fit."
     )
   })
 })

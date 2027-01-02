@@ -9,12 +9,13 @@ import {
   type DocumentStore,
   memoryStore,
   NO_SIGNALS,
+  readSignals,
   saveBotHistory,
   type Viewer,
 } from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
 import { openTestDatabase } from "@ktrader/db/testing/database"
-import { describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   LEAST_LOOKS,
@@ -26,6 +27,14 @@ import {
   readOffers,
 } from "./book-offers"
 import { lookAt, writeLines, writeLooks } from "./testing/looks"
+
+const seal = vi.hoisted(() => ({ result: null as string | null }))
+vi.mock("./jobs/seal-lifted", () => ({
+  get JANUARY_TEST_RESULT() {
+    return seal.result
+  },
+}))
+beforeEach(() => void (seal.result = null))
 
 const VIEWER: Viewer = { userId: "owner", role: "owner" }
 const PAPER: BotOwner = { ...VIEWER, side: "paper" }
@@ -206,6 +215,54 @@ describe("measureOffers", () => {
     await measure(store)
     await expect(measure(store, asleep)).rejects.toThrow("asleep")
     expect((await read(store)).KXBTC15M).toHaveLength(LEAST_LOOKS)
+  })
+})
+
+describe("the sealed weeks of Bitcoin's 15-minute windows", () => {
+  const SEALED = Date.UTC(2026, 11, 6)
+  /** `LEAST_LOOKS` in one window that closes then. */
+  const closing = (closeTs: number, size: number, ticker = "KXBTC15M-X") =>
+    many(LEAST_LOOKS, (n) => lookAt("run-1", n, size, { closeTs, ticker }))
+
+  it("are neither measured nor saved, and everything else is", async () => {
+    const store = memoryStore()
+    await writeLines(store, PAPER, [
+      ...closing(SEALED, 200, "KXBTC15M-A"),
+      ...closing(SEALED + 1, 777, "KXBTC15M-B"),
+      ...closing(SEALED + 1, 300, "KXETH15M-X"),
+      ...closing(SEALED + 1, 400, "KXBTCD-X"),
+    ])
+    const open = {
+      KXBTC15M: many(LEAST_LOOKS, () => 200),
+      KXETH15M: many(LEAST_LOOKS, () => 300),
+      KXBTCD: many(LEAST_LOOKS, () => 400),
+    }
+    expect(await measure(store)).toEqual(open)
+    expect(await read(store)).toEqual(open)
+    const saved = (await looksDocument(VIEWER).load(store)).value
+    expect(JSON.stringify(saved)).not.toContain("777")
+    // The log that the bot itself reads has them all.
+    expect((await readSignals(store, PAPER, 1)).length).toBe(4 * LEAST_LOOKS)
+  })
+
+  it("are left out of a document that does not say when a market closes", async () => {
+    const store = memoryStore()
+    const looks = many(LEAST_LOOKS, () => ({ size: 777, runs: ["run-1"] }))
+    await looksDocument(VIEWER).save(store, {
+      ts: NOW,
+      looks: { KXBTC15M: looks, KXETH15M: looks },
+    })
+    expect(Object.keys(await read(store))).toEqual(["KXETH15M"])
+    seal.result = "made up"
+    expect(Object.keys(await read(store))).toEqual(["KXBTC15M", "KXETH15M"])
+  })
+
+  it("count from the next measurement on once the result of the test is recorded", async () => {
+    const store = memoryStore()
+    await writeLines(store, PAPER, closing(SEALED + 1, 777))
+    expect(await measure(store)).toEqual({})
+    seal.result = "made up"
+    expect((await measure(store)).KXBTC15M).toHaveLength(LEAST_LOOKS)
   })
 })
 

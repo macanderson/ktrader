@@ -129,7 +129,8 @@ function standing({ startedTs, isOver, problem, changes }: WakeShown): string {
 }
 
 function Wake({ wake, isOpen }: { wake: WakeShown; isOpen: boolean }) {
-  const { startedTs, alarms, report, problem, changes, costDollars } = wake
+  const { startedTs, alarms, isResearch, report, problem, changes } = wake
+  const { costDollars } = wake
   return (
     <details open={isOpen} className="group">
       <summary className="relative flex cursor-pointer flex-wrap items-baseline gap-x-4 gap-y-1 py-3 pr-11 pl-4 md:pr-12 md:pl-5">
@@ -142,7 +143,11 @@ function Wake({ wake, isOpen }: { wake: WakeShown; isOpen: boolean }) {
         </h3>
         {startedTs !== null && (
           <span className="text-ui text-muted-foreground">
-            {alarms.length > 0 ? `Alarm: ${alarms.join(", ")}` : "Daily"}
+            {alarms.length > 0
+              ? `Alarm: ${alarms.join(", ")}`
+              : isResearch
+                ? "Research"
+                : "Daily"}
           </span>
         )}
         <span className="text-ui text-muted-foreground tabular-nums md:ml-auto">

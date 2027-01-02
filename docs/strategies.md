@@ -101,8 +101,8 @@ engine 2 knows an order that pays up to the edge, engine 3 an order that bids fi
 4 a size of any height and any number of buys per contract, engine 5 odds from the
 numbers that are learned again each night, engine 6 the market `ladder`, an hour of price
 levels, engine 7 a first bid that stands one price step below the offer and a rule with
-a highest edge, and engine 8 a turn that waits for its minute. `engineNeeded` says which
-engine a rule needs.
+a highest edge, engine 8 a turn that waits for its minute, engine 9 a stop line
+(`exit.stopLine`), and engine 10 a pace (`pace`). `engineNeeded` says which engine a rule needs.
 
 A bot checks its commands with the schema of its own code. With one number or field in the
 rule that this schema does not take, the bot can read none of its commands: it goes on by
@@ -115,6 +115,27 @@ and never trades, a rule that its engine cannot work out:
   (`engineGap`). It says which engine the strategy needs and which one the bot has, and
   that the bot is updated first, with "Move both bots" on the Bot page.
 - The bot starts no plan that needs a newer engine than its own code has (`planProblem`).
+
+## The stop line
+
+`exit.stopLine` is a price in cents. Once the best bid for the side that a rule holds is at
+the line or below it, the rule sells everything it holds on that market, whatever it paid:
+an order that fills at once or not at all, up to 5 cents below the bid, asked again every
+second until nothing is left (`leaveAtLine` in `packages/core/src/sim/rule-engine.ts`).
+After that it buys nothing more on that market.
+
+- It is the one way out before the result that a rule that buys in turns (`every`) can have.
+  `exit.stop` counts cents below the price paid, and a rule in turns has no one price.
+- The line has to be below `filters.price.min`: `parseRule` refuses a rule that would sell
+  what it has just bought.
+- Left out, a rule trades as before and keeps its hash. A rule with a line needs engine 9.
+- The bot looks every 250 ms and sells at the first look with the bid at the line, also
+  while the coin's index is away. A backtest on bars sees the bid only at the end of each
+  bar, and sells at that bid: with bars of a minute it sells later and lower than the bot.
+
+The owner decided on 31 December 2026 that the favorites above 98¢ are sold at 65¢, on
+paper and with real money: `above-98@3` (`ABOVE_98_STOP_65`). The number is the owner's.
+The session that built it could reserve no ADR number, so this paragraph is the record.
 
 ## The numbers behind the odds
 
@@ -163,7 +184,7 @@ pages and in the tests.
 
 `versionOf(rule)` finds the strategy version that a rule belongs to, whatever its size.
 `runsByStrategy` in `results.ts` sorts a bot's runs by it, and `advanceStrategies` in
-`packages/live` follows every strategy version on Kalshi's prices. `docs/architecture.md`
+`packages/live` follows the strategy versions on Kalshi's prices. `docs/architecture.md`
 says how.
 
 ## The list and what the owner deletes
@@ -242,7 +263,9 @@ from before the scores.
 Every strategy of the catalog is tested on every saved dataset without anybody asking
 (`docs/jobs.md`, "The scores job"). The Strategies page sorts by those scores inside each
 asset class (`shelvesOf` in `apps/web/components/strategies/shelf.ts`). Among equal K Profit
-Scores the one that made more stands first (`byKProfit`). The page of a version shows the newer of the
+Scores the one that made more stands first (`byKProfit`). Those without scores follow (`byRank` in
+`packages/core/src/strategy/rank.ts`): by what one contract made where a strategy traded on
+20 days or more, then the rest, which get no place. Each says why it has no scores (`nightLacks`). The page of a version shows the newer of the
 nightly test and the last backtest, and says which it is.
 
 **A set of strategies has scores of its own.** Those of its strategies do not tell them: in
@@ -295,6 +318,51 @@ engine 7, and one that pays up to the edge needs engine 2. A
 bot with an older engine would refuse the rule and end its run, so it is never given one:
 "Strategy versions" above says how.
 
+## The pace of a rule
+
+Every bot hears each change of the book, each trade and each index reading, and can decide, send, move and cancel
+within a fraction of a second ("Decisions at every change" in `docs/bot.md`). How often a rule uses that is its
+**pace**, and the pace is part of the strategy version (`Rule.pace` in `packages/core/src/rule.ts`): a rule earned what
+it earned at the pace it was tested at. The same rule at another pace is a new version with a hash of its own.
+
+| Field     | `turn`                                                         | `change`                                                                  |
+| --------- | -------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `entries` | Decides once at the start of each turn (`every`)               | The first change in the turn that the rule wants to buy at takes the turn |
+| `exits`   | Looks at the stop line once a turn. A first bid waits its time | Both at every change. A first bid goes as soon as its signal is gone      |
+
+- `perMinute` caps the orders and cancels on one market in a minute. Only what buys is held back, and only as a whole:
+  an order goes out when there is room for its cancel too. Sales and cancels always go, and they count.
+- `moveBy` (cents) moves a waiting order up once others bid so much more. Without it the order stays.
+- A turn stays one purchase at most, and `maxEntries` and `cooldown` count as before, so a faster pace cannot buy one
+  window again and again. The change that the faster rule buys at is judged by what is known then, and its last order
+  goes out early enough to be over when the next turn begins.
+- A rule without `pace` is from before it, and trades as it always did: once a turn, its stop line at every look. The
+  field is not written then, so no hash moves. `sim/published-looks.test.ts` holds every published rule to the
+  decisions that it made before there was a pace.
+- A backtest refuses a rule that follows every change (`barsProblem`): a bar of a minute does not show what happened
+  inside it. It is tried on paper, against the same rule in turns.
+
+**With real money a rule at every change waits for its test.** The bot with real money has the same engine, and it
+refuses such a rule until that rule has passed side by side with itself in turns. The server refuses to assign or to
+start it, `pnpm bot:run` refuses it, and the bot refuses it once more for itself. A run that is on one already, as
+after a version from before the gate came back, closes what it holds and opens nothing. Paper and the demo exchange
+are open. One function decides: `paceProblem` in `packages/core/src/strategy/pace-gate.ts`. To open it for one rule:
+
+1. Two paper bots trade the rule at both paces, set up alike, until the number of windows that its experiment fixed.
+   `bot_review` of the fast one `--against` the slow one gives `windowByWindow`, which is read once, at the end.
+2. `experiment_record_result` writes the result down.
+3. When it met its bar, a pull request adds the rule's `bodyHash` and the experiment to `PASSED`. It moves no bot.
+4. Once that code runs on the bot's server, the version is chosen for the bot like any other.
+
+`pace-test@1` to `@4` are two such pairs: `@1` and `@2` differ only in when they buy, `@3` and `@4` only in when they
+get out. They are there to compare paces and nobody says that they earn. Every other rule gets its own version at the
+new pace, its own pair and its own line in `PASSED`.
+
+Decided by the owner on 2 January 2027 (no ADR number: cloud session): one engine for paper and real money and no
+switch, the pace is part of the version, and this one gate. ADR 0002 says that no limit of the code's own stands
+between the owner and a trade. The owner asked for this exception. Turned down: an engine of its own for paper, a
+setting of the bot, which would change what a published version does, and a mode that switches itself off under load.
+
 ## Favorites above 98¢
 
 `above-98@1`, the rule in `packages/core/src/rules/above-98.ts`, for the 15-minute markets.
@@ -312,6 +380,8 @@ price step below the offer, for 5 seconds, and what is left is bought up to the 
 that had the edge when the turn began. One purchase in a window means a purchase here and not
 a try: a turn that bought nothing leaves the next minute free to buy, and one that bought a
 part is the purchase of that window.
+
+`above-98@3` buys as `above-98@2` does and has a stop line at 65¢ ("The stop line" below).
 
 Its price band starts where the band of the favorites in "Learned odds" ends. So in a plan with
 both as legs, the two never decide at the same price. A contract counts for the leg that sent
@@ -413,7 +483,8 @@ The page of a version and the Backtest page show one block for a strategy
   strategy that ordered it, because the id of every order names it (`listLegTallies` in
   `packages/db`). A stop sells what is held in one order that names no strategy. That sale
   is shared out among the strategies that held it, in the order of the plan (`legRuns` in
-  `packages/core/src/strategy/run-legs.ts`).
+  `packages/core/src/strategy/run-legs.ts`). Only runs of the same bot and mode count as holding
+  it, so the sale of one account never closes contracts of another.
 - **Live against the test.** `compareWithTest` in `compare.ts` holds the two averages
   against each other. A bot is behind or ahead only when the difference is larger than both
   margins together, which add up as squares. With fewer than 30 trades or 5 days on either
@@ -476,7 +547,9 @@ still tested on the past, or after the nightly job has failed for days.
   its own. "None did clearly better" means that the others were compared and fell short of the
   bar, and it always says how many could not be compared yet. "Too few shared days" and tests
   that end "more than 3 days back" mean that nobody can tell yet. The second one wins where
-  both are true, because waiting does not mend a nightly job that has stopped. The other
+  both are true, because waiting does not mend a nightly job that has stopped. An agent can also
+  read that the newest tests are "kept unseen": it gets no sealed day of Bitcoin's 15-minute
+  markets, so its tests end before them ("The sealed weeks" in `docs/jobs.md`). The other
   reasons: no version may take the place, the rule is the owner's own, the bot is too old for
   the better version, or the bot, its plan or the tests could not be read.
   `apps/web/app/strategies/no-proposal.ts` writes the words once. The page shows them in one

@@ -177,6 +177,7 @@ function rowsFor(
         floorStrike,
         index: null,
         indexSource: "official",
+        spot: { price: floorStrike + 12, venue: "kraken", ts },
         bid: offer - 200,
         ask: offer,
         model: clamp(model + drift),
@@ -384,9 +385,17 @@ export async function sampleSources(name: string): Promise<Sources> {
       sample: name,
       now,
       viewer: await getViewer(),
+      caller: "person",
       store: brokenStore,
       openDb: noAnswer,
     }
   const { viewer, db, store } = await records(name)
-  return { sample: name, now, viewer, store, openDb: () => Promise.resolve(db) }
+  return {
+    sample: name,
+    now,
+    viewer,
+    caller: "person",
+    store,
+    openDb: () => Promise.resolve(db),
+  }
 }

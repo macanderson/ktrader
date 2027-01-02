@@ -15,10 +15,13 @@ start others with `coding-session`.
 | `src/sessions.ts`        | The sessions: places, messages, stop, going on after a restart, waking       |
 | `src/messages.ts`        | How messages get into a turn: in its prompt, or while it runs                |
 | `src/turn.ts`            | One turn of `stella`, and what its events mean                               |
+| `src/cost.ts`            | What an answer counts, also when nobody said its cost                        |
 | `src/watch.ts`           | What GitHub says about a pull request: checks, conflict, deploys             |
 | `src/checkout.ts`        | A session's checkout, made again from its branch when it is gone             |
 | `src/door.ts`            | The two doors: one with the password behind CloudFront, one for the sessions |
 | `src/github.ts`          | Signs in as the GitHub App, a new key every hour                             |
+| `src/issues.ts`          | `POST /issues`: GitHub issues for the in-app agent                           |
+| `src/issues-github.ts`   | Its requests to GitHub, with a token for the issues of one repository        |
 | `src/secrets.ts`         | Keys from Parameter Store, read again every minute                           |
 | `src/prompt.ts`          | What a new session is told                                                   |
 | `bin/coding-session.mjs` | The command with which a session starts and reads others                     |
@@ -39,11 +42,24 @@ key gets a limit of its own at the provider. All sessions share one user: they a
 and not separated from each other. Hooks and tools that a repository brings run only when its owner
 is in `CODING_TRUSTED`.
 
+## Decisions without a record
+
+They wait for a record in `docs/adr`. Both: 31 December 2026, decided by an agent and not by the
+owner, no ADR number: cloud session.
+
+- **A turn ends after 55 minutes** (`CODING_TURN_MINUTES`). Before, a hung turn kept its place and
+  its checkout for ever. The number is not from ktrader: it is Stella's own limit for a work turn,
+  `DEFAULT_WORK_TURN_TIMEOUT_SECS` (3300) in `crates/stella-cli` at v0.9.539.
+- **An answer without a reported cost counts at the purse's cautious price** (`assumedCost` in
+  `packages/agent/src/claude.ts`). Stella sends `cost_usd: 0` when it knows no price, so free and
+  unknown look the same here. A model that is really free is therefore counted too dear.
+
 ## Set it up
 
 1. `terraform/run.sh stella apply`, with Terraform 1.17 and rights in AWS. CloudFront takes about
    15 minutes. Then `curl "$(terraform/run.sh stella output -raw url)/healthz"` answers.
-2. **A GitHub App** for Stella to act as. Open this address, press Create, then "Generate a private
+2. **A GitHub App** for Stella to act as. The app that runs today is `k-trader-shepherd`,
+   installed on the owner's account. Open this address, press Create, then "Generate a private
    key", and install the app on the repositories that it may work on:
 
    ```text
@@ -86,6 +102,12 @@ or after a fault: `terraform/run.sh stella apply -replace=aws_instance.stella`. 
 sessions moves to the new one, and CloudFront follows. The server is silent for about four minutes,
 and the whole apply takes about 12.
 
+## When a turn hangs
+
+`CODING_TURN_MINUTES` in `deploy/units/stella.service` ends a turn that runs longer. Its session is
+then `failed` with "The turn timed out", its place goes to the next one, and `tidy` may delete its
+checkout. A message lets it go on where it stopped.
+
 ## When it is silent
 
 The alarm comes when `/healthz` failed or a disk was 95% full for ten of fifteen minutes.
@@ -111,4 +133,5 @@ Public prices for us-east-2 on 31 December 2026, a month:
 | Two disks, 140 GB `gp3` together | $11   |
 | One public IPv4 address          | $4    |
 
-The models come on top, and each session shows what it spent.
+The models come on top, and each session shows what it spent. An answer whose cost nobody reported
+counts at a cautious price, and `isCostReported` of the session is false from then on.

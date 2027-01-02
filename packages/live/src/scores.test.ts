@@ -33,7 +33,7 @@ describe("scores that were made by another way of scoring", () => {
       },
       seen,
     })
-    const record = await readScores(store, OWNER, "btc-15m")
+    const record = await readScores(store, OWNER, "btc-15m", "person")
     expect(record).toEqual({ strategies: { now: line }, seen })
     const { value } = await scoresDocument(OWNER, "btc-15m").load(store)
     expect(namesOf(value?.strategies)).toEqual(["later", "now", "old"])
@@ -48,7 +48,9 @@ describe("scores that were made by another way of scoring", () => {
     await setScoresDocument(OWNER).save(store, {
       sets: { old: { ...line, scoring: SET_SCORING - 1 }, now: line },
     })
-    expect(await readSetScores(store, OWNER)).toEqual({ sets: { now: line } })
+    expect(await readSetScores(store, OWNER, "person")).toEqual({
+      sets: { now: line },
+    })
     const { value } = await setScoresDocument(OWNER).load(store)
     expect(namesOf(value?.sets)).toEqual(["now", "old"])
   })

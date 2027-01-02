@@ -31,7 +31,7 @@ export interface Surroundings {
 export const EXIT = { done: 0, failed: 1, usage: 2 } as const
 
 /** The owner's own ktrader. Its address is public, on the page of the repository. */
-const OWNERS = "https://ktrader-alpha.vercel.app"
+const OWNERS = "https://api.ktrader.app"
 
 const HELP = `ktrader <command> [--flag value]
 
@@ -42,14 +42,15 @@ const HELP = `ktrader <command> [--flag value]
                                      JSON for a program
 
 Every command happens at once, also with real money.
-The token is the value of AGENT_ACCESS_TOKEN in Vercel. Save it in ~/.config/ktrader/token,
+The token is the value of AGENT_ACCESS_TOKEN at the backend. Save it in ~/.config/ktrader/token,
 which only you may read (chmod 600), or in the file that KTRADER_TOKEN_FILE names, or
 set KTRADER_TOKEN. A cloud session needs none of them: its network adds the saved token.
+KTRADER_AGENT names you in the record of changes. Unless given: the id of a cloud session, or cli.
 KTRADER_URL only for another address than ${OWNERS}.
 Exit code: 0 done, 1 failed, 2 wrong use.`
 
 const NO_TOKEN = `ktrader does not know this caller. On your own computer, save the value of
-AGENT_ACCESS_TOKEN in Vercel in ~/.config/ktrader/token. In a cloud session, save it as a network
+AGENT_ACCESS_TOKEN at the backend in ~/.config/ktrader/token. In a cloud session, save it as a network
 secret of the environment for this host. docs/agent.md says how.`
 
 /** Vercel's own login stands before the whole site and answers in ktrader's place. */
@@ -103,6 +104,12 @@ function describe({ name, title, description, input }: Listed): string {
   return [`${name}: ${title}`, description, ...flags].join("\n")
 }
 
+/** Who the record of changes says it was. Only letters that a header can hold. */
+const agentIn = (env: Surroundings["env"]): string =>
+  (env.KTRADER_AGENT?.trim() || env.CLAUDE_CODE_REMOTE_SESSION_ID || "")
+    .replace(/[^\x20-\x7e]+/g, "")
+    .trim()
+
 export async function run(
   words: readonly string[],
   { env, home, isTerminal, send, out, err }: Surroundings
@@ -117,6 +124,7 @@ export async function run(
     if (!base || (base.protocol !== "https:" && !isHere))
       throw new Problem("KTRADER_URL has to begin with https://.")
     const isCommand = body !== undefined
+    const agent = agentIn(env)
     const token = await tokenOf(env, home)
     let answer: Response
     try {
@@ -129,6 +137,7 @@ export async function run(
           Accept: "application/json",
           "Content-Type": "application/json",
           "X-Ktrader-Client": "cli",
+          ...(agent && { "X-Ktrader-Agent": agent }),
         },
         ...(isCommand && { body: JSON.stringify(body) }),
       })

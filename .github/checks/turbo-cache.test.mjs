@@ -169,30 +169,33 @@ describe("a test that reads outside its package", () => {
     assert.deepEqual([...new Set(found.map(({ file }) => file))].sort(), [
       "apps/bot/deploy/aws/memory.test.mjs",
       "apps/bot/vitest.config.mjs",
-      "apps/recorder/src/shift/reads-only.test.ts",
+      "apps/web/app/api/bots/summary/summary.test.ts",
       "apps/web/deploy/deploy.test.ts",
       "apps/web/server/capabilities/boundary.test.ts",
       "apps/web/server/secrets.test.ts",
       "apps/web/vitest.config.ts",
       "packages/db/src/migrate-live.test.ts",
+      "packages/db/src/restore-documents.test.ts",
       "packages/ui/src/unused.test.ts",
     ])
-    assert.deepEqual(
-      found.filter(({ taskId }) => taskId !== "recorder#test").map(told),
-      [
-        'packages/db/src/migrate-live.test.ts reads apps/web/vercel.json. Add "$TURBO_ROOT$/apps/web/vercel.json" to the "inputs" of "@ktrader/db#test".',
-        ...["app", "components", "lib", "worker"].map(
-          (name) =>
-            `packages/ui/src/unused.test.ts reads apps/web/${name}. Add "$TURBO_ROOT$/apps/web/${name}/**" to the "inputs" of "@ktrader/ui#test".`
-        ),
-        'apps/bot/deploy/aws/memory.test.mjs reads .github/workflows/ci.yml. Add "$TURBO_ROOT$/.github/workflows/ci.yml" to the "inputs" of "bot#test".',
-        'apps/bot/vitest.config.mjs reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "bot#test".',
-        'apps/web/deploy/deploy.test.ts reads terraform/live/backend/main.tf. Add "$TURBO_ROOT$/terraform/live/backend/main.tf" to the "inputs" of "web#test".',
-        'apps/web/server/capabilities/boundary.test.ts reads apps/cli. Add "$TURBO_ROOT$/apps/cli/**" to the "inputs" of "web#test".',
-        'apps/web/server/secrets.test.ts reads packages. Add "$TURBO_ROOT$/packages/**" to the "inputs" of "web#test".',
-        'apps/web/vitest.config.ts reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "web#test".',
-      ]
-    )
+    assert.deepEqual(found.map(told), [
+      'packages/db/src/migrate-live.test.ts reads apps/web/vercel.json. Add "$TURBO_ROOT$/apps/web/vercel.json" to the "inputs" of "@ktrader/db#test".',
+      'packages/db/src/restore-documents.test.ts reads terraform/live/data/buckets.tf. Add "$TURBO_ROOT$/terraform/live/data/buckets.tf" to the "inputs" of "@ktrader/db#test".',
+      ...["app", "components", "lib", "worker"].map(
+        (name) =>
+          `packages/ui/src/unused.test.ts reads apps/web/${name}. Add "$TURBO_ROOT$/apps/web/${name}/**" to the "inputs" of "@ktrader/ui#test".`
+      ),
+      'apps/bot/deploy/aws/memory.test.mjs reads .github/workflows/ci.yml. Add "$TURBO_ROOT$/.github/workflows/ci.yml" to the "inputs" of "bot#test".',
+      'apps/bot/deploy/aws/memory.test.mjs reads apps/recorder/deploy/aws/ktrader-recorder.service. Add "$TURBO_ROOT$/apps/recorder/deploy/aws/ktrader-recorder.service" to the "inputs" of "bot#test".',
+      'apps/bot/deploy/aws/memory.test.mjs reads apps/recorder/deploy/aws/stack.yaml. Add "$TURBO_ROOT$/apps/recorder/deploy/aws/stack.yaml" to the "inputs" of "bot#test".',
+      'apps/bot/vitest.config.mjs reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "bot#test".',
+      'apps/web/app/api/bots/summary/summary.test.ts reads apps/widget/Tests/summary.json. Add "$TURBO_ROOT$/apps/widget/Tests/summary.json" to the "inputs" of "web#test".',
+      'apps/web/deploy/deploy.test.ts reads terraform/live/backend/door.tf. Add "$TURBO_ROOT$/terraform/live/backend/door.tf" to the "inputs" of "web#test".',
+      'apps/web/deploy/deploy.test.ts reads terraform/live/backend/main.tf. Add "$TURBO_ROOT$/terraform/live/backend/main.tf" to the "inputs" of "web#test".',
+      'apps/web/server/capabilities/boundary.test.ts reads apps/cli. Add "$TURBO_ROOT$/apps/cli/**" to the "inputs" of "web#test".',
+      'apps/web/server/secrets.test.ts reads packages. Add "$TURBO_ROOT$/packages/**" to the "inputs" of "web#test".',
+      'apps/web/vitest.config.ts reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "web#test".',
+    ])
   })
 
   it("does not count what git ignores there", () => {

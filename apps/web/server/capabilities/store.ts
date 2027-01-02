@@ -146,6 +146,63 @@ export async function changesBetween(
   return [...found.values()].sort((a, b) => a.askedTs - b.askedTs)
 }
 
+/** Pages of the record that are read at the same time. */
+const PAGES_AT_ONCE = 6
+
+/**
+ * The newest changes that were asked for up to `until`, newest first, `most` at the most. It
+ * reads the record from its newest page on and stops once no older page can hold one of them.
+ * @param keep Whether a change counts. The others take no room.
+ */
+export async function newestChanges(
+  store: DocumentStore,
+  viewer: Viewer,
+  {
+    until,
+    most,
+    keep,
+  }: { until: number; most: number; keep(one: Approval): boolean }
+): Promise<Approval[]> {
+  // Before the names, as in `readChanges`.
+  const list = await readApprovals(store, viewer)
+  const folder = recordOf(viewer)
+  const names: string[] = []
+  let next: string | null = null
+  do {
+    const found = await store.list(folder, next)
+    for (const { name } of found.documents)
+      names.push(name.slice(folder.length).replace(/\.json$/, ""))
+    next = found.next
+  } while (next !== null)
+  // A page whose next older one ends after `until` holds nothing from before it, except one
+  // that nobody finished: that is filed when it is over.
+  const pages = names.filter((_, n) => {
+    const older = names[n + 1]
+    return older === undefined || momentOf(older) <= until + OVER_AFTER_MS
+  })
+  const found = new Map<string, Approval>()
+  const add = (approvals: Approvals): void => {
+    for (const one of approvals)
+      if (one.askedTs <= until && keep(one)) found.set(one.id, one)
+  }
+  const newest = (): Approval[] =>
+    [...found.values()].sort((a, b) => b.askedTs - a.askedTs).slice(0, most)
+  add(list)
+  for (let at = 0; at < pages.length; at += PAGES_AT_ONCE) {
+    const some = pages.slice(at, at + PAGES_AT_ONCE)
+    const last = newest()[most - 1]
+    // A page is named after its last entry, so it and all after it are older than that.
+    if (last && momentOf(some[0] ?? "") < last.askedTs) break
+    for (const page of await Promise.all(
+      some.map((name) => readPage(store, viewer, name))
+    ))
+      add(page ?? [])
+  }
+  // Once more, so that the list wins over a page that the same change was just filed on.
+  add(list)
+  return newest()
+}
+
 async function readPage(
   store: DocumentStore,
   viewer: Viewer,

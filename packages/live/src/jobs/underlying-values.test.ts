@@ -18,7 +18,11 @@ import { systemClock } from "../clock"
 import { fakeCharts, priceAt } from "../testing/underlying-charts"
 import type { FakeChartsRequest } from "../testing/underlying-charts"
 import { readUnderlyingDay, readUnderlyingValues } from "../underlying-values"
-import { hasAllOf, readUnderlyingsKept } from "../underlyings-kept"
+import {
+  hasAllOf,
+  readUnderlyingsKept,
+  saveUnderlyingsKept,
+} from "../underlyings-kept"
 import { KALSHI_LEASE, takeLease, waitForLease } from "./lease"
 import { sleep } from "./report"
 import { blobLike, finish } from "./testing/market"
@@ -44,6 +48,7 @@ const INDEX = rowOf("INX")
 const NASDAQ = rowOf("NDQ")
 const SINGAPORE = rowOf("USDSGD")
 const FRANC = rowOf("USDCHF")
+const YUAN = rowOf("USDCNY")
 const KRONA = rowOf("USDSEK")
 
 let store: DocumentStore
@@ -363,6 +368,99 @@ describe("catching up", () => {
     expect(await kept("GOLD")).toMatchObject({
       firstTs: state?.firstTs,
       newestTs: state?.newestTs,
+    })
+  })
+
+  describe("when the hours of a row were corrected", () => {
+    const withDays = (
+      row: UnderlyingChart,
+      days: UnderlyingChart["tradingHours"]["days"]
+    ): UnderlyingChart => ({
+      ...row,
+      tradingHours: {
+        ...row.tradingHours,
+        days: { ...row.tradingHours.days, ...days },
+      },
+    })
+    const gapsOf = async (id: string, from: number, to: number) =>
+      (await readUnderlyingValues(store, id, from, to)).gaps
+
+    it("reads a trading day that was saved as a holiday, and then nothing twice", async () => {
+      const since = utc(12, 23)
+      // What the table said before: the yuan kept Christmas.
+      const before = withDays(YUAN, {
+        "2026-12-24": [[0, 690]],
+        "2026-12-25": [],
+      })
+      await run({ since }, { rows: [before] })
+      expect(await day("USDCNY", utc(12, 25))).toMatchObject({
+        closed: [[utc(12, 25), utc(12, 26)]],
+        events: [],
+      })
+      expect((await kept("USDCNY"))?.open).not.toHaveProperty("2026-12-25")
+
+      const { asked } = await run({ since }, { rows: [YUAN] })
+      expect(asked).toContain("KXUSDCNY15M-26DEC251000")
+      // 9:30 AM to 11:30 PM in Shanghai.
+      const closed = [
+        [utc(12, 25), utc(12, 25, 1, 30)],
+        [utc(12, 25, 16, 30), utc(12, 26)],
+      ]
+      expect((await day("USDCNY", utc(12, 25)))?.closed).toEqual(closed)
+      expect(await gapsOf("USDCNY", utc(12, 24), utc(12, 26))).toEqual([])
+      expect((await run({ since }, { rows: [YUAN] })).asked).toEqual([])
+    })
+
+    it("does so for a state from before the hours were kept in it", async () => {
+      const since = utc(12, 23)
+      const before = withDays(YUAN, { "2026-12-25": [] })
+      await run({ since }, { rows: [before] })
+      const state = await readUnderlyingsKept(store)
+      delete state.kept.USDCNY?.hours
+      await saveUnderlyingsKept(store, state)
+      await run({ since }, { rows: [YUAN] })
+      expect(await gapsOf("USDCNY", utc(12, 25), utc(12, 26))).toEqual([])
+    })
+
+    it("asks again for a saved chart of which a part was left out as closed", async () => {
+      const since = utc(12, 27, 22)
+      // As if the franc had stopped at 1 PM on Monday. Its chart of the day has the same name.
+      const before = withDays(FRANC, { "2026-12-28": [[0, 780]] })
+      await run({ since }, { rows: [before] })
+      expect((await day("USDCHF", utc(12, 28)))?.events).toEqual([
+        "KXUSDCHFAD-26DEC28",
+      ])
+      await run({ since }, { rows: [FRANC] })
+      expect(await gapsOf("USDCHF", utc(12, 28), utc(12, 28, 22))).toEqual([])
+    })
+
+    it("asks again for one that was missing while its time counted as closed", async () => {
+      const since = utc(12, 23)
+      // As if it had stopped at 9:30 here. The chart of the hour up to 9:30 is another one.
+      const before = withDays(YUAN, { "2026-12-25": [[0, 570]] })
+      const ticker = "KXUSDCNYAD-26DEC25"
+      const instead = (asked: string) =>
+        asked === ticker ? { live_data: null } : undefined
+      await run({ since, instead }, { rows: [before] })
+      vi.setSystemTime(NOW + DAY + HOUR)
+      await run({ since, instead }, { rows: [before] })
+      expect((await day("USDCNY", utc(12, 25)))?.without).toContain(ticker)
+      const { asked } = await run({ since }, { rows: [YUAN] })
+      expect(asked).toContain(ticker)
+      const saved = await day("USDCNY", utc(12, 25))
+      expect(saved?.without).not.toContain(ticker)
+      expect(saved?.events).toContain(ticker)
+    })
+
+    it("keeps what was saved of time that is closed now", async () => {
+      await run({}, { rows: [GOLD] })
+      const before = await day("GOLD", utc(12, 28))
+      const short = withDays(GOLD, { "2026-12-28": [[0, 780]] })
+      await run({}, { rows: [short] })
+      expect(await day("GOLD", utc(12, 28))).toEqual({
+        ...before,
+        closed: [[utc(12, 28, 18), utc(12, 29)]],
+      })
     })
   })
 

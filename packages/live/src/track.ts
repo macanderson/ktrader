@@ -3,7 +3,7 @@
  * line for every bot, strategy, series and day that had a trade. `jobs/track.ts` writes it,
  * and `@ktrader/core/strategy/track` says what a line is and adds them up.
  */
-import type { BotSide } from "@ktrader/core"
+import { type BotSide, newYorkDay } from "@ktrader/core"
 import { SCORING } from "@ktrader/core/sim/scoring"
 import type { KnownTest, TrackLine } from "@ktrader/core/strategy/track"
 import { jsonDocument } from "@ktrader/db"
@@ -20,6 +20,7 @@ import {
   shape,
 } from "@ktrader/db/check"
 
+import { type Caller, sealedAfter } from "./jobs/seal"
 import { isDayTally } from "./strategies"
 
 export interface TrackMonth {
@@ -81,16 +82,22 @@ export async function trackMonths(
   return months.sort()
 }
 
+/** The first day (New York) with a sealed market. Behind every day when none is. */
+const sealedDay = (after: number): string =>
+  after === Infinity ? "9999" : newYorkDay(after)
+
 /**
  * Every line that was written down, whole months at a time. A K Profit Score of an older way
  * of scoring is left out, as in `readScores`: it does not compare with one of today.
  *
+ * @param caller An agent gets what a bot traded, without the numbers of a test that may have read sealed days.
  * @param deleted Runs that were deleted since. Lines with one of them are left out until the job has worked them out again.
  */
 export async function readTrack(
   store: DocumentStore,
   viewer: Viewer,
-  deleted: readonly string[]
+  deleted: readonly string[],
+  caller: Caller
 ): Promise<TrackLine[]> {
   const months = await trackMonths(store, viewer)
   const found = await Promise.all(
@@ -102,4 +109,9 @@ export async function readTrack(
       scoring === SCORING ? { ...line, scoring } : { ...line, profit: null }
     )
     .filter(({ runs }) => !runs.some((run) => deleted.includes(run)))
+    .map((line) =>
+      line.live.day >= sealedDay(sealedAfter(line.series, caller))
+        ? { ...line, test: null, profit: null }
+        : line
+    )
 }

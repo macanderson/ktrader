@@ -73,6 +73,7 @@ export function EquityChart({
   start,
   label = "Profit after fees",
   table = true,
+  isDaily = false,
   className,
 }: {
   /** Oldest first. */
@@ -83,13 +84,17 @@ export function EquityChart({
   label?: string
   /** Whether the numbers can be opened below. Not needed where a table stands next to the chart. */
   table?: boolean
+  /** Whether each point is the end of a whole day. Its time of day then says nothing, and no label has one. */
+  isDaily?: boolean
   className?: string
 }): React.ReactNode {
   const worth = (pnl: number): string =>
     start === undefined ? signedDollars(pnl) : dollars(start + pnl)
-  const { when, mark } = moments(
-    (points.at(-1)?.ts ?? 0) - (points[0]?.ts ?? 0)
-  )
+  const span = (points.at(-1)?.ts ?? 0) - (points[0]?.ts ?? 0)
+  const { when, mark } =
+    isDaily && span < 2 * DAY
+      ? { when: dayOfYear, mark: dayOfYear }
+      : moments(span)
   return (
     <ZeroLineChart
       lines={[points.map(({ ts, pnl }) => ({ ts, value: pnl }))]}
@@ -105,7 +110,7 @@ export function EquityChart({
               caption: `${label} over time`,
               head: ["When", start === undefined ? "Total" : "Worth"],
               rowOf: ({ ts, value }) => [
-                `${fullDate(ts)}, ${timeOfDay(ts)}`,
+                isDaily ? fullDate(ts) : `${fullDate(ts)}, ${timeOfDay(ts)}`,
                 worth(value),
               ],
             }

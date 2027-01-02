@@ -27,7 +27,9 @@ import {
   GET as getAgentSettings,
   POST as postAgentSettings,
 } from "./agent/settings/route"
-import { POST as postTurn } from "./agent/turn/route"
+import { GET as getChat } from "./agent/chat/route"
+import { POST as postMessage } from "./agent/message/route"
+import { POST as postStop } from "./agent/stop/route"
 import { GET as getBacktest } from "./backtest/route"
 import { POST as postRule } from "./backtest/rules/route"
 import { POST as postResult } from "./backtest/runs/[run]/result/route"
@@ -37,13 +39,17 @@ import { GET as getAccounts } from "./bot/accounts/route"
 import { GET as getBotActivity } from "./bot/activity/route"
 import { POST as postCommand } from "./bot/commands/route"
 import { GET as getBotHistory } from "./bot/history/route"
+import { GET as getBotMarks } from "./bot/marks/route"
 import { GET as getBotReport } from "./bot/report/route"
+import { GET as getBotWatch } from "./bot/watch/route"
 import { POST as postOwnPrice } from "./bot/own-trades/route"
 import { POST as postDeleteRun } from "./bot/runs/delete/route"
 import { GET as getBot } from "./bot/route"
 import { GET as getBots, POST as postBots } from "./bots/route"
 import { GET as getRunOfBot } from "./bots/run/route"
+import { GET as getSummary } from "./bots/summary/route"
 import { POST as postCapability } from "./capabilities/[name]/route"
+import { GET as getOpenApi } from "./capabilities/openapi/route"
 import { GET as getCapabilities } from "./capabilities/route"
 import { GET as getCoins } from "./coins/route"
 import { GET as getJobs } from "./jobs/health/route"
@@ -51,6 +57,8 @@ import { GET as getKalshiCheck } from "./kalshi/check/route"
 import { POST as postMcp } from "./mcp/route"
 import { GET as getPage } from "./pages/[name]/route"
 import { GET as getHealth } from "./recorder/health/route"
+import { GET as getStatementPdf } from "./reports/statement/pdf/route"
+import { GET as getStatement } from "./reports/statement/route"
 import { GET as getSession } from "./session/route"
 import { GET as getSettings, POST as postSettings } from "./settings/route"
 import { GET as getStart } from "./start/route"
@@ -142,7 +150,9 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
   ["GET /api/bot/accounts", () => getAccounts()],
   ["GET /api/bot/activity", () => getBotActivity()],
   ["GET /api/bot/history", () => getBotHistory(get("/api/bot/history"))],
+  ["GET /api/bot/marks", () => getBotMarks(get("/api/bot/marks"))],
   ["GET /api/bot/report", () => getBotReport(get("/api/bot/report"))],
+  ["GET /api/bot/watch", () => getBotWatch(get("/api/bot/watch"))],
   [
     "POST /api/bot/commands",
     () => postCommand(post("/api/bot/commands", STOP, SAME_SITE)),
@@ -184,6 +194,7 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
     () => postBots(post("/api/bots", { kind: "nothing" }, SAME_SITE)),
   ],
   ["GET /api/bots/run", () => getRunOfBot(get("/api/bots/run"))],
+  ["GET /api/bots/summary", () => getSummary(get("/api/bots/summary"))],
   [
     "GET /api/strategies/results",
     () => getResults(get("/api/strategies/results?bot=paper")),
@@ -212,11 +223,17 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
     "POST /api/agent/settings",
     () => postAgentSettings(post("/api/agent/settings", {}, SAME_SITE)),
   ],
+  ["GET /api/agent/chat", () => getChat(get("/api/agent/chat"))],
   [
-    "POST /api/agent/turn",
-    () => postTurn(post("/api/agent/turn", {}, SAME_SITE)),
+    "POST /api/agent/message",
+    () => postMessage(post("/api/agent/message", {}, SAME_SITE)),
+  ],
+  [
+    "POST /api/agent/stop",
+    () => postStop(post("/api/agent/stop", {}, SAME_SITE)),
   ],
   ["GET /api/capabilities", () => getCapabilities()],
+  ["GET /api/capabilities/openapi", () => getOpenApi()],
   ["GET /api/coins", () => getCoins(get("/api/coins"))],
   [
     "POST /api/capabilities/[name]",
@@ -236,6 +253,14 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
       }),
   ],
   ["GET /api/recorder/health", () => getHealth()],
+  [
+    "GET /api/reports/statement",
+    () => getStatement(get("/api/reports/statement")),
+  ],
+  [
+    "GET /api/reports/statement/pdf",
+    () => getStatementPdf(get("/api/reports/statement/pdf")),
+  ],
   ["GET /api/start", () => getStart()],
   ["GET /api/stream", () => getStream(get("/api/stream"))],
   ["GET /api/session", () => getSession()],
@@ -328,6 +353,42 @@ describe("with the lock on", () => {
   })
 })
 
+describe("the token of the widgets, with the lock on", () => {
+  const TOKEN = "a-made-up-token-for-widgets-0123456789"
+  const SUMMARY = "GET /api/bots/summary"
+  beforeEach(() => {
+    vi.stubEnv("KTRADER_WIDGET_TOKEN", TOKEN)
+  })
+
+  it("opens the summary of the bots", async () => {
+    carry(null, `Bearer ${TOKEN}`)
+    const response = await getSummary(get("/api/bots/summary"))
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({
+      sides: { real: { bots: 1, made: null }, paper: { bots: 1, made: null } },
+    })
+  })
+
+  it.each(ROUTES.filter(([name]) => name !== SUMMARY))(
+    "does not open %s",
+    async (_, ask) => {
+      carry(null, `Bearer ${TOKEN}`)
+      await expectTurnedAway(await ask())
+    }
+  )
+
+  it("is refused when it is wrong, too short or not set", async () => {
+    const ask = () => getSummary(get("/api/bots/summary"))
+    carry(null, `Bearer ${TOKEN}0`)
+    await expectTurnedAway(await ask())
+    for (const setting of ["short", ""]) {
+      vi.stubEnv("KTRADER_WIDGET_TOKEN", setting)
+      carry(null, `Bearer ${setting}`)
+      await expectTurnedAway(await ask())
+    }
+  })
+})
+
 describe("a command for the bot, with the lock on", () => {
   const command = (headers: Record<string, string> = {}) =>
     postCommand(post("/api/bot/commands", STOP, headers))
@@ -400,6 +461,19 @@ describe("a change of the settings, with the lock on", () => {
     expect(await response.json()).toMatchObject({ reason: "other_site" })
     expect(getViewer).not.toHaveBeenCalled()
     expect(getDb).not.toHaveBeenCalled()
+  })
+})
+
+describe("the jobs' health, with the lock on", () => {
+  it("answers a monitor that sends the jobs' secret", async () => {
+    carry(null, `Bearer ${MADE_UP_JOB_SECRET}`)
+    // 503 is its answer while no file storage is connected, as here.
+    expect((await getJobs()).status).toBe(503)
+  })
+
+  it("refuses a wrong secret", async () => {
+    carry(null, "Bearer wrong")
+    await expectTurnedAway(await getJobs())
   })
 })
 

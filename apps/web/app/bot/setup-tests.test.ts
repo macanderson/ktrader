@@ -49,7 +49,8 @@ const writeSets = (
 ): Promise<unknown> =>
   updateDocument(store, setScoresDocument(OWNER), () => ({ sets }))
 
-const read = (store: DocumentStore) => readSetupTests({ store, viewer: OWNER })
+const read = (store: DocumentStore) =>
+  readSetupTests({ store, viewer: OWNER, caller: "person" })
 
 afterEach(() => void vi.restoreAllMocks())
 
@@ -66,7 +67,9 @@ describe("the nightly tests of our setups", () => {
     const tests = await read(store)
     // The page of the bot with real money reads the same ones.
     const real: BotOwner = { ...OWNER, side: "real" }
-    expect(await readSetupTests({ store, viewer: real })).toEqual(tests)
+    expect(
+      await readSetupTests({ store, viewer: real, caller: "person" })
+    ).toEqual(tests)
     expect(
       BEST_SETUPS.map((setup) => tests?.[planOfSetup(setup, NEWEST)?.key ?? ""])
     ).toEqual(

@@ -1,14 +1,19 @@
 /** What the bot of a sample made, made up like the rest of the gallery. The sums are the real ones. */
 import { OLD_BOTS } from "@ktrader/core/bots/list"
 import { defaultPlan } from "@ktrader/core"
+import { strikeGap } from "@ktrader/core/records/position-marks"
 import {
   type LedgerSide,
   ledgerTotals,
   type LedgerTrade,
 } from "@ktrader/core/records/run-ledger"
 import type { DayTally } from "@ktrader/core/sim/stats"
-import { againstTest } from "@ktrader/core/strategy/against-test"
+import {
+  againstTest,
+  type TestedPart,
+} from "@ktrader/core/strategy/against-test"
 import { bodyHash } from "@ktrader/core/strategy/catalog"
+import { projectedMonths } from "@ktrader/core/strategy/projected-months"
 import { seriesOf } from "@ktrader/kalshi/coins"
 import { formatMarket } from "@ktrader/kalshi/tickers"
 
@@ -38,25 +43,30 @@ function tradeAt(at: number, now: number): LedgerTrade {
   const sold = isSold ? side(price + 900, closeTs - 120_000) : null
   const fees = bought.fees + (sold?.fees ?? 0)
   const payout = sold ? 0 : isWon ? 10_000 * QTY : 0
+  const isNo = at % 3 === 0
+  // The coin stood on the side that was bought, a little further with a higher price.
+  const strike = { floor: 94_000 + (at % 7) * 125, cap: null }
+  const spot = strike.floor + (isNo ? -1 : 1) * (price - 4_900) * 0.09
   return {
     ticker: formatMarket({
       ...{ series: SERIES, closeTs },
       strike: { kind: "updown" },
     }),
     leg: null,
-    side: at % 3 === 0 ? "no" : "yes",
+    side: isNo ? "no" : "yes",
     bought,
     sold,
     held: sold ? 0 : QTY,
     end: sold ? "sold" : "held",
     closeTs,
-    result: (at % 3 === 0) === isWon ? "no" : "yes",
+    result: isNo === isWon ? "no" : "yes",
     payout,
     fees,
     pnl: (sold?.value ?? 0) + payout - bought.value - fees,
     odds: (price + 420) / 10_000,
     edge: 250 + (at % 4) * 40,
     gain3m: 90,
+    ...{ spot, strike, gap: strikeGap(spot, strike) },
   }
 }
 
@@ -72,24 +82,27 @@ const testDays = (now: number, markets: number): DayTally[] =>
     ...{ paid: markets * 520_000, fees: markets * 17_000 },
   }))
 
-export function sampleLedger({ now, side: money }: BotReading): RunLedger {
+export function sampleLedger({
+  now,
+  side: money,
+}: Pick<BotReading, "now" | "side">): RunLedger {
   const [bot] = OLD_BOTS.filter((one) => one.id === money)
   if (!bot) throw new Error("The two old bots are always on the list.")
   const { rule } = defaultPlan()
+  const part: TestedPart = {
+    ...{ leg: null, series: SERIES, market: rule.market },
+    test: {
+      from: now - 41 * DAY,
+      through: now - 12 * DAY,
+      days: testDays(now, 40),
+    },
+  }
   const line = (
     id: string,
     trades: LedgerTrade[],
     startedTs: number,
     endedTs: number | null
   ): RunLine => {
-    const part = {
-      ...{ leg: null, series: SERIES, market: rule.market },
-      test: {
-        from: now - 41 * DAY,
-        through: now - 12 * DAY,
-        days: testDays(now, 40),
-      },
-    }
     const { curve: _curve, ...totals } = ledgerTotals(trades)
     return {
       ...{ id, bot: bot.id, startedTs, endedTs, totals },
@@ -122,9 +135,15 @@ export function sampleLedger({ now, side: money }: BotReading): RunLedger {
           ...{ leg: null, hash: bodyHash(rule), series: SERIES },
           strategy: strategyName(bodyHash(rule)),
           contracts: marketName(SERIES, rule),
-          ...{ totals: run.totals, against: run.against },
+          totals: run.totals,
+          // A sample is never narrowed, so its run has a strategy.
+          against: run.against === "no_strategy" ? null : run.against,
         },
       ],
+      months: projectedMonths([part], trades, seriesOf, {
+        startedTs: run.startedTs,
+        ...{ untilTs: now, isOn: true, now },
+      }),
       knowsEdges: true,
     },
   }

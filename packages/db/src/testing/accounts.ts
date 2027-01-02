@@ -20,6 +20,9 @@ import {
   writeStatus,
 } from "../customer-bots"
 import { deleteWholeRun } from "../deleted-runs"
+import { addReading } from "../experiment-readings"
+import { setSteps } from "../experiment-steps"
+import { registerExperiment } from "../experiments"
 import {
   saveAlerts,
   saveBotHistory,
@@ -36,9 +39,26 @@ import {
   type StatementTrade,
 } from "../profit"
 import type { StoredSignal } from "../signals"
+import {
+  addStrategyVersion,
+  linkExperimentStrategy,
+  registerStrategy,
+} from "../strategies"
 import { type Operator, withAccount, withOperator } from "../tenancy"
 import type { AccountViewer } from "../viewer"
-import { fill, newsItem, NOW, order, RULE, run, trial } from "./samples"
+import {
+  experimentWish,
+  fill,
+  newsItem,
+  NOW,
+  order,
+  readingWish,
+  RULE,
+  run,
+  strategyWish,
+  trial,
+  versionWish,
+} from "./samples"
 
 export const OPERATOR: Operator = { operatorId: "tester" }
 export const TYPE = "test-15m"
@@ -196,6 +216,17 @@ export async function fillAccount(db: Db, n: number): Promise<AccountViewer> {
       await saveSetting(tx, viewer, "theme", n, NOW)
       await saveRule(tx, viewer, { id: "rule", name: "", rule: RULE }, NOW)
       await recordTrial(tx, viewer, trial())
+      await registerExperiment(tx, viewer, experimentWish(), NOW)
+      const experimentId = experimentWish().id
+      await addReading(tx, viewer, readingWish({ value: n }), NOW)
+      await setSteps(tx, viewer, experimentId, [{ text: `Step ${n}` }])
+      await registerStrategy(tx, viewer, strategyWish(), NOW)
+      await addStrategyVersion(tx, viewer, "sample-strategy", versionWish(n))
+      await linkExperimentStrategy(tx, viewer, {
+        experimentId,
+        versionId: "sample-strategy@1",
+        role: "tests",
+      })
       await saveBotHistory(tx, viewer, {
         run: run(),
         botId: "bot",

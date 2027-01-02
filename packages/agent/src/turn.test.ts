@@ -8,13 +8,26 @@ import { type ClaudeSaid, fakeAnthropic } from "./testing/anthropic"
 import { type FakeEngine, fakeEngine } from "./testing/engine"
 import { fakeOpenAi, type FakeOpenAi } from "./testing/openai"
 import { AT_ANTHROPIC, AT_OPENROUTER } from "./testing/provider"
-import { runTurn, type TurnEvent, type TurnParts } from "./turn"
+import {
+  type ModelAsker,
+  runTurn,
+  type TurnEvent,
+  type TurnParts,
+} from "./turn"
 
 let engine: FakeEngine
 beforeEach(async () => {
   engine = await fakeEngine()
 })
 afterEach(() => engine.close())
+
+const askerAt = (
+  provider: Provider,
+  fetch: FakeOpenAi["fetch"]
+): ModelAsker => ({
+  provider,
+  ask: askModel({ provider, key: "made-up", fetch }),
+})
 
 const turn = (
   { fetch }: Pick<FakeOpenAi, "fetch">,
@@ -38,8 +51,7 @@ const turn = (
       ),
     end: runTurn({
       stella: connectStella(engine),
-      ask: askModel({ provider, key: "made-up", fetch }),
-      provider,
+      askers: [askerAt(provider, fetch)],
       messages: [
         { role: "system", content: "Rules." },
         { role: "user", content: "Is the bot on?" },
@@ -153,6 +165,65 @@ it("says when the key is refused, and does not try again", async () => {
   const end = await turn(router).end
   expect(end.text).toContain("OpenRouter refused the key")
   expect(router.asked).toHaveLength(1)
+})
+
+const NO_CREDIT = {
+  status: 400,
+  message:
+    "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.",
+}
+
+it("goes on with the next key once the first has no credit left, and stays there", async () => {
+  const claude = fakeAnthropic((_, count) =>
+    count === 1 ? { ...callsStatus, text: "Let me look." } : NO_CREDIT
+  )
+  const router = fakeOpenAi(() => ({ text: "The bot is on." }))
+  const run = turn(router, {
+    askers: [
+      askerAt(AT_ANTHROPIC, claude.fetch),
+      askerAt(AT_OPENROUTER, router.fetch),
+    ],
+  })
+  expect(await run.end).toMatchObject({
+    ok: true,
+    text: "The bot is on.",
+    models: ["claude-opus-5-6", "maker/model"],
+  })
+  // What the first one had begun goes along, and nothing is done twice.
+  expect(run.called).toHaveLength(1)
+  expect(router.asked).toHaveLength(1)
+  expect(router.asked[0]?.messages.at(-1)).toMatchObject({
+    role: "tool",
+    content: "It is on.",
+  })
+})
+
+it("goes on with the next key when a provider stays down, and says what the last one answered", async () => {
+  const claude = fakeAnthropic(() => ({ status: 529 }))
+  const router = fakeOpenAi(() => ({ status: 402, message: "No credits." }))
+  const end = await turn(router, {
+    askers: [
+      askerAt(AT_ANTHROPIC, claude.fetch),
+      askerAt(AT_OPENROUTER, router.fetch),
+    ],
+  }).end
+  expect(claude.asked).toHaveLength(2)
+  expect(router.asked).toHaveLength(1)
+  expect(end).toMatchObject({ ok: false, models: [] })
+  expect(end.text).toContain("OpenRouter refused the key")
+})
+
+it("does not go on for a request that the provider does not take", async () => {
+  const claude = fakeAnthropic(() => ({ status: 404, message: "No model." }))
+  const router = fakeOpenAi(() => ({ text: "Yes." }))
+  const end = await turn(router, {
+    askers: [
+      askerAt(AT_ANTHROPIC, claude.fetch),
+      askerAt(AT_OPENROUTER, router.fetch),
+    ],
+  }).end
+  expect(end.text).toContain("No model.")
+  expect(router.asked).toHaveLength(0)
 })
 
 it("passes on what the provider said about a request that it does not take", async () => {
@@ -311,5 +382,5 @@ it("keeps the token out of an error", async () => {
         stella: connectStella({ url: engine.url, token: "wrong-secret" }),
       }
     ).end
-  ).rejects.toThrow(/^Stella answered 401: (?!.*wrong-secret)/)
+  ).rejects.toThrow(/^kAI answered 401: (?!.*wrong-secret)/)
 })

@@ -58,14 +58,15 @@ export interface ProposalVersion {
 
 /**
  * The tests of the version on duty and of another one on a series, over the same days
- * (`recentPair`). Null while one of them has none or they share no whole day, and
- * "too_old" when the last day that they share is one (`areTooOld`).
+ * (`recentPair`). Null while one of them has none or they share no whole day, "too_old" when
+ * the last day that they share is one (`areTooOld`), and "sealed" when that is so because the
+ * newer days of the series are kept from whoever asks.
  */
 export type ProposalEvidence = (
   from: string,
   to: string,
   series: string
-) => RecentPair | "too_old" | null
+) => RecentPair | "too_old" | "sealed" | null
 
 export interface SwapProposal<
   Version extends ProposalVersion = ProposalVersion,
@@ -98,6 +99,8 @@ export type WhyNone<Version extends ProposalVersion = ProposalVersion> =
   | { kind: "too_few_days"; held: number; series: string }
   /** No other version could be compared, and of one or more the last day shared on `series` is too long ago. */
   | { kind: "tests_too_old"; series: string }
+  /** No other version could be compared, and the newer days on `series` are kept from whoever asks. */
+  | { kind: "tests_sealed"; series: string }
 
 /** What the last days say of one place: a proposal, or why there is none. */
 export type PlaceVerdict<Version extends ProposalVersion = ProposalVersion> =
@@ -179,7 +182,10 @@ const made = (series: SwapProposal["series"]): number =>
 type Compared =
   | { kind: "better"; series: SwapProposal["series"] }
   | { kind: "not_better" }
-  | Extract<WhyNone, { kind: "too_few_days" | "tests_too_old" }>
+  | Extract<
+      WhyNone,
+      { kind: "too_few_days" | "tests_too_old" | "tests_sealed" }
+    >
 
 /** One series on which it falls short decides, whatever the others say or do not say yet. */
 function compare(
@@ -191,8 +197,13 @@ function compare(
   let gap: Compared | null = null
   for (const one of series) {
     const pair = evidence(hash, to.hash, one)
+    if (pair === "sealed") {
+      if (gap?.kind !== "tests_sealed")
+        gap = { kind: "tests_sealed", series: one }
+      continue
+    }
     if (pair === "too_old") {
-      if (gap?.kind !== "tests_too_old")
+      if (gap?.kind !== "tests_too_old" && gap?.kind !== "tests_sealed")
         gap = { kind: "tests_too_old", series: one }
       continue
     }
@@ -221,8 +232,11 @@ function whyNone(
       notCompared: compared.length - worse,
     }
   // As in `compare`: an old test comes before a short one. Whoever reads "0 of 28 days" waits,
-  // and waiting does not bring back a nightly job that has stopped.
-  const old = compared.find((one) => one.kind === "tests_too_old")
+  // and waiting does not bring back a nightly job that has stopped. A seal comes before both,
+  // because neither more days nor a nightly job that runs again opens it.
+  const old =
+    compared.find((one) => one.kind === "tests_sealed") ??
+    compared.find((one) => one.kind === "tests_too_old")
   // The nearest to its 28 days says how long it takes until something can be compared.
   const [nearest] = compared
     .filter((one) => one.kind === "too_few_days")

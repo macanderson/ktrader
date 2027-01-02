@@ -17,7 +17,7 @@ import {
   stopBot,
   writeBotStatus,
 } from "@ktrader/db"
-import { beforeEach, describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { LIMIT_FIELDS } from "../../app/bot/limits"
 import { sizingSentence } from "../../app/bot/money"
@@ -32,9 +32,19 @@ import {
   type TestTools,
   testTools,
 } from "../testing/tools"
+import { invokeWithWhy as invoke } from "../testing/invoke"
 
-import { type Asker, invoke } from "./invoke"
+import type { Asker } from "./invoke"
 import { limitNow } from "./plain"
+
+/** The made-up results here lie in the sealed weeks, so the seal is lifted. A test that shuts it sets null. */
+const seal = vi.hoisted(() => ({ result: "made up" as string | null }))
+vi.mock("@ktrader/live/jobs/seal-lifted", () => ({
+  get JANUARY_TEST_RESULT() {
+    return seal.result
+  },
+}))
+beforeEach(() => void (seal.result = "made up"))
 
 const PAPER = { ...OWNER, side: "paper" } as const
 const REAL = { ...OWNER, side: "real" } as const
@@ -357,6 +367,43 @@ describe("several strategies", () => {
     })
   })
 
+  it("reads whether Kalshi's messages come in time, and nothing from a bot that does not say it", async () => {
+    const lateOf = async (): Promise<unknown> => {
+      const read = await invoke("bot_status", { bot: "real" }, asker)
+      if (!read.ok || read.value.kind !== "done") throw new Error("No status.")
+      return (read.value.value as { bot: { messagesFromKalshi: unknown } }).bot
+        .messagesFromKalshi
+    }
+    const older = { ...botStatus("live"), ...NEWEST }
+    await writeBotStatus(tools.store, REAL, older)
+    expect(await lateOf()).toBeNull()
+    await writeBotStatus(tools.store, REAL, {
+      ...older,
+      lateMessages: {
+        longestPauseMs: 9_000,
+        spell: {
+          sinceTs: Date.UTC(2026, 11, 30, 12),
+          lastTs: Date.UTC(2026, 11, 30, 12, 17),
+          lateMs: 700_000,
+          worstMs: 35_000,
+          busy: 99,
+          processor: 48,
+        },
+      },
+    })
+    expect(await lateOf()).toEqual({
+      longestPauseOfTheLastHourMs: 9_000,
+      lastLate: {
+        from: "2026-12-30T12:00:00.000Z",
+        to: "2026-12-30T12:17:00.000Z",
+        lateForMs: 700_000,
+        worstMs: 35_000,
+        threadBusyPercent: 99,
+        threadHadProcessorPercent: 48,
+      },
+    })
+  })
+
   it("reads the K scores of each setup, in the order of the card", async () => {
     const scoresOf = async (): Promise<object[]> => {
       const read = await invoke("bot_status", { bot: "paper" }, asker)
@@ -385,6 +432,9 @@ describe("several strategies", () => {
       { name: both, kScores: { ...scored(30, 70), testedOn } },
       { name: alone, kScores: { ...scored(20, 80), testedOn } },
     ])
+    // Every one of them holds Bitcoin's 15-minute contracts.
+    seal.result = null
+    expect(JSON.stringify(await scoresOf())).not.toContain("kProfitScore")
   })
 
   it("keeps what the bot has when it is sent back as bot_status shows it", async () => {
@@ -620,4 +670,58 @@ describe("the bot with real money", () => {
 it("tries any strategy on paper", async () => {
   const other = { bot: "paper", strategy: "version:learned-odds@1" }
   expect((await invoke("bot_assign_strategy", other, asker)).ok).toBe(true)
+})
+
+describe("a stop while the commands of a bot cannot be read", () => {
+  const damage = (path: string) => tools.store.write(path, "{")
+  const stored = (owner: typeof PAPER | typeof REAL) =>
+    readBotControl(tools.store, owner)
+
+  it("stops the bot with real money, and replaces them with ones that say off", async () => {
+    await damage("bot/owner/real/control.json")
+    // Every other change would rest on a guess.
+    expect(
+      await invoke("bot_set_limits", { bot: "real", limits: {} }, asker)
+    ).toMatchObject({ ok: false, status: 409 })
+    const done = await card("bot_stop", { bot: "real" }, REAL)
+    // Nobody can tell what it sells.
+    expect(done.said).not.toHaveProperty("What it holds")
+    expect(await stored(REAL)).toMatchObject({
+      problem: null,
+      control: { enabled: false },
+    })
+  })
+
+  it("says what it holds where only the status cannot be read", async () => {
+    const read = tools.store.read
+    tools.store.read = (name) =>
+      name === "bot/owner/status.json"
+        ? Promise.reject(new Error("no answer"))
+        : read(name)
+    // The setting stays as it is stored, whatever the bot says of itself.
+    const plain = await card("bot_stop", { bot: "paper" })
+    expect(plain.said).toHaveProperty("What it holds")
+    // Whether a choice about selling would be taken, nobody can tell.
+    const chosen = await card("bot_stop", { bot: "paper", sells: true })
+    expect(chosen.said).not.toHaveProperty("What it holds")
+    expect(await stored(PAPER)).toMatchObject({
+      control: { enabled: false, flattenOnStop: false },
+    })
+  })
+
+  it("takes a choice about selling on paper, which the stop drops", async () => {
+    await damage("bot/owner/control.json")
+    await card("bot_stop", { bot: "paper", sells: true })
+    expect(await stored(PAPER)).toMatchObject({
+      problem: null,
+      control: { enabled: false },
+    })
+  })
+
+  it("has no choice about selling with real money all the same", async () => {
+    await damage("bot/owner/real/control.json")
+    expect(
+      await invoke("bot_stop", { bot: "real", sells: true }, asker)
+    ).toMatchObject({ ok: false, status: 400 })
+  })
 })

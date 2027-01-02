@@ -28,7 +28,7 @@ interface Where {
 }
 
 /** Everything is said here, so that no setting of the machine changes where a request goes or what is written down. */
-const connect = ({
+export const connect = ({
   key,
   endpoint,
   fetch: send = fetch,
@@ -174,7 +174,7 @@ function readAnswer(
   }
 }
 
-function problemOf(
+export function problemOf(
   error: unknown,
   { model, key, hasBegun }: { model: string; key: string; hasBegun: boolean }
 ): ModelError {
@@ -185,9 +185,10 @@ function problemOf(
     const { status, headers, apiMessage, message } = error as InstanceType<
       typeof Anthropic.APIError
     >
+    const said = apiMessage ?? message
     return new ModelError(
-      `${model} answered ${status}: ${saidWithout(key, apiMessage ?? message)}`,
-      refusalKind(status ?? 0),
+      `${model} answered ${status}: ${saidWithout(key, said)}`,
+      refusalKind(status ?? 0, said),
       { cost, waitMs: waitFrom(headers) }
     )
   }

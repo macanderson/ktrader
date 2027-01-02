@@ -116,6 +116,7 @@ import {
   writeTradingRecords,
   writeTradingTests,
 } from "./bot-trading"
+import { writeWatch } from "./bot-watch"
 import { SAMPLE_COMMIT } from "./sample-commit"
 import { openPostgres } from "./journal-lab-samples"
 
@@ -753,6 +754,7 @@ const toolsOn = (
 ): BotTools => ({
   sample,
   viewer,
+  caller: "person",
   store,
   openDb: () => Promise.resolve(db),
   commit: SAMPLE_COMMIT,
@@ -1058,6 +1060,7 @@ async function writeTrading(
   viewer: BotOwner
 ): Promise<void> {
   await writeTradingTests(store, viewer)
+  await writeWatch(store, viewer)
   const isReal = viewer.side === "real"
   await changeBotControl(store, viewer, RUN_START - 30 * SECOND, () =>
     isReal

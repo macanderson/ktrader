@@ -25,6 +25,16 @@ export interface SavedPick {
   confidence: Confidence
 }
 
+/** What a coin cost on one exchange when a prediction was made. It is not the index that settles the contract. */
+export interface SavedSpot {
+  /** The middle between the best bid and the best ask, in dollars. */
+  price: number
+  /** The exchange: "kraken". */
+  venue: string
+  /** When the quote reached us. */
+  ts: number
+}
+
 export interface Prediction {
   /** `<ticker>@<minute>`: writing the same one twice changes nothing. */
   id: string
@@ -39,12 +49,18 @@ export interface Prediction {
   /** Bitcoin when the prediction was made. The official index may be used but not kept, so storage makes it null. */
   index: number | null
   indexSource: "official" | "estimate"
+  /** Null in predictions from before it was saved, and when no exchange had a fresh price. */
+  spot: SavedSpot | null
   bid: Price | null
   ask: Price | null
-  /** Odds of YES: ktrader's own, Kalshi's, and the blend the verdict used. */
-  model: number
+  /**
+   * Odds of YES, which is UP in an up-or-down market: ktrader's own, Kalshi's, and the
+   * blend the verdict used. `model` and `blended` are null for a series that ktrader has no
+   * odds for. Where only `market` is null, `blended` is `model`.
+   */
+  model: number | null
   market: number | null
-  blended: number
+  blended: number | null
   verdict: Verdict
   /** Null in predictions from before picks were saved. */
   pick: SavedPick | null

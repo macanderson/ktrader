@@ -6,7 +6,7 @@
  * it live data; the rule cannot tell which one it is talking to.
  */
 import type { KalshiAccount } from "./kalshi-account"
-import type { MarketSpec } from "./market"
+import type { Book, MarketSpec, Print } from "./market"
 import type { Order, OrderRequest, Position, RunMode, Fill } from "./orders"
 import type { Micros, Price, Qty } from "./units"
 
@@ -22,6 +22,21 @@ export interface Lookback {
    * looks like a real one.
    */
   bigNet(seconds: number): Micros | null
+}
+
+/**
+ * What the live feed has brought about one market, as exact as it came. Only the bot has it,
+ * and only for a rule with a pace of its own (`Rule.pace`): `apps/bot/src/live-inputs.ts`.
+ */
+export interface LiveMarket {
+  /** The whole book with its sizes. Null while it is not known exactly, as after a gap in the messages. */
+  book: Book | null
+  /** The newest trades, oldest first, each with its size and the side that took it. */
+  prints: readonly Print[]
+  /** Whether no trade is missing among them. */
+  arePrintsWhole: boolean
+  /** Milliseconds since each of them was last heard of. Null for what never came. */
+  ages: { book: number | null; prints: number | null; index: number | null }
 }
 
 /** Everything a rule may use at one moment. All of it was known at `ts`. */
@@ -42,6 +57,11 @@ export interface MarketView {
    * measures it.
    */
   indexDelayMs?: number | null
+  /**
+   * The moment that the index reading in the odds describes, by the clock that ages are
+   * measured with. Null and left out like the delay.
+   */
+  indexTs?: number | null
   /**
    * From the end of the newest minute in the forecast to that reading. At a look right
    * after a minute has ended, near zero means that this minute is in the forecast, and
@@ -65,6 +85,8 @@ export interface MarketView {
   position: Position
   /** This rule's own open orders on this market. */
   orders: readonly Order[]
+  /** Left out where nobody listens to the live feed, as in every test on saved data. */
+  live?: LiveMarket
 }
 
 export type Intent =
@@ -122,6 +144,20 @@ export interface CashMover {
  * A gateway sends an order once and finds out by itself what became of one whose
  * answer got lost. It says so through `onOrder`, however long that takes.
  */
+/** How far an order got: `kept` when the gateway turned it down itself, `sent` while or because the exchange never said anything of it. */
+export type OrderReach = "kept" | "sent" | "answered"
+
+/** What the exchange said of an order's place in the line. */
+export interface QueueAnswer {
+  /** As the exchange wrote it: contracts ahead at the same price, "12.00". Null when there is none, and then `error` says why. */
+  position: string | null
+  error: string | null
+  /** `kept` when nothing was sent, and `sent` when no answer came. So neither counts as an answer, however late. */
+  reach: OrderReach
+  /** The request stayed here or was turned away, because of the rate limit. */
+  isLimited: boolean
+}
+
 export interface OrderGateway {
   readonly mode: RunMode
   /** Why an order that could open a position would be refused right now, as one sentence. Null when all is well. */
@@ -137,6 +173,16 @@ export interface OrderGateway {
   stop(): void
   /** Resolves once the exchange has answered. An order whose fate is unknown comes back with status `unknown`, never as an exception. */
   place(request: OrderRequest): Promise<Order>
+  /** How far an order placed here got. For the measuring of delays alone. A stand-in may leave it out: then every order counts as answered. */
+  reachOf?(clientId: string): OrderReach
+  /** When the exchange says it took in an order placed here, by its own clock. For the measuring of delays alone. Null as long as it has not said so. Left out on paper, where no exchange hears of it. */
+  exchangeTsOf?(clientId: string): number | null
+  /**
+   * Asks the exchange how many contracts wait ahead of an order placed here. For the notes of
+   * studies alone (`records/study-log.ts`): it never rejects, tries once, and stays back while
+   * the rate limit is near. Left out on paper, where no exchange hears of the order.
+   */
+  queuePositionOf?(orderId: string): Promise<QueueAnswer>
   /** Keeps a waiting order alive until `expiresTs`. Resolves with the order as it is afterwards. One that could not be renewed ends on time. */
   renew(order: Pick<Order, "clientId">, expiresTs: number): Promise<Order>
   cancel(order: Pick<Order, "clientId" | "orderId" | "ticker">): Promise<void>

@@ -14,6 +14,7 @@ import {
   isFollowed,
   kScoreWords,
   moneyWords,
+  nightLacks,
   noScoresWords,
   scoresOf,
   resultLines,
@@ -190,6 +191,22 @@ describe("what the tests say", () => {
     ).toBe("No trade in its test since Oct 5.")
     expect(testWords(row({ backtested: backtested({ trades: 0 }) }))).toBe(
       "Its newest backtest ended without a trade."
+    )
+  })
+
+  it("says why a strategy without a test cannot be tested", () => {
+    const problem = "This data does not say how large orders were."
+    const nightly = [
+      {
+        series: "KXBTC15M",
+        market: "Bitcoin",
+        line: { ts: DEC_5, problem },
+      },
+    ]
+    expect(testWords(row({ nightly }))).toBe(`No test. ${problem}`)
+    // A test that there is stands before it.
+    expect(testWords(row({ nightly, backtested: backtested() }))).toContain(
+      "The newest of its 2 backtests"
     )
   })
 
@@ -464,11 +481,12 @@ describe("the words of the K scores", () => {
 
   it("says what each score is read from", () => {
     expect(kScoreWords(scores)).toEqual({
-      profit: "In the middle of 2,000 replays, $100 became $1,740 in 90 days.",
+      profit:
+        "The score goes by the middle one of 2,000 replays: $100 became $1,740 in 90 days. The range says how far others ended from it.",
       safety:
         "91 of 100 replays ended above $100. 0 of 100 died. A typical one fell 47% from its high on the way.",
       short: {
-        profit: "$100 became $1,740 in 90 days",
+        profit: "By the middle one of the replays",
         safety: "91 of 100 replays made money",
       },
       warning: null,
@@ -601,5 +619,25 @@ describe("the nightly tests", () => {
     expect(noScoresWords(row({ nightly: [untested] }))).toBe(
       "K scores: not tested yet."
     )
+  })
+
+  it("say what a night without scores lacks: trades, bets, or a size for them", () => {
+    const account = {
+      ...{ start: 100 * DOLLAR, end: 100 * DOLLAR, days: 46 },
+      kScores: null,
+    }
+    const line = (days: number, more: object = {}) => ({
+      ...{ ts: DEC_5, tradesADay: null, stats: stats({ days }), account },
+      ...more,
+    })
+    expect(nightLacks(line(1))).toBe("Traded on 1 day, a score takes 20")
+    expect(nightLacks(line(20))).toBe(
+      "Its test account bet on fewer than 20 days"
+    )
+    expect(nightLacks(line(46, { account: null }))).toBe(
+      "This data cannot size its bets"
+    )
+    expect(nightLacks({ ts: DEC_5, problem: "No odds." })).toBe("No odds.")
+    expect(nightLacks(null)).toBe("No scores yet")
   })
 })

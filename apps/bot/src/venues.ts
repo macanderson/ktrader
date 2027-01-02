@@ -8,6 +8,7 @@ import type { KalshiCredentials } from "@ktrader/kalshi/sign"
 
 import type { VenueSwitches } from "./config"
 import { createPaperGateway } from "./paper-gateway"
+import type { PaperGatewayOptions } from "./paper-gateway"
 import type { TraderOptions, Venue } from "./trader"
 
 export type TradeKey =
@@ -23,6 +24,8 @@ export interface VenueOptions {
   tradeKey: TradeKey
   /** `now` is the clock of the process, which goes by Kalshi's time. The rest is for tests: a stand-in for the exchange on this computer, and its timing. */
   gateway?: Pick<GatewayOptions, "hosts" | "timing" | "now">
+  /** Hears what becomes of every paper order: `OrderNotes.hearPaper`. */
+  paperTrace?: PaperGatewayOptions["trace"]
 }
 
 /**
@@ -58,6 +61,7 @@ export function venueOpener(options: VenueOptions): TraderOptions["open"] {
           account,
           id: `${holder}-${opened}`,
           now,
+          trace: options.paperTrace,
         })
         return {
           gateway,
@@ -71,6 +75,9 @@ export function venueOpener(options: VenueOptions): TraderOptions["open"] {
           },
           setBack: (ms) => {
             gateway.setBack(ms)
+          },
+          settle: (ticker, result, ts) => {
+            gateway.settle(ticker, result, ts)
           },
         }
       }

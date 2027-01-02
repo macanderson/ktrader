@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+
 import type { Prediction, SavedPick } from "@ktrader/core"
 import {
   afterAll,
@@ -133,10 +135,26 @@ describe("recordMinute", () => {
     expect(predictions.map((row) => row.index)).toEqual([null, 50_987.65])
   })
 
+  it("reads a minute from before spot prices were saved as one without, never as zero", async () => {
+    const { spot: _spot, ...old } = prediction()
+    const later = prediction({ ticker: "TEST-B" })
+    const saved = { ...EMPTY, predictions: [old, later] }
+    await store.write("journal/2026-12-28/13-15.json", JSON.stringify(saved))
+    const { predictions } = await readMinutes(store, NOW, NOW)
+    expect(predictions).toEqual([prediction({ spot: null }), later])
+  })
+
+  it("keeps a prediction of a series that ktrader has no odds for", async () => {
+    const row = prediction({ model: null, blended: null, pick: null })
+    await recordMinute(store, NOW, { predictions: [row] })
+    expect((await readMinutes(store, NOW, NOW)).predictions).toEqual([row])
+  })
+
   it("leaves out broken rows and saves the rest", async () => {
     const broken: Partial<Prediction>[] = [
       { model: NaN },
       { model: 1.2 },
+      { spot: { price: NaN, venue: "kraken", ts: NOW } },
       { features: [1, Infinity] },
       { features: [NaN] },
       { bid: 56.5 },
@@ -226,6 +244,18 @@ describe("readMinutes", () => {
 })
 
 describe("the journal's limit", () => {
+  // Turbo keeps a variable that it does not name from the tasks that it starts.
+  it("reaches what turbo starts", () => {
+    const turbo = readFileSync(
+      new URL("../../../turbo.json", import.meta.url),
+      "utf8"
+    )
+    const { globalPassThroughEnv } = JSON.parse(turbo) as {
+      globalPassThroughEnv: string[]
+    }
+    expect(globalPassThroughEnv).toContain("JOURNAL_LIMIT_MB")
+  })
+
   it("is a setting, and 900 MB without a usable one", () => {
     expect(journalLimit({ JOURNAL_LIMIT_MB: "8000" })).toBe(8_000_000_000)
     for (const JOURNAL_LIMIT_MB of [undefined, "", " ", "0", "-5", "lots"])
@@ -436,6 +466,23 @@ describe("flushJournal", () => {
     expect(outcomes.filter((outcome) => outcome === "failed")).toHaveLength(2)
     await flushJournal(store, NOW + 30 * MINUTE, open)
     expect(await count("predictions")).toBe(30)
+  })
+
+  it("fills a database that came back without its last hours, once its progress is removed", async () => {
+    for (let at = 0; at < 3; at++) {
+      const now = NOW + at * MINUTE
+      await recordMinute(store, now, { predictions: [prediction({ ts: now })] })
+    }
+    await flushJournal(store, NOW + 15 * MINUTE, open)
+    await test.postgres.exec(
+      "delete from ktrader.predictions where minute > (select min(minute) from ktrader.predictions)"
+    )
+    // It takes them for copied.
+    await flushJournal(store, NOW + 30 * MINUTE, open)
+    expect(await count("predictions")).toBe(1)
+    await store.remove(["journal-progress.json"])
+    await flushJournal(store, NOW + 31 * MINUTE, open)
+    expect(await count("predictions")).toBe(3)
   })
 
   it("wakes the database at most 96 times on a full day", async () => {

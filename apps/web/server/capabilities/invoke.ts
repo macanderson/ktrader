@@ -5,18 +5,19 @@
  */
 import { type ApprovalCard, ask, cardOf } from "@ktrader/capabilities/approval"
 import { type Chart, chartSummary } from "@ktrader/capabilities/chart"
-import { inputProblems } from "@ktrader/capabilities/capability"
+import { botOf, inputProblems } from "@ktrader/capabilities/capability"
 import {
   CAPABILITIES,
   isCapabilityName,
   isChange,
 } from "@ktrader/capabilities/registry"
+import { whyOf } from "@ktrader/capabilities/why"
 
 import type { Answer } from "../http"
-import { logError } from "../log"
+import { logCall, logError, logRefusal } from "../log"
 
 import { mayUse } from "./access"
-import { carry } from "./carry"
+import { carry, UNKNOWN } from "./carry"
 import {
   type Change,
   type ChangeContext,
@@ -24,6 +25,7 @@ import {
   type Reader,
   yes,
 } from "./handler"
+import { experimentProblem } from "./experiments-read"
 import { CHANGES, READERS } from "./handlers"
 import { agentProblem } from "./may-call"
 import { changeApprovals, fileOld } from "./store"
@@ -31,8 +33,6 @@ import { changeApprovals, fileOld } from "./store"
 export interface Asker extends ChangeContext {
   /** The conversation in the app, or the wake of the shepherd. Null for the other ways. */
   conversation: string | null
-  /** Fires once nobody waits for the answer any more. A change that has not begun by then does not begin. */
-  over?: AbortSignal
 }
 
 const TOO_LATE = no(
@@ -48,7 +48,28 @@ export interface Outcome {
   approval?: ApprovalCard
 }
 
+/** Does it, and leaves a line in the server's log about it: also about a read and a refusal. */
 export async function invoke(
+  name: string,
+  sent: unknown,
+  asker: Asker
+): Promise<Answer<Outcome>> {
+  let outcome = "failed"
+  try {
+    const answer = await answerTo(name, sent, asker)
+    outcome = answer.ok ? "done" : answer.refusal.reason
+    return answer
+  } finally {
+    logCall({
+      capability: isCapabilityName(name) ? name : null,
+      via: asker.via,
+      account: asker.viewer.userId,
+      outcome,
+    })
+  }
+}
+
+async function answerTo(
   name: string,
   sent: unknown,
   asker: Asker
@@ -56,18 +77,24 @@ export async function invoke(
   if (!isCapabilityName(name))
     return no(404, "no_capability", `There is no capability called ${name}.`)
   const { needs, input } = CAPABILITIES[name]
-  if (!mayUse(asker.viewer, needs))
+  if (!mayUse(asker.viewer, needs)) {
+    // These ways in ask a route for `signed_in` only, so the line of a refused change is written here.
+    if (isChange(name)) logRefusal("not_allowed", asker.viewer.userId)
     return no(
       403,
       "not_allowed",
       "This account does not include this part of ktrader."
     )
+  }
   const read = input.safeParse(sent ?? {})
   if (!read.success) return no(400, "bad_input", inputProblems(read.error))
 
-  const asked = read.data as { bot?: string }
+  const acted = botOf(CAPABILITIES[name])
+  const asked = acted === "named" ? (read.data as { bot: string }).bot : acted
   const bot =
-    asked.bot === undefined ? null : await asker.tools.listedBot(asked.bot)
+    asked === null || asked === "several"
+      ? null
+      : await asker.tools.listedBot(asked)
   if (bot?.ok === false) return bot
   const refused = agentProblem(name, bot?.value.viewer ?? null, asker)
   if (refused) return refused
@@ -78,6 +105,8 @@ export async function invoke(
     const answer = await reader(read.data as never, asker)
     return answer.ok ? yes({ kind: "done", value: answer.value }) : answer
   }
+  const unknown = await experimentProblem(whyOf(read.data)?.experiment, asker)
+  if (unknown) return unknown
   const change = CHANGES[name] as Change<typeof name>
   const plan = await change.prepare(read.data as never, asker)
   if (!plan.ok) return plan
@@ -117,13 +146,15 @@ export async function invoke(
   if (!one || state !== "done")
     return no(
       409,
-      "not_done",
+      outcome === UNKNOWN ? "outcome_unknown" : "not_done",
       outcome ??
         "This change was written down and then not made. Ask for it again."
     )
   return yes({
     kind: "done",
-    value: { done: outcome, summary, details },
+    value: change.next
+      ? { done: outcome, next: change.next(read.data as never, outcome ?? "") }
+      : { done: outcome, summary, details },
     approval: cardOf(one, asker.tools.now()),
   })
 }

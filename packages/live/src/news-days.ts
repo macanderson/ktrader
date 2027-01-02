@@ -7,11 +7,14 @@
  *
  * The news job writes the documents of today and tomorrow whenever it has asked the
  * offices for their dates, which is every six hours at least (`jobs/news.ts`), so a day
- * is there before it begins. The judge of the candidates (`jobs/candidates.ts`) and the
+ * is there before it begins. Before it asks again it also files the reading that held until
+ * then (`keepHeldReading`): a day that began since the last one is known by it. The judge of the candidates (`jobs/candidates.ts`) and the
  * record of the strategies (`strategies.ts`) read them, and the history job copies what
- * they say to each day that it saves, for the backtests (`jobs/history.ts`). A day from
- * before they were kept never gets one: what a bot knew on it is gone.
+ * they say to each saved day, for the backtests (`jobs/history.ts`), also when it is known only
+ * later. A day whose first hours nobody can tell stays unknown.
  */
+import { createHash } from "node:crypto"
+
 import type {
   CalendarEvent,
   Impact,
@@ -89,6 +92,16 @@ export const newsDayDocument = (place: number): JsonDocument<NewsDay> =>
     (saved) => (isNewsDay(saved) ? saved : null)
   )
 
+/** The midnight that ends a day is a moment of it, as for a close (`dayOfClose`). */
+const dueOn = (
+  place: number,
+  events: readonly CalendarEvent[]
+): CalendarEvent[] =>
+  events.filter(
+    ({ quietFrom, quietTo }) =>
+      quietFrom <= (place + 1) * DAY && quietTo > place * DAY
+  )
+
 /** Writes down what the calendar says at `now` of the UTC day of that moment and of the next one. */
 export async function keepNewsDays(
   store: DocumentStore,
@@ -97,11 +110,7 @@ export async function keepNewsDays(
 ): Promise<void> {
   const today = Math.floor(now / DAY)
   for (const place of [today, today + 1]) {
-    const begins = place * DAY
-    // The midnight that ends a day is a moment of it, as for a close (`dayOfClose`).
-    const due = events.filter(
-      ({ quietFrom, quietTo }) => quietFrom <= begins + DAY && quietTo > begins
-    )
+    const due = dueOn(place, events)
     await updateDocument(store, newsDayDocument(place), (saved) => {
       const readings = saved?.readings ?? []
       const last = readings.at(-1)
@@ -114,6 +123,62 @@ export async function keepNewsDays(
       return { readings: [...readings, { ts: now, events: due }] }
     })
   }
+}
+
+/**
+ * Files a reading that still held at `now` under every day that began since it was made and
+ * that has no reading from before its midnight. Only for the newest reading there was: a day
+ * without any other is then known by this one alone.
+ *
+ * @param reachDays How many days ahead the reading looks. A day that it does not cover whole stays unknown.
+ */
+export async function keepHeldReading(
+  store: DocumentStore,
+  { ts, events }: NewsReading,
+  now: number,
+  reachDays: number
+): Promise<void> {
+  // A quiet time can begin on the day before its event, so one day more has to be covered.
+  const last = Math.min(
+    Math.floor(now / DAY),
+    Math.floor(ts / DAY + reachDays) - 2
+  )
+  for (let place = Math.ceil(ts / DAY); place <= last; place++)
+    await updateDocument(store, newsDayDocument(place), (saved, isDamaged) => {
+      const readings = saved?.readings ?? []
+      // What a damaged document said of later hours is gone, and this reading may not stand for them.
+      if (isDamaged || readings.some((one) => one.ts <= place * DAY))
+        return null
+      return { readings: [{ ts, events: dueOn(place, events) }, ...readings] }
+    })
+}
+
+export interface NewsDaysListed {
+  /** The UTC days that have a document, in days since 1970. Whether it covers the day is not known from this. */
+  places: ReadonlySet<number>
+  /** Another text whenever one of these documents is another. Empty without any. */
+  version: string
+}
+
+/** The documents of the UTC days before `before`. */
+export async function listNewsDays(
+  store: DocumentStore,
+  before: number
+): Promise<NewsDaysListed> {
+  const places = new Set<number>()
+  const hash = createHash("sha256")
+  let next: string | null = null
+  do {
+    const page = await store.list("news/days/", next)
+    for (const { name, etag } of page.documents) {
+      const place = Date.parse(name.slice(10, 20)) / DAY
+      if (!(place < before)) continue
+      places.add(place)
+      hash.update(`${name} ${etag}\n`)
+    }
+    next = page.next
+  } while (next !== null)
+  return { places, version: places.size > 0 ? hash.digest("hex") : "" }
 }
 
 /** Whether a moment lay in the quiet time around an event, as a bot saw it at that moment. */

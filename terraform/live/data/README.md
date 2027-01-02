@@ -8,6 +8,7 @@
 | `database.tf`  | The machine, its disk, its rights, who may reach it, its name, the alarm              |
 | `boot.sh.tpl`  | First boot: fetches `commit` of this repository and runs `server/install.sh`          |
 | `server/`      | What runs on the machine. `install.sh` can run again at any time                      |
+| `tests/`       | The plan against a made-up AWS, and `restore.sh`: a lost database comes back          |
 
 One Postgres 18, no standby (the owner's decision of 31 December 2026). What protects it: every
 change is in S3 after a minute at the latest, a backup every day is kept for 35 days, and every Monday the
@@ -26,7 +27,9 @@ sudo systemctl start ktrader-backup             # one more now
 sudo systemctl start ktrader-restore-test       # try the newest
 ```
 
-**Change what runs there:** merge it, put the commit into `commit` in `main.tf`, and on the machine:
+**Change what runs there:** commit the change of `server/`, put that commit into `commit` in `main.tf`, and commit again in
+the same pull request. `.github/checks/database-commit.sh` fails when a new machine would install another `server/`. GitHub
+serves a commit of a pull request also after a squash. Once it is merged, on the machine:
 
 ```bash
 cd /opt/ktrader && sudo git fetch -q --depth 1 https://github.com/macanderson/ktrader.git <commit> &&
@@ -38,19 +41,10 @@ It never restarts Postgres and says when a setting needs that. A new `commit` al
 **A bigger machine:** `instance_type`, then apply. It stops and starts again, a few minutes. Then
 `shared_buffers` in `server/postgresql.conf`.
 
-## Go back in time, or recover from a lost disk
+## Something was lost
 
-Practise with `ktrader-restore-test`. For real, on the machine, with a time from before the damage:
-
-```bash
-sudo systemctl stop postgresql@18-main
-sudo mv /srv/postgres/main /srv/postgres/main-damaged && sudo install -d -o postgres -g postgres -m 0700 /srv/postgres/main
-sudo -u postgres pgbackrest --stanza=main --type=time --target='2027-01-15 12:00:00+00' --target-action=promote restore
-sudo systemctl start postgresql@18-main
-```
-
-Without `--type`, `--target` and `--target-action` it goes up to the last change that reached S3. Keep `main-damaged`
-until somebody has looked at the result.
+`docs/restore.md`: deleted rows, a time to go back to, a lost machine, a lost disk. `ktrader-restore` does it, and
+`tests/restore.sh` tries all of them on made-up machines.
 
 ## When it is unwell
 

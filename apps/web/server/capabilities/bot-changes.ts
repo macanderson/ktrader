@@ -3,7 +3,7 @@
  * same service. `changes.ts` says how a change is made.
  */
 import type { ChangeName } from "@ktrader/capabilities/registry"
-import { readingOf, send } from "./bot-command"
+import { readingForStop, readingOf, send } from "./bot-command"
 import { botRuns } from "./bot-runs"
 import {
   accountName,
@@ -48,22 +48,35 @@ export const botChanges: Pick<
 
   bot_stop: {
     async prepare({ bot, sells }, context) {
-      const read = await readingOf(bot, context)
+      const read = await readingForStop(bot, context)
       if (!read.ok) return read
       const reading = read.value
-      if (sells !== undefined && !choosesSale(reading))
+      const { controlProblem, statusUnreachable } = reading
+      const isReadable = controlProblem === null || controlProblem === "missing"
+      // Whether a choice to sell is taken, nobody can tell without the commands and the status.
+      const canTellSale = isReadable && !statusUnreachable
+      // The stop goes ahead all the same, and drops the choice where it cannot tell: `saleOf`.
+      if (
+        sells !== undefined &&
+        (reading.side === "real" || (canTellSale && !choosesSale(reading)))
+      )
         return no(
           400,
           "bad_request",
           "Whether it sells what it holds can be chosen on paper only. Leave that out."
         )
       return plan(
-        `Stop ${botWords(read.value)}.`,
-        money(read.value.side),
-        detail(
-          "What it holds",
-          positionWords(sells ?? reading.control.flattenOnStop)
-        )
+        `Stop ${botWords(reading)}.`,
+        money(reading.side),
+        // Without a choice the stored setting stays, whatever the bot says of itself.
+        ...((sells === undefined ? isReadable : canTellSale)
+          ? [
+              detail(
+                "What it holds",
+                positionWords(sells ?? reading.control.flattenOnStop)
+              ),
+            ]
+          : [])
       )
     },
     run: ({ bot, sells }, context) =>
@@ -103,7 +116,8 @@ export const botChanges: Pick<
       return next.ok
         ? send(
             bot,
-            next.value,
+            // What was not asked about stays as it was read, so it has to be the same still.
+            { ...next.value, onRevision: read.value.control.revision },
             context,
             (name) => `Changed the limits of ${name}.`
           )
@@ -181,7 +195,7 @@ export const botChanges: Pick<
       return next.ok
         ? send(
             input.bot,
-            next.value,
+            { ...next.value, onRevision: read.value.control.revision },
             context,
             (name) => `Changed the trade settings of ${name}.`
           )

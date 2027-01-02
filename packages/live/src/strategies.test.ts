@@ -10,7 +10,11 @@ import { replayRun } from "@ktrader/core/sim/backtest"
 import { withWindowStrikes } from "@ktrader/core/sim/ladder-hour"
 import { ruleWith } from "@ktrader/core/sim/testing"
 import { summarizeDays, tallyDays } from "@ktrader/core/sim/stats"
-import { bodyHash, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import {
+  bodyHash,
+  findVersion,
+  STRATEGY_VERSIONS,
+} from "@ktrader/core/strategy/catalog"
 import { playWindow } from "@ktrader/core/strategy/window"
 import { bitcoinDays } from "@ktrader/core/testing/bitcoin-days"
 import type { DocumentStore, Viewer } from "@ktrader/db"
@@ -21,7 +25,12 @@ import { describe, expect, it } from "vitest"
 import type { BarsLoader } from "./bars"
 import { keepNewsDays } from "./news-days"
 import type { FollowedVersion } from "./strategies"
-import { advanceStrategies, readStrategies, seriesOfMarket } from "./strategies"
+import {
+  advanceStrategies,
+  documentOf,
+  readStrategies,
+  seriesOfMarket,
+} from "./strategies"
 import { newsAt } from "./testing/calendar"
 import { fakePast, windowAt } from "./testing/fake-past"
 import { advanceTrust, beginNightlyTrust, readTrust } from "./trust"
@@ -73,7 +82,8 @@ async function catchUp(
   return calls
 }
 
-const read = (store: DocumentStore) => readStrategies(store, ME, "KXBTC15M")
+const read = (store: DocumentStore) =>
+  readStrategies(store, ME, "KXBTC15M", "person")
 
 async function statsOf(store: DocumentStore, { hash }: FollowedVersion) {
   const record = await read(store)
@@ -101,7 +111,7 @@ describe("advanceStrategies", () => {
     while (await follow([UP]));
     // Only Ether's contracts were read, and what the rule did there is filed under Ether.
     expect(asked.every(({ series }) => series === ether)).toBe(true)
-    const record = await readStrategies(store, ME, ether)
+    const record = await readStrategies(store, ME, ether, "person")
     expect(record?.through).toBe(CLOSE)
     expect(record?.versions.map(({ hash }) => hash)).toEqual([UP.hash])
     const [version] = record?.versions ?? []
@@ -131,6 +141,40 @@ describe("advanceStrategies", () => {
     expect(up?.net).toBeGreaterThan(1_500)
     expect(up?.net).toBeGreaterThan(up?.margin ?? Infinity)
     expect(down?.net).toBeLessThan(-1_500)
+  })
+
+  it("follows no version that one price a minute cannot answer", async () => {
+    const versions = ["follow-bitcoin@1", "both-sides@1", "big-orders@1"].map(
+      (id) => {
+        const version = findVersion(id)
+        if (!version) throw new Error(`The catalog lost ${id}.`)
+        return version
+      }
+    )
+    const store = memoryStore()
+    await catchUp(store, fakePast().load, NOW, [UP, ...versions])
+    expect((await read(store))?.versions.map(({ hash }) => hash)).toEqual([
+      UP.hash,
+    ])
+
+    // What an older version of the code saved of them is not shown either.
+    const document = documentOf(ME, "KXBTC15M")
+    const { value, etag } = await document.load(store)
+    if (!value) throw new Error("Nothing was saved.")
+    await document.replace(
+      store,
+      {
+        ...value,
+        versions: [
+          ...value.versions,
+          ...versions.map(({ hash }) => ({ hash, from: CLOSE, days: [] })),
+        ],
+      },
+      etag
+    )
+    expect((await read(store))?.versions.map(({ hash }) => hash)).toEqual([
+      UP.hash,
+    ])
   })
 
   it("counts what a replay of the same windows does, with the trust of each night", async () => {
@@ -183,7 +227,8 @@ describe("advanceStrategies", () => {
     await follow()
     // Nobody has learned yet how far those odds can be trusted.
     expect(asked).toEqual([])
-    const ofNightly = () => readStrategies(store, ME, "KXBTC15M", "nightly")
+    const ofNightly = () =>
+      readStrategies(store, ME, "KXBTC15M", "person", "nightly")
     expect(await ofNightly()).toBeNull()
 
     const days = async function* () {
@@ -193,7 +238,7 @@ describe("advanceStrategies", () => {
         yield { bars: await load({ ...request, to: through }), through }
       }
     }
-    await beginNightlyTrust(store, "KXBTC15M", days())
+    await beginNightlyTrust(store, "KXBTC15M", days(), NOW)
     await follow()
     // Neither record has the other's versions, and the usual one is as it would be alone.
     const usual = await read(store)
@@ -375,7 +420,7 @@ describe("advanceStrategies", () => {
     while (await advanceTrust(store, "KXBTCD", load, NOW));
     // The catalog has one for the hour, and the others do not trade it.
     while (await advanceStrategies(store, ME, "KXBTCD", load, NOW));
-    const record = await readStrategies(store, ME, "KXBTCD")
+    const record = await readStrategies(store, ME, "KXBTCD", "person")
     expect(record?.through).toBe(CLOSE)
     const hourly = STRATEGY_VERSIONS.filter(
       ({ rule }) => rule.market === "above"
@@ -424,7 +469,8 @@ describe("advanceStrategies for a ladder rule", () => {
           if (through !== undefined)
             yield await Promise.resolve({ bars, through })
         }
-      })()
+      })(),
+      now
     )
     return store
   }
@@ -435,7 +481,7 @@ describe("advanceStrategies for a ladder rule", () => {
       "nightly"
     )
   const recordOf = (store: DocumentStore) =>
-    readStrategies(store, ME, "KXBTCD", "nightly")
+    readStrategies(store, ME, "KXBTCD", "person", "nightly")
 
   it("counts an hour once, with the trades of a backtest of the same days", async () => {
     const store = await trustedStore(CLOSE)

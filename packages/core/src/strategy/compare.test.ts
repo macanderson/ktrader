@@ -15,6 +15,7 @@ import {
   liveStats,
   talliesByStrategy,
 } from "./compare"
+import { tradedDays } from "./track"
 
 const DAY = 86_400_000
 const NOON = Date.UTC(2026, 9, 5, 16)
@@ -346,4 +347,45 @@ describe("the average of a bot's trades", () => {
       "SOL",
     ])
   })
+})
+
+describe("a long record", () => {
+  /** Processor time of `work`, in milliseconds. The declaration is here because core has no types of Node. */
+  const processorMs = (work: () => void): number => {
+    const { process } = globalThis as unknown as {
+      process: { cpuUsage(): { user: number; system: number } }
+    }
+    const spent = (): number => {
+      const { user, system } = process.cpuUsage()
+      return (user + system) / 1_000
+    }
+    const before = spent()
+    work()
+    return spent() - before
+  }
+
+  it("is put under its rule and its parts in a time that grows with it, not with its square", () => {
+    const runs = [{ id: "a", rule: EVERY_MINUTE }]
+    // Some months of a strategy on several coins.
+    const tallies = Array.from({ length: 100_000 }, (_, n) => ({
+      ...tally(`BTC-${n}`, "yes"),
+      runId: "a",
+    }))
+    let grouped = 0
+    let parted = 0
+    const spent = processorMs(() => {
+      grouped =
+        talliesByStrategy(runs, tallies).get(bodyHash(EVERY_MINUTE))?.length ??
+        0
+      parted =
+        liveByPart(runs, tallies, () => "BTC")
+          .get(bodyHash(EVERY_MINUTE))
+          ?.get("BTC")?.markets ?? 0
+      // The job that stores the days groups the same record by series.
+      tradedDays("paper", runs, tallies, () => "BTC")
+    })
+    expect([grouped, parted]).toEqual([100_000, 100_000])
+    // About a second when it grows with the record, and minutes when with its square.
+    expect(spent).toBeLessThan(15_000)
+  }, 600_000)
 })

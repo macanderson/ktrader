@@ -1,4 +1,5 @@
 import { askModel } from "@ktrader/agent/ask"
+import type { CodingServer } from "@ktrader/agent/sessions"
 import { connectStella } from "@ktrader/agent/stella"
 import { fakeEngine, type FakeEngine } from "@ktrader/agent/testing/engine"
 import {
@@ -30,8 +31,9 @@ import {
   type TestTools,
   testTools,
 } from "../testing/tools"
+import { withWhy } from "../testing/invoke"
 
-import { INSTRUCTIONS, isReport } from "./instructions"
+import { INSTRUCTIONS, isReport, RESEARCH } from "./instructions"
 import type { ShepherdWake } from "./store"
 import { type Limits, ROUNDS, think, thinkWith, wakingMessage } from "./turn"
 
@@ -102,8 +104,12 @@ async function thought(
   const provider = AT_OPENROUTER
   const made = await thinkWith({
     stella: connectStella(engine),
-    ask: askModel({ provider, key: "a-made-up-key", fetch: router.fetch }),
-    provider,
+    askers: [
+      {
+        provider,
+        ask: askModel({ provider, key: "a-made-up-key", fetch: router.fetch }),
+      },
+    ],
   })(WAKE, asker, {
     limitUsd: 2,
     clock: { ...clock.timers, now: clock.now },
@@ -114,8 +120,27 @@ async function thought(
   return { ...made, router }
 }
 const START_PAPER: Said = {
-  calls: [{ name: "bot_start", input: { bot: "paper", minutes: null } }],
+  calls: [
+    {
+      name: "bot_start",
+      input: withWhy("bot_start", { bot: "paper", minutes: null }),
+    },
+  ],
 }
+
+it("has no tool for the open web or for GitHub issues, and cannot use one that it names", async () => {
+  const { router } = await thought([
+    { calls: [{ name: "web_search", input: { search: "bitcoin news" } }] },
+    { text: "Research: none." },
+  ])
+  const tools = JSON.stringify(router.asked[0]?.tools)
+  expect(tools).toContain('"arxiv_search"')
+  expect(tools).not.toMatch(/"name":"(web_(search|read)|issues?_\w+)"/)
+  expect(JSON.stringify(router.asked[1]?.messages)).toContain(
+    "There is no tool named web_search."
+  )
+})
+
 const LOOK: Said = { calls: [{ name: "watch_read", input: {} }] }
 /** A model that always wants to see more, and writes its report only when a tool says that it is due. */
 const curious =
@@ -127,9 +152,18 @@ const curious =
 
 describe("what it is told about its job", () => {
   it("names only tools that it has", () => {
-    const named = INSTRUCTIONS.match(/\b[a-z]+_[a-z_]+\b/g) ?? []
+    const named =
+      `${INSTRUCTIONS}\n${RESEARCH}`.match(/\b[a-z]+_[a-z_]+\b/g) ?? []
     expect(named).toContain("backtest_run")
+    expect(named).toContain("coding_start")
+    expect(named).toContain("experiment_register")
     expect(named.filter((name) => !isCapabilityName(name))).toEqual([])
+  })
+
+  // The code holds them back (`@ktrader/live/jobs/seal`). Named here so that no call is spent on them.
+  it("keeps the days of the January test shut", () => {
+    expect(INSTRUCTIONS).toContain("at 2026-12-05 or before")
+    expect(INSTRUCTIONS).toContain("Leave backtest_look alone")
   })
 
   it("knows a report by the names of its parts, however they are written", () => {
@@ -169,6 +203,16 @@ describe("the message that wakes it", () => {
       "## system_health {}\nIt could not be read. No answer."
     )
     expect(text).not.toContain("try")
+  })
+
+  it("asks for one question in a wake for research, and in no other", () => {
+    const limits = { limitUsd: 2, reportFromTs: NOW + 10 * MINUTE }
+    const why = { day: null, alarms: [], research: "2026-12-28T16:30" }
+    const text = wakingMessage({ ...WAKE, why }, limits, NOW)
+    expect(text).toContain("You wake for research.")
+    expect(text).toContain(RESEARCH)
+    expect(text.indexOf(RESEARCH)).toBeLessThan(text.indexOf("The brief"))
+    expect(wakingMessage(WAKE, limits, NOW)).not.toContain(RESEARCH)
   })
 
   it("tells a later try what became of the first one", () => {
@@ -222,7 +266,10 @@ describe("what a model makes of a wake", () => {
         calls: [
           {
             name: "bot_assign_strategy",
-            input: { bot: "real", strategy: "version:learned-odds@1" },
+            input: withWhy("bot_assign_strategy", {
+              bot: "real",
+              strategy: "version:learned-odds@1",
+            }),
           },
         ],
       },
@@ -233,6 +280,49 @@ describe("what a model makes of a wake", () => {
     ])
     expect(await readApprovals(tools.store, OWNER)).toMatchObject([
       { capability: "bot_assign_strategy", via: "shepherd", state: "done" },
+    ])
+  })
+
+  it("has code written by a coding session, as an act of the shepherd", async () => {
+    const start = vi.fn<CodingServer["start"]>(({ title }) =>
+      Promise.resolve({
+        id: "abcd1234",
+        title,
+        repository: "macanderson/ktrader",
+        branch: "stella/add-a-source-abcd1234",
+        state: "queued",
+        problem: null,
+        model: "anthropic/claude-opus-5-6",
+        effort: null,
+        parent: null,
+        createdTs: NOW,
+        updatedTs: NOW,
+        turns: 0,
+        costUsd: 0,
+        isCostReported: true,
+        pull: null,
+      })
+    )
+    tools.coding = { start } as Partial<CodingServer> as CodingServer
+    const made = await thought([
+      {
+        calls: [
+          {
+            name: "coding_start",
+            input: {
+              title: "Add a source",
+              task: "Silver has no source of prices.",
+              model: "anthropic/claude-opus-5-6",
+            },
+          },
+        ],
+      },
+      { text: "To build: a session adds a source for silver." },
+    ])
+    expect(made.asked).toMatchObject([{ capability: "coding_start", ok: true }])
+    expect(start).toHaveBeenCalledOnce()
+    expect(await readApprovals(tools.store, OWNER)).toMatchObject([
+      { capability: "coding_start", via: "shepherd", state: "done" },
     ])
   })
 

@@ -237,7 +237,13 @@ describe("runArchive", () => {
     const { rest } = fakeArchive(NOW - 2 * DAY - 12 * HOUR)
     await run(store, rest, clockAt(NOW))
 
-    const windows = await readArchiveDay(store, "KXBTC15M", "2026-11-19", NOW)
+    const windows = await readArchiveDay(
+      store,
+      "KXBTC15M",
+      "2026-11-19",
+      NOW,
+      "person"
+    )
     expect(windows).toMatchObject({
       series: "KXBTC15M",
       day: "2026-11-19",
@@ -264,7 +270,13 @@ describe("runArchive", () => {
     expect(first?.minutes.at(-1)?.[0]).toBe(utc(11, 19, 0, 15))
     expect(windows?.markets.at(-1)?.closeTs).toBe(utc(11, 20))
 
-    const levels = await readArchiveDay(store, "KXBTCD", "2026-11-19", NOW)
+    const levels = await readArchiveDay(
+      store,
+      "KXBTCD",
+      "2026-11-19",
+      NOW,
+      "person"
+    )
     expect(levels?.markets).toHaveLength(74)
     const hourly = levels?.markets.find(
       ({ closeTs }) => closeTs === utc(11, 19, 5)
@@ -275,9 +287,11 @@ describe("runArchive", () => {
     expect(weekly?.minutes).toHaveLength(24 * 60)
     expect(weekly?.minutes.at(-1)?.[0]).toBe(weekly?.closeTs)
 
-    expect(await readArchiveDay(store, "KXBTCD", "2026-11-20", NOW)).toBeNull()
     expect(
-      await readArchiveDay(store, "KXNOPE15M", "2026-11-19", NOW)
+      await readArchiveDay(store, "KXBTCD", "2026-11-20", NOW, "person")
+    ).toBeNull()
+    expect(
+      await readArchiveDay(store, "KXNOPE15M", "2026-11-19", NOW, "person")
     ).toBeNull()
   })
 
@@ -309,7 +323,7 @@ describe("runArchive", () => {
     expect(asked.cutoff).toBe(1)
     expect((await readArchiveState(store)).days.KXBTC15M).toBe(2)
     expect(
-      await readArchiveDay(store, "KXBTC15M", "2026-11-20", NOW)
+      await readArchiveDay(store, "KXBTC15M", "2026-11-20", NOW, "person")
     ).not.toBeNull()
   })
 
@@ -344,7 +358,13 @@ describe("runArchive", () => {
     expect(asked.markets.map(({ closesTo }) => closesTo)).toEqual(
       [3, 6, 9, 12, 15, 18, 21, 24].map((hour) => utc(11, 19, hour))
     )
-    const day = await readArchiveDay(store, "KXBTCD", "2026-11-19", NOW)
+    const day = await readArchiveDay(
+      store,
+      "KXBTCD",
+      "2026-11-19",
+      NOW,
+      "person"
+    )
     expect(day?.markets.map(({ closeTs }) => closeTs)).toEqual(
       day?.markets.map(({ closeTs }) => closeTs).toSorted((a, b) => a - b)
     )
@@ -353,7 +373,7 @@ describe("runArchive", () => {
 
   it("asks again for a part that came without a market, and saves the day as it is after six hours", async () => {
     const { rest, asked } = fakeArchive(NOW - 2 * DAY - 12 * HOUR)
-    const hole = utc(11, 19, 9)
+    const hole = utc(11, 19, 12)
     let isAway = true
     const forgetful: ArchiveRest = {
       ...rest,
@@ -365,7 +385,8 @@ describe("runArchive", () => {
     const runNow = (store: DocumentStore, clock: Clock) =>
       run(store, forgetful, clock, 800, ["KXBTCD"])
     const saved = async (store: DocumentStore) =>
-      (await readArchiveDay(store, "KXBTCD", "2026-11-19", NOW))?.markets.length
+      (await readArchiveDay(store, "KXBTCD", "2026-11-19", NOW, "person"))
+        ?.markets.length
     const waits = {
       did: { state: "behind", days: {}, problem: null },
       left: "There are finished days left to save. Kalshi sent no markets of KXBTCD for a part of 2026-11-19, so that day waits. The next run carries on.",
@@ -399,6 +420,27 @@ describe("runArchive", () => {
       days: { KXBTCD: 1 },
     })
     expect(await saved(other)).toBe(74 - 9)
+  })
+
+  it("does not wait for the part of a Thursday in which the weekly maintenance lets nothing close", async () => {
+    // 2, 3 and 4 AM in New York. In summer it is 3, 4 and 5 AM.
+    const { rest } = fakeArchive(NOW - 2 * DAY - 12 * HOUR)
+    const paused: ArchiveRest = {
+      ...rest,
+      markets: async (filter, signal) =>
+        filter.closesTo === utc(11, 19, 9) ? [] : rest.markets(filter, signal),
+    }
+    const store = blobLike()
+    const { did } = await run(store, paused, clockAt(NOW), 800, ["KXBTCD"])
+    expect(did).toMatchObject({ state: "up_to_date", days: { KXBTCD: 1 } })
+    const day = await readArchiveDay(
+      store,
+      "KXBTCD",
+      "2026-11-19",
+      NOW,
+      "person"
+    )
+    expect(day?.markets).toHaveLength(74 - 9)
   })
 
   it("removes the parts of a day that a run left behind", async () => {
@@ -479,7 +521,7 @@ describe("runArchive", () => {
     })
     // The day is in the store, but nobody remembers.
     expect(
-      await readArchiveDay(store, "KXBTC15M", "2026-11-20", NOW)
+      await readArchiveDay(store, "KXBTC15M", "2026-11-20", NOW, "person")
     ).not.toBeNull()
     expect((await readArchiveState(store)).days.KXBTC15M).toBe(1)
 
@@ -615,14 +657,15 @@ describe("runArchive", () => {
       "archive/KXBTC15M/2026-12-19.json.gz",
     ])
     expect(
-      await readArchiveDay(store, "KXBTC15M", "2026-12-19", late)
+      await readArchiveDay(store, "KXBTC15M", "2026-12-19", late, "person")
     ).toBeNull()
     // The owner opened them on 28 December 2026.
     const opened = await readArchiveDay(
       store,
       "KXBTC15M",
       "2026-12-19",
-      Date.UTC(2026, 11, 28)
+      Date.UTC(2026, 11, 28),
+      "person"
     )
     expect(opened?.markets).toHaveLength(96)
   })
@@ -631,7 +674,7 @@ describe("runArchive", () => {
     const store = blobLike()
     await store.write("archive/KXBTC15M/2026-11-19.json.gz", "not gzip")
     expect(
-      await readArchiveDay(store, "KXBTC15M", "2026-11-19", NOW)
+      await readArchiveDay(store, "KXBTC15M", "2026-11-19", NOW, "person")
     ).toBeNull()
   })
 })

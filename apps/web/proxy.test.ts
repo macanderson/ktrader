@@ -117,7 +117,9 @@ describe("a frontend", () => {
               )
               const kind = routeClassOf(new URL(SITE + asked).pathname)
               const mayPass =
-                ["program", "health", "session", "sign_in"].includes(kind) &&
+                (["program", "health", "session", "sign_in"].includes(kind) ||
+                  // The widgets only read.
+                  (kind === "widget" && ["GET", "HEAD"].includes(method))) &&
                 !(mcpHost !== undefined && asked === "/api/mcp")
               expect(passes(response), `${method} ${asked}`).toBe(mayPass)
               expect(response.headers.get("x-middleware-rewrite")).toBeNull()
@@ -266,6 +268,21 @@ describe("the account that a page names", () => {
   })
 })
 
+it("lets the widgets' token through to the summary of the bots, and nowhere else", async () => {
+  const token = "a-made-up-token-for-widgets-0123456789"
+  vi.stubEnv("KTRADER_WIDGET_TOKEN", token)
+  const get = (path: string, shown: string) =>
+    proxy(
+      new NextRequest(SITE + path, {
+        headers: { authorization: `Bearer ${shown}` },
+      })
+    )
+  expect((await get("/api/bots/summary", token)).status).toBe(200)
+  expect((await get("/api/bots/summary", `${token}0`)).status).toBe(401)
+  for (const path of ["/api/bots", "/api/capabilities", "/api/bot/commands"])
+    expect((await get(path, token)).status, path).toBe(401)
+})
+
 describe("the host name for MCP", () => {
   /** Made up. It opens nothing. */
   const TOKEN = "a-made-up-token-for-programs-0123456789"
@@ -296,6 +313,19 @@ describe("the host name for MCP", () => {
         `https://${HOST}/api/mcp`
       )
     }
+  })
+
+  it("is opened by the token made for it, which opens nothing else", async () => {
+    const own = "a-made-up-token-for-mcp-0123456789012"
+    vi.stubEnv("KTRADER_MCP_TOKEN", own)
+    const headers = { authorization: `Bearer ${own}` }
+    for (const path of ["/", "/mcp", "/api/mcp"])
+      expect((await post(HOST, path, headers)).status, path).toBe(200)
+    for (const path of ["/api/capabilities", "/api/capabilities/bot_start"])
+      expect((await post("ktrader.test", path, headers)).status).toBe(401)
+    vi.stubEnv("KTRADER_MCP_TOKEN", "short")
+    const short = { authorization: "Bearer short" }
+    expect((await post(HOST, "/mcp", short)).status).toBe(401)
   })
 
   it("asks for the token there like anywhere else", async () => {

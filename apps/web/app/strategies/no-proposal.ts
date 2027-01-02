@@ -94,6 +94,8 @@ function wordsOf(
     case "tests_too_old":
       // As `areTooOld` measures it: the last whole day, by the dates of New York.
       return `The last full day of the tests${on(why.series)} is more than ${MOST_DAYS_BACK} days back, so nothing can be compared.`
+    case "tests_sealed":
+      return `The newest tests${on(why.series)} are kept unseen for agents until the January test has its result, so nothing can be compared.`
   }
 }
 

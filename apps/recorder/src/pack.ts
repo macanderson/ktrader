@@ -186,10 +186,14 @@ export function hourCounter(hour: string) {
         case "end":
           stats.ended = true
           return
+        case "unfollow":
+          // The market's gaps end with it, and no `resume` line says so.
+          for (const gap of gaps.values())
+            if (gap.scope === line.ticker) gap.toTs ??= line.seenTs
+          return
         case "header":
         case "delta":
         case "halt":
-        case "unfollow":
         case "stop":
       }
     },

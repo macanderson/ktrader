@@ -92,6 +92,20 @@ const plain = (book: Book | null) =>
   }
 
 describe("order books", () => {
+  it("say which message of Kalshi's they end with", async () => {
+    const { exchange, socket } = await setUp({ books: [A] })
+    await eventually(() => expect(socket.book(A)?.seq).toBe(1))
+    exchange.floor.setBook(A, { bid: [[4_500, 300]] })
+    exchange.floor.setBook(A, { bid: [[4_500, 200]] })
+    await eventually(() =>
+      expect(plain(socket.book(A))).toEqual(truth(exchange, A))
+    )
+    const first = socket.book(A)?.seq ?? 0
+    expect(first).toBeGreaterThan(1)
+    exchange.floor.setBook(A, { bid: [[4_500, 100]] })
+    await eventually(() => expect(socket.book(A)?.seq).toBe(first + 1))
+  })
+
   it("stay the same as Kalshi's through thousands of changes", async () => {
     const { exchange, socket } = await setUp({ books: [A] })
     await eventually(() => expect(socket.book(A)).not.toBeNull())
@@ -398,8 +412,9 @@ describe("a slow start", () => {
 
 describe("a slow connection", () => {
   it("does not count as live, because the prices are old", async () => {
-    const { exchange, socket } = await setUp({ books: [A] })
+    const { exchange, socket, clock } = await setUp({ books: [A] })
     await eventually(() => expect(socket.status().isLive).toBe(true))
+    const fromTs = clock.now()
     exchange.transitMs = 2_000
     for (let i = 1; i <= 30; i++)
       exchange.floor.setBook(A, { bid: [[4_500, i * 100]] })
@@ -409,6 +424,9 @@ describe("a slow connection", () => {
         problem: "Kalshi's messages arrive 2.0 seconds late.",
       })
     })
+    const { delayTs, lastTs } = socket.status()
+    expect(delayTs).toBeGreaterThanOrEqual(fromTs)
+    expect(delayTs).toBeLessThanOrEqual(lastTs ?? -Infinity)
   })
 })
 

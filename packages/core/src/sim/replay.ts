@@ -40,6 +40,7 @@ import type {
   MarketBars,
   TestMarket,
 } from "../backtest"
+import type { Intent, MarketView } from "../engine"
 import type { Trust } from "../learning/trust"
 import type { FeeSchedule, PriceBand } from "../market"
 import type { Fill, Order, OrderRequest, Position } from "../orders"
@@ -87,6 +88,11 @@ export interface ReplaySettings {
    * every move had come before the order.
    */
   gone?: "by the next bar"
+  /**
+   * Decides in place of `rule`, at the same moments and with the same fills: a program that
+   * the factory judges (`factory/program.ts`). `rule` then only stands in, and has to buy without turns.
+   */
+  decide?: (view: MarketView, isBarEnd: boolean) => readonly Intent[]
 }
 
 /**
@@ -105,7 +111,7 @@ export interface ReplaySettings {
 export type Fit = (
   order: Pick<
     OrderRequest,
-    "clientId" | "ticker" | "book" | "price" | "qty" | "postOnly"
+    "clientId" | "ticker" | "book" | "price" | "qty" | "postOnly" | "reduceOnly"
   >,
   ts: number,
   held: Position,
@@ -236,9 +242,9 @@ export function startReplay(
   }
   const booked = nothingBooked()
   const books = openBooks(bars, fees, booked, ({ postOnly }) =>
-    // A rule that buys in turns only gets flat by buying the other side.
+    // A rule that buys in turns only gets flat by buying the other side, or at its stop line.
     inTurns
-      ? "reversal"
+      ? (run.state.trade?.leaving ?? "reversal")
       : ((postOnly ? null : run.state.trade?.leaving) ?? "target")
   )
   let sent = 0
@@ -271,7 +277,9 @@ export function startReplay(
       ...(run.arriving ? [run.arriving.order] : []),
     ]
     const before = run.state
-    const step = stepRule(rule, before, view, sizeOf, delayMs)
+    const step = settings.decide
+      ? { state: before, intents: settings.decide(view, isBarEnd) }
+      : stepRule(rule, before, view, sizeOf, delayMs)
     run.state = step.state
     for (const intent of step.intents) {
       if (intent.kind === "place") send(intent.request, before)
