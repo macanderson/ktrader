@@ -70,7 +70,6 @@
   "src/package-odds.test.ts": 0.1,
   "src/package-readings.test.ts": 1,
   "src/package-rule.test.ts": 1.1,
-  "src/package-thread.test.ts": 0.1,
   "src/paper-gateway.test.ts": 0.1,
   "src/paper-like-real.test.ts": 1.7,
   "src/parity-bids-first.test.ts": 70.5,
