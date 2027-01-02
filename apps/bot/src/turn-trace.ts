@@ -31,6 +31,8 @@ interface Seen {
   isTold: boolean
   /** Why it was not decided, going by the last look in time. */
   why: Undecided | RuledOut
+  /** That look as it was, also when the rule was shown it without its prices. */
+  at?: MarketView
   /** What a rule that buys at every change saw at the last look that it could decide on. Its turn stays open then, and this is told when it is over. */
   looked?: MarketView
 }
@@ -40,6 +42,8 @@ export interface Waiting {
   why: Undecided
   /** What the bot knows of the market meanwhile. Prices that nobody can vouch for are left out: `withoutPrices`. */
   view: MarketView
+  /** The look with all that it had. */
+  whole: MarketView
 }
 
 /** One turn, for the live log and for the status. */
@@ -48,6 +52,11 @@ export interface ToldTurn {
   reading: TurnReading
   /** What it is counted as. */
   outcome: TurnOutcome
+  /**
+   * The look that the turn came to this at, when it was an earlier one: a turn without a purchase is told when it is over, and the
+   * market has moved on by then. Left out when it was the look that tells it.
+   */
+  earlier?: MarketView
 }
 
 /** Markets that are remembered. Old ones are long closed. */
@@ -115,10 +124,10 @@ export class TurnTracer {
     const note = (
       isTold: boolean,
       why: Seen["why"] = "not_seen",
-      looked?: MarketView
+      more: Pick<Seen, "at" | "looked"> = {}
     ): void => {
       this.seen.delete(market)
-      this.seen.set(market, { turn, isTold, why, ...(looked && { looked }) })
+      this.seen.set(market, { turn, isTold, why, ...more })
       const [oldest] = this.seen.keys()
       if (this.seen.size > MOST_MARKETS && oldest !== undefined)
         this.seen.delete(oldest)
@@ -167,13 +176,15 @@ export class TurnTracer {
         waiting === null &&
         canDecide(rule, after, view)
       ) {
-        note(false, "not_seen", view)
+        note(false, "not_seen", { looked: view })
         return null
       }
       // What it saw before still says more than why it sees nothing now.
       if (last?.turn === turn && last.looked) return null
       const known = waiting?.view ?? view
-      note(false, whyUndecided(rule, after, known, turn, waiting?.why))
+      note(false, whyUndecided(rule, after, known, turn, waiting?.why), {
+        at: waiting?.whole ?? view,
+      })
       return null
     }
     note(true)
@@ -186,6 +197,7 @@ export class TurnTracer {
         words: turnWords(rule, looked, turn, judged),
         reading,
         outcome: outcomeOf(reading),
+        earlier: looked,
       }
     }
     // Prices and orders of now say nothing about a turn that is over. The time, the news and the purchases still do.
@@ -193,6 +205,9 @@ export class TurnTracer {
     const why = wasSeen
       ? last.why
       : whyUndecided(rule, after, unseen, turn, "not_seen")
-    return undecidedTurn(view, turn, why, !wasSeen)
+    const told = undecidedTurn(view, turn, why, !wasSeen)
+    const at = wasSeen ? last.at : undefined
+    // Of an hour the look before can have been about another strike. The turn is counted for the one of now.
+    return at?.spec.ticker === spec.ticker ? { ...told, earlier: at } : told
   }
 }

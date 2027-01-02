@@ -70,6 +70,11 @@ function legsOfWanted(wanted: Wanted, held: BotPlan | null): SetLeg[] {
 const ON_PAPER: Readonly<Record<string, readonly string[]>> = {
   "above-98@2": ["KXDOGE15M"],
   "above-98@3": ["KXDOGE15M"],
+  // Every window counts for the comparison of the paces, whether the rule earns there or not.
+  "pace-test@1": ["KXDOGE15M"],
+  "pace-test@2": ["KXDOGE15M"],
+  "pace-test@3": ["KXDOGE15M"],
+  "pace-test@4": ["KXDOGE15M"],
 }
 
 /** Why a rule cannot trade a series here: it is not offered (`seriesFor`), not open on paper, and not in the plan. */

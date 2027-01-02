@@ -110,6 +110,8 @@ import {
 import type { SelfLearningProcess } from "./self-learning-process"
 import { openShared, wordOf } from "./shared-capital"
 import type { SharedOnly } from "./shared-only"
+import { predictionLogOf } from "./prediction-log"
+import type { PredictionLog } from "./prediction-log"
 import { StudyLog } from "./study-log"
 import { TurnLog } from "./turn-log"
 import { Trader } from "./trader"
@@ -305,6 +307,8 @@ export async function runBot(
   const turnLogs = new Map<string, TurnLog>()
   /** What studies of fills read later, by the ids of the bots that are at work. */
   const studyLogs = new Map<string, StudyLog>()
+  /** What the decisions of the paper bots at work were made from, by their ids. */
+  const predictionLogs = new Map<string, PredictionLog>()
   let momentsOf: OrderClock["momentsOf"] = () => null
   const orderNotes = new OrderNotes({
     clock,
@@ -340,7 +344,10 @@ export async function runBot(
   /** The last lines say why the process ended, so they are waited for, but not for long. */
   const saveLastLines = (): Promise<unknown> => {
     orderNotes.close()
-    const logs = [...activities, ...turnLogs.values(), ...studyLogs.values()]
+    const logs = [
+      ...[...activities, ...turnLogs.values()],
+      ...[...studyLogs.values(), ...predictionLogs.values()],
+    ]
     return Promise.race([
       Promise.all(logs.map((kept) => kept.close())),
       new Promise<void>((done) => clock.after(LAST_LINES_MS, done)),
@@ -814,6 +821,11 @@ export async function runBot(
         now: () => clock.now(),
       })
       studyLogs.set(bot.id, study)
+      const predictions = predictionLogOf(bot, {
+        ...{ store, viewer: owner },
+        now: () => clock.now(),
+      })
+      if (predictions) predictionLogs.set(bot.id, predictions)
       return new Trader({
         store,
         ...(journal !== null && { timing: { storeWaitMs: STORE_WAIT_MS } }),
@@ -882,6 +894,11 @@ export async function runBot(
         study: (note) => {
           study.add(note)
         },
+        ...(predictions && {
+          predictions: (seen) => {
+            predictions.add(seen)
+          },
+        }),
       })
     }
 
@@ -911,6 +928,7 @@ export async function runBot(
       void page.flush(now)
       void turnLogs.get(bot.id)?.flush(now)
       void studyLogs.get(bot.id)?.flush(now)
+      void predictionLogs.get(bot.id)?.flush(now)
       const took = clock.now() - now
       if (took > SLOW_LOOK_MS)
         logTo([page], prefixOf(bot))(
@@ -936,6 +954,8 @@ export async function runBot(
       turnLogs.delete(id)
       void studyLogs.get(id)?.close()
       studyLogs.delete(id)
+      void predictionLogs.get(id)?.close()
+      predictionLogs.delete(id)
     }
     /** Puts a bot to work. It hears everything from now on, and looks for the first time once `ready` resolves. */
     const begin = (bot: ListedBot, ready: Promise<unknown>): void => {

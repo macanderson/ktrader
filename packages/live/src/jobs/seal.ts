@@ -33,7 +33,8 @@ export type Caller = "agent" | "person" | "job"
 /** The day the owner opened them on the pages. From then on they are data like any other there. */
 export const SEALED_UNTIL = Date.UTC(2026, 11, 28)
 
-const SEALED_AFTER = Date.UTC(2026, 11, 6)
+/** A market that closes after this moment is sealed, when it is one of the kind. */
+export const SEALED_AFTER = Date.UTC(2026, 11, 6)
 const SEALED_FROM: Readonly<Record<string, number>> = Object.fromEntries(
   COVERED_ROWS.map((series) => [series, SEALED_AFTER])
 )
