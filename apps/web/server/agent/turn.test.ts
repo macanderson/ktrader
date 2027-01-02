@@ -5,7 +5,9 @@ import { openPurse } from "@ktrader/agent/purse"
 import { fakeOpenAi, type Said as Answer } from "@ktrader/agent/testing/openai"
 import { AT_OPENROUTER } from "@ktrader/agent/testing/provider"
 import type { ApprovalCard } from "@ktrader/capabilities/approval"
+import { NAMES } from "@ktrader/capabilities/registry"
 import { readBotControl, readOwnTrades, writeBotStatus } from "@ktrader/db"
+import type { Viewer } from "@ktrader/db"
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest"
 
 import { botStatus, OWNER, type TestTools, testTools } from "../testing/tools"
@@ -37,12 +39,17 @@ const isOn = async (): Promise<boolean> =>
   (await readBotControl(tools.store, REAL)).control.enabled
 
 /** Sends one message, with a model that answers as told. */
-async function say(message: string, answers: Answer[], history: Said[] = []) {
+async function say(
+  message: string,
+  answers: Answer[],
+  history: Said[] = [],
+  viewer: Viewer = OWNER
+) {
   const router = fakeOpenAi((_, count) => answers[count - 1] ?? { text: "" })
   const sent: TurnSent[] = []
   await answerMessage(
     { conversation: "talk", message, history },
-    { viewer: OWNER, tools },
+    { viewer, tools },
     {
       stella: connectStella(engine),
       askers: [
@@ -183,6 +190,17 @@ it("says why when the agent's server cannot be reached", async () => {
   quiet.mockRestore()
 })
 
+it("sends the page each step with its input, its output and its time", async () => {
+  const { sent } = await say(ORDER, [START, { text: "It is on." }])
+  const steps = sent.filter((event) => event.type === "tool")
+  expect(steps).toMatchObject([
+    { state: "started", isChange: true },
+    { state: "done", ms: expect.any(Number) as number },
+  ])
+  expect(JSON.parse(steps[0]?.input ?? "")).toMatchObject({ bot: "real" })
+  expect(JSON.parse(steps[1]?.output ?? "")).toHaveProperty("done")
+})
+
 it("searches the web for what ktrader does not know, answers with links and counts the cost", async () => {
   const url = "https://example.com/feed"
   Object.assign(tools, {
@@ -221,4 +239,39 @@ it("searches the web for what ktrader does not know, answers with links and coun
   expect(sent).toHaveLength(1)
   expect(sent[0]).toContain(search)
   expect(sent[0]).not.toContain("5000")
+})
+
+it("tells the agent of a member of no tool that is the super user's alone", async () => {
+  const offeredTo = async (viewer: Viewer): Promise<string[]> => {
+    const { asked } = await say("Hello", [{ text: "Hello." }], [], viewer)
+    const offered = asked[0]?.tools as { function: { name: string } }[]
+    return offered.map(({ function: { name } }) => name)
+  }
+  const forUsers = NAMES.filter((name) => name.startsWith("shared_strateg"))
+  expect(forUsers).toHaveLength(3)
+  // The owner's agent has all but those with which a user starts what the owner shared with them.
+  expect(await offeredTo(OWNER)).toEqual([
+    ...NAMES.filter((name) => !forUsers.includes(name)),
+    "ask_owner",
+  ])
+  const anna: Viewer = { accountId: "anna", userId: "user-a", role: "member" }
+  const names = await offeredTo(anna)
+  expect(names).toEqual(expect.arrayContaining(["settings_read", ...forUsers]))
+  for (const name of [
+    ...["issue_create", "issues_list", "coding_start"],
+    ...["strategy_sharing_read", "strategy_share"],
+  ])
+    expect(names).not.toContain(name)
+})
+
+it("asks the owner with a tool, which changes nothing", async () => {
+  const { sent, cards, asked, end } = await say("Look at the spread", [
+    { calls: [{ name: "ask_owner", input: { question: "Which market?" } }] },
+    { text: "" },
+  ])
+  expect(sent).toContainEqual({ type: "question", text: "Which market?" })
+  expect(end).toMatchObject({ type: "end", ok: true })
+  expect(cards).toEqual([])
+  expect(JSON.stringify(asked[1]?.messages)).not.toContain("does not exist")
+  expect(await isOn()).toBe(false)
 })

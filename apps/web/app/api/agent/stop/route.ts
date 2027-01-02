@@ -7,7 +7,10 @@ import { route } from "../../../../server/http"
 
 export const maxDuration = 60
 
-/** Ends an answer, from any page and any device of its owner. A change that began comes to its end first. */
+/**
+ * Ends an answer, from any page and any device of its owner. A change that began comes to its end first.
+ * The messages that wait then wait until the owner sends them or goes on.
+ */
 export const POST = route(
   { feature: "signed_in", changes: true, body: isStopAsked },
   async ({ request, viewer, body }) => {
@@ -15,7 +18,7 @@ export const POST = route(
       return no(
         403,
         "not_a_page",
-        "Only the owner can stop the agent, on ktrader's own pages."
+        "Only the owner can stop K Agent, on ktrader's own pages."
       )
     const runner = deployedRunner(viewer)
     const key = { chat: body.conversation, turn: body.turn }

@@ -23,6 +23,11 @@ func walkedDay(t *testing.T, change func(*standIn)) (*standIn, Folder, time.Time
 
 // walkedDayWith is the same day with another list, or with none.
 func walkedDayWith(t *testing.T, list []string, listed bool, change func(*standIn)) (*standIn, Folder, time.Time) {
+	return walkedDayLeaving(t, nil, list, listed, change)
+}
+
+// walkedDayLeaving is the same day without candles of the markets that `leaveOut` names.
+func walkedDayLeaving(t *testing.T, leaveOut, list []string, listed bool, change func(*standIn)) (*standIn, Folder, time.Time) {
 	from, to := date(t, "2026-11-03T00:00:00Z"), date(t, "2026-11-04T00:00:00Z")
 	s := newStandIn(t, date(t, "2026-11-03T14:20:00Z"), madeUp(5, 4000, from.Add(-2*time.Hour), to.Add(2*time.Hour)))
 	s.archived["KXOTHER-3"] = true
@@ -30,6 +35,7 @@ func walkedDayWith(t *testing.T, list []string, listed bool, change func(*standI
 		change(s)
 	}
 	walk, _, folder := newWalk(t, s, to.Add(10*day), from, to)
+	walk.LeaveOut = leaveOut
 	if listed {
 		if _, err := PutMarkets(context.Background(), folder, t.TempDir(), from, strings.NewReader(strings.Join(list, "\n"))); err != nil {
 			t.Fatal(err)
@@ -125,6 +131,62 @@ func TestADayWithoutAListOfItsMarketsDoesNotPass(t *testing.T) {
 		result.Print(&out)
 		if result.OK() || !result.NoList || !strings.Contains(out.String(), "no list of the day's markets") || !strings.Contains(out.String(), "NOT OK") {
 			t.Errorf("hidden %v: ok=%v, no list=%v, printed:\n%s", hidden, result.OK(), result.NoList, out.String())
+		}
+	}
+}
+
+// Combos are so many that a day of their candles takes days, so the long walk leaves them out. Nothing is
+// asked for them, the check counts them apart, and what is wrong with another market still fails the day.
+func TestMarketsThatAreLeftOutAreNotAskedAndTheOthersAreChecked(t *testing.T) {
+	leaveOut := []string{"KXMADEUP-", "KXQUIET-"}
+	for _, c := range []struct {
+		name   string
+		listed bool
+		// Of this market, this share of the trades is hidden.
+		market string
+		hidden float64
+		ok     bool
+		says   string
+	}{
+		{"a whole day", true, "", 0, true, "\nok\n"},
+		{"a day that lacks trades of a market that was asked", true, "KXOTHER-2", 1, false, "NOT OK. Run the day again"},
+		{"a whole day without a list", false, "", 0, false, "NOT OK, for want of the list alone"},
+		{"a day without a list that lacks trades", false, "KXBTC15M-MADEUP", 0.1, false, "NOT OK. Run the day again"},
+	} {
+		s, folder, from := walkedDayLeaving(t, leaveOut, dayMarkets, c.listed, func(s *standIn) {
+			if c.hidden > 0 {
+				hide(s, date(t, "2026-11-03T00:00:00Z"), c.market, c.hidden)
+			}
+		})
+		for _, asked := range s.asked {
+			if strings.Contains(asked, "candlesticks") && (strings.Contains(asked, "KXMADEUP-") || strings.Contains(asked, "KXQUIET-")) {
+				t.Errorf("%s: asked %s", c.name, asked)
+			}
+		}
+		var left, all Count
+		for _, trade := range s.trades {
+			if !trade.at.Before(from) && trade.at.Before(from.Add(day)) && !s.hidden[trade.id] {
+				all += trade.count
+				if strings.HasPrefix(trade.ticker, "KXMADEUP-") {
+					left += trade.count
+				}
+			}
+		}
+		result, err := Check(context.Background(), folder, from)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		result.Print(&out)
+		if result.OK() != c.ok || result.LeftOut != 3 || left == 0 || result.LeftOutTraded != left || result.Traded != all || len(result.NotListed) != 0 ||
+			!strings.Contains(out.String(), c.says) || !strings.Contains(out.String(), "3 markets with "+left.String()+" contracts, not compared") {
+			t.Errorf("%s: %+v, printed:\n%s", c.name, result, out.String())
+		}
+		if c.hidden == 0 && (result.Difference != 0 || result.Volume != all-left) {
+			t.Errorf("%s: a volume of %s, apart %s", c.name, result.Volume, result.Difference)
+		}
+		if want := len(dayMarkets) - 4; c.listed && result.Listed != want {
+			t.Errorf("%s: %d markets of the list were asked, want %d", c.name, result.Listed, want)
 		}
 	}
 }

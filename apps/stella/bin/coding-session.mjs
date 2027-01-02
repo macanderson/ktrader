@@ -12,6 +12,9 @@ const HELP = `coding-session: other coding sessions on this server. Each has its
   coding-session read <id> [--after N]
   coding-session send <id> < message.md
   coding-session stop <id>
+  coding-session ask < question.md
+      Marks your own session as waiting for the owner, with the question. Only for what nobody but the owner can
+      decide and without which you cannot go on. End your turn after it. The answer comes as a message.
 
 Every answer is JSON.`
 
@@ -70,6 +73,7 @@ async function run() {
       effort: values.effort ?? session.effort,
     })
   }
+  if (what === "ask") return call(`/${mine}/question`, { text: await input() })
   if (id === undefined) throw new Error(`Name the session.\n\n${HELP}`)
   if (what === "read") return call(`/${id}?after=${values.after ?? 0}`)
   if (what === "send") return call(`/${id}/messages`, { text: await input() })

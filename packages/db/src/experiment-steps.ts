@@ -1,8 +1,9 @@
 /**
  * The steps of an experiment in Postgres: what is done on the way to its answer, in order.
- * They are a list that is written again as a whole, but a step that is done stays.
+ * They are a list that is written again as a whole, but a step that is done stays. Steps can
+ * also be added at its end, which touches none that is there.
  */
-import type { ExperimentStep } from "@ktrader/core/experiments"
+import { type ExperimentStep, MOST_STEPS } from "@ktrader/core/experiments"
 import { and, asc, eq, getTableColumns } from "drizzle-orm"
 
 import type { Db } from "./client"
@@ -49,6 +50,21 @@ const lockExperiment = async (
       .where(and(eq(experiments.userId, userId), eq(experiments.id, id)))
       .for("update")
   ).length > 0
+
+const insertSteps = async (
+  tx: Db,
+  viewer: Viewer,
+  steps: readonly ExperimentStep[]
+): Promise<void> => {
+  if (steps.length === 0) return
+  await tx.insert(experimentSteps).values(
+    steps.map((step) => ({
+      ...step,
+      userId: viewer.userId,
+      accountId: accountOf(viewer),
+    }))
+  )
+}
 
 /** Every step of an experiment in order. None for an experiment that is not there. */
 export const listSteps = (
@@ -104,15 +120,46 @@ export const setSteps = (
       if (done.length > 0)
         return { set: false, problem: "drops_done", steps: done }
       await tx.delete(experimentSteps).where(ofExperiment(viewer, experimentId))
-      if (steps.length > 0)
-        await tx.insert(experimentSteps).values(
-          steps.map((step) => ({
-            ...step,
-            userId: viewer.userId,
-            accountId: accountOf(viewer),
-          }))
-        )
+      await insertSteps(tx, viewer, steps)
       return { set: true, steps }
+    }),
+    NO_EXPERIMENT_REGISTRY
+  )
+
+export type StepsAdded =
+  | { added: true; steps: ExperimentStep[] }
+  | { added: false; problem: "no_experiment" }
+  /** `count` are there. */
+  | { added: false; problem: "too_many"; count: number }
+
+/**
+ * Adds `wishes` behind the steps that are there, as they stand at this moment: whoever adds
+ * one from a page that is an hour old takes nothing away that came since.
+ */
+export const addSteps = (
+  db: Db,
+  viewer: Viewer,
+  experimentId: string,
+  wishes: readonly StepWish[]
+): Promise<StepsAdded | NoExperimentRegistry> =>
+  unlessMissing(
+    db.transaction(async (tx): Promise<StepsAdded> => {
+      if (!(await lockExperiment(tx, viewer, experimentId)))
+        return { added: false, problem: "no_experiment" }
+      const old = await stepsOf(tx, viewer, experimentId)
+      if (old.length + wishes.length > MOST_STEPS)
+        return { added: false, problem: "too_many", count: old.length }
+      const steps = wishes.map(
+        ({ text, notBefore = null }, index): ExperimentStep => ({
+          experimentId,
+          n: old.length + index + 1,
+          text,
+          notBefore,
+          doneTs: null,
+        })
+      )
+      await insertSteps(tx, viewer, steps)
+      return { added: true, steps: [...old, ...steps] }
     }),
     NO_EXPERIMENT_REGISTRY
   )

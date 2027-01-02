@@ -5,6 +5,7 @@ import {
 import type { Viewer } from "@ktrader/db"
 import { memoryStore, readSettings, saveSetting } from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
+import { addTenant } from "@ktrader/db/testing/accounts"
 import { openTestDatabase } from "@ktrader/db/testing/database"
 import type { TestDatabase } from "@ktrader/db/testing/database"
 import { watchStateDocument } from "@ktrader/live/watch-state"
@@ -15,7 +16,11 @@ import type { SettingsTools } from "./service"
 
 const NOW = Date.UTC(2026, 11, 28, 15)
 const owner: Viewer = { userId: "owner", role: "owner" }
-const member: Viewer = { userId: "member", role: "member" }
+const member: Viewer = {
+  userId: "member",
+  role: "member",
+  accountId: "someones",
+}
 
 let test: TestDatabase
 beforeAll(async () => {
@@ -94,13 +99,14 @@ it("refuses what the plan does not include, before the database is opened", asyn
     expect.objectContaining({
       event: "request_refused",
       reason: "not_allowed",
-      account: member.userId,
+      account: member.accountId,
     }),
   ])
   warned.mockRestore()
 })
 
 it("names what is locked and leaves its saved value out", async () => {
+  await addTenant(test.db, member)
   await saveSetting(test.db, member, "watchFalseAlarms", "monthly", NOW)
   const read = await readAccount(tools({ viewer: member }))
   if (!read.ok) throw new Error(read.refusal.error)

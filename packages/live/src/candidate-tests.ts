@@ -113,6 +113,7 @@ const isJudged = exactly<JudgedCandidate>({
         more_contracts: true,
         below_least: true,
         no_number: true,
+        time_over: true,
       }),
     })
   ),
@@ -224,7 +225,11 @@ function recordProblem({
   if (
     judged.some(
       ({ last, stopped, earned, test: { seen, refused } }) =>
-        last === null && (stopped || earned || seen + refused > 0)
+        // One can be dropped without a round: a part that it reads never came.
+        last === null &&
+        ((stopped && stopped.why !== "time_over") ||
+          earned ||
+          seen + refused > 0)
     )
   )
     return "The stored tests of the candidates hold rounds of a candidate and do not say when its last one closed."

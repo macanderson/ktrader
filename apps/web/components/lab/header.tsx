@@ -18,6 +18,12 @@ const TABS: readonly { tab: LabTab; label: string; explain: string }[] = [
       "Every experiment that was done to find an edge, with what came of it.",
   },
   {
+    tab: "search",
+    label: "Search",
+    explain:
+      "The search tries many rules on past days by itself, and sends the few that are left to be judged on new ones.",
+  },
+  {
     tab: "changes",
     label: "Changes",
     explain:
@@ -28,6 +34,12 @@ const TABS: readonly { tab: LabTab; label: string; explain: string }[] = [
     label: "Strategies",
     explain:
       "Every strategy that comes with ktrader, with all of its versions.",
+  },
+  {
+    tab: "gaps",
+    label: "Gaps",
+    explain:
+      "Groups of contracts that together pay at least a fixed amount and could be bought for less. Watched live, and tried on paper only.",
   },
   {
     tab: "odds",
@@ -52,7 +64,7 @@ export function LabHeader({
       />
       <nav
         aria-label="Lab"
-        // Five tabs do not fit beside each other on a small phone, so they take a second line.
+        // Six tabs do not fit beside each other on a small phone, so they take a second line.
         className="mb-6 flex flex-wrap gap-1"
       >
         {TABS.map((one) => (

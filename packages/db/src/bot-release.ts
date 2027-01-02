@@ -11,6 +11,7 @@ import type {
   BotMove,
   BotRelease,
   BotVersion,
+  PicksOn,
   ReadyVersion,
   StrategyPicks,
 } from "@ktrader/core/release"
@@ -30,6 +31,7 @@ import {
   shape,
 } from "./check"
 import { type JsonDocument, jsonDocument, updateDocument } from "./documents"
+import { tenantFolder } from "./tenant-documents"
 import type { Viewer } from "./viewer"
 
 /** 40 hexadecimal digits. */
@@ -39,6 +41,11 @@ export const isCommit: Check<string> = (value): value is string =>
 export const isStrategyPicks = shape<StrategyPicks>({
   paper: orNull(isId),
   real: orNull(isId),
+})
+
+const isPicksOn = shape<PicksOn>({
+  paper: orMissing(isText),
+  real: orMissing(isText),
 })
 
 const isVersion = shape<BotVersion>({ commit: isCommit, ts: isMoment })
@@ -63,6 +70,7 @@ const isRelease = shape<BotRelease>({
       id: isId,
       commit: isCommit,
       strategies: isStrategyPicks,
+      onPlan: orMissing(isPicksOn),
       askedTs: isMoment,
       state: oneOf({ asked: true, moving: true, done: true, failed: true }),
       ts: isMoment,
@@ -72,8 +80,8 @@ const isRelease = shape<BotRelease>({
   problem: orNull(isText),
 })
 
-const documentOf = ({ userId }: Viewer): JsonDocument<BotRelease> =>
-  jsonDocument(`bot/${userId}/release.json`, (saved) =>
+const documentOf = (viewer: Viewer): JsonDocument<BotRelease> =>
+  jsonDocument(`${tenantFolder("bot", viewer)}release.json`, (saved) =>
     isRelease(saved) ? saved : null
   )
 

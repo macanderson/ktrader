@@ -64,10 +64,12 @@ import {
   settingsNow,
   sizingSentence,
 } from "../../app/bot/money"
+import { planKey } from "@ktrader/core/plan-key"
+import { isMoving } from "@ktrader/core/release"
 import { percentOf, strategyOf } from "../../app/bot/plan-set"
 import { legName, stakeWords } from "../../app/bot/plan-words"
 import { nightFacts, withoutNightWords } from "../../app/bot/night-words"
-import { lostOrders } from "../../app/bot/reading"
+import { isPlanUnknown, lostOrders } from "../../app/bot/reading"
 import { type SetupChoice, setupWords } from "../../app/bot/setup-words"
 import { setupsWithout } from "../../app/bot/setups"
 import { speedWords } from "../../app/bot/speed-words"
@@ -540,6 +542,8 @@ export function plainReading(
     storage: reading.storage,
     strategy: strategyNow(reading),
     trades: control.plan && plainPlan(control.plan),
+    /** What a change takes as `onPlan`. Null while nobody can tell what the plan is. */
+    planName: isPlanUnknown(reading) ? null : planKey(control.plan),
     until: permission.ok ? (at(control.armedUntil) ?? "stopped by you") : null,
     size: sizingSentence(money.sizing),
     bounds: boundsSentence(money),
@@ -713,7 +717,19 @@ export function plainReading(
       },
       previous: release.previous?.commit ?? null,
       strategies: release.strategies,
+      /** Why the server cannot fetch new versions. What came of a move is in `lastMove`. */
       problem: release.problem,
+      lastMove: release.move && {
+        commit: release.move.commit,
+        /** The new strategies that were asked for with it. Null: the bot keeps what it has. */
+        strategies: release.move.strategies,
+        askedAt: at(release.move.askedTs),
+        state: release.move.state,
+        since: at(release.move.ts),
+        /** False for one that the server never picked up or never ended, whatever its state says. */
+        isUnderWay: isMoving(release.move, reading.now),
+        problem: release.move.problem,
+      },
     },
     tradesByContract:
       record.state === "ready"

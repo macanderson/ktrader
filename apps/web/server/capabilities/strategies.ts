@@ -33,6 +33,7 @@ import {
   type Traded,
 } from "../../app/strategies/load"
 import { ruleOf } from "../../app/strategies/names"
+import type { NoProposal } from "../../app/strategies/no-proposal"
 import type { Proposal } from "../../app/strategies/proposals"
 import { type NamedTrack, readTracks } from "../../app/strategies/tracks"
 import { nightLacks } from "../../components/strategy-results/words"
@@ -229,6 +230,16 @@ const plainProposal = (proposal: Proposal) => ({
   toCarryOut: callOf(proposal),
 })
 
+/** The words of the page. Without a strategy it is about the whole bot. */
+const plainNoProposal = (one: NoProposal) => ({
+  bot: one.side,
+  strategy: one.strategy ?? undefined,
+  contracts: one.contracts.length > 0 ? one.contracts : undefined,
+  reason: one.reason,
+  versions: one.versions ?? undefined,
+  why: one.words,
+})
+
 const HOW_TO_READ =
   'Every kind of contract has its strategies best first, by the K Profit Score of the nightly test. Those without scores follow: first the ones that traded on 20 days or more, by what one contract made (oneContract), then the rest in no order. unscored says why. "1.21 ± 0.95 cents, 140 trades" is what one contract made on average after fees, how far chance can move that average (95 times out of 100), and how many trades it comes from. test is the replay on Kalshi\'s prices, withRealMoney and onPaper are the trades of the bots. trend says whether the last 4 weeks of that test were better than the 8 before. The owner picks strategies alone: say which one is most likely the best only when asked. Under deleted stands what the owner deleted: strategy_restore puts it back. assignedTo says which bot has the strategy, on some kind of contract: bot_status says on which. strategy_read has every number of one strategy.'
 
@@ -370,6 +381,7 @@ export const strategyReaders: Pick<
     return yes({
       ...sealedNote(),
       proposals: read.proposals.map(plainProposal),
+      noProposals: read.noProposals.map(plainNoProposal),
       strategiesOfEachBot: read.strategiesOn,
       isPaperRunUnderWay: read.paperRunEnds !== null,
       newestNightlyTest: at(read.testedTs),

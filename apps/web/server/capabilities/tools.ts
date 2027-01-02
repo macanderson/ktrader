@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 
 import type { IssueServer } from "@ktrader/agent/issues"
 import type { CodingServer } from "@ktrader/agent/sessions"
-import { getDb, getDocuments } from "@ktrader/db"
+import { isSuperUser } from "@ktrader/db"
 import type { Db, DocumentStore, Viewer } from "@ktrader/db"
 import { askArxiv } from "@ktrader/feeds/arxiv/search"
 import { loadKrakenPrices } from "@ktrader/feeds/kraken-prices"
@@ -25,8 +25,10 @@ import type { BacktestTools } from "../../lib/backtest/server/service"
 
 import type { Answer } from "../http"
 import { getDeadline, waitUntil } from "../running"
+import { signalsFor, storageOf } from "../storage"
+import { userTools, type UserTools } from "../users/service"
 
-import { codingServer } from "./coding"
+import { codingServer } from "./coding-server"
 import { issueServer } from "./issues"
 import { startJob } from "./job"
 import { type Studies, studiesOf } from "./study-runs"
@@ -34,6 +36,8 @@ import { type Studies, studiesOf } from "./study-runs"
 export interface Tools {
   store: DocumentStore
   openDb(): Promise<Db | null>
+  /** Where ktrader's own signals are. Null for somebody who may not see them. */
+  signals(): Promise<Pick<Tools, "store" | "openDb"> | null>
   now(): number
   newId(): string
   env: Readonly<Record<string, string | undefined>>
@@ -61,6 +65,8 @@ export interface Tools {
   issues: IssueServer | null
   /** Starts runs of the Study workflow. Null without `LAB_GITHUB_TOKEN`. */
   studies: Studies | null
+  /** The users of ktrader. Null for everybody but the super user. */
+  users: UserTools | null
   /** Keeps this function alive for work that goes on after its answer. */
   waitUntil(work: Promise<unknown>): void
   /** When this function is cut off, whatever it is doing. Such work has to be over by then. */
@@ -75,24 +81,31 @@ const LONGEST_MS = 800_000
 const rest = new KalshiRest({ fetch: countedFetch("capabilities") })
 const history = createMinuteHistories(rest)
 
+const refuseCheck = (): Promise<Response> =>
+  Promise.reject(new Error("Only the super user may see how the system does."))
+
+/** For one tenant: what belongs to another is out of reach of every handler. */
 export function openTools(viewer: Viewer): Tools {
   const now = (): number => Date.now()
+  const { store, openDb } = storageOf(viewer)
+  const isOwner = isSuperUser(viewer)
   // Whoever comes in through a capability is an agent, also with the owner's own rights.
   const bot = async (side: BotSide): Promise<BotTools> => ({
     ...(await botTools(side, viewer)),
     caller: "agent",
   })
   return {
-    store: getDocuments(),
-    openDb: getDb,
+    store,
+    openDb,
+    signals: () => signalsFor(viewer),
     now,
     newId: randomUUID,
     env: process.env,
     bot,
     listedBot: (id) => onList(id, bot),
     backtest: {
-      store: getDocuments(),
-      database: getDb,
+      store,
+      database: openDb,
       viewer,
       caller: "agent",
       now,
@@ -104,15 +117,19 @@ export function openTools(viewer: Viewer): Tools {
     arxiv: (address) => askArxiv(address),
     askProvider: fetch,
     wait: (ms) => sleep(ms),
-    checks: {
-      jobs: () => deployedJobsHealth(() => Promise.resolve(viewer)),
-      recorder: deployedRecorderHealth,
-      kalshi: deployedCheck,
-    },
+    // How the system does is the super user's alone: `system` in `registry.ts`, and here again.
+    checks: isOwner
+      ? {
+          jobs: () => deployedJobsHealth(() => Promise.resolve(viewer)),
+          recorder: deployedRecorderHealth,
+          kalshi: deployedCheck,
+        }
+      : { jobs: refuseCheck, recorder: refuseCheck, kalshi: refuseCheck },
     startJob,
-    coding: codingServer(process.env),
-    issues: issueServer(process.env),
-    studies: studiesOf(process.env),
+    coding: isOwner ? codingServer(process.env) : null,
+    issues: isOwner ? issueServer(process.env) : null,
+    studies: isOwner ? studiesOf(process.env) : null,
+    users: isOwner ? userTools(viewer) : null,
     waitUntil,
     cutOffTs: () => getDeadline()?.getTime() ?? now() + LONGEST_MS,
   }

@@ -1,12 +1,13 @@
 import { route } from "../../../../server/http"
+import { storageOf } from "../../../../server/storage"
 import { askedStatement } from "../../../reports/api"
 import { readStatement } from "../../../reports/load"
-import { statementTools } from "../../../reports/tools"
+import { statementToolsOfPerson } from "../../../reports/for-person"
 
 export const maxDuration = 60
 
 /**
- * The statement of the owner's account at Kalshi from the day `from` to the day `to`, both
+ * The statement of the account at Kalshi of whoever asks from the day `from` to the day `to`, both
  * of New York like "2026-12-30". Without `from` it begins with the account, without `to`
  * it ends today. `manual=1` counts the trades placed by hand, and `balances=1` shows
  * deposits, withdrawals and balances: without them it is profit alone.
@@ -23,7 +24,10 @@ export const GET = route(
       }
     return {
       ok: true,
-      value: await readStatement(await statementTools(viewer), ask),
+      value: await readStatement(
+        await statementToolsOfPerson(storageOf(viewer)),
+        ask
+      ),
     }
   }
 )

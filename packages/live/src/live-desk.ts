@@ -17,6 +17,9 @@
  * stand in for it only where that stand-in was checked against results
  * (`estimateChecked` in the coin's row). The engine of any other coin never hears
  * the stand-in, and `problem` says why nothing is opened while the index is away.
+ *
+ * No hub has the price of an underlying that only a package prices (`PACKAGE_SERIES`).
+ * Whoever asks for it hands it over through `hear`.
  */
 import { confirmedTs } from "@ktrader/core"
 import type {
@@ -31,12 +34,13 @@ import type { Engine, EngineInputs } from "@ktrader/core/live/engine"
 import {
   BITCOIN,
   BITCOIN_15M,
+  heardOf,
   seriesWith,
   UPDOWN_SERIES,
 } from "@ktrader/kalshi/coins"
 import type { UpDownSeries } from "@ktrader/kalshi/coins"
 
-import { INDEX_SILENCE } from "./health"
+import { INDEX_SILENCE, RATE_SILENCE } from "./health"
 import type { Hub, Listener } from "./hub"
 
 /** What is the same for every engine: what was learned, the news and the sizes. The minutes of a coin are its own. */
@@ -75,6 +79,11 @@ export interface Desk {
   follow(series: readonly string[]): string[]
   /** What is followed now, the home series first. */
   followed(): UpDownSeries[]
+  /**
+   * Takes a price that no hub brings, each newer than the one before. The engine of every series about `event.coin` goes by
+   * it. `onIndex` does not hear it: whoever hands it over has it.
+   */
+  hear(event: LiveEventOf<"index">): void
   /** Calls the listener with every event from now on. Returns the way out. */
   on(listener: Listener): () => void
   /** How things stand, for a listener that joins late. Begins with `hello`. */
@@ -117,7 +126,7 @@ interface Following {
 
 /** The up-or-down series whose hub delivers the contracts of `series`. Null when none does. */
 const hubOf = (series: string): UpDownSeries | null =>
-  UPDOWN_SERIES.find((of) => of.series === series) ??
+  heardOf(series) ??
   UPDOWN_SERIES.find((of) => seriesWith(of).includes(series)) ??
   null
 
@@ -155,13 +164,18 @@ export function createDesk(options: DeskOptions): Desk {
     return null
   }
 
-  /** What the desk itself has to know of an event, and what the engine of the series hears. */
+  /** What the engine of the series hears, and `onIndex`. */
   function take(one: Following, event: LiveEvent): void {
     // An engine trades on what it hears. A stand-in that nobody checked is not for trading.
     if (!isStandIn(event) || one.of.coin.estimateChecked) {
       one.engine.push(event)
       if (event.type === "index") options.onIndex?.(event)
     }
+    note(one, event)
+  }
+
+  /** What the desk itself has to know of an event. */
+  function note(one: Following, event: LiveEvent): void {
     if (event.type === "markets") {
       one.markets = event.markets
       one.tickers = new Set(event.markets.map(({ ticker }) => ticker))
@@ -249,10 +263,14 @@ export function createDesk(options: DeskOptions): Desk {
   function problemOf(one: Following, now: number): string | null {
     const { coin } = one.of
     if (coin.estimateChecked) return null
+    const isAsked = coin.source !== "cfbenchmarks"
+    const silence = isAsked ? RATE_SILENCE : INDEX_SILENCE
     // A time that is far ahead of our clock says as little as an old one: the clock was set back.
     const hasIndex =
-      one.officialTs !== null && Math.abs(now - one.officialTs) < INDEX_SILENCE
+      one.officialTs !== null && Math.abs(now - one.officialTs) < silence
     if (hasIndex) return null
+    if (isAsked)
+      return `There is no new price of ${coin.name}. The bot opens nothing on ${coin.name}'s contracts until one arrives.`
     const said = one.feeds?.find(({ id }) => id === "index")?.note
     const why = said ?? `${coin.name}'s official index has not arrived yet.`
     return `${why} The bot opens nothing on ${coin.name}'s contracts until the index arrives.`
@@ -287,6 +305,13 @@ export function createDesk(options: DeskOptions): Desk {
       return unknown
     },
     followed: () => Array.from(following.values(), ({ of }) => of),
+    hear(event) {
+      for (const one of following.values()) {
+        // Each of the two leaves out a reading of another coin.
+        one.engine.push(event)
+        note(one, event)
+      }
+    },
     on(listener) {
       listeners.add(listener)
       return () => {

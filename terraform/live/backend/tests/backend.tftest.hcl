@@ -31,6 +31,19 @@ run "the_app_is_reached_only_through_the_load_balancer_with_tls" {
   }
 }
 
+run "the_app_reaches_our_own_database_and_no_other" {
+  command = plan
+  assert {
+    condition = (
+      toset(keys(aws_vpc_security_group_egress_rule.out)) == toset(["80", "443"]) &&
+      aws_vpc_security_group_egress_rule.database.cidr_ipv4 == null &&
+      aws_vpc_security_group_egress_rule.database.from_port == 5432 &&
+      aws_vpc_security_group_egress_rule.database.to_port == 5432
+    )
+    error_message = "Without the rule to the group ktrader-database the app has no database, and an open 5432 lets it send data to any."
+  }
+}
+
 run "the_jobs_run_nowhere_until_someone_says_so" {
   command = plan
   assert {
@@ -107,5 +120,36 @@ run "the_journal_may_fill_our_own_postgres" {
   assert {
     condition     = alltrue([for machine in aws_instance.backend : strcontains(machine.user_data, "\nJOURNAL_LIMIT_MB=50000\n")])
     error_message = "Without JOURNAL_LIMIT_MB the journal stops at 900 MB, the limit for Neon."
+  }
+}
+
+run "a_machine_sends_mail_from_one_address_and_changes_nothing_of_it" {
+  command = plan
+  assert {
+    condition = alltrue([
+      for s in data.aws_iam_policy_document.mail.statement :
+      toset(s.actions) == toset(["ses:SendEmail"]) &&
+      anytrue([for c in s.condition : c.variable == "ses:FromAddress" && toset(c.values) == toset(["hello@ktrader.app"])])
+    ])
+    error_message = "Whoever takes a machine over must not be able to write as anybody else of the domain."
+  }
+}
+
+run "other_mail_servers_can_tell_our_mails_from_forged_ones" {
+  command = plan
+  override_resource {
+    target = aws_sesv2_email_identity.domain
+    values = {
+      dkim_signing_attributes = { tokens = ["one", "two", "three"] }
+    }
+    override_during = plan
+  }
+  assert {
+    condition = (
+      [for r in vercel_dns_record.mail_signature : r.value] == [for t in ["one", "two", "three"] : "${t}.dkim.amazonses.com."] &&
+      startswith(vercel_dns_record.mail_rule.value, "v=DMARC1;") &&
+      vercel_dns_record.mail_senders.name == vercel_dns_record.mail_returns.name
+    )
+    error_message = "Without the signature and the rule the link to sign in ends up as junk mail."
   }
 }

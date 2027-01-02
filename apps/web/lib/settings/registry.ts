@@ -12,12 +12,16 @@ import {
   TELLS_DOUBT_KEY,
   USUAL_FALSE_ALARMS,
 } from "@ktrader/core/watch/false-alarms"
+import type { Feature } from "@ktrader/db"
 import type { LucideIcon } from "lucide-react"
 import {
   BellIcon,
   CircleUserIcon,
+  KeyRoundIcon,
   MessageSquareTextIcon,
+  Share2Icon,
   SunMoonIcon,
+  UsersIcon,
 } from "lucide-react"
 
 import type {
@@ -41,6 +45,8 @@ export interface SettingsPage<F extends Field = Field> {
   readonly description: string
   readonly icon: LucideIcon
   readonly sections: readonly SettingsSection<F>[]
+  /** What somebody has to be allowed to use to find the page at all. Left out when everybody may. */
+  readonly needs?: Feature
 }
 
 /** One subject. Its name stands above its pages in the sidebar. */
@@ -147,7 +153,7 @@ const LISTED = [
                   detail: string
                 }[],
                 scope: "account",
-                needs: "journal",
+                needs: "system",
               },
               {
                 type: "switch",
@@ -156,7 +162,7 @@ const LISTED = [
                 help: "A sign is in doubt before it gives an alarm. By chance that comes up to ten times as often as an alarm.",
                 default: false,
                 scope: "account",
-                needs: "journal",
+                needs: "system",
               },
             ],
           },
@@ -208,6 +214,40 @@ const LISTED = [
               },
             ],
           },
+          {
+            title: "Signed in",
+            fields: [
+              {
+                type: "custom",
+                key: "sign-out-everywhere",
+                label: "Every device",
+                help: "Ends every session of yours, on this device too. Use it when you lost a phone or a computer, or signed in on somebody else's.",
+                control: "sign_out_everywhere",
+                needs: null,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        slug: "kalshi",
+        title: "Kalshi",
+        description: "Your own account at Kalshi.",
+        icon: KeyRoundIcon,
+        sections: [
+          {
+            title: "Your Kalshi key",
+            fields: [
+              {
+                type: "custom",
+                key: "kalshi-key",
+                label: "Key",
+                help: "A key is encrypted before it is saved.",
+                control: "kalshi_key",
+                needs: null,
+              },
+            ],
+          },
         ],
       },
       {
@@ -255,6 +295,71 @@ const LISTED = [
       },
     ],
   },
+  {
+    id: "people",
+    title: "People",
+    pages: [
+      {
+        slug: "users",
+        title: "Users",
+        description:
+          "Who may use this ktrader beside you. Each has an account of their own, and nobody sees what is in another's.",
+        icon: UsersIcon,
+        needs: "system",
+        sections: [
+          {
+            title: "People you added",
+            fields: [
+              {
+                type: "custom",
+                key: "users",
+                label: "Users",
+                help: "Everybody signs in with a link that comes by mail.",
+                control: "users",
+                needs: "system",
+              },
+            ],
+          },
+          {
+            title: "You",
+            fields: [
+              {
+                type: "custom",
+                key: "own-address",
+                label: "Your email address",
+                help: "With it you can sign in by mail too. The access key goes on working.",
+                control: "own_address",
+                needs: "system",
+              },
+            ],
+          },
+        ],
+      },
+      {
+        slug: "sharing",
+        title: "Sharing",
+        description:
+          "Which strategies other users can trade. Nothing is shared until you say so, and a new version of a shared strategy is not shared either.",
+        icon: Share2Icon,
+        needs: "system",
+        sections: [
+          {
+            title: "Your strategies",
+            fields: [
+              {
+                type: "custom",
+                key: "sharing",
+                label: "Shared strategies",
+                help: "Who can trade each of your strategies.",
+                control: "sharing",
+                needs: "system",
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
 ] as const satisfies readonly SettingsDomain[]
 
 type ListedField =
@@ -295,6 +400,17 @@ export const SETTINGS_DOMAINS: readonly SettingsDomain<SettingsField>[] = LISTED
 export const SETTINGS_PAGES: readonly SettingsPage<SettingsField>[] =
   SETTINGS_DOMAINS.flatMap(({ pages }) => pages)
 
+/** The subjects with the pages that everybody finds, or with those that take a feature. None is left empty. */
+export const domainsFor = (
+  who: "everybody" | "super_user"
+): readonly SettingsDomain<SettingsField>[] =>
+  SETTINGS_DOMAINS.map((domain) => ({
+    ...domain,
+    pages: domain.pages.filter(
+      ({ needs }) => (needs === undefined) === (who === "everybody")
+    ),
+  })).filter(({ pages }) => pages.length > 0)
+
 export const fieldsOf = ({
   sections,
 }: SettingsPage<SettingsField>): readonly SettingsField[] =>
@@ -311,6 +427,9 @@ export const findPage = (
   slug: string
 ): SettingsPage<SettingsField> | undefined =>
   SETTINGS_PAGES.find((page) => page.slug === slug)
+
+/** Where the super user shares strategies. The page for users links to it. */
+export const SHARING_PAGE = "sharing"
 
 export const SETTINGS_PATH = "/settings"
 export const settingsPath = (slug: string) =>

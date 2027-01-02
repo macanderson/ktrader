@@ -8,7 +8,15 @@ import { z } from "zod"
 
 /** What an account has to include. The same names as `Access` in `apps/web/app/owner.ts`. */
 export type Needs =
-  "live" | "journal" | "backtest" | "practice_bot" | "signed_in"
+  | "live"
+  | "journal"
+  | "backtest"
+  | "practice_bot"
+  /** What the super user shared, for everybody but the super user. */
+  | "shared_strategies"
+  | "signed_in"
+  /** The super user alone. It is neither listed to a member's agent nor accepted from it. */
+  | "system"
 
 /** The effects that change nothing that is already there. Every other one is a change. */
 const NO_CHANGE = ["ask", "read", "study"] as const

@@ -3,10 +3,12 @@
  * this deployment is a frontend (`BACKEND_URL`). The one place that decides it.
  */
 import { cookies } from "next/headers"
+import { redirect } from "next/navigation"
 
 import { SAMPLE_COOKIE } from "@/app/journal/sources"
-import { requireOwnerPage } from "@/app/owner"
+import { requireSessionPage } from "@/app/owner"
 import { BACKEND_NAME, backendAddress } from "@/lib/backend/address"
+import { SIGN_IN_AGAIN } from "@/lib/owner/gate"
 import { ACCESS_KEY_NAME } from "@/lib/owner/lock"
 import { SESSION_COOKIE } from "@/lib/owner/session"
 import { logError } from "@/server/log"
@@ -45,27 +47,32 @@ const TRIES = 4
 const PASSED_ON = [SESSION_COOKIE, SAMPLE_COOKIE]
 
 /**
- * The reading `name` for the owner only: anybody else is sent to the sign-in page.
+ * The reading `name` for whoever is signed in: anybody else is sent to the sign-in page.
  * Call `await connection()` first.
  */
 export async function pageReading<N extends ReadingName>(
   name: N,
   asked: Asked<N>
 ): Promise<Read<Told<N>>> {
-  await requireOwnerPage()
+  await requireSessionPage()
   const backend = backendAddress()
-  if (backend !== null) return askBackend(backend, name, asked)
+  if (backend !== null) {
+    const told = await askBackend(backend, name, asked)
+    if (told === "over") redirect(SIGN_IN_AGAIN)
+    return told
+  }
   const { read } = READINGS[name] as unknown as {
     read(asked: Asked<N>): Promise<Told<N>>
   }
   return { ok: true, value: await read(asked) }
 }
 
+/** `over`: the backend does not take the session of the visitor any more. */
 async function askBackend<N extends ReadingName>(
   backend: string,
   name: N,
   asked: Asked<N>
-): Promise<Read<Told<N>>> {
+): Promise<Read<Told<N>> | "over"> {
   const jar = await cookies()
   const url = new URL(`${PAGES_PATH}/${name}`, backend)
   url.searchParams.set(ASKED, pack(asked))
@@ -94,10 +101,15 @@ async function askBackend<N extends ReadingName>(
       await answer.text()
       answer = await ask()
     }
-    if (answer.status === 401)
-      throw new Error(
-        `The backend refused a session that this deployment accepts. ${ACCESS_KEY_NAME} has to be the same on both sides.`
+    if (answer.status === 401) {
+      logError(
+        doing,
+        new Error(
+          `The backend refused a session that this deployment accepts. Either it was ended there, with "Sign out everywhere" or by switching the user off, or ${ACCESS_KEY_NAME} is not the same on both sides.`
+        )
       )
+      return "over"
+    }
     if (answer.status === 404) {
       logError(
         doing,

@@ -105,6 +105,7 @@ describe("the recorder's health", () => {
       streams: FACTS.streams,
       nightly: FACTS.nightly,
       server: null,
+      clock: null,
     })
   })
 
@@ -236,7 +237,7 @@ describe("the recorder's health", () => {
     expect(health.recording).toBe(false)
     expect(health.secondCopy).toBe(false)
     expect(health.missing).toEqual([
-      "The Blob store is not connected, so nothing can be recorded. Connect a private Blob store to the project on Vercel and deploy again.",
+      "The document store is not connected, so nothing can be recorded. Set DOCUMENTS_BUCKET on the server and restart it.",
       "There is no API key. Set KALSHI_API_KEY_ID and KALSHI_PRIVATE_KEY to a read-only key and deploy again. Nothing is recorded without it.",
       "CRON_SECRET is not set, so no shift is started and nothing is packed. Add it to the project's settings on Vercel and deploy again.",
       NO_SECOND_COPY,
@@ -338,5 +339,26 @@ describe("the recorder's health", () => {
       kalshiConnections: 4,
     })
     expect(recorderHealth(input({ minutes: 5 })).kalshiConnections).toBe(2)
+  })
+
+  it("says how far the clock of the server was off and how long ago that was measured", () => {
+    const clock = {
+      measuredTs: NOW - 50_000,
+      offsetUs: -1.311,
+      errorUs: 91.788,
+      source: "169.254.169.123",
+      stratum: 2,
+      synchronised: true,
+      unknown: null,
+      lastStep: null,
+    }
+    const of = (server: ServerFacts) =>
+      recorderHealth(input({ facts: { ...FACTS, shifts: [], server } })).clock
+    expect(of({ ...SERVER, clock })).toEqual({ ...clock, ageMs: 50_000 })
+    // Never measured is not the same as measured just now.
+    const never = { ...clock, measuredTs: null, offsetUs: null, errorUs: null }
+    expect(of({ ...SERVER, clock: never })?.ageMs).toBeNull()
+    // A recorder from before this does not say.
+    expect(of(SERVER)).toBeNull()
   })
 })

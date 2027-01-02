@@ -1,14 +1,15 @@
 /**
- * Who is looking, what they may do, and where their keys are. Server only.
- *
- * There is one owner and no accounts yet, so whoever can open the app is the
- * owner. When that changes, `getViewer`, `getProfile` and `can` are the places
- * to change.
+ * Who is looking, what they may do, and where the owner's keys are. Server only.
+ * `tenant.ts` says whose data that is.
  */
+import { tenantOf } from "./tenant"
 
 export interface Viewer {
   readonly userId: string
+  /** `owner` is the super user, and there is one. Everybody else is a member. */
   readonly role: "owner" | "member"
+  /** The tenant. Only the super user may come without one: `tenantOf`. */
+  readonly accountId?: string
 }
 
 /** Somebody at work for an account. The account comes from the session, never from an address or a request body. */
@@ -19,9 +20,9 @@ export interface AccountViewer extends Viewer {
 const OWNER: Viewer = { userId: "owner", role: "owner" }
 
 /**
- * The only place that decides who is looking. It never asks the database, which
- * would wake up for every page view; the owner's row, which says nothing about
- * them, is written along with the first thing they save.
+ * The super user, for work that runs by itself: a job, the bot, a script. It says nothing
+ * about a request. Who sent that is for `app/owner.ts` of the web app to find out, and
+ * `scripts/check-tenants.mjs` fails on a route or a page that asks here.
  */
 export function getViewer(): Promise<Viewer> {
   return Promise.resolve(OWNER)
@@ -35,12 +36,9 @@ export interface Profile {
 
 const OWNER_PROFILE: Profile = { name: "Mac Anderson" }
 
-/**
- * The only place that knows what somebody is called. With one owner everybody
- * who gets this far is the same person. With accounts it reads the viewer's own.
- */
-export function getProfile(_viewer: Viewer): Promise<Profile> {
-  return Promise.resolve(OWNER_PROFILE)
+/** What the super user is called. A member's name is in `user_profiles`: `readOwnProfile`. */
+export function getProfile(viewer: Viewer): Promise<Profile> {
+  return Promise.resolve(viewer.role === "owner" ? OWNER_PROFILE : { name: "" })
 }
 
 export type Feature =
@@ -54,11 +52,25 @@ export type Feature =
   | "practice_bot"
   /** Letting the bot spend real money. */
   | "real_money"
+  /** Trading what the super user shared, on a page of its own. The super user has every bot instead. */
+  | "shared_strategies"
+  /**
+   * The super user's alone: research, experiments, strategies that are not shared, coding
+   * sessions, scheduled jobs, Shepherd, and how the system does. Never give it to a member.
+   */
+  | "system"
 
 const ALLOWED: Record<Viewer["role"], readonly Feature[]> = {
-  owner: ["live", "journal", "backtest", "practice_bot", "real_money"],
+  owner: [
+    "live",
+    "journal",
+    "backtest",
+    "practice_bot",
+    "real_money",
+    "system",
+  ],
   // Kalshi, Kraken and Bitstamp allow their data for the account holder's own use only.
-  member: [],
+  member: ["shared_strategies"],
 }
 
 /** The only place that decides what somebody may use. */
@@ -103,7 +115,10 @@ const VARIABLES: Record<KeyPurpose, { keyId: string; privateKey: string }> = {
   },
 }
 
-/** The owner's keys, from the environment of the process. They are read when used and never kept or logged. */
+/**
+ * The owner's keys, from the environment of the process. They are read when used and never
+ * kept or logged. Another tenant gets none of them, and nothing falls back to them.
+ */
 export function environmentVault(
   env: Record<string, string | undefined> = process.env
 ): CredentialVault {
@@ -114,6 +129,7 @@ export function environmentVault(
       // With only half of a pair set there still is a handle: whoever opens it can then say which half is missing.
       if (viewer.role !== "owner" || !(env[keyId] || env[privateKey]))
         return Promise.resolve(null)
+      tenantOf(viewer)
       const handle = Object.freeze({ purpose, vaultEntry: `env:${keyId}` })
       issued.add(handle)
       return Promise.resolve(handle)

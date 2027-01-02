@@ -13,13 +13,16 @@
  *  2. What the answer holds: `JobsHealth`.
  *  3. The checks that read more than one document: `incompleteDays`, `staleScores`,
  *     `hasStaleSet`, `silentSigns` for the watch and `silentJudge` for the candidates.
+ *     That the factory stands still its own job finds out (`factoryProblems`).
  *     What the check of the books found is `news` and no problem of a job (`books-news.ts`).
  *  4. `jobsHealth` puts them together, one sentence for each thing that is wrong.
  */
+import { type ScanHealth, scanHealth } from "@ktrader/core/gap-scan/report"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { WATCH_UNREAD_DAYS } from "@ktrader/core/watch/gap-day"
 import type { DatasetManifest, DocumentStore, Viewer } from "@ktrader/db"
 import { listDatasets } from "@ktrader/db"
+import { scanStatus, scanSwitch } from "@ktrader/db/gap-scan"
 import {
   isNearlyFull,
   readJournalState,
@@ -31,6 +34,7 @@ import { UNDERLYING_CHARTS } from "@ktrader/kalshi/underlying-charts"
 
 import { GAP_IN_WORDS, LEFT_OUT_IN_WORDS } from "../candidate-gaps"
 import { dateOf } from "../candidate-tests"
+import { factoryProblems } from "../factory-loop/settings"
 import { GAP_SIGNS, gapSignUnreadDays, readGapSigns } from "../gap-signs"
 import { NIGHT_LATE_MS, NIGHT_LEFT_MS, nightsHoldUntil } from "../nights"
 import type { OwnerNews } from "../owner-news"
@@ -77,11 +81,16 @@ export const LATE_AFTER_MS: Readonly<Record<JobName, number>> = {
   books: 3 * HOUR,
   archive: 3 * HOUR,
   scores: 3 * HOUR,
+  search: 3 * HOUR,
   shepherd: 3 * HOUR,
   track: 3 * HOUR,
+  "bot-records": 3 * HOUR,
+  statements: 3 * HOUR,
   "underlying-values": 3 * HOUR,
   watch: 3 * HOUR,
   candidates: 3 * HOUR,
+  // A ticket of a worker that died waits for it.
+  factory: HOUR,
 }
 /** A test is made again with every new day, one a day. So one that is this far behind has missed its turn. */
 const SCORES_LATE_MS = 36 * HOUR
@@ -153,6 +162,8 @@ export interface JobsHealth {
   jobs: Record<JobName, JobHealth | null>
   journal: { copiedTs: number | null; space: JournalSpace | null } | null
   freshness: Freshness | null
+  /** The gap scanner (`apps/gap-scan`), which is no job. Null when its state could not be looked at. */
+  gapScan: ScanHealth | null
   /** What the minute job gave up in the last day. A contract without its trades never gets order sizes, and the repair job does not ask again. */
   givenUp: GivenUp
   /**
@@ -326,6 +337,7 @@ export async function jobsHealth({
       >,
       journal: null,
       freshness: null,
+      gapScan: null,
       givenUp: NONE_GIVEN_UP,
       news: [],
     }
@@ -488,6 +500,7 @@ export async function jobsHealth({
       `The signs of the watch for ${silent.unread.join(", ")} read nothing on their last ${WATCH_UNREAD_DAYS.toString()} days, so they cannot ring. Too few of the saved markets carry our odds, or the series had no market.`
     )
   for (const why of await silentJudge(store, now)) markLate("candidates", why)
+  for (const why of await factoryProblems(store)) markLate("factory", why)
   const unsaved = lateUnderlyings(
     await readUnderlyingsKept(store),
     UNDERLYING_CHARTS,
@@ -510,6 +523,13 @@ export async function jobsHealth({
       `The newest saved prices are too old while the market is open: ${tooOld.join(", ")}.`
     )
 
+  const gapScan = scanHealth(
+    (await scanSwitch.load(store)).value,
+    (await scanStatus.load(store)).value,
+    now
+  )
+  if (gapScan.why !== null) problems.push(`The gap scanner: ${gapScan.why}`)
+
   if (hasDatabase && now - (journal.copiedTs ?? 0) > COPY_LATE_MS)
     markLate(
       "minute",
@@ -530,6 +550,7 @@ export async function jobsHealth({
     jobs,
     journal,
     freshness,
+    gapScan,
     givenUp: sumOfDay(results.givenUp ?? [], now, NONE_GIVEN_UP),
     news: [
       ...booksNews(await readBooksFound(store, viewer), now),

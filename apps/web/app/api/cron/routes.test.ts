@@ -8,12 +8,14 @@
  * 4. /api/cron/news
  * 5. /api/cron/repair
  * 6. /api/cron/books
- * 7. /api/cron/scores and /api/cron/track
+ * 7. /api/cron/scores, /api/cron/track, /api/cron/bot-records and /api/cron/statements
  * 8. /api/cron/candidates
  * 9. /api/cron/watch
  * 10. /api/cron/shepherd
  * 11. /api/cron/history, /api/cron/archive and /api/cron/nights
  * 12. /api/cron/underlying-values
+ * 13. /api/cron/factory
+ * 14. /api/cron/search
  *
  * A new route gets a line in `ROUTES` and a part of its own. When each route starts:
  * `vercel.test.ts`. What a job does: the test beside it in `packages/live/src/jobs`.
@@ -24,6 +26,7 @@ import type { HistoryDid } from "@ktrader/live/jobs/history"
 import { readEarlierDays } from "@ktrader/live/earlier-days"
 import type { ArchiveDid } from "@ktrader/live/jobs/archive"
 import type { BooksDid } from "@ktrader/live/jobs/books"
+import type { FactoryDid } from "@ktrader/live/jobs/factory"
 import type { CandidatesDid } from "@ktrader/live/jobs/candidates"
 import type { EarlierDaysDid } from "@ktrader/live/jobs/earlier-days"
 import type { MinuteDid } from "@ktrader/live/jobs/minute"
@@ -36,12 +39,14 @@ import type { RepairDid } from "@ktrader/live/jobs/repair"
 import type { ScoreStrategiesDid } from "@ktrader/live/jobs/score-strategies"
 import { ALWAYS, wish, writeDown } from "@ktrader/live/jobs/testing/candidates"
 import { blobLike } from "@ktrader/live/jobs/testing/market"
+import type { BotRecordsDid } from "@ktrader/live/jobs/bot-records"
 import type { TrackDid } from "@ktrader/live/jobs/track"
 import type { UnderlyingValuesDid } from "@ktrader/live/jobs/underlying-values"
 import type { WatchDid } from "@ktrader/live/jobs/watch"
 import { readCandidateTests } from "@ktrader/live/candidate-tests"
 import { readGapSigns } from "@ktrader/live/gap-signs"
 import type { Hub } from "@ktrader/live/hub"
+import type { SearchDid } from "@ktrader/live/search/loop"
 import { rememberNights } from "@ktrader/live/nights"
 import type * as OpenHubModule from "@ktrader/live/open-hub"
 import { addSignals, windowTicker } from "@ktrader/live/testing/bot-log"
@@ -49,10 +54,20 @@ import { saveDays, steady } from "@ktrader/live/testing/gap-days"
 import { leaveNightlyTrust } from "@ktrader/live/testing/nights"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import type * as Sharing from "../../../server/sharing/owner"
 import type { ShepherdDid } from "../../../server/shepherd/job"
+import type { StatementsDid } from "../../../server/statement-job"
 
 const { openHub } = vi.hoisted(() => ({
   openHub: vi.fn<typeof OpenHubModule.openHub>(),
+}))
+const { refreshShared } = vi.hoisted(() => ({
+  refreshShared: vi.fn<typeof Sharing.refreshSharedResults>(() =>
+    Promise.resolve()
+  ),
+}))
+vi.mock("../../../server/sharing/owner", () => ({
+  refreshSharedResults: refreshShared,
 }))
 vi.mock("next/server", () => ({ connection: () => Promise.resolve() }))
 vi.mock("@ktrader/live/open-hub", async (original) => ({
@@ -80,10 +95,14 @@ const ROUTES: Record<string, () => Promise<{ GET: Handler }>> = {
   archive: () => import("./archive/route"),
   scores: () => import("./scores/route"),
   track: () => import("./track/route"),
+  "bot-records": () => import("./bot-records/route"),
+  statements: () => import("./statements/route"),
   watch: () => import("./watch/route"),
   candidates: () => import("./candidates/route"),
   shepherd: () => import("./shepherd/route"),
+  factory: () => import("./factory/route"),
   "underlying-values": () => import("./underlying-values/route"),
+  search: () => import("./search/route"),
 }
 
 /** Knows nothing but how to say hello. */
@@ -314,6 +333,37 @@ describe("GET /api/cron/track", () => {
     expect(report.missing).toEqual(["database"])
     expect(report.did).toMatchObject({ state: "no_database", lines: 0 })
   })
+
+  it("is a good run whatever becomes of what users read", async () => {
+    connect(blobLike())
+    refreshShared.mockClear()
+    refreshShared.mockReturnValueOnce(new Promise(() => undefined))
+    expect((await call<TrackDid>("track")).status).toBe(200)
+    refreshShared.mockRejectedValueOnce(new Error("No answer."))
+    expect((await call<TrackDid>("track")).status).toBe(200)
+    expect(refreshShared).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe("GET /api/cron/bot-records", () => {
+  it("copies nothing without a database: nobody could say which runs were deleted", async () => {
+    connect(blobLike())
+    const { status, report } = await call<BotRecordsDid>("bot-records")
+    expect(status).toBe(200)
+    expect(report.missing).toEqual(["database"])
+    expect(report.did).toMatchObject({ state: "no_database", written: [] })
+  })
+})
+
+describe("GET /api/cron/statements", () => {
+  it("keeps nothing without a database: nobody could say who placed an order", async () => {
+    connect(blobLike())
+    const { status, report } = await call<StatementsDid>("statements")
+    expect(status).toBe(200)
+    expect(report.missing).toEqual(["database"])
+    expect(report.did).toMatchObject({ state: "no_database", read: 0 })
+    expect(offline).not.toHaveBeenCalled()
+  })
 })
 
 describe("GET /api/cron/candidates", () => {
@@ -507,6 +557,7 @@ describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => 
       "nights",
       "scores",
       "track",
+      "bot-records",
       "watch",
       "candidates",
     ]) {
@@ -516,6 +567,7 @@ describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => 
         | NightsDid
         | ScoreStrategiesDid
         | TrackDid
+        | BotRecordsDid
         | WatchDid
         | CandidatesDid
       >(job)
@@ -541,5 +593,28 @@ describe("GET /api/cron/underlying-values", () => {
     expect(JSON.parse(new TextDecoder().decode(lease?.body))).toMatchObject({
       until: 0,
     })
+  })
+})
+
+describe("GET /api/cron/factory", () => {
+  it("does nothing until somebody turns the factory on", async () => {
+    const store = blobLike()
+    connect(store)
+    const { status, report } = await call<FactoryDid>("factory")
+    expect(status).toBe(200)
+    expect(report.did).toMatchObject({ state: "off", changed: [] })
+    expect((await store.list("factory/")).documents).toEqual([])
+  })
+})
+
+describe("GET /api/cron/search", () => {
+  it("leaves the search alone until somebody turns it on", async () => {
+    const store = blobLike()
+    connect(store)
+    const { status, report } = await call<SearchDid>("search")
+    expect(status).toBe(200)
+    expect(report.did).toMatchObject({ state: "off", scored: 0 })
+    expect(report.left).toBeNull()
+    expect(await store.read("search/state.json")).toBeNull()
   })
 })

@@ -1,13 +1,17 @@
 /**
- * The owner's session: a cookie that says until when it is good, signed with a
- * key that only this deployment can work out.
+ * Sessions: a cookie that says until when it is good, signed with a key that only this
+ * deployment can work out. `v1` is the owner's. `v2` is a member's and names the tenant and the
+ * user, so neither can be exchanged without breaking the signature.
  *
- * Nothing is stored on the server. The signing key is derived from the access
- * key, so a new access key ends every session at once. Hashing and signing use
+ * No session is stored on the server. The signing key is derived from the access
+ * key, so a new access key ends every session at once. "Sign out everywhere" keeps one moment
+ * for each user: a session that began before it is over (`sinceTs`). Hashing and signing use
  * Web Crypto, which the proxy and the route handlers both have. Time is an
  * argument.
  */
 import { timingSafeEqual } from "node:crypto"
+
+import { OWNER_ACCOUNT } from "@ktrader/db/schema-base"
 
 /** The cookie that carries the session. */
 export const SESSION_COOKIE = "ktrader-owner"
@@ -18,8 +22,13 @@ export const SESSION_MS = 30 * 24 * 60 * 60 * 1_000
 const VERSION = "v1"
 /** Ties the signing key to this one use of the access key. */
 const LABEL = "ktrader owner session v1"
-/** A session is about ninety characters. Nothing much longer is even looked at. */
-const LONGEST_COOKIE = 200
+const MEMBER_VERSION = "v2"
+/** Another key than the owner's, so that no session of a member can ever pass as one of theirs. */
+const MEMBER_LABEL = "ktrader member session v2"
+/** The id of a tenant or a user. Without a point, which parts a cookie. */
+const ID = /^[A-Za-z0-9_-]{1,64}$/
+/** An owner's session is about ninety characters and a member's up to 230. Nothing much longer is even looked at. */
+const LONGEST_COOKIE = 250
 /** Epoch milliseconds, written without a sign, a point or a leading zero. */
 const EXPIRY = /^[1-9]\d{0,15}$/
 
@@ -72,7 +81,7 @@ export async function makeSession(
 }
 
 /**
- * Whether a cookie is a session that this access key signed and that has not
+ * Whether a cookie is a session of the owner that this access key signed and that has not
  * run out. What decides is the comparison with the cookie this deployment
  * would have made itself for the same expiry.
  */
@@ -95,6 +104,68 @@ export async function verifySession(
   )
   const isFresh = now < expiresAt
   return isSigned && isFresh
+}
+
+/** Whom a session names. */
+export type Session =
+  | {
+      who: "owner"
+      /** When it began, epoch ms. Not there without a cookie: no lock, or a token of a program. */
+      sinceTs?: number
+    }
+  | { who: "member"; accountId: string; userId: string; sinceTs: number }
+
+/**
+ * The value of the cookie of a member: `v2.<tenant>.<user>.<expiry>.<signature>`. Whoever calls
+ * this has made sure who it is. Throws for the owner's tenant, whose session is `makeSession`.
+ *
+ * @param expiresAt Epoch ms. The session is good until just before it.
+ */
+export async function makeMemberSession(
+  accessKey: string,
+  { accountId, userId }: { accountId: string; userId: string },
+  expiresAt: number
+): Promise<string> {
+  if (!ID.test(accountId) || !ID.test(userId))
+    throw new Error("That is no id of a tenant or a user.")
+  if (accountId === OWNER_ACCOUNT || userId === OWNER_ACCOUNT)
+    throw new Error("A member never works for the owner's tenant.")
+  const signed = [
+    MEMBER_VERSION,
+    accountId,
+    userId,
+    Math.trunc(expiresAt),
+  ].join(".")
+  const signingKey = await hmac(encoder.encode(accessKey), MEMBER_LABEL)
+  return `${signed}.${hex(await hmac(signingKey, signed))}`
+}
+
+/**
+ * Whom a cookie names, when this access key signed it and it has not run out. Whether that
+ * member still has an account is for `memberOfSession` in `@ktrader/db` to say.
+ */
+export async function readSession(
+  accessKey: string,
+  cookie: string | null | undefined,
+  now: number
+): Promise<Session | null> {
+  if (await verifySession(accessKey, cookie, now))
+    return { who: "owner", sinceTs: Number(cookie?.split(".")[1]) - SESSION_MS }
+  if (accessKey === "" || !cookie || cookie.length > LONGEST_COOKIE) return null
+  const [version, accountId = "", userId = "", expiry = "", , ...more] =
+    cookie.split(".")
+  if (version !== MEMBER_VERSION || more.length > 0) return null
+  if (!ID.test(accountId) || !ID.test(userId) || !EXPIRY.test(expiry))
+    return null
+  if (accountId === OWNER_ACCOUNT || userId === OWNER_ACCOUNT) return null
+  const expiresAt = Number(expiry)
+  const isSigned = await sameText(
+    cookie,
+    await makeMemberSession(accessKey, { accountId, userId }, expiresAt)
+  )
+  return isSigned && now < expiresAt
+    ? { who: "member", accountId, userId, sinceTs: expiresAt - SESSION_MS }
+    : null
 }
 
 /** Whether what somebody typed is the access key. */
@@ -124,12 +195,8 @@ export function sessionCookie(value: string, secure: boolean): string {
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"])
 
-/**
- * Whether the cookie of this request has to be marked `Secure`. Always, except
- * for plain http to a developer's own machine, where such a cookie would never
- * come back.
- */
-export function needsSecureCookie(request: Request): boolean {
+/** How a request came in from outside, also behind a load balancer. */
+function wayOf(request: Request): { protocol: string; isLocal: boolean } {
   const url = new URL(request.url)
   const forwarded = request.headers.get("x-forwarded-proto")
   const protocol =
@@ -141,7 +208,23 @@ export function needsSecureCookie(request: Request): boolean {
     url.host
   const name = host.trim().toLowerCase().replace(/:\d+$/, "")
   const isLocal = LOCAL_HOSTS.has(name) || name.endsWith(".localhost")
+  return { protocol, isLocal }
+}
+
+/**
+ * Whether the cookie of this request has to be marked `Secure`. Always, except
+ * for plain http to a developer's own machine, where such a cookie would never
+ * come back.
+ */
+export function needsSecureCookie(request: Request): boolean {
+  const { protocol, isLocal } = wayOf(request)
   return !(protocol === "http" && isLocal)
+}
+
+/** Whether others on the way could read what was sent: plain http from another machine. */
+export function comesInTheOpen(request: Request): boolean {
+  const { protocol, isLocal } = wayOf(request)
+  return protocol === "http" && !isLocal
 }
 
 /** Whether a request carries the secret of the scheduled jobs, the way Vercel sends it. */

@@ -9,7 +9,8 @@
     "start": "tsx src/main.ts",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests --testTimeout 60000"
+    "test": "vitest run --passWithNoTests --testTimeout 60000",
+    "image": "bash ../../.github/checks/engine-image.sh"
   },
   "dependencies": {
     "@ktrader/contracts": "workspace:*",

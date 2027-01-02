@@ -5,18 +5,13 @@
  */
 import type { BotPlan, Rule, RuleMarket } from "@ktrader/core"
 import { defaultPlan, planFor, ruleChecksum } from "@ktrader/core"
+import { planKey } from "@ktrader/core/plan-key"
 import type {
   DefaultSeries,
   PlanLeg,
   PlanMarket,
 } from "@ktrader/core/plan-legs"
-import {
-  freeLegId,
-  legsKey,
-  legsOf,
-  rulesOf,
-  setProblem,
-} from "@ktrader/core/plan-legs"
+import { freeLegId, legsOf, rulesOf, setProblem } from "@ktrader/core/plan-legs"
 import {
   findStrategy,
   findVersion,
@@ -29,6 +24,7 @@ import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 
 import { marketName } from "../strategies/markets"
 
+import type { BotCommand } from "./api"
 import { legName } from "./plan-words"
 
 /** One strategy of a plan, as the page names it to the server. */
@@ -44,15 +40,13 @@ export interface SetLeg {
 }
 
 /**
- * Names a plan as it stands. A command that was made for one plan carries it (`onPlan`), so
- * that it is refused once the bot has another plan. Null is a bot that was assigned nothing.
+ * The same change, made for this plan. For the press after a refusal with `botNow`: the
+ * person has seen by then what the change replaces.
  */
-export const planKey = (plan: BotPlan | null): string =>
-  plan === null
-    ? "none"
-    : plan.kind === "set"
-      ? `set-${legsKey(plan.legs)}`
-      : `rule-${ruleChecksum(plan.rule)}`
+export const madeFor = <T extends BotCommand>(
+  command: T,
+  plan: BotPlan | null
+): T & { onPlan: string } => ({ ...command, onPlan: planKey(plan) })
 
 const KEPT = "plan:"
 const VERSION = "version:"

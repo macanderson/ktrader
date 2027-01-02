@@ -10,8 +10,8 @@ import { nextPath } from "@/lib/owner/gate"
 import { deploymentLock } from "@/lib/owner/deployment"
 import { howToUnlock } from "@/lib/owner/lock"
 
-import { ownerRefusal } from "../owner"
-import { SignInForm } from "./form"
+import { isSignedIn } from "../owner"
+import { SignInWays } from "./ways"
 
 export const metadata: Metadata = {
   title: "Sign in",
@@ -44,9 +44,10 @@ async function SignIn({
   searchParams,
 }: Pick<PageProps<"/sign-in">, "searchParams">) {
   await connection()
-  const next = nextPath(first((await searchParams).next))
+  const asked = await searchParams
+  const next = nextPath(first(asked.next))
   // Nothing to sign in to, or signed in already: on to the page that was asked for.
-  if ((await ownerRefusal()) === null) redirect(next as Route)
+  if (await isSignedIn()) redirect(next as Route)
   const lock = deploymentLock()
   if (lock.state === "no_key")
     return (
@@ -60,14 +61,5 @@ async function SignIn({
         />
       </>
     )
-  return (
-    <>
-      <h1 className="text-3xl headline">Sign in</h1>
-      <p className="mt-2 mb-6 text-muted-foreground">
-        ktrader shows its owner&apos;s markets and gives commands to their bot,
-        so it only opens for the owner.
-      </p>
-      <SignInForm next={next} />
-    </>
-  )
+  return <SignInWays next={next} isOver={asked.ended !== undefined} />
 }

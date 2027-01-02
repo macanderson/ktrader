@@ -63,15 +63,19 @@ export const settingsKey = (account: string): string =>
 export const unsavedKey = (account: string): string =>
   `${PREFIX}${account}.unsaved`
 
-/** Before there were accounts, the settings were kept under these names. */
+/** Where a tab keeps its copy of the conversation with the agent, in `sessionStorage`. */
+export const chatKey = (account: string): string => `${PREFIX}${account}.chat`
+
+/** Before there were accounts, these were kept under these names. */
 const UNNAMED = "ktrader.settings"
 const UNNAMED_UNSAVED = "ktrader.settings.unsaved"
-/** They can only be this account's: it was the only one. */
-const FIRST_ACCOUNT = "owner"
+const UNNAMED_CHAT = "ktrader-agent"
+/** They can only be this account's: it was the only one. It is the super user's. */
+export const FIRST_ACCOUNT = "owner"
 
 /**
- * Makes the browser's storage hold the settings of `account` and of nobody
- * else. Null, which is the sign-in page after signing out, clears everybody's.
+ * Makes the browser's storage hold the settings, or the conversation, of `account` and of
+ * nobody else. Null, which is the sign-in page after signing out, clears everybody's.
  * Settings from before there were accounts move to the first account, once,
  * and go when somebody else signs in.
  */
@@ -80,7 +84,9 @@ export function keepOnly(
   account: string | null
 ): void {
   const own =
-    account === null ? [] : [settingsKey(account), unsavedKey(account)]
+    account === null
+      ? []
+      : [settingsKey(account), unsavedKey(account), chatKey(account)]
   const names = Array.from({ length: storage.length }, (_, index) =>
     storage.key(index)
   )
@@ -92,6 +98,7 @@ export function keepOnly(
   for (const [before, after] of [
     [UNNAMED, settingsKey(account)],
     [UNNAMED_UNSAVED, unsavedKey(account)],
+    [UNNAMED_CHAT, chatKey(account)],
   ] as const) {
     const kept = storage.getItem(before)
     if (kept === null) continue

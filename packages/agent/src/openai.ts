@@ -40,7 +40,7 @@ export function askOpenAi({
   // For the length of a turn: by the id of the first tool call.
   const kept = new Map<string, Thoughts>()
 
-  return async (request, { text: onText, signal }) => {
+  return async (request, { text: onText, thinking: onThought, signal }) => {
     const silence = new AbortController()
     const over = AbortSignal.any([signal, silence.signal])
     let timer = setTimeout(() => silence.abort(), silenceMs)
@@ -85,6 +85,7 @@ export function askOpenAi({
       return await readAnswer(answer.body, model, {
         key,
         onText,
+        onThought,
         heard,
         kept,
         over,
@@ -169,12 +170,14 @@ async function readAnswer(
   {
     key,
     onText,
+    onThought,
     heard,
     kept,
     over,
   }: {
     key: string
     onText: (piece: string) => void
+    onThought: ((piece: string) => void) | undefined
     heard: () => void
     kept: Map<string, Thoughts>
     over: AbortSignal
@@ -212,6 +215,9 @@ async function readAnswer(
     for (const piece of more ?? [])
       addThought(thoughts.reasoning_details, piece)
     thoughts.reasoning_content += thought ?? ""
+    // A provider that sends both says the same thing twice.
+    const said = thought || (more ?? []).map(wordsOfThought).join("")
+    if (said) onThought?.(said)
     for (const piece of pieces ?? []) {
       const at = piece.index ?? 0
       const call = calls.get(at) ?? { id: "", name: "", json: "" }
@@ -279,6 +285,10 @@ function objectFrom(json: string): object | null {
     return null
   }
 }
+
+/** What can be read of a thought. An encrypted one has no words. */
+const wordsOfThought = ({ text, summary }: Record<string, unknown>): string =>
+  typeof text === "string" ? text : typeof summary === "string" ? summary : ""
 
 /** A thought arrives in pieces that share an index. They go back in one. */
 function addThought(

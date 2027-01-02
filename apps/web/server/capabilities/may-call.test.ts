@@ -23,11 +23,20 @@ it("lets a program do everything that there is, on paper and with real money", (
 it("lists only what the account's features include", () => {
   const namesFor = (viewer: Viewer) =>
     listFor({ viewer, via: "http" }).map(({ name }) => name)
-  expect(namesFor(OWNER)).toEqual([...NAMES])
-  const open = NAMES.filter((name) => CAPABILITIES[name].needs === "signed_in")
+  const needing = (...needs: string[]) =>
+    NAMES.filter((name) => needs.includes(CAPABILITIES[name].needs))
+  // What is shared with users is for users: the super user has bots of their own.
+  const forUsers = needing("shared_strategies")
+  expect(forUsers.length).toBeGreaterThan(0)
+  expect(namesFor(OWNER)).toEqual(
+    NAMES.filter((name) => !forUsers.includes(name))
+  )
+  const open = needing("signed_in", "shared_strategies")
   expect(open.length).toBeGreaterThan(0)
   expect(open.length).toBeLessThan(NAMES.length)
-  expect(namesFor({ userId: "someone", role: "member" })).toEqual(open)
+  expect(
+    namesFor({ userId: "someone", role: "member", accountId: "someones" })
+  ).toEqual(open)
 })
 
 it("declares every capability the way the rule for them wants it", () => {

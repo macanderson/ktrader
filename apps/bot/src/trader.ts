@@ -155,7 +155,6 @@ import type {
   PlanMarket,
   TradedLeg,
 } from "@ktrader/core/plan-legs"
-import type { Tails } from "@ktrader/core/pricing/fair-value"
 import { savedDecision } from "@ktrader/core/records/decision-log"
 import type {
   DecisionMade,
@@ -353,6 +352,9 @@ import type { Level, Log, LogEvent } from "./log"
 import { reasonOf, sentence } from "./log"
 import { LogKeeper } from "./log-keeper"
 import { nightsProblem } from "./nights"
+import type { SeenOdds } from "./package-odds"
+import { PackageProblems, withPackageOdds } from "./package-view"
+import type { PackageView } from "./package-view"
 import { isPaced, pacedView, triggerWords } from "./paced"
 import type { LiveSource } from "./paced"
 import { recordWith } from "./paper-record"
@@ -505,6 +507,8 @@ export interface TraderOptions {
    * prices of, also while its series has a `seriesProblem`.
    */
   engine: Pick<Engine, "view">
+  /** The odds of a contract from a package of contract types, for a rule that was made for that model. Asked for no other rule. Left out, such a rule has none. */
+  packageOdds?: (view: LiveView, modelVersion: string) => SeenOdds
   /**
    * Until when the markets of a series had closed from which the engine's trust in the odds
    * of these numbers was learned, for the signal log alone. Left out, no line says it.
@@ -512,10 +516,11 @@ export interface TraderOptions {
   learnedThrough?: (series: string, numbers?: Numbers) => number | undefined
   /**
    * Why nothing may be opened on the contracts of a series right now, as one
-   * sentence: nobody vouches for the price of its coin. What is held there can
-   * still be sold. Null when nothing is in the way. Left out, nothing ever is.
+   * sentence: nobody vouches for the price of its coin, or a member's bot may not open
+   * anything with this rule (`shared-only.ts`). What is held there can still be sold.
+   * Null when nothing is in the way. Left out, nothing ever is.
    */
-  seriesProblem?: (series: string, now: number) => string | null
+  seriesProblem?: (series: string, now: number, rule: Rule) => string | null
   /**
    * The series that a plan trades when it names none, for each kind of market.
    * Left out, a plan with one rule trades every market of its kind that it is shown.
@@ -981,6 +986,10 @@ export class Trader {
 
   /** For the status: by series, the night behind the odds of the strategies that go by the nightly numbers. */
   private readonly nights = new Map<string, number | null>()
+  /** Why the strategies that go by a package have no odds. */
+  private readonly packages = new PackageProblems((level, message, about) => {
+    this.options.log?.(level, message, about)
+  })
 
   /** When something was last asked for, so that it is not asked for at every look. */
   private readonly asked = new Map<string, number>()
@@ -3006,6 +3015,7 @@ export class Trader {
     this.tracers.clear()
     this.unsold.clear()
     this.nights.clear()
+    this.packages.clear()
     this.alarm = null
     this.unmatched = null
     this.differed.clear()
@@ -3622,12 +3632,7 @@ export class Trader {
     if (bringsTo === shardOf(saved)) return null
     if (bringsTo !== null)
       return `Another of your bots brings cash that is free to ${exchangeName(bringsTo)}, where it trades.`
-    return this.moves.stuckWords(
-      saved.cashMoves ?? NO_MOVES,
-      shardOf(saved),
-      now,
-      shards
-    )
+    return this.moves.stuckWords(saved.cashMoves ?? NO_MOVES, now, shards)
   }
 
   /**
@@ -3638,11 +3643,7 @@ export class Trader {
   private coming(books: Books, now: number): Micros {
     if (this.peers.isSharing) return 0
     return this.venue?.gateway.cashMover && this.cashStuck(books, now) === null
-      ? this.moves.coming(
-          books.cashMoves ?? NO_MOVES,
-          shardOf(books),
-          books.account.cash
-        )
+      ? this.moves.coming(books.cashMoves ?? NO_MOVES, books.account.cash)
       : 0
   }
 
@@ -3861,21 +3862,29 @@ export class Trader {
   /**
    * A market as a rule sees it. One strategy of several sees what it bought there
    * itself and its own orders: a rule sells what it finds, so it may only find its
-   * own. Without `leg` it is the whole account's. `numbers` are those that the rule
-   * asks for behind the odds, and `tails` whose tails the odds have.
+   * own. Without `leg` it is the whole account's. The odds are those that `rule` asks for.
    */
   private viewOf(
     { draft, now }: Look,
     spec: MarketSpec,
     run?: TradedRun,
     leg: string | null = null,
-    numbers?: Numbers,
-    tails?: Tails
+    rule?: Rule
   ): MarketView | null {
-    const found = this.options.engine.view(spec.ticker, now, numbers, tails)
+    const { engine } = this.options
+    const numbers = rule && numbersOf(rule)
+    const tails = rule && tailsOf(rule)
+    const found =
+      numbers === "package"
+        ? engine.view(spec.ticker, now)
+        : engine.view(spec.ticker, now, numbers, tails)
     if (!found) return null
-    if (numbers) this.nights.set(spec.seriesTicker, found.nightTs ?? null)
-    const seen = onNight(numbers, found)
+    if (numbers === "nightly")
+      this.nights.set(spec.seriesTicker, found.nightTs ?? null)
+    const seen =
+      rule && numbers === "package"
+        ? withPackageOdds(found, rule, this.options.packageOdds, this.packages)
+        : onNight(numbers, found)
     const { ticker } = spec
     const orders = openOrders(draft.ledger).map((one) => this.sent.dated(one))
     if (run && leg !== null)
@@ -3899,7 +3908,7 @@ export class Trader {
     { leg: { id, rule }, spec, hour }: TradedMarket
   ): MarketLook | null {
     const seen = (one: MarketSpec): MarketView | null =>
-      this.viewOf(look, one, run, id, numbersOf(rule), tailsOf(rule))
+      this.viewOf(look, one, run, id, rule)
     if (hour === null) {
       const view = seen(spec)
       return view && { view, isBlind: false, isPartial: false }
@@ -3938,10 +3947,11 @@ export class Trader {
 
   /**
    * What a strategy may buy on a market: the owner's stake, times the share that it
-   * gets there. One result pays or takes everything that the account holds on a
-   * market. So the stake also counts what other strategies hold and have on order
-   * there, and what a person bought by hand. In a set that an older bot started
-   * without `oneStake`, it counts of these only what a person bought.
+   * gets there. One result pays or takes everything that the strategies hold on a
+   * market. So the stake also counts what the others hold and have on order there.
+   * What a person trades there by hand changes no stake. A run that an older bot
+   * started goes on as it did: without `ownOnly` the trades by hand count, and without
+   * `oneStake` the other strategies do not.
    *
    * A ladder rule has one stake for the hour, so all of that counts on every strike.
    *
@@ -3977,7 +3987,7 @@ export class Trader {
         draft,
         run,
         leg.id,
-        leg.id !== null && sizes.oneStake === true,
+        sizes,
         this.ofSameHour(draft, view.spec)
       )
       return moneySizer(money, worth, { edge, share, ...lying }, sizes)
@@ -3989,11 +3999,19 @@ export class Trader {
       return moneySizer(
         money,
         worth,
-        { edge, share, held: atStake(held, others) },
+        {
+          edge,
+          share,
+          held: atStake(
+            sizes.ownOnly ? heldByBot(draft.shares, ticker) : held,
+            others
+          ),
+        },
         sizes
       )
     }
     const stake = moneySizer(money, worth, { edge, share }, sizes)
+    if (sizes.ownOnly) return stake
     const byHand = unowned(
       held,
       leg.id === null ? draft.shares : draft.parts,
@@ -4048,8 +4066,8 @@ export class Trader {
       // No order can go to that market, or nobody vouches for the price of its coin right now. What is held there can still be sold.
       const hindrance = this.isOutOfReach(draft, spec)
         ? "exchange"
-        : (this.options.seriesProblem?.(spec.seriesTicker, now) ?? null) !==
-            null
+        : (this.options.seriesProblem?.(spec.seriesTicker, now, rule) ??
+              null) !== null
           ? "no_odds"
           : isBlind
             ? "no_strike"
@@ -4118,11 +4136,14 @@ export class Trader {
         continue
       const turn = turnOf(rule, spec, now)
       // The reading of the index that ends the minute comes a moment after the turn. Only a rule that asks for it waits: the order goes out later.
+      // The odds of a package are an answer from a moment ago. At a turn that is one about the minute before, so such a rule always waits for the next, as long as the turn allows: the price of an underlying that is no coin can take a second.
+      const isOfPackage = numbersOf(rule) === "package"
       const isMinuteDue =
         turn !== null &&
         rule.entry.kind === "edge" &&
-        rule.entry.waitsForMinute === true &&
-        waitForMinute(view, turn) !== null
+        (isOfPackage || rule.entry.waitsForMinute === true) &&
+        waitForMinute(view, turn, isOfPackage ? LAST_TRY_MS : undefined) !==
+          null
       const isWaiting =
         isMinuteDue ||
         (waitsFor !== null &&
@@ -4885,7 +4906,7 @@ export class Trader {
 
   private signalLine(
     { draft, now, coming }: Look,
-    view: MarketView & Pick<LiveView, "nightTs">,
+    view: MarketView & Pick<LiveView, "nightTs"> & PackageView,
     request: OrderRequest,
     leg: string | null
   ): Extract<SignalLine, { kind: "signal" }> {
@@ -4893,13 +4914,14 @@ export class Trader {
     const book = this.books.get(spec.ticker)
     const isKnown = (odds: number | null): odds is number =>
       odds !== null && odds >= 0 && odds <= 1
-    // Only the blended odds rest on a trust. Odds with other tails have none.
-    const through = isKnown(view.blended)
-      ? this.options.learnedThrough?.(
-          spec.seriesTicker,
-          view.nightTs == null ? undefined : "nightly"
-        )
-      : undefined
+    // Only the blended odds rest on a trust. Odds with other tails have none, and a package has a trust of its own.
+    const through =
+      isKnown(view.blended) && !view.isOfPackage
+        ? this.options.learnedThrough?.(
+            spec.seriesTicker,
+            view.nightTs == null ? undefined : "nightly"
+          )
+        : undefined
     return {
       kind: "signal",
       ts: now,
@@ -5599,10 +5621,7 @@ export class Trader {
     now: number
   ): Pick<BotStatusDetails, "cashElsewhere" | "movesCash" | "cashStuck"> {
     const isReal = this.options.viewer.side === "real"
-    const cash = this.moves.elsewhere(
-      saved.cashMoves ?? NO_MOVES,
-      shardOf(saved)
-    )
+    const cash = this.moves.elsewhere(saved.cashMoves ?? NO_MOVES)
     const stuck = isReal && cash > 0 ? this.cashStuck(saved, now) : null
     return {
       ...(isReal && { movesCash: this.canMoveCash }),
@@ -5664,6 +5683,9 @@ export class Trader {
             this.legsOf(run).map(({ rule }) => rule),
             nights
           )
+        : null) ??
+      (isActive
+        ? this.packages.ofAll(this.legsOf(run).map(({ rule }) => rule))
         : null)
     const made = run ? madeInRun(saved, run) : { pnl: 0, fees: 0 }
     return {
@@ -5709,7 +5731,10 @@ export class Trader {
       // A run that counts trades the size in its rule. A number of contracts there is the same in every version, as far as the cash covers it.
       ...(isActive &&
         !(run.counted && run.rule.size.kind === "contracts") &&
-        hasOldSizes(sizesOf(run), run.legs !== undefined) && {
+        hasOldSizes(sizesOf(run), {
+          isSet: run.legs !== undefined,
+          isReal: run.mode === "live",
+        }) && {
           oldSizes: true,
         }),
       ...(nights && { nights }),

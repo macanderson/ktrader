@@ -31,6 +31,8 @@ import { tmpdir } from "node:os"
 import { dirname, join, normalize } from "node:path"
 import { describe, it } from "node:test"
 
+import { copyResults } from "../ci/plan.mjs"
+
 const ROOT = join(import.meta.dirname, "../..")
 /** @param {string} command @param {string[]} args */
 const said = (command, args) =>
@@ -72,7 +74,8 @@ function readsOutside(file, code, folder, paths = there) {
           run.replace(/["'](\s*,\s*)?/g, (_, comma) => (comma ? "/" : ""))
       )
     )
-  const names = strings.filter((string) => /^[^./]/.test(string))
+  // A folder's own name may begin with a dot (".github"). "./a" and "../a" are no names.
+  const names = strings.filter((string) => /^(?:[^./]|\.[^./])/.test(string))
   const found = new Set()
   for (const string of strings) {
     if (!string.startsWith(".") || !string.split("/").includes("..")) continue
@@ -143,14 +146,18 @@ function problems(plan) {
     })
 }
 
+/** Where no test that turbo keeps may read. The tests of apps/bot ran again for every change of ci.yml. */
+const WORKFLOWS = ".github"
 /** @param {{ taskId: string, file: string, path: string }} problem */
 const told = ({ taskId, file, path }) =>
-  path === "."
-    ? `${file} reads all of the repository. Give "${taskId}" "cache": false.`
-    : `${file} reads ${path}. Add "$TURBO_ROOT$/${path}${tracked.includes(path) ? "" : "/**"}" to the "inputs" of "${taskId}".`
+  isIn(path, WORKFLOWS)
+    ? `${file} reads ${path}. Move that check to .github/checks, which CI runs for every commit. Counted here, all of "${taskId}" would run again after every change there.`
+    : path === "."
+      ? `${file} reads all of the repository. Give "${taskId}" "cache": false.`
+      : `${file} reads ${path}. Add "$TURBO_ROOT$/${path}${tracked.includes(path) ? "" : "/**"}" to the "inputs" of "${taskId}".`
 
 const HOW =
-  'Turbo keeps the result of a test until a file that it counts for the test changes, and it does not count these. In turbo.json, copy "test" to "<package>#test" and give it "inputs": ["$TURBO_DEFAULT$", ...] with the lines below.'
+  'Turbo keeps the result of a test until a file that it counts for the test changes, and it does not count these. Do what each line says. A task gets "inputs" in turbo.json: copy "test" to "<package>#test" and add "inputs": ["$TURBO_DEFAULT$", ...].'
 
 describe("a test that reads outside its package", () => {
   it("names in turbo.json what it reads", () => {
@@ -165,37 +172,67 @@ describe("a test that reads outside its package", () => {
         Object.entries(task.inputs).filter(([name]) => !name.startsWith("../"))
       ),
     }))
-    const found = problems(without)
+    const all = problems(without)
+    // Each package with a store or an account has the same config (tests-stay-here.test.mjs).
+    const guard = "scripts/tests-stay-here.mjs"
+    const guarded = [
+      "apps/bot/vitest.config.mjs",
+      "apps/cli/vitest.config.mjs",
+      "apps/engine/vitest.config.mjs",
+      "apps/gap-scan/vitest.config.mjs",
+      "apps/recorder/vitest.config.mjs",
+      "apps/stella/vitest.config.mjs",
+      "apps/stream/vitest.config.mjs",
+      "apps/web/vitest.config.ts",
+      "packages/db/vitest.config.mjs",
+      "packages/live/vitest.config.mjs",
+    ]
+    assert.deepEqual(
+      all
+        .filter(({ path }) => path === guard)
+        .map(({ file }) => file)
+        .sort(),
+      guarded
+    )
+    const found = all.filter(({ path }) => path !== guard)
     assert.deepEqual([...new Set(found.map(({ file }) => file))].sort(), [
       "apps/bot/deploy/aws/memory.test.mjs",
-      "apps/bot/vitest.config.mjs",
       "apps/web/app/api/bots/summary/summary.test.ts",
       "apps/web/deploy/deploy.test.ts",
       "apps/web/server/capabilities/boundary.test.ts",
       "apps/web/server/secrets.test.ts",
-      "apps/web/vitest.config.ts",
-      "packages/db/src/migrate-live.test.ts",
       "packages/db/src/restore-documents.test.ts",
       "packages/ui/src/unused.test.ts",
     ])
     assert.deepEqual(found.map(told), [
-      'packages/db/src/migrate-live.test.ts reads apps/web/vercel.json. Add "$TURBO_ROOT$/apps/web/vercel.json" to the "inputs" of "@ktrader/db#test".',
       'packages/db/src/restore-documents.test.ts reads terraform/live/data/buckets.tf. Add "$TURBO_ROOT$/terraform/live/data/buckets.tf" to the "inputs" of "@ktrader/db#test".',
       ...["app", "components", "lib", "worker"].map(
         (name) =>
           `packages/ui/src/unused.test.ts reads apps/web/${name}. Add "$TURBO_ROOT$/apps/web/${name}/**" to the "inputs" of "@ktrader/ui#test".`
       ),
-      'apps/bot/deploy/aws/memory.test.mjs reads .github/workflows/ci.yml. Add "$TURBO_ROOT$/.github/workflows/ci.yml" to the "inputs" of "bot#test".',
       'apps/bot/deploy/aws/memory.test.mjs reads apps/recorder/deploy/aws/ktrader-recorder.service. Add "$TURBO_ROOT$/apps/recorder/deploy/aws/ktrader-recorder.service" to the "inputs" of "bot#test".',
       'apps/bot/deploy/aws/memory.test.mjs reads apps/recorder/deploy/aws/stack.yaml. Add "$TURBO_ROOT$/apps/recorder/deploy/aws/stack.yaml" to the "inputs" of "bot#test".',
-      'apps/bot/vitest.config.mjs reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "bot#test".',
       'apps/web/app/api/bots/summary/summary.test.ts reads apps/widget/Tests/summary.json. Add "$TURBO_ROOT$/apps/widget/Tests/summary.json" to the "inputs" of "web#test".',
       'apps/web/deploy/deploy.test.ts reads terraform/live/backend/door.tf. Add "$TURBO_ROOT$/terraform/live/backend/door.tf" to the "inputs" of "web#test".',
       'apps/web/deploy/deploy.test.ts reads terraform/live/backend/main.tf. Add "$TURBO_ROOT$/terraform/live/backend/main.tf" to the "inputs" of "web#test".',
       'apps/web/server/capabilities/boundary.test.ts reads apps/cli. Add "$TURBO_ROOT$/apps/cli/**" to the "inputs" of "web#test".',
       'apps/web/server/secrets.test.ts reads packages. Add "$TURBO_ROOT$/packages/**" to the "inputs" of "web#test".',
-      'apps/web/vitest.config.ts reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "web#test".',
     ])
+  })
+
+  it("counts nothing below .github", () => {
+    assert.deepEqual(
+      tasks
+        .filter(({ resolvedTaskDefinition }) => resolvedTaskDefinition.cache)
+        .flatMap(({ taskId, directory, inputs }) =>
+          Object.keys(inputs)
+            .map((name) => pathOf(directory, name))
+            .filter((path) => isIn(path, WORKFLOWS))
+            .map((path) => `${taskId} counts ${path}`)
+        ),
+      [],
+      `Take these out of turbo.json, and move the check that reads them to .github/checks.`
+    )
   })
 
   it("does not count what git ignores there", () => {
@@ -225,7 +262,12 @@ describe("a test that reads outside its package", () => {
 
   it("may read what counts for every task", () => {
     // The lint rule "turbo/no-undeclared-env-vars" reads turbo.json, and tsx the root tsconfig.json.
-    assert.deepEqual(forAll.toSorted(), ["tsconfig.json", "turbo.json"])
+    // .nvmrc is the Node that all of it runs on: what passed on another one has to run again.
+    assert.deepEqual(forAll.toSorted(), [
+      ".nvmrc",
+      "tsconfig.json",
+      "turbo.json",
+    ])
   })
 
   it("keeps what every test has: what it waits for, and its settings", () => {
@@ -257,6 +299,11 @@ describe("the paths that lead out of a package", () => {
     "apps/b/src",
     "apps/b/lib",
     "apps/b/lib/y.ts",
+    "scripts",
+    "scripts/z.mjs",
+    ".github",
+    ".github/workflows",
+    ".github/workflows/ci.yml",
   ])
   /** @param {string} text */
   const read = (text) =>
@@ -304,6 +351,31 @@ describe("the paths that lead out of a package", () => {
     ])
   })
 
+  it("may lie in a folder whose name begins with a dot, however the code gets there", () => {
+    const CI = ".github/workflows/ci.yml"
+    const text = `const ROOT = join(HERE, "../../../..")\njoin(ROOT, "${CI}")`
+    assert.deepEqual(read(text), [CI])
+    assert.deepEqual(read(`join(HERE, "../../../../${CI}")`), [CI])
+    assert.deepEqual(
+      read(`import "node:fs"\nconst ROOT = up(A, "..")\njoin(ROOT, "${CI}")`),
+      [CI]
+    )
+    assert.deepEqual(
+      read('join(HERE, "../../../..", ".github", "workflows", "ci.yml")'),
+      [".github"]
+    )
+    // Beside another path of the repository it is not passed over.
+    assert.deepEqual(read(`${text}\njoin(ROOT, "scripts/z.mjs")`), [
+      CI,
+      "scripts/z.mjs",
+    ])
+    for (const path of read(text))
+      assert.equal(
+        told({ taskId: "a#test", file: "apps/a/src/deep/one.test.ts", path }),
+        `apps/a/src/deep/one.test.ts reads ${CI}. Move that check to .github/checks, which CI runs for every commit. Counted here, all of "a#test" would run again after every change there.`
+      )
+  })
+
   it("are not the paths in a comment", () => {
     const text =
       '/**\n * See `../../../b/lib/y.ts`.\n */\n  // "../../../b/lib"\n'
@@ -337,11 +409,31 @@ describe("the steps that keep turbo's results", () => {
   }
 
   it("write on main only, so that no branch hands its results to another", () => {
-    for (const name of ["keep only what this run used", "write"])
-      assert.match(step(name), /^ {8}if: github\.event_name == 'push'$/m)
+    // The job "keep" writes, and only what other jobs of the same run handed on.
+    const [keep = ""] = steps.filter((text) => /^ {2}keep:$/m.test(text))
+    assert.match(
+      keep,
+      /^ {4}if: github\.event_name == 'push' && needs\.plan\.result == 'success' && !cancelled\(\)$/m
+    )
+    assert.ok(steps[steps.indexOf(step("write")) - 1]?.includes("turbo-*"))
+    assert.equal(steps.indexOf(step("write")), steps.indexOf(keep) + 2)
+    const handing = steps.filter((text) => text.includes("/actions/hand-on\n"))
+    assert.ok(handing.length > 1)
+    for (const text of handing)
+      assert.match(
+        text,
+        /^ {8}if: github\.event_name == 'push'( && !cancelled\(\))?$/m
+      )
     assert.doesNotMatch(step("read"), /^ {8}if:/m)
     // `actions/cache` itself writes at the end of every job, also on a branch.
-    assert.equal(steps.filter((text) => /actions\/cache@/.test(text)).length, 0)
+    for (const file of tracked.filter((path) =>
+      /^\.github\/(workflows|actions)\/.*\.yml$/.test(path)
+    ))
+      assert.doesNotMatch(
+        readFileSync(join(ROOT, file), "utf8"),
+        /actions\/cache@/,
+        file
+      )
   })
 
   it("read only what the same machine and the same Node made", () => {
@@ -351,52 +443,62 @@ describe("the steps that keep turbo's results", () => {
     )
     const name = "${{ steps.kept.outputs.name }}"
     assert.ok(step("read").includes(`restore-keys: ${name}\n`))
-    for (const one of ["read", "write"])
-      assert.ok(step(one).includes(`key: ${name}\${{ github.sha }}\n`))
+    assert.ok(step("read").includes(`key: ${name}\${{ github.sha }}\n`))
+    assert.ok(
+      step("write").includes(
+        // With the attempt: a key cannot be written twice, and a part that passes only when it
+        // is run again would be lost.
+        "key: ${{ needs.plan.outputs.kept }}${{ github.sha }}-${{ github.run_attempt }}\n"
+      )
+    )
   })
 
-  it("drop what the run did not use, and nothing when turbo does not answer", () => {
-    const [, script = ""] = step("keep only what this run used").split(
-      "run: |\n"
-    )
+  /** @param {(cache: string, kept: string) => void} use */
+  const inFolders = (use) => {
     const folder = mkdtempSync(join(tmpdir(), "turbo-cache-"))
-    /** What is left of three results when the run used these. @param {string} answer */
-    const left = (answer) => {
-      const cache = join(folder, ".turbo/cache")
-      rmSync(cache, { recursive: true, force: true })
-      mkdirSync(cache, { recursive: true })
-      for (const hash of ["aaaa", "bbbb", "cccc"])
-        for (const end of ["-meta.json", ".tar.zst"])
-          writeFileSync(join(cache, hash + end), "")
-      const { status } = spawnSync(
-        "bash",
-        [
-          "-eo",
-          "pipefail",
-          "-c",
-          `pnpm() { ${answer}; }\n${script.replace(/\$\{\{.*?\}\}/g, "x")}`,
-        ],
-        { cwd: folder, env: { ...process.env, RUNNER_TEMP: folder } }
-      )
-      return { status, left: readdirSync(cache).sort().join(" ") }
-    }
-    const all =
-      "aaaa-meta.json aaaa.tar.zst bbbb-meta.json bbbb.tar.zst cccc-meta.json cccc.tar.zst"
     try {
-      assert.deepEqual(
-        left(`echo '{"tasks":[{"hash":"aaaa"},{"hash":"cccc"}]}'`),
-        {
-          status: 0,
-          left: "aaaa-meta.json aaaa.tar.zst cccc-meta.json cccc.tar.zst",
-        }
-      )
-      for (const answer of ["false", `echo '{"tasks":[]}'`]) {
-        const result = left(answer)
-        assert.notEqual(result.status, 0)
-        assert.equal(result.left, all)
-      }
+      use(join(folder, "cache"), join(folder, "kept"))
     } finally {
       rmSync(folder, { recursive: true, force: true })
     }
+  }
+
+  it("hand on what the run used, and nothing else", () => {
+    inFolders((cache, kept) => {
+      copyResults(cache, kept, [])
+      assert.deepEqual(readdirSync(kept), [], "There is no cache yet.")
+      mkdirSync(cache)
+      for (const hash of ["aaaa", "bbbb", "cccc"])
+        for (const end of ["-meta.json", ".tar.zst"])
+          writeFileSync(join(cache, hash + end), hash)
+      copyResults(cache, kept, [])
+      assert.deepEqual(readdirSync(kept), [])
+      copyResults(cache, kept, ["aaaa", "cccc", "dddd"])
+      assert.equal(
+        readdirSync(kept).sort().join(" "),
+        "aaaa-meta.json aaaa.tar.zst cccc-meta.json cccc.tar.zst"
+      )
+      assert.equal(readFileSync(join(kept, "cccc.tar.zst"), "utf8"), "cccc")
+    })
+  })
+
+  it("hand it on in a way that this version of turbo finds it again", () => {
+    inFolders((cache, kept) => {
+      /** @param {string} from @param {string[]} more */
+      const share = (from, ...more) =>
+        said("pnpm", [
+          ...["exec", "turbo", "run", "@ktrader/share-out#test"],
+          ...[`--cache-dir=${from}`, ...more],
+        ])
+      /** @param {string} from */
+      const asked = (from) =>
+        JSON.parse(share(from, "--dry=json")).tasks.find(
+          ({ taskId }) => taskId === "@ktrader/share-out#test"
+        )
+      assert.equal(asked(cache).cache.status, "MISS")
+      share(cache)
+      copyResults(cache, kept, [asked(cache).hash])
+      assert.equal(asked(kept).cache.status, "HIT")
+    })
   })
 })

@@ -1,4 +1,5 @@
 /** Every capability with what does its work. The types see to it that none is missing. */
+import { artifactChanges, artifactReaders } from "./artifacts"
 import { searchArxiv } from "./arxiv"
 import { backtestReaders } from "./backtests"
 import { botListChanges, botListReaders } from "./bot-list"
@@ -14,6 +15,8 @@ import { runChanges } from "./experiment-runs"
 import { experimentChanges } from "./experiments"
 import { experimentImport } from "./experiments-import"
 import { experimentReaders } from "./experiments-read"
+import { factoryChanges, readFactoryState } from "./factory"
+import { gapScanChanges, readGapScan } from "./gap-scan"
 import type { Changes, Readers } from "./handler"
 import { issueChanges, issueReaders } from "./issues"
 import { readOverview } from "./lab-overview"
@@ -21,12 +24,16 @@ import { marketReaders } from "./market"
 import { positionReaders } from "./positions"
 import { readRecord } from "./record-read"
 import { recordReaders } from "./records"
+import { searchChanges, searchReaders } from "./search"
 import { readShepherd } from "./shepherd"
-import { statementReaders } from "./statement"
+import { sharingChanges, sharingReaders } from "./sharing"
+import { sessionChanges, sessionReaders } from "./sessions"
+import { statementChanges, statementReaders } from "./statement"
 import { strategyReaders } from "./strategies"
 import { strategyHistoryReaders } from "./strategy-history"
 import { strategyRecordChanges } from "./strategy-records"
 import { underlyingReaders } from "./underlyings"
+import { userChanges, userReaders } from "./users"
 import { webReaders } from "./web"
 
 export const READERS: Readers = {
@@ -40,14 +47,21 @@ export const READERS: Readers = {
   ...candidateReaders,
   ...experimentReaders,
   lab_overview: readOverview,
+  ...searchReaders,
+  gap_scan_read: readGapScan,
+  factory_read: readFactoryState,
+  ...sharingReaders,
   ...changeReaders,
   ...codingReaders,
+  ...sessionReaders,
   ...issueReaders,
   ...botListReaders,
   arxiv_search: searchArxiv,
   ...webReaders,
+  ...userReaders,
   ...underlyingReaders,
   chart_draw: buildChart,
+  ...artifactReaders,
   shepherd_read: readShepherd,
   record_read: readRecord,
 }
@@ -61,7 +75,15 @@ export const CHANGES: Changes = {
   ...readingChanges,
   ...runChanges,
   ...strategyRecordChanges,
+  ...searchChanges,
   ...codingChanges,
+  ...sessionChanges,
   ...issueChanges,
+  ...artifactChanges,
+  ...statementChanges,
   ...botListChanges,
+  ...gapScanChanges,
+  ...factoryChanges,
+  ...sharingChanges,
+  ...userChanges,
 }

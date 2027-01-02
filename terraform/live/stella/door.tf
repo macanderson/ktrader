@@ -33,7 +33,7 @@ resource "aws_cloudfront_distribution" "stella" {
   is_ipv6_enabled = true
   http_version    = "http2and3"
   price_class     = "PriceClass_100"
-  aliases         = var.is_domain_ready ? [var.domain] : []
+  aliases         = [local.host]
 
   origin {
     origin_id   = "stella"
@@ -64,20 +64,45 @@ resource "aws_cloudfront_distribution" "stella" {
   }
 
   viewer_certificate {
-    cloudfront_default_certificate = !var.is_domain_ready
-    acm_certificate_arn            = var.is_domain_ready ? aws_acm_certificate.stella[0].arn : null
-    ssl_support_method             = var.is_domain_ready ? "sni-only" : null
-    minimum_protocol_version       = var.is_domain_ready ? "TLSv1.2_2021" : null
+    acm_certificate_arn      = aws_acm_certificate_validation.stella.certificate_arn
+    ssl_support_method       = "sni-only"
+    minimum_protocol_version = "TLSv1.2_2021"
   }
 }
 
 # CloudFront reads certificates from this region only.
 resource "aws_acm_certificate" "stella" {
-  count             = var.domain == "" ? 0 : 1
   region            = "us-east-1"
-  domain_name       = var.domain
+  domain_name       = local.host
   validation_method = "DNS"
   lifecycle {
     create_before_destroy = true
   }
+}
+
+locals {
+  proof = one(aws_acm_certificate.stella.domain_validation_options)
+}
+
+# AWS asks for this record again at every renewal, so it stays.
+resource "vercel_dns_record" "certificate" {
+  domain = local.domain
+  name   = trimsuffix(trimsuffix(local.proof.resource_record_name, "."), ".${local.domain}")
+  type   = local.proof.resource_record_type
+  value  = local.proof.resource_record_value
+  ttl    = 60
+}
+
+resource "aws_acm_certificate_validation" "stella" {
+  region          = "us-east-1"
+  certificate_arn = aws_acm_certificate.stella.arn
+  depends_on      = [vercel_dns_record.certificate]
+}
+
+resource "vercel_dns_record" "host" {
+  domain = local.domain
+  name   = trimsuffix(local.host, ".${local.domain}")
+  type   = "CNAME"
+  value  = "${aws_cloudfront_distribution.stella.domain_name}."
+  ttl    = 60
 }

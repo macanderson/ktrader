@@ -350,8 +350,14 @@ How a new rule earns its place:
      odds had when the market opened for a rule that reads it, and with what a bot knew that day of the news
      that was due for a rule that stays out around it (`packages/live/src/news-days.ts`). What is not at hand is
      waited for. Then the day is taken without the candidates that read it, and that is written down.
-   - **A test ends** when a round breaks what makes it fair: more contracts than the orders of the rule allow,
-     further below its line than a round can fall, or a trade without a number (`CandidateStop`). Such a
+   - **A candidate is dropped** when it has not earned its place after a year: at the first midnight UTC that lies
+     `CANDIDATE_DAYS` or more after the moment from which its markets count (`candidateDropsAt`). So the day is
+     fixed at its entry, and `candidates_list` gives it as `dropsAt`. Dropping costs nothing in fairness: a test may
+     stop at any time, and the place stays taken. A rule that is still short of its bar by then has not grown a
+     stake by that much in a year either. What can be tried again is a changed rule, as a new candidate. One
+     that has earned its place is not dropped.
+   - **A test ends** on that day, or when a round breaks what makes it fair: more contracts than the orders of the
+     rule allow, further below its line than a round can fall, or a trade without a number (`CandidateStop`). Such a
      candidate keeps its numbers and takes no round any more. One that had not earned its place can never earn
      it. A place that was earned before goes on counting for the bars of the others, and it proves nothing any
      more: `candidates_list` tells such a candidate as ended.
@@ -361,7 +367,8 @@ How a new rule earns its place:
    alarm is (`wayToItsPlace`). A bot trades only what is in the catalog. So when a candidate has earned its
    place, the shepherd says so in its report, and a coding agent adds it to the catalog and to `BEST_SETUPS` in
    a pull request, with its numbers and the notice of CFTC Rule 4.41 beside them. Then any bot can
-   trade it.
+   trade it. A candidate of the search gets a paper bot before that, by a command of an agent, from its committed
+   rule (`docs/search.md`, "From a survivor to a paper bot").
 
 Data that is held back for a test stays held back for research as well. Bitcoin's 15-minute days from 6 December
 2026 on are sealed for every agent until the result of the January test is recorded, and the code holds to it
@@ -380,9 +387,9 @@ A wake has three parts:
 1. **The brief** (`brief.ts`). Before a model is asked, the server reads how everything stands (`PARTS`): the
    money, every bot with what its newest run made, the status of the first two, the strategies with what the tests
    propose, the watch, the candidates, the health of every job, the newest changes by agents, the coding
-   sessions and its own last reports.
+   sessions, the search for strategies and its own last reports.
 2. **The work** (`turn.ts`). The model gets its instructions, why it woke, the brief, and every capability as a
-   tool but `chart_draw`, because nobody looks on, and `web_search`, `web_read` and the five for GitHub issues, which stay with the chat. It decides by itself and changes at once what has to change:
+   tool but `chart_draw` and those for the library of reports (`artifact_…`), because nobody looks on, and `web_search`, `web_read` and the five for GitHub issues, which stay with the chat. It decides by itself and changes at once what has to change:
    another strategy, a setting, a start, a stop, one more bot, the shares of the capital. It makes the paper bot
    of each strategy version that has none ("Many bots" in `docs/bot.md`). It looks for the next
    edge the same way: a backtest, then a candidate (section 3).

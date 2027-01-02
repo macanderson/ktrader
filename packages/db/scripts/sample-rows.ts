@@ -154,8 +154,57 @@ export const ROWS = {
 } satisfies Record<string, Row>
 /** One row for each table that came with accounts and has a rule. */
 export const PLATFORM_ROWS = {
+  factory_ledger: {
+    place: "1",
+    id: "'idea'",
+    rev: "1",
+    ts: TS,
+    kind: "'idea'",
+    state: "'new'",
+    body: "'{}'",
+    by: "'a'",
+    cost: "0",
+    usage: "0",
+    prev_hash: "repeat('0', 64)",
+    hash: "repeat('1', 64)",
+  },
+  factory_link: {
+    from_id: "'idea'",
+    to_id: "'run:a:b'",
+    how: "'came_from'",
+  },
   accounts: { id: "'b'", name: "'B'", state: "'active'", created_ts: TS },
   members: { account_id: "'owner'", user_id: "'a'", role: "'member'" },
+  user_profiles: {
+    account_id: "'owner'",
+    user_id: "'a'",
+    email: "'a@example.com'",
+    first_name: "'F'",
+    last_name: "'L'",
+  },
+  sign_in_links: {
+    account_id: "'owner'",
+    link_hash: "repeat('a', 64)",
+    user_id: "'a'",
+    browser_hash: "repeat('b', 64)",
+    created_ts: TS,
+    expires_ts: TS,
+  },
+  user_access: { account_id: "'owner'", user_id: "'a'", invited_ts: TS },
+  strategy_shares: {
+    account_id: "'owner'",
+    user_id: "'a'",
+    version_id: "'above-98@1'",
+    shared_ts: TS,
+  },
+  strategy_offers: {
+    version_id: "'above-98@1'",
+    name: "'N'",
+    explanation: "'E'",
+    rule: "'{}'",
+    rule_hash: `'${"a".repeat(64)}'`,
+    updated_ts: TS,
+  },
   access_grants: {
     account_id: "'owner'",
     id: "'grant'",

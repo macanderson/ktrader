@@ -18,13 +18,14 @@ from __future__ import annotations
 import argparse
 import json
 import time
+from pathlib import Path
 
 import httpx
 import pandas as pd
 
 import kalshi_api
 import tapes
-from kalshi_15m import atomic_write_parquet, candle_row, rows_to_frame
+from kalshi_15m import atomic_write_parquet, candle_row, rows_to_frame, whole_lines
 
 OUT = tapes.ROOT / "data/kalshi/quotes"
 BATCH = 200
@@ -62,6 +63,24 @@ def candles(client: httpx.Client, w) -> list[tuple]:
     raise TimeoutError(w.ticker)
 
 
+def fetched(out: Path) -> set[str]:
+    """The windows that are on disk.
+
+    A part is written before its lines in the ledger.  A kill between the two leaves windows that the ledger lacks: they
+    get their lines here, or this run would fetch them again and a reader of all parts would see their quotes twice.
+    """
+    ledger = out / "ledger.jsonl"
+    done = {json.loads(line)["ticker"] for line in whole_lines(ledger)}
+    parts = sorted(out.glob("part-*.parquet"))
+    if parts:
+        counts = pd.read_parquet(parts[-1], columns=["ticker"])["ticker"].value_counts()
+        missing = {ticker: int(n) for ticker, n in counts.items() if ticker not in done}
+        with ledger.open("a") as f:
+            f.writelines(json.dumps({"ticker": ticker, "n": n}) + "\n" for ticker, n in missing.items())
+        done |= missing.keys()
+    return done
+
+
 def main() -> None:
     args = argparse.ArgumentParser()
     args.add_argument("--from", dest="start", required=True)
@@ -70,7 +89,7 @@ def main() -> None:
     a = args.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     ledger = OUT / "ledger.jsonl"
-    done = {json.loads(x)["ticker"] for x in ledger.read_text().splitlines()} if ledger.exists() else set()
+    done = fetched(OUT)
     plan = windows(a.start, a.end)
     todo = plan[~plan["ticker"].isin(done)]
     began = time.monotonic()

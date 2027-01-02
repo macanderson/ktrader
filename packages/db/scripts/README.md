@@ -161,7 +161,7 @@ parameters that hold the address, then restart what reads them.
 
 ## On a real Postgres, before a merge
 
-Every test runs on PGlite, which has one session. CI's job `migrations` also runs
+Every test runs on PGlite, which has one session. CI's task `migrations` (`.github/checks/migrations.sh`) also runs
 `upgrade-check.ts` on a Postgres of the version of production, when a change touches this
 package: the database as the commit before left it, with rows and with both logins, takes the
 new migrations from two deploy steps at once. It fails with the name of the migration that does

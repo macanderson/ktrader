@@ -70,5 +70,5 @@ still want it.
 
 ## Check a change
 
-CI builds both apps and runs the tests: "The widgets" in `.github/workflows/ci.yml`. In a Debug build
+CI builds both apps and runs the tests: `.github/checks/widgets.sh`, which runs on any Mac. In a Debug build
 a setup code may name `http://localhost`, for a stand-in of the server. The site is then there too.

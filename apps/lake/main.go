@@ -9,11 +9,14 @@
 //	LAKE_SEALED         the list of the series that are kept shut, a file of macanderson/ktrader-data.
 //	                    Not named: /etc/ktrader/sealed.tsv. Without the file nothing runs but `health`
 //	LAKE_SINCE          the first UTC day of the recorders' files, 2026-12-30 unless set
+//	DOCUMENTS_BUCKET    the bucket with our bots' records. Not set: they are not loaded
+//	LAKE_BOTS_SINCE     the first UTC day that they are looked for, 2026-12-28 unless set
 //	LAKE_PAST_SINCE     the first UTC day that past trades are looked for, 2021-06-30 unless set
 //	LAKE_LOCK           the file whose lock `load` and `rebuild` hold, so that one of them runs: lock.go
 //
 // Files: main.go the commands and settings. sources.go where raw files lie and which tables a
-// stream feeds. plan.go which node's files are loaded. seal.go which rows are kept shut.
+// stream feeds. plan.go which node's files are loaded. seal.go which rows are kept shut, hidden.go which
+// nobody reads until they are sorted again.
 // twins.go the same for Polymarket's markets, by Kalshi's twins of them.
 // tables.go the databases, tables and views. window.go which days lie on the fast disk. load.go a file's way into the lake, step by step,
 // and what a start finds of a loader that was killed. pass.go what one round lists and does.
@@ -47,8 +50,9 @@
 //   - A market of Polymarket is kept shut as its twins on Kalshi are, by the table `match`, and also
 //     while it has none there (twins.go). `match` comes from the raw stream `poly-match` of `tape poly`,
 //     because the lake can be made anew from raw files only when they say which twin was known when.
-//   - Every whole message of Kalshi, in `life` and in `notes`, is kept shut by each series that it
-//     names (seal.go).
+//   - A row is kept shut by each series that one of its texts names, a whole message or `extra`, and when it
+//     has to say its market and does not (`table.texts` and `table.untold`, seal.go).
+//   - What is kept shut from now on is hidden at once and sorted afterwards (hidden.go).
 package main
 
 import (
@@ -77,7 +81,9 @@ type settings struct {
 	// tapeBucket: where the tape and `reference` write. marketBucket: where `tape coins`, `tape poly`
 	// and `past` write (sources.go).
 	lakeBucket, tapeBucket, marketBucket string
-	region                               string
+	// The app's own documents, where its job `bot-records` writes. Empty: the lake has no `bot_log`.
+	documentsBucket string
+	region          string
 	// Another S3 than Amazon's: `<address>/<bucket>/<key>`. The tests have one.
 	s3 string
 	// The recorders of the tape, as `TAPE_NODE` names them on their machines.
@@ -85,6 +91,8 @@ type settings struct {
 	// The first UTC day of the recorders, and the first one that the walk through Kalshi's past
 	// can have a file of: apps/lake/past.
 	since, pastSince time.Time
+	// The day of the first bot.
+	botsSince time.Time
 	// Files that are converted at the same time.
 	workers int
 	// How many UTC days the fast tables hold, today included. Older rows are read from Parquet
@@ -139,7 +147,7 @@ func utcDay(name, fallback string) (time.Time, error) {
 func readSettings() (settings, error) {
 	set := settings{
 		clickhouseURL: os.Getenv("CLICKHOUSE_URL"), user: os.Getenv("CLICKHOUSE_USER"), password: os.Getenv("CLICKHOUSE_PASSWORD"),
-		lakeBucket: os.Getenv("LAKE_BUCKET"), tapeBucket: os.Getenv("TAPE_BUCKET"), marketBucket: os.Getenv("MARKET_BUCKET"), region: os.Getenv("REGION"), s3: os.Getenv("LAKE_S3"),
+		lakeBucket: os.Getenv("LAKE_BUCKET"), tapeBucket: os.Getenv("TAPE_BUCKET"), marketBucket: os.Getenv("MARKET_BUCKET"), documentsBucket: os.Getenv("DOCUMENTS_BUCKET"), region: os.Getenv("REGION"), s3: os.Getenv("LAKE_S3"),
 	}
 	if set.clickhouseURL == "" {
 		set.clickhouseURL = "http://127.0.0.1:8123"
@@ -181,6 +189,9 @@ func readSettings() (settings, error) {
 	}
 	// Kalshi opened in July 2021.
 	if set.pastSince, err = utcDay("LAKE_PAST_SINCE", "2021-06-30"); err != nil {
+		return set, err
+	}
+	if set.botsSince, err = utcDay("LAKE_BOTS_SINCE", "2026-12-28"); err != nil {
 		return set, err
 	}
 	if set.workers, err = number("LAKE_WORKERS", 4, 1); err != nil {

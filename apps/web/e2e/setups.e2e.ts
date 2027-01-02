@@ -9,12 +9,15 @@ import type { BrowserContext, Locator, Page } from "@playwright/test"
 import type { BotScene } from "./bot-samples"
 import {
   ask,
+  askUntil,
+  assignElsewhere,
   looksRight,
   open,
   openReal,
   panel,
   SCREENS,
   show,
+  refusedOnce,
 } from "./bot.support"
 import { expectNoSidewaysScroll } from "./news-flow.support"
 import { accessibilityProblems, explained, seen, test } from "./support"
@@ -84,6 +87,34 @@ async function confirmSetup(page: Page, yes: string): Promise<void> {
 }
 
 test.describe("Setups", () => {
+  test("does not undo a change with real money that came after the page, and shows it", async ({
+    page,
+    context,
+    problems,
+  }) => {
+    const setups = await openSetups(page, context, "choose")
+    await forRealMoney(setups)
+    const alone = await openSetup(setups, ALONE)
+    await alone
+      .getByRole("button", { name: /^Trade this setup with real money/ })
+      .click()
+    await assignElsewhere(page, "real", "version:learned-odds@5")
+    const dialog = page.getByRole("dialog")
+    const yes = dialog.getByRole("button", { name: "Trade this setup" })
+    await yes.click()
+    await expect(dialog.getByRole("alert")).toContainText(
+      "have changed since this was prepared, so nothing was changed"
+    )
+    await expect(
+      dialog.getByRole("region", { name: "What the bot trades now" })
+    ).toContainText("Learned odds 5")
+    await looksRight(page, "setups-plan-changed")
+    await yes.click()
+    await expect(dialog).toBeHidden()
+    await expect(alone).toContainText("The next start trades this.")
+    await refusedOnce(problems)
+  })
+
   test("gives the bot with real money seven strategies with one click, and leaves its settings and its start to the owner", async ({
     page,
     context,
@@ -129,7 +160,9 @@ test.describe("Setups", () => {
     await expect(setups).toContainText(
       "7 strategies are assigned. The next start trades them."
     )
-    await expect(seven).toContainText("The next start trades this.")
+    await askUntil(page, (soon) =>
+      expect(seven).toContainText("The next start trades this.", soon)
+    )
     await expect(press).toHaveCount(0)
     // The others stay one press away.
     const five = await openSetup(setups, FIVE)
@@ -210,7 +243,9 @@ test.describe("Setups", () => {
       .getByRole("button", { name: /^Start over with \$100 on/ })
       .click()
     await confirmSetup(page, "Start over with $100")
-    await expect(only).toContainText("The bot is on with this.")
+    await askUntil(page, (soon) =>
+      expect(only).toContainText("The bot is on with this.", soon)
+    )
     const main = await open(page)
     await expect(
       main.getByRole("button", { name: "Stop the bot" })
@@ -250,7 +285,12 @@ test.describe("Setups", () => {
     await over(SEVEN).click()
     await confirmSetup(page, "Start over with $100")
     await expect(setups).toContainText("The bot is started on 7 strategies.")
-    await expect(setup(setups, SEVEN)).toContainText("The bot is on with this.")
+    await askUntil(page, (soon) =>
+      expect(setup(setups, SEVEN)).toContainText(
+        "The bot is on with this.",
+        soon
+      )
+    )
     await expect(over(SEVEN)).toHaveCount(0)
     const newest = async (): Promise<Locator> => {
       const main = await open(page)
@@ -288,11 +328,9 @@ test.describe("Setups", () => {
     await confirmSetup(other, "Start over with $100")
     await expect(elsewhere).toContainText("The bot is started on 2 strategies.")
     await other.close()
-    // The page asks again when somebody comes back to it.
-    await page.evaluate(() =>
-      document.dispatchEvent(new Event("visibilitychange"))
+    await askUntil(page, (soon) =>
+      expect(both).toContainText("The bot is on with this.", soon)
     )
-    await expect(both).toContainText("The bot is on with this.")
   })
 
   test("says that a bot is too old for a setup, and offers no button that the server would refuse", async ({

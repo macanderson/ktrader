@@ -74,4 +74,17 @@ export const NO_LOCK = {
   ...NOT_ON_VERCEL,
 }
 
+/**
+ * What the first server has, and with it the build that the first four serve. CI builds the app
+ * in a step of its own with the same settings: .github/checks/ci-parts.test.mjs compares them.
+ */
+export const FIRST = {
+  // Blocks what the content policy does not list (`server/headers.ts`).
+  CONTENT_POLICY: "block",
+  // Lets a test ask for made-up records by name: see `app/journal/sources.ts`.
+  KTRADER_SAMPLE_RECORDS: "1",
+  // No key, and the lock taken off: the tests of the pages need no sign-in.
+  ...NO_LOCK,
+}
+
 export const addressOf = (port: number): string => `http://localhost:${port}`

@@ -17,6 +17,7 @@ import type { MarketBars, RuleMarket } from "@ktrader/core"
 import { newYorkDay, newYorkDayStart } from "@ktrader/core"
 import { trustOn } from "@ktrader/core/learning/trust"
 import { type Numbers, numbersOf } from "@ktrader/core/pricing/nightly"
+import { modelOf } from "@ktrader/core/pricing/volatility-coins"
 import { isLadder } from "@ktrader/core/rules/ladder"
 import { savedDaysProblem } from "@ktrader/core/sim/backtest"
 import { withWindowStrikes } from "@ktrader/core/sim/ladder-hour"
@@ -32,6 +33,7 @@ import {
   jsonDocument,
   type Viewer,
 } from "@ktrader/db"
+import { tenantFolder } from "@ktrader/db/tenant-documents"
 import {
   isAmount,
   isCount,
@@ -42,7 +44,7 @@ import {
   listOf,
   shape,
 } from "@ktrader/db/check"
-import { BITCOIN_15M, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
+import { BITCOIN_15M, coinOfTicker, UPDOWN_SERIES } from "@ktrader/kalshi/coins"
 
 import {
   type BarsLoader,
@@ -87,6 +89,21 @@ const isAnswerable = ({ rule }: FollowedVersion): boolean =>
 const UNANSWERED: ReadonlySet<string> = new Set(
   STRATEGY_VERSIONS.filter((one) => !isAnswerable(one)).map(({ hash }) => hash)
 )
+
+/**
+ * Whether the days of a version are followed on a series: the one answer, for the job that does it
+ * and for the pages. When it is false, no time and no later run brings a test there. True says
+ * nothing about a test that is there already.
+ */
+export const isVersionFollowed = (
+  version: FollowedVersion,
+  series: string
+): boolean =>
+  isAnswerable(version) &&
+  seriesOfMarket(version.rule.market).includes(series) &&
+  // A coin without numbers of its own never gets a night (`NIGHTLY_COINS` in jobs/nights.ts).
+  (numbersOf(version.rule) === undefined ||
+    modelOf(coinOfTicker(series)?.id ?? "") !== null)
 
 /** What one version did with one contract at a time. */
 export interface VersionRecord {
@@ -136,11 +153,11 @@ const isSaved = shape<Saved>({
 
 /** Where the results on one series are kept, for the versions whose rule goes by these numbers. */
 export const documentOf = (
-  { userId }: Viewer,
+  viewer: Viewer,
   series: PastSeries,
   numbers?: Numbers
 ): JsonDocument<Saved> => {
-  const folder = `strategies/${userId}/${numbers === "nightly" ? "nightly/" : ""}`
+  const folder = `${tenantFolder("strategies", viewer)}${numbers === "nightly" ? "nightly/" : ""}`
   return jsonDocument(`${folder}${series}.json`, (saved) =>
     isSaved(saved) && saved.calculation === CALCULATION ? saved : null
   )
@@ -205,10 +222,7 @@ export async function advanceStrategies(
   numbers?: Numbers
 ): Promise<boolean> {
   const followed = catalog.filter(
-    (one) =>
-      isAnswerable(one) &&
-      numbersOf(one.rule) === numbers &&
-      seriesOfMarket(one.rule.market).includes(series)
+    (one) => isVersionFollowed(one, series) && numbersOf(one.rule) === numbers
   )
   if (followed.length === 0) return false
   const document = documentOf(viewer, series, numbers)

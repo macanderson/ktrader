@@ -58,8 +58,10 @@ it("keeps the changes away from everything else", () => {
     "apps/web/server/capabilities/bot-list.ts",
     "apps/web/server/capabilities/handlers.ts",
   ])
-  expect(thatMatch(/import \{[^"]*from "[^"]*\/bot-list"/)).toEqual([
+  // `users/bots.ts` stops the bots of a user who is switched off, and notes the command in the list of bots.
+  expect(thatMatch(/import \{[^"]*from "[^"]*\/bot-list"/).sort()).toEqual([
     "apps/web/server/capabilities/handlers.ts",
+    "apps/web/server/users/bots.ts",
   ])
   expect(thatMatch(/from "[^"]*\/bot-changes"/)).toEqual([
     "apps/web/server/capabilities/changes.ts",
@@ -97,7 +99,7 @@ it("asks the guard of agents where a change comes in", () => {
 })
 
 it("refuses programs and other sites where the owner writes to the agent", () => {
-  for (const name of ["message", "stop"]) {
+  for (const name of ["message", "queue", "stop", "sessions"]) {
     const text = texts.get(`apps/web/app/api/agent/${name}/route.ts`) ?? ""
     expect(text).toContain('senderOf(request.headers) !== "this_site"')
     expect(text).not.toContain("programs:")

@@ -11,6 +11,7 @@ import type { InputOf } from "@ktrader/capabilities/registry"
 import type { Rule } from "@ktrader/core"
 import { versionName, versionOf } from "@ktrader/core/strategy/catalog"
 import { priceFromCents, priceToCents } from "@ktrader/core/units"
+import { CANDIDATE_DAYS } from "@ktrader/core/watch/candidate-judge"
 import type {
   CandidateEntry,
   CandidateWish,
@@ -111,6 +112,11 @@ export const candidateChanges: Pick<Changes, "candidate_write"> = {
         detail(
           "Counts from",
           laterStart(would.entry) ?? "The moment it is written down"
+        ),
+        // No date: `carry` can run after a midnight that `prepare` ran before.
+        detail(
+          "Dropped",
+          `${CANDIDATE_DAYS.toString()} days after that, unless it has earned its place by then`
         ),
         detail("Has to make", centsWords(priceToCents(would.entry.line))),
         detail("Claim", would.entry.claim)

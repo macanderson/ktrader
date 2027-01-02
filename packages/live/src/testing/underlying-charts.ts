@@ -7,11 +7,15 @@ import { KalshiError } from "@ktrader/kalshi/rest"
 import type { KalshiRest } from "@ktrader/kalshi/rest"
 import { UNDERLYING_CHARTS } from "@ktrader/kalshi/underlying-charts"
 import type { UnderlyingChart } from "@ktrader/kalshi/underlying-charts"
-import { chartEventsOf } from "@ktrader/kalshi/underlying-events"
+import {
+  chartEventsOf,
+  runningEventOf,
+} from "@ktrader/kalshi/underlying-events"
 import type { ChartEvent } from "@ktrader/kalshi/underlying-events"
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
+const QUARTER = 15 * MINUTE
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
@@ -34,6 +38,8 @@ export interface FakeChartsRequest {
   lacks?: (ticker: string) => number
   /** Whether it draws another price for an event, as it did for some weeks in the daily charts of metals. */
   isAnother?: (ticker: string) => boolean
+  /** What a chart with a value every `everyMs` draws at a moment in place of the price. Null: nothing. Undefined: the price. */
+  drawn?: (ts: number, everyMs: number) => number | null | undefined
 }
 
 const eventOf = (
@@ -46,6 +52,21 @@ const eventOf = (
       seconds === series || minutes.ticker.split("-")[0] === series
   )
   if (!row) return null
+  if (runningEventOf(row, now) === ticker) {
+    const closeTs = (Math.floor(now / QUARTER) + 1) * QUARTER
+    const fromTs = closeTs - HOUR
+    return {
+      row,
+      event: {
+        ticker,
+        draws: "seconds",
+        fromTs,
+        closeTs,
+        readyTs: fromTs,
+        goneTs: Infinity,
+      },
+    }
+  }
   const today = Math.floor(now / DAY) * DAY
   for (let day = today + DAY; day > today - 100 * DAY; day -= DAY) {
     const event = chartEventsOf(row, day).find((one) => one.ticker === ticker)
@@ -84,6 +105,7 @@ export function fakeCharts({
   instead,
   lacks,
   isAnother,
+  drawn,
 }: FakeChartsRequest): FakeCharts {
   const asked: string[] = []
   return {
@@ -109,7 +131,12 @@ export function fakeCharts({
         const timeseries = times
           .filter((t) => t >= since)
           .filter((t) => !lacks || t < event.closeTs - lacks(ticker))
-          .map((t) => ({ t, v: priceAt(t + everyMs - SECOND) + apart }))
+          .map((t) => {
+            const last = t + everyMs - SECOND
+            const other = drawn?.(last, everyMs)
+            return { t, v: other === undefined ? priceAt(last) + apart : other }
+          })
+          .filter(({ v }) => v !== null)
         return Promise.resolve({
           live_data: {
             type: "commodity",

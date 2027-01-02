@@ -200,7 +200,11 @@ describe("ensureSchema", () => {
       "members",
       "saved_rules",
       "settings",
+      "sign_in_links",
+      "strategy_shares",
       "trials",
+      "user_access",
+      "user_profiles",
     ])
     const accounts = tables.filter(({ name, columns }) => {
       // The log has lines about no account.
@@ -209,7 +213,15 @@ describe("ensureSchema", () => {
     })
     // Tables from before there were accounts still begin with the person.
     const before = personal.filter(
-      ({ name }) => !["consents", "members"].includes(name)
+      ({ name }) =>
+        ![
+          "consents",
+          "members",
+          "sign_in_links",
+          "strategy_shares",
+          "user_access",
+          "user_profiles",
+        ].includes(name)
     )
     for (const { name } of before) expect(first.get(name)).toBe("user_id")
     for (const { name } of accounts)

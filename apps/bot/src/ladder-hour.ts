@@ -8,6 +8,7 @@ import type {
   MarketView,
   Order,
   Rule,
+  SizeChoices,
   StakeShares,
 } from "@ktrader/core"
 import { stakesOfHour } from "@ktrader/core"
@@ -120,9 +121,10 @@ export const ordersOnHour = (
   )
 
 /**
- * What lies on an hour already, for the stake of a ladder rule. With `isShared` it is
- * all that the account holds and that others have on order, beside what the strategy
- * bought itself. Without it, it is what the strategy and a person bought.
+ * What lies on an hour already, for the stake of a ladder rule. For a strategy of a set
+ * with `oneStake` it is all that the bot's strategies hold and that the others have on
+ * order, beside what this one bought itself. Anywhere else it is what this one bought.
+ * Without `ownOnly`, what a person bought by hand counts in both.
  * `Trader.stakeOf` does the same for a rule that trades one contract.
  *
  * @param isOfHour Whether a contract belongs to the hour. All strikes count, not only those that a look is about.
@@ -136,29 +138,34 @@ export function lyingOnHour(
   }: Pick<Books, "account" | "ledger" | "parts" | "shares">,
   run: LegRun,
   leg: string | null,
-  isShared: boolean,
+  { oneStake, ownOnly }: Pick<SizeChoices, "oneStake" | "ownOnly">,
   isOfHour: (ticker: string) => boolean
 ): Pick<StakeShares, "held" | "own"> {
+  const isShared = leg !== null && oneStake === true
   const orders = openOrders(ledger)
   const strikes = new Set(
     [
       ...Object.keys(positions),
       // The account is flat where two strategies hold opposite sides.
       ...Object.keys(parts),
+      // It is flat too where a person sold what the bot bought.
+      ...(ownOnly ? Object.keys(shares) : []),
       ...orders.map(({ ticker }) => ticker),
     ].filter(isOfHour)
   )
   const { held, own } = stakesOfHour(
     [...strikes].map((ticker) => {
+      const byBot = heldByBot(shares, ticker)
+      const bought = leg === null ? byBot : heldByLeg(parts, leg, ticker)
+      const others = orders.filter(
+        (one) => one.ticker === ticker && legOfOrder(run, one) !== leg
+      )
+      if (ownOnly) return { held: byBot, others, own: bought }
       const held = positions[ticker] ?? flatPosition(ticker)
-      const bought =
-        leg === null ? heldByBot(shares, ticker) : heldByLeg(parts, leg, ticker)
       const byHand = unowned(held, leg === null ? shares : parts, ticker)
       return {
         held,
-        others: orders.filter(
-          (one) => one.ticker === ticker && legOfOrder(run, one) !== leg
-        ),
+        others,
         own: isShared ? bought : together(bought, byHand),
       }
     })

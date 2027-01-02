@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, it } from "node:test"
 
@@ -43,6 +43,26 @@ describe(".gitignore", () => {
       "--exclude-standard"
     )
     assert.equal(stdout, "")
+  })
+})
+
+describe("the name of the agent in the app", () => {
+  // ADR 0017. What was decided and recorded keeps its words, and the prompt forbids the old name.
+  const MAY_SAY_IT =
+    /^docs\/adr\/|^apps\/web\/server\/agent\/prompt(\.test)?\.ts$|(^|\/)pnpm-lock\.yaml$|^\.github\/checks\/repository\.test\.mjs$/
+  it("is K Agent, and nowhere the old one", () => {
+    const old = /(?<![a-z0-9])k[ -]?ai(?![a-z0-9])|\bKai(?:Mark|Name)\b/i
+    const isText = /\.(tsx?|mjs|js|css|md|html|json|ya?ml|svg|swift|py|sh|txt)$/
+    assert.deepEqual(
+      tracked.filter(
+        (path) =>
+          isText.test(path) &&
+          !MAY_SAY_IT.test(path) &&
+          existsSync(join(ROOT, path)) &&
+          old.test(readFileSync(join(ROOT, path), "utf8"))
+      ),
+      []
+    )
   })
 })
 
@@ -139,7 +159,7 @@ describe("the version of Node", () => {
   })
 
   it("is what CI runs", () => {
-    for (const file of files(/^\.github\/workflows\//)) {
+    for (const file of files(/^\.github\/(workflows|actions)\//)) {
       const text = read(file)
       assert.equal(
         text.match(/node-version-file: \.nvmrc$/gm)?.length ?? 0,
@@ -147,6 +167,12 @@ describe("the version of Node", () => {
         `${file}: every setup-node takes "node-version-file: .nvmrc".`
       )
     }
+  })
+
+  it("makes every task of turbo due when it changes", () => {
+    // A result of another Node would count as one of this one otherwise.
+    const { globalDependencies } = JSON.parse(read("turbo.json"))
+    assert.ok(globalDependencies.includes(".nvmrc"))
   })
 
   it("installs pnpm without Corepack, which Node no longer brings", () => {
@@ -160,7 +186,8 @@ describe("the version of Node", () => {
 })
 
 describe("the migrations on a real Postgres", () => {
-  const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")
+  const MIGRATIONS = ".github/checks/migrations.sh"
+  const check = readFileSync(join(ROOT, MIGRATIONS), "utf8")
 
   it("run on the version of production, in an image that is pinned by its hash", () => {
     const [, version] =
@@ -172,9 +199,9 @@ describe("the migrations on a real Postgres", () => {
       ) ?? []
     assert.ok(version, "terraform/live/data/server/install.sh names no version")
     assert.match(
-      ci,
-      new RegExp(`image: postgres:${version}@sha256:[0-9a-f]{64}\\n`),
-      `The job "migrations" of ci.yml has to use postgres:${version}, as production does, with its hash.`
+      check,
+      new RegExp(`^image=postgres:${version}@sha256:[0-9a-f]{64}$`, "m"),
+      `${MIGRATIONS} has to use postgres:${version}, as production does, with its hash.`
     )
   })
 })

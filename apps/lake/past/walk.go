@@ -43,6 +43,12 @@ type Walk struct {
 	From, To time.Time
 	// Candles are asked for days that are at most this old. The spec asks for two years.
 	CandleDays int
+	// Other walks stored the trades of [From, To), so only the candles are asked. Needs both
+	// days. An hour without a file of trades ends the run with an error.
+	OnlyCandles bool
+	// No candles are asked for a market whose ticker begins with one of these. The day's note
+	// names them, and the check compares the other markets.
+	LeaveOut []string
 	// Up to this age the batch of the live endpoint is asked first, beyond it the archive.
 	// The batch was seen to reach back 45 to 57 days (research/README.md).
 	BatchReach time.Duration
@@ -122,6 +128,21 @@ func (w *Walk) between(name string) error {
 	return w.step(name)
 }
 
+// Ended says whether the walk that left `st` has nothing more to do before To. Days too old for
+// candles count as done: Run passes over them.
+func (w *Walk) Ended(st State) bool {
+	if w.To.IsZero() {
+		return false
+	}
+	return !time.Unix(st.TradesNext, 0).Before(w.To) &&
+		(!time.Unix(st.CandlesNext, 0).Before(w.To) || !w.candleHorizon().Before(w.To))
+}
+
+// candleHorizon is the oldest day that is young enough for candles.
+func (w *Walk) candleHorizon() time.Time {
+	return w.Now().UTC().AddDate(0, 0, -w.CandleDays).Truncate(day)
+}
+
 // Run goes on until ctx ends, or until To is reached. It returns nil only for the second.
 func (w *Walk) Run(ctx context.Context) error {
 	st, err := w.LoadState(ctx)
@@ -135,7 +156,7 @@ func (w *Walk) Run(ctx context.Context) error {
 	for ctx.Err() == nil {
 		now := w.Now()
 		hour, candleDay := time.Unix(st.TradesNext, 0).UTC(), time.Unix(st.CandlesNext, 0).UTC()
-		horizon := now.UTC().AddDate(0, 0, -w.CandleDays).Truncate(day)
+		horizon := w.candleHorizon()
 		tradesEnded := !w.To.IsZero() && !hour.Before(w.To)
 		switch {
 		case candleDay.Before(horizon) && candleDay.Before(hour.Truncate(day)):
@@ -190,7 +211,11 @@ func (w *Walk) begin(ctx context.Context) (State, error) {
 		w.Log("the oldest day with a trade is %s", from.Format(time.DateOnly))
 	}
 	from = from.UTC().Truncate(day)
-	return State{From: from.Unix(), TradesNext: from.Unix(), CandlesNext: from.Unix()}, nil
+	st := State{From: from.Unix(), TradesNext: from.Unix(), CandlesNext: from.Unix()}
+	if w.OnlyCandles {
+		st.TradesNext = w.To.Unix()
+	}
+	return st, nil
 }
 
 // oldest is the first UTC day for which Kalshi still gives a trade. Pages come newest first,

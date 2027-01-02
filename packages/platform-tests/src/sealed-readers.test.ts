@@ -117,6 +117,10 @@ const READERS: Readonly<
     uses: ["rest.markets"],
     seal: "open: the results of the markets that the account itself traded, for what its trades made",
   },
+  "apps/web/app/reports/marks.ts": {
+    uses: ["rest.candles", "rest.markets"],
+    seal: "sealed",
+  },
   "apps/web/app/strategies/load.ts": {
     uses: ["listTrials", "loadDataset"],
     seal: "sealed",
@@ -128,6 +132,14 @@ const READERS: Readonly<
   "apps/web/lib/backtest/server/service.ts": {
     uses: ["listTrials", "readOffers"],
     seal: "sealed",
+  },
+  "apps/web/server/agent/chats.ts": {
+    uses: ["store.list"],
+    seal: "open: the owner's own conversations. What an answer holds of a market came through a capability",
+  },
+  "apps/web/server/artifacts/store.ts": {
+    uses: ["store.list"],
+    seal: "open: the versions of one report. What it holds of a market came through a capability, asked as an agent",
   },
   "apps/web/server/capabilities/candidates-read.ts": {
     uses: ["readCandidatesStanding"],
@@ -198,6 +210,10 @@ const READERS: Readonly<
     uses: ["scoresDocument", "setScoresDocument"],
     seal: "sealed",
   },
+  "packages/live/src/search/days.ts": {
+    uses: ["loadWholeDataset"],
+    seal: "sealed",
+  },
   "packages/live/src/track.ts": {
     uses: ["store.list", "trackDocument"],
     seal: "sealed",
@@ -257,6 +273,7 @@ describe("what a capability can read", () => {
         )
     ).toEqual(PERSONS)
     expect(files).not.toContain("apps/web/app/flow/kept.ts")
+    expect(files).not.toContain("apps/web/app/reports/for-person.ts")
   })
 })
 
@@ -264,6 +281,7 @@ describe("what a capability can read", () => {
 const WHO_CHANGED = [
   "apps/web/app/bot/api.ts",
   "apps/web/server/record/giver.ts",
+  "apps/web/server/users/bots.ts",
 ]
 
 /** Who makes a person of the one who asks: routes and pages that let in the signed-in owner and nobody else. */
@@ -273,6 +291,8 @@ const PERSONS = [
   // The Flow page alone. `flow_history` reads `app/flow/history.ts`.
   "apps/web/app/flow/kept.ts",
   "apps/web/app/journal/sources.ts",
+  // The Reports page alone. `account_statement` takes `app/reports/tools.ts` as an agent.
+  "apps/web/app/reports/for-person.ts",
   "apps/web/app/shepherd/candidates.ts",
   "apps/web/lib/lab/experiments/load.ts",
 ]

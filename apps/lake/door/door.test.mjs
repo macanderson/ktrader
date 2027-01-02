@@ -177,6 +177,7 @@ before(async () => {
         <settings_constraints_replace_previous>true</settings_constraints_replace_previous>
       </access_control_improvements>
       <query_log><database>system</database><table>query_log</table></query_log>
+      <text_log><database>system</database><table>text_log</table><flush_interval_milliseconds>3600000</flush_interval_milliseconds></text_log>
       <s3><lake><endpoint>${s3.address}/lake/</endpoint><access_key_id>k</access_key_id><secret_access_key>s</secret_access_key></lake></s3>
     </clickhouse>`
   )
@@ -447,7 +448,7 @@ test("every read is logged with its login and its purpose, refused ones too, and
       )
       assert.ok(!ok, `${login}: ${off}`)
     }
-  await boss("SYSTEM FLUSH LOGS")
+  await boss("SYSTEM FLUSH LOGS query_log")
   const reads = await boss(
     "SELECT concat(database, '.', name) FROM system.tables WHERE name = 'reads' FORMAT TSV"
   )
@@ -520,6 +521,14 @@ test("the log is copied to the bucket, and a second copy holds the first one too
   )
 })
 
+test("neither the door nor the copy waits for another log of the server than that of the questions", async () => {
+  // A flush writes the table of every log that it waits for. This one writes none by itself for an hour.
+  const logs = await boss(
+    "SELECT name FROM system.tables WHERE database = 'system' AND name IN ('query_log', 'text_log') FORMAT TSV"
+  )
+  assert.equal(logs, "query_log")
+})
+
 test("a kind of table that no policy is known to hold on stays shut, and the door says so", async () => {
   await boss(
     "CREATE TABLE lake.over_others AS lake.book_full_fast ENGINE = Merge('lake', '^book_full_fast$')"
@@ -551,10 +560,88 @@ test("a right that somebody added by hand is gone after the door ran", async () 
   assert.equal(await marks("author", "lake_sealed.trades"), "refused")
   assert.equal(
     await boss(
-      "SELECT count() FROM system.grants WHERE user_name IN ('author', 'judge') AND (access_type != 'SELECT' OR database != 'lake')"
+      // The one right outside `lake`: the names of the files that the policies leave out.
+      "SELECT count() FROM system.grants WHERE user_name IN ('author', 'judge') AND (access_type != 'SELECT' OR (database != 'lake' AND NOT (database = 'lake_load' AND table = 'unsorted')))"
     ),
     "0"
   )
+})
+
+test("nobody but the loader reads a row of a file that is to be sorted again, in any part of a table", async () => {
+  // As the loader makes them: each row with the name of its file.
+  const columns =
+    "(recv_ns UInt64, src_key LowCardinality(String), extra String)"
+  const some = [HOLD + 30, 1]
+    .flatMap((days) =>
+      ["a", "b"].map(
+        (file) =>
+          `SELECT ${momentOf(days, 0.5)} AS recv_ns, '${file}' AS src_key, '${file}' AS extra`
+      )
+    )
+    .join(" UNION ALL ")
+  const names = ["with_files", "perp_trades_of_files"]
+  for (const name of names) {
+    await boss(
+      `CREATE TABLE lake.${name}_fast ${columns} ENGINE = MergeTree ORDER BY recv_ns AS ${some}`
+    )
+    await boss(`INSERT INTO FUNCTION s3(${parquet("v1", name)}) ${some}`)
+    await boss(
+      `CREATE TABLE lake.${name}_older ${columns} ENGINE = S3(${parquet("v1", name)})`
+    )
+    await boss(
+      `CREATE VIEW lake.${name} SQL SECURITY INVOKER AS SELECT * FROM lake.${name}_fast UNION ALL SELECT * FROM lake.${name}_older`
+    )
+  }
+  await applyDoor(HOLD)
+  const each = async (login, want, when) => {
+    for (const name of names)
+      for (const part of ["", "_fast", "_older"]) {
+        const times = (part === "" ? 2 : 1) * (login === "author" ? 1 : 2)
+        assert.deepEqual(
+          await marks(login, `lake.${name}${part}`),
+          Object.fromEntries(want.map((file) => [file, times])),
+          `${when}: ${login}, lake.${name}${part}`
+        )
+      }
+  }
+  const both = async (want, when) => {
+    for (const login of ["author", "judge"]) await each(login, want, when)
+  }
+  await both([], "the door has run and no loader has looked yet")
+  // What a loader does at its start, when a file turns out to be shut, and when that file is sorted again.
+  const sort = (sql) => boss(sql.replace("unsorted", "lake_load.unsorted"))
+  await sort("DELETE FROM unsorted WHERE src_key = ''")
+  await both(["a", "b"], "every file is sorted")
+  await sort("INSERT INTO unsorted VALUES ('a')")
+  await both(["b"], "one file is to be sorted again")
+  assert.deepEqual(await marks("loader", "lake.with_files"), { a: 4, b: 4 })
+  await applyDoor(HOLD)
+  await both(["b"], "the door ran again")
+  await sort("DELETE FROM unsorted WHERE src_key = 'a'")
+  await both(["a", "b"], "the file is sorted again")
+  // Without the right to that table no row comes, and not every row.
+  await boss("REVOKE SELECT ON lake_load.unsorted FROM author")
+  assert.equal(await marks("author", "lake.with_files_fast"), "refused")
+  await applyDoor(HOLD)
+})
+
+test("author and judge change nothing of what is to be sorted again", async () => {
+  for (const login of ["author", "judge"])
+    for (const sql of [
+      "INSERT INTO lake_load.unsorted VALUES ('a')",
+      "DELETE FROM lake_load.unsorted WHERE 1",
+      "TRUNCATE TABLE lake_load.unsorted",
+    ])
+      assert.ok(!(await ask(login, sql)).ok, `${login}: ${sql}`)
+})
+
+test("a held row whose time nobody could read stays shut for author, however long the hold is over", async () => {
+  await boss(
+    "INSERT INTO lake.notes_fast (recv_ns, ticker, extra) VALUES (0, 'T', 'no time')"
+  )
+  assert.equal((await marks("author", "lake.notes"))["no time"], undefined)
+  assert.equal((await marks("judge", "lake.notes"))["no time"], 1)
+  await boss("DELETE FROM lake.notes_fast WHERE recv_ns = 0")
 })
 
 // Last: it changes the hold.

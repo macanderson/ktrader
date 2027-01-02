@@ -327,7 +327,14 @@ describe("the other commands", () => {
     expect(new Set(answers.map((one) => JSON.stringify(one))).size).toBe(1)
     expect(answers[0]).toMatchObject({ reason: "drops_done" })
     expect(answers[0]?.error).not.toMatch(SECRET)
-    await done("experiment_steps_set", { id: ID, done: [2] })
+    // What is added says nothing of what is there.
+    const added = await told("experiment_steps_set", {
+      ...{ id: ID, add: [{ text: "New" }], done: [2] },
+    })
+    expect(added.done).toBe(
+      `"${ID}" has 3 steps, 2 of them done. Step 3 is next.`
+    )
+    expect(JSON.stringify(added)).not.toMatch(SECRET)
   })
 
   it("say the same of a strategy whichever experiment is named as its origin", async () => {

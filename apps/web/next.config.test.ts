@@ -13,6 +13,11 @@ const ask = (path: string): Promise<Response> =>
     nextConfig,
   })
 
+afterEach(() => {
+  vi.unstubAllEnvs()
+  vi.resetModules()
+})
+
 describe("the headers of every answer", () => {
   it.each([
     "/",
@@ -37,8 +42,10 @@ describe("the headers of every answer", () => {
     expect(policy).toContain("frame-ancestors 'none'")
     expect(policy).toContain("object-src 'none'")
     expect(policy).toContain(`report-uri ${REPORT_PATH}`)
-    // It only reports for now.
-    expect(headers.get("content-security-policy")).toBeNull()
+    // Unless it was built with `CONTENT_POLICY=block`, it only reports, all but the frames.
+    expect(headers.get("content-security-policy")).toBe(
+      path.startsWith("/api/") ? null : "frame-src 'self'"
+    )
   })
 
   it("lets a page talk to this site and the two exchanges, and to nobody else", async () => {
@@ -48,6 +55,40 @@ describe("the headers of every answer", () => {
     expect(policy?.match(/connect-src ([^;]*)/)?.[1]).toBe(
       "'self' wss://ws.kraken.com wss://ws.bitstamp.net"
     )
+  })
+
+  it("lets no production build make code out of text, and `next dev` does", async () => {
+    const scripts = async (): Promise<string | undefined> => {
+      vi.resetModules()
+      const { SECURITY_HEADERS } = await import("./server/headers")
+      return SECURITY_HEADERS[0]?.value.match(/script-src ([^;]*)/)?.[1]
+    }
+    vi.stubEnv("NODE_ENV", "production")
+    expect(await scripts()).toBe("'self' 'unsafe-inline'")
+    vi.stubEnv("NODE_ENV", "development")
+    expect(await scripts()).toBe("'self' 'unsafe-inline' 'unsafe-eval'")
+  })
+
+  it("blocks with the same policy, and still reports, once CONTENT_POLICY says so", async () => {
+    const headersWith = async (said: string) => {
+      vi.stubEnv("CONTENT_POLICY", said)
+      vi.resetModules()
+      const { SECURITY_HEADERS } = await import("./server/headers")
+      return new Headers(
+        SECURITY_HEADERS.map(({ key, value }): [string, string] => [key, value])
+      )
+    }
+    const reports = await headersWith("report")
+    const blocks = await headersWith("block")
+    expect(reports.get("content-security-policy")).toBeNull()
+    expect(blocks.get("content-security-policy-report-only")).toBeNull()
+    const policy = blocks.get("content-security-policy")
+    expect(policy).toContain(`report-uri ${REPORT_PATH}`)
+    expect(policy).toBe(reports.get("content-security-policy-report-only"))
+    // `default-src` of the whole policy holds the frames then.
+    const { FRAME_HEADERS } = await import("./server/headers")
+    expect(FRAME_HEADERS).toEqual([])
+    await expect(headersWith("on")).rejects.toThrow(/"report" nor "block"/)
   })
 
   it("still has the browser ask for the newest service worker every time", async () => {
@@ -85,10 +126,6 @@ describe("what a frontend passes on", () => {
     vi.resetModules()
     return (await import("./next.config")).default
   }
-  afterEach(() => {
-    vi.unstubAllEnvs()
-    vi.resetModules()
-  })
   const answer = async (backend: string, path: string) =>
     unstable_getResponseFromNextConfig({
       url: `https://ktrader.test${path}`,

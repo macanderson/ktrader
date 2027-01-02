@@ -112,7 +112,11 @@ describe("a change", () => {
 
   it("is not open to another account", async () => {
     const warned = vi.spyOn(console, "warn").mockReturnValue()
-    const viewer = { userId: "someone", role: "member" as const }
+    const viewer = {
+      userId: "someone",
+      role: "member" as const,
+      accountId: "someones",
+    }
     const answer = await invoke(
       "bot_start",
       { bot: "real" },
@@ -127,7 +131,7 @@ describe("a change", () => {
         expect.objectContaining({
           event: "request_refused",
           reason: "not_allowed",
-          account: "someone",
+          account: "someones",
         }),
       ]
     )
@@ -218,7 +222,11 @@ describe("a change to what is saved", () => {
   })
 
   it("is not open to another account", async () => {
-    const viewer = { userId: "someone", role: "member" as const }
+    const viewer = {
+      userId: "someone",
+      role: "member" as const,
+      accountId: "someones",
+    }
     expect(
       (await invoke("own_price_save", NOTE, { ...asker, viewer })).ok
     ).toBe(false)
@@ -375,10 +383,30 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
   // No provider has a key here.
   agent_settings_save: [{ effort: "high" }, /has no key/],
   job_run: [{ job: "news" }, null],
+  search_set: [{ minutesADay: 30 }, null],
   rule_commit: [{ name: "Mine", rule: defaultPlan().rule }, null],
   rule_delete: [{ ruleId: "gone" }, /no saved rule/],
   strategy_delete: [{ strategies: ["version:learned-odds@2"] }, null],
   strategy_restore: [{ strategies: ["version:gone@1"] }, /not there any more/],
+  gap_scan_switch: [{ isOn: true }, null],
+  factory_set: [{ isOn: true }, null],
+  // `factory.test.ts` has a database for them.
+  factory_take: [{}, /No database/],
+  factory_report: [
+    { id: "test:a", how: "done", cost: 0, usage: 0 },
+    /No database/,
+  ],
+  factory_write: [{ lines: [{}] }, /No database/],
+  // `server/sharing/sharing.test.ts` has users and a database for these. The owner has other bots.
+  strategy_share: [
+    {
+      ...{ strategy: "above-98@1", isForAll: true },
+      ...{ name: "Calm river", explanation: "It waits." },
+    },
+    /No database/,
+  ],
+  shared_strategy_start: [{ id: "none" }, /does not include/],
+  shared_strategy_stop: [{}, /does not include/],
   backtest_look: [{ ruleId: "gone", dataset: "gone" }, /no saved rule/],
   candidate_write: [
     {
@@ -448,10 +476,48 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     },
     /No database/,
   ],
+  // `artifacts.test.ts` makes some.
+  artifact_create: [
+    {
+      ...{ title: "A report", kind: "other" },
+      blocks: [
+        {
+          ...{ type: "figures", source: { tool: "bot_start" } },
+          items: [{ label: "A number", field: "n" }],
+        },
+      ],
+    },
+    /^Block 1: /,
+  ],
+  artifact_revise: [
+    { id: "gone", blocks: [{ type: "text", text: "Words." }] },
+    /no report with this id/,
+  ],
+  artifact_rename: [{ id: "gone", title: "New" }, /no report with this id/],
+  artifact_delete: [{ id: "gone" }, /no report with this id/],
+  // `statement.test.ts` makes one.
+  statement_save: [{}, /not connected|key/],
+  statement_entries_add: [
+    {
+      entries: [
+        { day: "2026-02-31", kind: "interest", amount: "1", note: "Monthly" },
+      ],
+    },
+    /no day 2026-02-31/,
+  ],
+  statement_entry_remove: [{ id: "entered:gone" }, /No line with this id/],
   // `coding.test.ts` has a server for them.
   coding_start: [{ title: "Fix it", task: "Fix it." }, /no server/],
   coding_send: [{ id: "abcd1234", text: "Go on." }, /no server/],
   coding_stop: [{ id: "abcd1234" }, /no server/],
+  // `sessions.test.ts` has sessions for these.
+  session_archive: [{ kind: "chat", id: "gone" }, /not there any more/],
+  session_topic_set: [
+    { kind: "chat", id: "gone", topic: "app" },
+    /not there any more/,
+  ],
+  session_delete: [{ kind: "coding", id: "gone" }, /no server/],
+  conversation_branch: [{ id: "gone", turn: "t1" }, /not there any more/],
   // `issues.test.ts` has a server for them.
   issue_create: [
     { repository: "macanderson/ktrader-data", title: "A test", body: "" },
@@ -465,6 +531,15 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     { repository: "macanderson/ktrader-data", number: 1, body: "Done." },
     /no way to GitHub/,
   ],
+  // `users.test.ts` has users, and a chat in which the owner asks.
+  user_add: [
+    { firstName: "Ruth", email: "ruth@example.com" },
+    /Only the super user/,
+  ],
+  user_invite_again: [{ id: "gone" }, /Only the super user/],
+  user_rename: [{ id: "gone", firstName: "Ruth" }, /Only the super user/],
+  user_switch_off: [{ id: "gone" }, /Only the super user/],
+  user_switch_on: [{ id: "gone" }, /Only the super user/],
 }
 
 describe("every capability", () => {
@@ -489,6 +564,7 @@ describe("every capability", () => {
   )
 
   const INPUTS: Partial<Record<CapabilityName, object>> = {
+    artifact_read: { id: "gone" },
     market_read: { ticker: "KXBTC15M-26DEC281430-30" },
     strategy_read: { strategy: "saved:none" },
     bot_status: { bot: "real" },
@@ -510,6 +586,7 @@ describe("every capability", () => {
     backtest_run: { dataset: "gone", rule: defaultPlan().rule },
     backtest_result: { run: "gone" },
     coding_read: { id: "abcd1234" },
+    conversation_read: { id: "gone" },
     experiment_read: { id: "sample-exit-65" },
     arxiv_search: { search: "all:odds" },
     web_search: { search: "bitcoin price data" },

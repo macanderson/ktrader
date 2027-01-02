@@ -1,7 +1,7 @@
 import type { NextConfig } from "next"
 
 import { backendAddress } from "./lib/backend/address"
-import { SECURITY_HEADERS } from "./server/headers"
+import { FRAME_HEADERS, SECURITY_HEADERS } from "./server/headers"
 
 /** Null unless this build is a frontend. A wrong `BACKEND_URL` ends the build here. */
 const backend = backendAddress()
@@ -19,6 +19,9 @@ const nextConfig: NextConfig = {
     turbopackRustReactCompiler: true,
   },
   typedRoutes: true,
+  // Half of a build is the check of the types. The parts of the browser tests leave it out: the
+  // same run of CI has it in "web#typecheck" and in "web#build". Every other build has it.
+  typescript: { ignoreBuildErrors: process.env.E2E_NO_TYPES === "1" },
   // For good: bookmarks and old records of the agents name the addresses that research had
   // before the Lab was its one home. The query goes along by itself.
   redirects: async () => [
@@ -41,6 +44,10 @@ const nextConfig: NextConfig = {
   headers: async () => [
     // Every page, every address under /api and every file.
     { source: "/:path*", headers: [...SECURITY_HEADERS] },
+    // Every page. An answer of /api can have a policy of its own: the picture of a report.
+    ...(FRAME_HEADERS.length === 0
+      ? []
+      : [{ source: "/((?!api/).*)", headers: [...FRAME_HEADERS] }]),
     // A browser must always ask for the newest service worker, never a kept copy.
     {
       source: "/sw.js",

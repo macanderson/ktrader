@@ -1,11 +1,10 @@
 /** The rules on trial on the Shepherd page: what `candidates_list` answers, as it is. */
-import { getDocuments } from "@ktrader/db"
-
 import {
   type CandidatesContext,
   type CandidatesPage,
   candidatesPage,
 } from "../../server/capabilities/candidates-read"
+import { storageOf } from "../../server/storage"
 import { requireViewerPage } from "../owner"
 
 /** Rules on one page. */
@@ -22,10 +21,10 @@ export function rulesBeforeOf(
 
 /** For the request at hand. Null when the account does not include what `candidates_list` asks for. */
 export async function requestCandidates(): Promise<CandidatesContext | null> {
-  const viewer = await requireViewerPage("backtest")
+  const viewer = await requireViewerPage("system")
   return (
     viewer && {
-      tools: { store: getDocuments(), now: () => Date.now() },
+      tools: { store: storageOf(viewer).store, now: () => Date.now() },
       caller: "person",
     }
   )

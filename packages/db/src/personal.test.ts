@@ -26,6 +26,7 @@ import {
   listExperimentStrategies,
   registerStrategy,
 } from "./strategies"
+import { addTenant } from "./testing/accounts"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
 import {
   experimentWish,
@@ -58,9 +59,15 @@ const personal = {
   listRunFills,
 }
 
-const first: Viewer = { userId: "first", role: "owner" }
-const second: Viewer = { userId: "second", role: "member" }
-const stranger: Viewer = { userId: "stranger", role: "member" }
+const first: Viewer = { userId: "owner", role: "owner" }
+/** Members, each in a tenant of their own. */
+const member = (userId: string): Viewer => ({
+  userId,
+  role: "member",
+  accountId: userId,
+})
+const second = member("second")
+const stranger = member("stranger")
 
 let test: TestDatabase
 let db: Db
@@ -72,7 +79,7 @@ beforeAll(async () => {
 afterAll(() => test.close())
 // Everything personal hangs off its owner. What was traded has to go first, by hand.
 // The database refuses to take out a part of a run, so its triggers rest meanwhile.
-// Both people are of the owner's account, so they share its strategies.
+// Each tenant has a strategy of the same name.
 beforeEach(async () => {
   await test.postgres.exec(`
     set session_replication_role = replica;
@@ -88,8 +95,11 @@ beforeEach(async () => {
     delete from ktrader.deleted_runs;
     set session_replication_role = origin;
     delete from ktrader.users;`)
-  await registerStrategy(db, first, strategyWish(), NOW)
-  await addStrategyVersion(db, first, "sample-strategy", versionWish(1))
+  await addTenant(db, second)
+  for (const who of [first, second]) {
+    await registerStrategy(db, who, strategyWish(), NOW)
+    await addStrategyVersion(db, who, "sample-strategy", versionWish(1))
+  }
 })
 
 const alert = (id: string, ts: number, title: string): Alert => ({
@@ -195,6 +205,11 @@ const writes: Record<string, (who: Viewer, n: number) => Promise<unknown>> = {
       checkedTs: null,
     }),
 }
+/** What writes once more when it runs twice: a list of steps can hold the same words two times. */
+const additions: typeof writes = {
+  addSteps: (who, n) =>
+    personal.addSteps(db, who, experimentWish().id, [{ text: `more ${n}` }]),
+}
 /** These need something to work on. */
 const deletions: typeof writes = {
   saveSetting: (who) => personal.saveSetting(db, who, "theme", null, NOW),
@@ -263,8 +278,19 @@ describe("every function", () => {
     .map((table) => getTableConfig(table))
     .filter(({ columns }) => columns.some(({ name }) => name === "user_id"))
     .map(({ name }) => name)
-    // Who belongs to an account and agreed to what: see platform.test.ts.
-    .filter((name) => !["members", "consents"].includes(name))
+    // Who belongs to an account and agreed to what: see platform.test.ts. What a user is
+    // called and was given: see tenant-users.test.ts.
+    .filter(
+      (name) =>
+        ![
+          "members",
+          "consents",
+          "sign_in_links",
+          "strategy_shares",
+          "user_access",
+          "user_profiles",
+        ].includes(name)
+    )
   type Rows = { user_id: string }[]
   /** Every row somebody owns, table by table. */
   const everything = async (): Promise<Rows[]> =>
@@ -279,9 +305,9 @@ describe("every function", () => {
     tables.map((rows) => rows.filter((row) => row.user_id !== userId))
 
   it("is in one of the lists above", () => {
-    expect(Object.keys({ ...writes, ...deletions, ...reads }).sort()).toEqual(
-      Object.keys(personal).sort()
-    )
+    expect(
+      Object.keys({ ...writes, ...additions, ...deletions, ...reads }).sort()
+    ).toEqual(Object.keys(personal).sort())
     expect(personalTables).toHaveLength(14)
   })
 
@@ -291,7 +317,7 @@ describe("every function", () => {
   ])(
     "writes only its owner's rows, and the same ones when it runs twice (two people save %s)",
     async (_, other) => {
-      const check = async (list: typeof writes) => {
+      const check = async (list: typeof writes, isSameTwice = true) => {
         for (const [name, write] of Object.entries(list))
           for (const [who, n] of [
             [first, 1],
@@ -304,6 +330,7 @@ describe("every function", () => {
             expect(without(after, who), `${name} for others`).toEqual(
               without(before, who)
             )
+            if (!isSameTwice) continue
             await write(who, n)
             expect(await everything(), `${name} twice`).toEqual(after)
           }
@@ -314,6 +341,7 @@ describe("every function", () => {
         expect(
           without(await everything(), who).map((rows) => rows.length)
         ).toEqual(personalTables.map(() => 1))
+      await check(additions, false)
       await check(deletions)
     }
   )
@@ -344,7 +372,7 @@ describe("every function", () => {
       expect(two, name).not.toBe(none)
       expect(one, name).not.toBe(two)
       expect(one, name).not.toMatch(/person 2|"second"/)
-      expect(two, name).not.toMatch(/person 1|"first"/)
+      expect(two, name).not.toMatch(/person 1|"owner"/)
     }
     expect(await personal.countTried(db, first, "windows")).toBe(1)
     expect(await personal.countTried(db, second, "windows")).toBe(2)
@@ -367,9 +395,11 @@ async function all<T>(
 
 it("creates the owner with the first thing they save, and stores nothing about them", async () => {
   await personal.saveSetting(db, first, "a", 1, NOW)
-  const { rows } = await test.postgres.query("select * from ktrader.users")
+  const { rows } = await test.postgres.query(
+    "select * from ktrader.users where id <> 'second'"
+  )
   expect(rows).toEqual([
-    { id: "first", role: "owner", created_ts: expect.any(Date) as Date },
+    { id: "owner", role: "owner", created_ts: expect.any(Date) as Date },
   ])
 })
 
@@ -500,7 +530,7 @@ describe("trials", () => {
       {
         ...trial(),
         id: "a",
-        userId: "first",
+        userId: "owner",
         rule: ruleOf(1),
         ruleHash: hashOf(1),
       },

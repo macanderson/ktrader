@@ -3,21 +3,32 @@ import { planFor } from "@ktrader/core"
 import { newClientId } from "@ktrader/core/risk/order-machine"
 import { EVERY_MINUTE } from "@ktrader/core/rules/learned-odds"
 import { SCORING } from "@ktrader/core/sim/scoring"
-import { bodyHash } from "@ktrader/core/strategy/catalog"
+import { bodyHash, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import {
   deleteWholeRun,
   type DocumentStore,
   saveBotHistory,
+  takeStrategyCatalog,
   updateDocument,
 } from "@ktrader/db"
+import type * as Db from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
 import { outcomes } from "@ktrader/db/schema"
 import {
   openTestDatabase,
+  startOver,
   type TestDatabase,
 } from "@ktrader/db/testing/database"
 import { fill, outcome, run } from "@ktrader/db/testing/samples"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 
 import { systemClock } from "../clock"
 import { scoresDocument } from "../scores"
@@ -26,6 +37,13 @@ import { sampleDays, saveStrategies } from "../testing/strategies"
 import { readTrack, trackDocument, trackMonths } from "../track"
 import { blobLike } from "./testing/market"
 import { runTrack, type TrackRequest } from "./track"
+
+// The real one, which a test can let fail.
+vi.mock("@ktrader/db", async (load) => {
+  const db = await load<typeof Db>()
+  return { ...db, takeStrategyCatalog: vi.fn(db.takeStrategyCatalog) }
+})
+const takeCatalog = vi.mocked(takeStrategyCatalog)
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -43,10 +61,11 @@ beforeAll(async () => {
   await ensureSchema(test.db)
 })
 afterAll(() => test.close())
+beforeEach(() => startOver(test))
 
-/** Everything of one owner. Each test has its own. */
-function deskOf(userId: string, now = NOW) {
-  const viewer = { userId, role: "owner" } as const
+/** Everything of the owner. Each test begins with nothing. */
+function deskOf(now = NOW) {
+  const viewer = { userId: "owner", role: "owner" } as const
   const store = blobLike()
   const bought = (runId: string, ticker: string, ts: number): Fill =>
     fill({
@@ -102,7 +121,7 @@ function deskOf(userId: string, now = NOW) {
 
 describe("the track job", () => {
   it("writes a line for each bot and day, beside what the test had shown before that day", async () => {
-    const desk = deskOf("both")
+    const desk = deskOf()
     await desk.tested(10)
     await desk.trade("p1", "paper", [
       { ticker: "KXBTC15M-BOTH-1", ts: NOW - DAY, result: "yes" },
@@ -117,6 +136,7 @@ describe("the track job", () => {
     expect(report.failed).toBeUndefined()
     expect(report.did).toEqual({
       ...{ state: "up_to_date", lines: 3, written: ["2026-12"] },
+      catalog: expect.objectContaining({ linked: 0, differs: [] }) as unknown,
       problem: null,
     })
     const lines = await desk.lines()
@@ -143,7 +163,7 @@ describe("the track job", () => {
   })
 
   it("writes nothing when nothing is new", async () => {
-    const desk = deskOf("quiet")
+    const desk = deskOf()
     await desk.trade("p2", "paper", [
       { ticker: "KXBTC15M-QUIET-1", ts: NOW - HOUR, result: "yes" },
     ])
@@ -158,7 +178,7 @@ describe("the track job", () => {
   })
 
   it("keeps the test that it wrote down, and takes a result that came late", async () => {
-    const desk = deskOf("late")
+    const desk = deskOf()
     await desk.tested(10)
     const ts = NOW - HOUR
     await desk.trade("p3", "paper", [
@@ -185,7 +205,7 @@ describe("the track job", () => {
   })
 
   it("fills in a test that was not there yet", async () => {
-    const desk = deskOf("untested")
+    const desk = deskOf()
     await desk.trade("p4", "paper", [
       { ticker: "KXBTC15M-UNTESTED-1", ts: NOW - HOUR, result: "yes" },
     ])
@@ -199,7 +219,7 @@ describe("the track job", () => {
   })
 
   it("shows no score of an older way of scoring, and puts the new one in its place", async () => {
-    const desk = deskOf("rescored")
+    const desk = deskOf()
     /** What is written down, with what nobody reads. */
     const kept = async () => {
       const { value } = await trackDocument(desk.viewer, "2026-12").load(
@@ -249,7 +269,7 @@ describe("the track job", () => {
   })
 
   it("leaves the score of an earlier day as it was, and never shows it again after the scoring changed", async () => {
-    const desk = deskOf("rescored-later")
+    const desk = deskOf()
     await desk.tested(10)
     await desk.trade("p9", "paper", [
       { ticker: "KXBTC15M-LATER-1", ts: NOW - HOUR, result: "yes" },
@@ -270,7 +290,7 @@ describe("the track job", () => {
   })
 
   it("leaves out a run that was deleted, at once and then for good", async () => {
-    const desk = deskOf("deleted")
+    const desk = deskOf()
     await desk.trade("p5", "paper", [
       { ticker: "KXBTC15M-DELETED-1", ts: NOW - 40 * DAY, result: "yes" },
     ])
@@ -290,7 +310,7 @@ describe("the track job", () => {
   })
 
   it("waits for a test that has not been through every day before", async () => {
-    const desk = deskOf("behind")
+    const desk = deskOf()
     await desk.trade("p7", "paper", [
       { ticker: "KXBTC15M-BEHIND-1", ts: NOW - HOUR, result: "yes" },
     ])
@@ -304,7 +324,7 @@ describe("the track job", () => {
   })
 
   it("keeps the runs of another paper bot out of the line of the old one", async () => {
-    const desk = deskOf("others")
+    const desk = deskOf()
     const both = { ticker: "KXBTC15M-OTHERS-1", ts: NOW - HOUR }
     await desk.trade("p8", "paper", [{ ...both, result: "yes" }])
     await desk.trade("rmjq2x0abb0000z", "paper", [both])
@@ -315,13 +335,12 @@ describe("the track job", () => {
   })
 
   it("mends a document that cannot be read", async () => {
-    const desk = deskOf("damaged")
+    const desk = deskOf()
     await desk.trade("p9", "paper", [
       { ticker: "KXBTC15M-DAMAGED-1", ts: NOW - HOUR, result: "yes" },
     ])
     await desk.look()
-    const [name] = (await desk.store.list("strategies/damaged/track/"))
-      .documents
+    const [name] = (await desk.store.list("strategies/owner/track/")).documents
     await desk.store.write(name?.name ?? "", "{ not json")
     expect(await desk.lines()).toEqual([])
     expect((await desk.look()).did.written).toEqual(["2026-12"])
@@ -329,7 +348,7 @@ describe("the track job", () => {
   })
 
   it("says what is missing, and fails when the database does not answer", async () => {
-    const desk = deskOf("away")
+    const desk = deskOf()
     const none = await desk.look({ openDb: () => Promise.resolve(null) })
     expect(none.did.state).toBe("no_database")
     expect(none.missing).toEqual(["database"])
@@ -344,5 +363,36 @@ describe("the track job", () => {
     expect(failed.failed).toContain(
       "The track of the strategies could not be written."
     )
+  })
+
+  it("takes the strategies of the code into the store of the Lab, once, and writes down the trades when that fails", async () => {
+    const desk = deskOf()
+    const ids = STRATEGY_VERSIONS.map(({ id }) => id)
+    const taken = { linked: 0, differs: [] }
+    for (const added of [ids, []])
+      expect((await desk.look()).did.catalog).toEqual({
+        ...taken,
+        added,
+      })
+
+    await desk.trade("p10", "paper", [
+      { ticker: "KXBTC15M-CATALOG-1", ts: NOW - HOUR, result: "yes" },
+    ])
+    takeCatalog.mockRejectedValueOnce(new Error("The store is asleep."))
+    const broken = await desk.look()
+    expect(broken.failed).toBeUndefined()
+    expect(broken.left).toBe(
+      "The strategies of the code could not be taken into the Lab. The store is asleep."
+    )
+    expect(broken.did).toMatchObject({ lines: 1, catalog: null })
+  })
+
+  it("says which version is another rule in the store, and does not fail", async () => {
+    const desk = deskOf()
+    const differs = ["above-98@1 is another rule in the store."]
+    takeCatalog.mockResolvedValueOnce({ added: [], linked: 0, differs })
+    const report = await desk.look()
+    expect(report.failed).toBeUndefined()
+    expect(report.left).toBe(differs[0])
   })
 })

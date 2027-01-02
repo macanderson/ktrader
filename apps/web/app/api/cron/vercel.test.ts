@@ -15,6 +15,7 @@ const ROOT = new URL("../../../", import.meta.url)
 const inRoot = (path: string): string => fileURLToPath(new URL(path, ROOT))
 
 interface VercelSettings {
+  buildCommand: string
   crons: { path: string; schedule: string }[]
   functions: Record<
     string,
@@ -35,6 +36,7 @@ const LONGEST = 800
 const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
   "app/api/agent/chat/route.ts": () => import("../agent/chat/route"),
   "app/api/agent/message/route.ts": () => import("../agent/message/route"),
+  "app/api/agent/queue/route.ts": () => import("../agent/queue/route"),
   "app/api/agent/stop/route.ts": () => import("../agent/stop/route"),
   "app/api/capabilities/[name]/route.ts": () =>
     import("../capabilities/[name]/route"),
@@ -51,14 +53,23 @@ const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
   "app/api/cron/books/route.ts": () => import("./books/route"),
   "app/api/cron/scores/route.ts": () => import("./scores/route"),
   "app/api/cron/track/route.ts": () => import("./track/route"),
+  "app/api/cron/bot-records/route.ts": () => import("./bot-records/route"),
+  "app/api/cron/statements/route.ts": () => import("./statements/route"),
   "app/api/cron/watch/route.ts": () => import("./watch/route"),
   "app/api/cron/candidates/route.ts": () => import("./candidates/route"),
+  "app/api/cron/factory/route.ts": () => import("./factory/route"),
   "app/api/cron/shepherd/route.ts": () => import("./shepherd/route"),
   "app/api/cron/underlying-values/route.ts": () =>
     import("./underlying-values/route"),
+  "app/api/cron/search/route.ts": () => import("./search/route"),
 }
 
 describe("vercel.json and jobs.json", () => {
+  it("starts no migration: the backend's server applies them", () => {
+    // What that step does and when it stops is tested in packages/db/src/migrate-live.test.ts.
+    expect(settings.buildCommand).not.toContain("migrate")
+  })
+
   const jobs = readdirSync(inRoot("app/api/cron"), { withFileTypes: true })
     .filter((entry) => entry.isDirectory())
     .map(({ name }) => name)

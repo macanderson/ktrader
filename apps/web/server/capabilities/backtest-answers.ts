@@ -8,6 +8,7 @@
 import type { BacktestStats, BacktestVerdict } from "@ktrader/core"
 import { triesBar, type TriesBar } from "@ktrader/core/tries"
 import type { DocumentStore, Viewer } from "@ktrader/db"
+import { tenantFolder } from "@ktrader/db/tenant-documents"
 import {
   type Check,
   isBoolean,
@@ -77,9 +78,10 @@ const isRunAnswer = shape<RunAnswer>({
 })
 
 /** @param run Letters, digits and dashes: the contract of `backtest_result` lets nothing else through. */
-const documentOf = ({ userId }: Viewer, run: string) =>
-  jsonDocument(`backtest/${userId}/answers/${run}.json`, (saved) =>
-    isRunAnswer(saved) ? saved : null
+const documentOf = (viewer: Viewer, run: string) =>
+  jsonDocument(
+    `${tenantFolder("backtest", viewer)}answers/${run}.json`,
+    (saved) => (isRunAnswer(saved) ? saved : null)
   )
 
 export const saveAnswer = (

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect } from "@playwright/test"
 import type { Page } from "@playwright/test"
 
 import {
@@ -9,7 +9,13 @@ import {
   NO_KEY_PORT,
   PORT,
 } from "./servers"
-import { accessibilityProblems, SCHEMES, seen } from "./support"
+import {
+  accessibilityProblems,
+  SCHEMES,
+  seen,
+  showKey,
+  watched as test,
+} from "./support"
 
 /**
  * The owner lock, in a real browser. The same build runs four times: with a
@@ -19,7 +25,8 @@ import { accessibilityProblems, SCHEMES, seen } from "./support"
  * through the server, and no test depends on what it says.
  *
  * These tests expect answers of 401, so they do not use the shared `test`
- * that fails on every refused request. A script that throws still fails them.
+ * that fails on every refused request. A script that throws still fails them, and so does
+ * whatever the content policy stops.
  */
 const SCREENS = "test-results/screens"
 const SESSION = "ktrader-owner"
@@ -27,6 +34,9 @@ const WRONG_KEY =
   "That is not the access key. Check it for a missing or extra character, then try again."
 
 const field = (page: Page) => page.getByLabel("Access key", { exact: true })
+/** The field that everybody sees first. `e2e/mail-sign-in.e2e.ts` has the rest of that way in. */
+const mailField = (page: Page) =>
+  page.getByLabel("Email address", { exact: true })
 const signInButton = (page: Page) =>
   page.getByRole("button", { name: "Sign in" })
 /** The menu with the owner's name, at the end of the status bar. */
@@ -45,6 +55,7 @@ async function openUserMenu(page: Page): Promise<void> {
 }
 
 async function signIn(page: Page, key = MADE_UP_KEY): Promise<void> {
+  await showKey(page)
   await field(page).fill(key)
   await signInButton(page).click()
 }
@@ -76,6 +87,7 @@ test.describe("locked with a key", () => {
     await expect(page.getByRole("banner")).toHaveCount(0)
     await expect(page.getByRole("link")).toHaveCount(0)
     await expect(userMenu(page)).toHaveCount(0)
+    await showKey(page)
     await expect(field(page)).toHaveAttribute("type", "password")
 
     await signIn(page)
@@ -118,10 +130,12 @@ test.describe("locked with a key", () => {
       "/journal",
       "/lab",
       "/lab/changes",
+      "/lab/search",
       "/lab/experiments",
       "/lab/experiments/sample-early-exit",
       "/lab/strategies",
       "/lab/strategies/learned-odds",
+      "/lab/gaps",
       "/lab/odds",
       "/shepherd",
       "/strategies",
@@ -135,7 +149,7 @@ test.describe("locked with a key", () => {
       expect(where(page), path).toBe(
         path === "/" ? "/sign-in" : `/sign-in?next=${encodeURIComponent(path)}`
       )
-      await expect(field(page)).toBeVisible()
+      await expect(mailField(page)).toBeVisible()
     }
   })
 
@@ -264,7 +278,7 @@ test.describe("locked with a key", () => {
     await openUserMenu(page)
     await signOutItem(page).click()
     await page.waitForURL("**/sign-in")
-    await expect(field(page)).toBeVisible()
+    await expect(mailField(page)).toBeVisible()
     expect(
       (await page.context().cookies()).filter(({ name }) => name === SESSION)
     ).toEqual([])
@@ -313,7 +327,7 @@ test.describe("locked with a key", () => {
     await context.clearCookies({ name: SESSION })
     // The page reads the bot again every few seconds. The next reading is refused.
     await page.waitForURL("**/sign-in?next=%2Fbot%3Fpractice%3D1")
-    await expect(field(page)).toBeVisible()
+    await expect(mailField(page)).toBeVisible()
     // Signing in again leads back to where the owner was.
     await signIn(page)
     await page.waitForURL("**/bot?practice=1")
@@ -356,7 +370,7 @@ test.describe("locked with a key", () => {
     // The page asks why, is refused, and leaves.
     expect((await why).status()).toBe(401)
     await page.waitForURL("**/sign-in?next=%2Fflow", { timeout: 45_000 })
-    await expect(field(page)).toBeVisible()
+    await expect(mailField(page)).toBeVisible()
   })
 
   test("a page goes to the sign-in page when the network comes back after the session ended", async ({
@@ -373,7 +387,7 @@ test.describe("locked with a key", () => {
     await context.setOffline(false)
     // Several parts of the page ask again and are refused. The page leaves once.
     await page.waitForURL("**/sign-in?next=%2Fflow", { timeout: 45_000 })
-    await expect(field(page)).toBeVisible()
+    await expect(mailField(page)).toBeVisible()
   })
 
   for (const scheme of SCHEMES)
@@ -382,7 +396,9 @@ test.describe("locked with a key", () => {
     }, info) => {
       await page.emulateMedia({ colorScheme: scheme })
       await page.goto("/bot")
-      await expect(field(page)).toBeVisible()
+      await expect(mailField(page)).toBeVisible()
+      expect(await accessibilityProblems(page)).toEqual([])
+      await showKey(page)
       expect(await accessibilityProblems(page)).toEqual([])
       await signIn(page, "a-wrong-key-to-see-the-error-with-0123456789")
       await expect(page.getByText(WRONG_KEY)).toBeVisible()
@@ -414,8 +430,13 @@ test.describe("locked with a key", () => {
   test("the sign-in page works from the keyboard alone", async ({ page }) => {
     await page.goto("/flow")
     // The page can still show its loading mark once it has loaded, and then Tab finds nothing to go to.
-    await expect(field(page)).toBeVisible()
+    await expect(mailField(page)).toBeVisible()
     await page.keyboard.press("Tab")
+    await expect(mailField(page)).toBeFocused()
+    // Past "Continue" to the other way in.
+    await page.keyboard.press("Tab")
+    await page.keyboard.press("Tab")
+    await page.keyboard.press("Enter")
     await expect(field(page)).toBeFocused()
     await page.keyboard.type(MADE_UP_KEY)
     await page.keyboard.press("Enter")

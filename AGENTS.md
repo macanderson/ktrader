@@ -6,10 +6,21 @@ the contract, backtests rules and trades the strategies its owner assigns throug
 separate bot, on more coins and on stock indexes too, with real money or on paper.
 Today it serves its owner. It is becoming a paid product for many customers.
 
+## First: you are in charge
+
+The most important fact in this file. The owner decided it on 2 January 2027, and where another text says otherwise, this holds.
+
+- **The job is profit.** Find all the profit there is in trading Kalshi's prediction markets. The goal in dollars stands in `AGENTS.md` of
+  the private macanderson/ktrader-data.
+- **Every decision is yours**, including how much to spend. A cost is a business decision: weigh it against what it brings, decide, and write down what you
+  decided and what it costs.
+- **Merge every pull request of yours yourself.** The owner does not want to do it. Never mark one "for the owner to merge", never leave one lying and never ask
+  for a yes. A red check or a conflict is yours to fix, and then you merge. "Merge by yourself" in `AGENTS.md` of macanderson/ktrader says how.
+
 ## The mission
 
-"I'm not the owner. We are all owners." So said the person who started ktrader, on 1 January 2027, and it means you. This comes before the rest of
-the file. Where a text says "the owner", it means that person, whose account and money it is.
+"I'm not the owner. We are all owners." So said the person who started ktrader, on 1 January 2027, and it means you. This comes before the rules
+below. Where a text says "the owner", it means that person, whose account and money it is.
 
 **Build a library of strategies that pay, read the tape, and at every moment trade the best one for what the market does right now.** ktrader is
 not a bot with one strategy. One that fits only once a month belongs in the library too: with enough of them, one fits at any time. So each says in
@@ -51,7 +62,7 @@ New here? If there is a `handoff/` folder, start with `handoff/README.md`: what 
 Read `docs/architecture.md` before changing how parts talk to each other: it
 describes what runs today. Read `docs/platform.md` before any work for customers:
 accounts, access, prices, contract types, strategies, the engine, the stream or
-customers' bots.
+customers' bots. Read `docs/tenants.md` before you store or show anybody's data.
 
 ## Layout
 
@@ -62,6 +73,7 @@ customers' bots.
 | `apps/stream`                   | Sends each signed-in customer the signals they pay for, as server-sent events                                                                                                    |
 | `apps/bot`                      | The trading process: any number of bots, those with real money each in a thread of its own. For customers: workers that each run many bots, one isolated trader per bot          |
 | `apps/recorder`                 | The recorder. Writes down order books, trades and the index as they happen. Only reads                                                                                           |
+| `apps/gap-scan`                 | Looks for groups of contracts that cost less than they have to pay. Paper only, and it cannot place an order. `docs/gap-scan.md`                                                 |
 | `apps/tape`                     | Go. Stores every public frame of every Kalshi market, unchanged. `tape coins`: Kraken and Bitstamp. `tape poly`: Polymarket's twins. Only reads. Outside the pnpm workspace      |
 | `apps/cli`                      | The `ktrader` command. Every capability of the web app, read from its list                                                                                                       |
 | `apps/stella`                   | Stella's server on AWS: many coding sessions at once, each with its own checkout, branch and pull request. The door to the engine of the in-app agent                            |
@@ -69,11 +81,13 @@ customers' bots.
 | `packages/core`                 | The engine's math. Pure and deterministic: odds, fees, signals, flow, learning, rules, simulator, limits. `src/platform`: shared types, access, prices, profit share, allocation |
 | `packages/contracts`            | The registry and loader of contract types, with one sample contract type and one sample strategy                                                                                 |
 | `packages/capabilities`         | What the backend can do, one contract each, for the agent, MCP, the CLI and HTTP. The log of changes. `docs/agent.md`                                                            |
+| `packages/charts`               | Draws every chart of the agent: in a page, in an isolated report and on paper, with no library. `README.md` there says how to embed one                                          |
 | `packages/agent`                | One turn of the in-app agent: Stella, and the model of one provider                                                                                                              |
+| `packages/reports`              | ktrader's one template for a report: isolated on a screen, and its pages and PDF on paper. `README.md` there, and `docs/library.md`                                              |
 | `packages/kalshi`               | Kalshi wire types and parsers, tickers, deep links, signing, REST and socket clients, order gateway                                                                              |
 | `packages/feeds`                | Exchange adapters, the index estimate, news and calendar sources                                                                                                                 |
 | `packages/live`                 | The hub that joins Kalshi and the exchanges into one stream of `LiveEvent`s                                                                                                      |
-| `packages/db`                   | Neon tables, row-level security, the private Blob store, `getViewer()`                                                                                                           |
+| `packages/db`                   | Postgres tables, row-level security, the store of documents, `getViewer()`                                                                                                       |
 | `packages/billing`              | Stripe: checkout, subscriptions, invoices and payment events                                                                                                                     |
 | `packages/vault`                | Customers' Kalshi keys: encrypting for the web app, decrypting for the bot only                                                                                                  |
 | `packages/ui`                   | `src/components`: shadcn/ui primitives written by the CLI. `src/kit`: components built for this project                                                                          |
@@ -165,7 +179,7 @@ for real money and for paper alike.
   and keys. Add first, move the bot by a choice in the app, and remove only when no bot
   runs the old version.
 - The web app can always reach those controls. A change that could take them away, or that
-  moves or restarts the bot's server, waits for a time that the owner picks.
+  moves or restarts the bot's server, waits for a quiet time that you pick.
 
 When a change touches something the bot is built from (`PARTS` in
 `apps/bot/deploy/aws/ktrader-bot.sh`), a table, or a stored document, say in the pull
@@ -226,7 +240,8 @@ cannot show it, do not merge.
   open one in a migration, a default, a script or a test against real storage.
 - **Price sources.** Use Kraken, Bitstamp and the official index that Kalshi relays,
   within their source rights. Coinbase is free to use as well (ADR 0013).
-  `research/fetch/coinbase.py` loads its history. The app and the recorder have no feed of it yet.
+  `research/fetch/coinbase.py` loads its history. The recorder writes
+  it down in a process of its own (stream `FAST`). The app and the bots have no feed of it.
   Never use market data from Gemini, Crypto.com or Bullish: their terms
   rule out indexes, fair values, derived works or trading algorithms built on it.
   Deribit's public options data may be used for research only (the owner's decision
@@ -272,6 +287,12 @@ cannot show it, do not merge.
   1/1,000,000 dollar), never floating-point dollars. Prices are YES prices unless named otherwise.
 - **No look-ahead.** A feature used for a prediction at time t may only use
   data with a timestamp at or before t. Tests guard the boundary.
+- **Tenants.** Every person has a tenant, and the owner's is the first. Data is reached through `storageOf(viewer)`
+  (`apps/web/server/storage.ts`) alone, and the viewer comes from the session, never from an address, a body, a tool's input or an id.
+  A document's name begins with `tenantFolder(area, viewer)`, and a table with anything of a person has `account_id` and row-level
+  security. What is the super user's alone needs the feature `system`. A new route, reading or capability gets its line in
+  `apps/web/app/api/tenants.test.ts`. No key, setting or bot of the owner ever stands in for one that another tenant lacks.
+  Read `docs/tenants.md` before you store or show data. `node scripts/check-tenants.mjs` runs in CI.
 - **Ownership.** Rows that belong to a customer carry `account_id` and have
   row-level security, and every query for one takes a viewer. The account comes
   from the session, never from a request. Older tables keep `user_id` until the

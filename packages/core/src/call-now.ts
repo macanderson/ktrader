@@ -68,7 +68,8 @@ const KNOWN_TO_THE_DESK: readonly Entry["kind"][] = ["edge", "leader", "always"]
  *
  * How much to buy is up to whoever follows it, so the size never stands in the
  * way. Null for a rule that trades another market, or that looks at something
- * the desk does not know, such as the odds of the nightly numbers.
+ * the desk does not know, such as the odds of the nightly numbers
+ * or of a package.
  */
 export function ruleNow(
   rule: Rule,
@@ -78,7 +79,7 @@ export function ruleNow(
   const { entry } = rule
   if (rule.market !== spec.kind || !KNOWN_TO_THE_DESK.includes(entry.kind))
     return null
-  if (numbersOf(rule) === "nightly") return null
+  if (numbersOf(rule) !== undefined) return null
   const wait = (why: WaitNow): RuleNow => ({ kind: "wait", why })
   if (spec.status !== "open" || ts < spec.openTs || ts >= spec.closeTs)
     return wait("not open")

@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test"
+import { expect } from "@playwright/test"
 import type { BrowserContext, Page } from "@playwright/test"
 
 import {
@@ -9,7 +9,7 @@ import {
   MADE_UP_KEY,
   MADE_UP_TOKEN,
 } from "./servers"
-import { seen, wordsOf } from "./support"
+import { seen, showKey, watched as test, wordsOf } from "./support"
 
 /**
  * A frontend (`BACKEND_URL`): a build that has no database, no store and no samples, in
@@ -52,6 +52,7 @@ test("signing in at the frontend opens it, and signing out shuts it", async ({
   await page.goto("/journal")
   expect(page.url()).toBe(`${FRONTEND}/sign-in?next=%2Fjournal`)
   const field = page.getByLabel("Access key", { exact: true })
+  await showKey(page)
   await field.fill("not-the-key-but-long-enough-to-be-one-0123456789")
   await page.getByRole("button", { name: "Sign in" }).click()
   await expect(page.getByText("That is not the access key.")).toBeVisible()
@@ -97,8 +98,10 @@ const SHOWN: [sample: string | null, paths: string[]][] = [
       "/lab",
       "/lab/changes",
       "/lab/experiments",
+      "/lab/search",
       "/lab/strategies",
       "/lab/strategies/learned-odds",
+      "/lab/gaps",
       "/lab/odds",
       "/backtest",
       "/flow?practice",
@@ -257,6 +260,7 @@ test("without its backend every page says so, and the menu stays", async ({
     "/lab/experiments/sample-early-exit",
     "/lab/strategies",
     "/lab/strategies/learned-odds",
+    "/lab/gaps",
     "/lab/odds",
     "/backtest",
     "/settings/profile",

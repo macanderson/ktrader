@@ -5,6 +5,7 @@ import { openDesk, openKalshiDesk } from "./bot-desk"
 import { SET_LEGS } from "./bot-set"
 import {
   ask,
+  assignElsewhere,
   botSwitch,
   BITCOIN,
   looksRight,
@@ -17,6 +18,8 @@ import {
   settled,
   show,
   traded,
+  refusedOnce,
+  startPaperRunElsewhere,
 } from "./bot.support"
 import { SAMPLE_COMMIT } from "./sample-commit"
 import {
@@ -46,7 +49,7 @@ test.describe("Bot", () => {
     const main = await open(page)
     await expect(main).toContainText("File storage is not connected")
     await expect(main).toContainText(
-      "Connect a Blob store to the project on Vercel, give the bot the same store, and deploy again."
+      "Set DOCUMENTS_BUCKET on the server, give the bot the same store, and restart the server."
     )
     // What to set, by name.
     await expect(main).toContainText("BLOB_STORE_ID")
@@ -1178,6 +1181,11 @@ test.describe("Bot", () => {
       window.getByLabel("Strategy with real money", { exact: true })
     ).toHaveValue("keep")
     await expect(window).not.toContainText("ends a paper run")
+    // What a pick would replace stands beside it, for each bot.
+    for (const name of ["bot on paper", "bot with real money"])
+      await expect(
+        window.getByRole("region", { name: `What the ${name} trades now` })
+      ).toBeVisible()
     await paper.selectOption({ index: 1 })
     await expect(window).toContainText("ends a paper run")
     expect(await accessibilityProblems(page)).toEqual([])
@@ -1206,6 +1214,44 @@ test.describe("Bot", () => {
     await expect(
       panel(main, "Commands").getByRole("listitem").first()
     ).toContainText("Move both bots to version 0123456")
+  })
+
+  test("asks again when the strategies changed while the window of the new version was open", async ({
+    page,
+    context,
+    problems,
+  }) => {
+    await ask(context, "update", true)
+    const main = await open(page)
+    const notice = panel(main, "New version")
+    await notice.getByRole("button", { name: "See what is new" }).click()
+    const window = page.getByRole("dialog", { name: "Move to the new version" })
+    const paper = window.getByLabel("Strategy on paper", { exact: true })
+    await paper.selectOption({ index: 1 })
+    const now = window.getByRole("region", {
+      name: "What the bot on paper trades now",
+    })
+    const other = "Learned odds 2: every minute"
+    await expect(now).not.toContainText(other)
+    await assignElsewhere(page, "paper", "version:learned-odds@2")
+
+    const move = window.getByRole("button", { name: "Move both bots" })
+    await move.click()
+    await expect(window.getByRole("alert")).toContainText(
+      "The strategies of the bot on paper have changed since this was prepared, so nothing was moved."
+    )
+    await expect(now).toContainText(other)
+    await expect(paper).not.toHaveValue("keep")
+    await expect(notice).toContainText("A new version is ready")
+    expect(await accessibilityProblems(page)).toEqual([])
+    await page.screenshot({
+      path: `${SCREENS}/${test.info().project.name}/bot-move-changed.png`,
+    })
+    // The next press is for the plan that the window shows by now.
+    await move.click()
+    await expect(window).toHaveCount(0)
+    await expect(notice).toContainText("Moving to the new version")
+    await refusedOnce(problems)
   })
 
   test("tells the owner to update a bot that ignores the settings", async ({
@@ -1495,6 +1541,71 @@ test.describe("Bot", () => {
     await expect(panel(main, "Commands")).toContainText(
       `Assign 2 strategies on Bitcoin and ${HOURS}`
     )
+  })
+
+  test("keeps what was entered when the strategies changed elsewhere, and shows what the bot trades now", async ({
+    page,
+    context,
+    problems,
+  }) => {
+    await ask(context, "set", true)
+    const main = await openAt(page, "/bot?side=paper&tab=setup")
+    await main.getByRole("button", { name: "Change strategies" }).click()
+    const form = page.getByRole("dialog", { name: "Change strategies" })
+    await form.getByRole("button", { name: "Add a strategy" }).click()
+    const share = form
+      .getByRole("listitem", { name: "Strategy 3" })
+      .getByLabel("Share of the stake", { exact: true })
+    await share.fill("15")
+    await assignElsewhere(page, "paper", "version:learned-odds@12")
+    const assign = { name: "Assign these strategies" }
+    const asks = page.getByRole("dialog", { name: "Trade these strategies?" })
+    await form.getByRole("button", assign).click()
+    await asks.getByRole("button", assign).click()
+    // Back in the editor, with the plan of now above the button.
+    await expect(asks).toHaveCount(0)
+    await expect(form.getByRole("alert")).toContainText(
+      "have changed since this was prepared, so nothing was changed"
+    )
+    const now = form.getByRole("region", { name: "What the bot trades now" })
+    await expect(now.getByRole("listitem")).toHaveText([/Learned odds 12/])
+    await expect(share).toHaveValue("15")
+    await looksRight(page, "bot-plan-changed")
+    await form.getByRole("button", assign).click()
+    await asks.getByRole("button", assign).click()
+    await expect(form).toHaveCount(0)
+    await expect(panel(main, "Strategies").getByRole("listitem")).toHaveCount(3)
+    await refusedOnce(problems)
+  })
+
+  test("says in the editor that the next press ends a paper run that began elsewhere", async ({
+    page,
+    context,
+    problems,
+  }) => {
+    await ask(context, "set", true)
+    const main = await openAt(page, "/bot?side=paper&tab=setup")
+    await main.getByRole("button", { name: "Change strategies" }).click()
+    const form = page.getByRole("dialog", { name: "Change strategies" })
+    await startPaperRunElsewhere(page)
+    const assign = { name: "Assign these strategies" }
+    await form.getByRole("button", assign).click()
+    await page
+      .getByRole("dialog", { name: "Trade these strategies?" })
+      .getByRole("button", assign)
+      .click()
+    const now = form.getByRole("region", { name: "What the bot trades now" })
+    await expect(now).toContainText("It is on the paper run.")
+    // At once, and not after the next poll of the page.
+    expect(await form.textContent()).toContain(
+      "This ends the paper run, which cannot be taken up again"
+    )
+    await form.getByRole("button", { name: "Not now" }).click()
+    await expect(form).toHaveCount(0)
+    // The editor opens on the plan of now.
+    await main.getByRole("button", { name: "Change strategies" }).click()
+    await expect(form.getByRole("listitem")).toHaveCount(1)
+    await refusedOnce(problems)
   })
 
   test("shows what each of several strategies made, adds one on another coin, and goes back to one", async ({

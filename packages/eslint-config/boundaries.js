@@ -27,6 +27,8 @@ export const MAY_IMPORT = {
   billing: ["core", "db"],
   vault: ["core", "db", "kalshi"],
   capabilities: ["core"],
+  charts: ["core", "ui", "capabilities"],
+  reports: ["core", "ui", "capabilities", "charts"],
   agent: [],
   "platform-tests": [
     "core",
@@ -49,16 +51,20 @@ export const MAY_IMPORT = {
     "billing",
     "vault",
     "capabilities",
+    "charts",
+    "reports",
     "agent",
   ],
   bot: ["core", "kalshi", "feeds", "db", "live", "contracts", "vault"],
   recorder: ["core", "kalshi", "feeds", "db", "live"],
+  "gap-scan": ["core", "kalshi", "db", "live"],
   engine: ["core", "kalshi", "feeds", "db", "live", "contracts"],
   stream: ["core", "db"],
   cli: [],
   stella: ["agent"],
 
   "eslint-config": [],
+  "share-out": [],
   "typescript-config": [],
 
   // The private repository of this name holds ktrader as a submodule and lints with these rules.
@@ -70,14 +76,15 @@ export const APPS = [
   "web",
   "bot",
   "recorder",
+  "gap-scan",
   "engine",
   "stream",
   "cli",
   "stella",
 ]
 
-/** The settings of the tools, which every workspace shares. */
-export const TOOLS = ["eslint-config", "typescript-config"]
+/** What the tools need, which every workspace shares. */
+export const TOOLS = ["eslint-config", "share-out", "typescript-config"]
 
 /**
  * Modules that only apps/bot may import, with everything below them. In the package that

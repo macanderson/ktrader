@@ -1,4 +1,4 @@
-import { expect, test as plain } from "@playwright/test"
+import { expect } from "@playwright/test"
 import type { Page } from "@playwright/test"
 
 import {
@@ -8,12 +8,14 @@ import {
   SCHEMES,
   seen,
   test,
+  watched,
 } from "./support"
 
 /** The settings, on the made-up market. This server has no database, so every choice stays in the browser. */
 const PAGES = [
   { name: "Alerts", path: "/settings/alerts" },
   { name: "Profile", path: "/settings/profile" },
+  { name: "Kalshi", path: "/settings/kalshi" },
   { name: "Agent", path: "/settings/agent" },
   { name: "Appearance", path: "/settings/appearance" },
 ] as const
@@ -85,6 +87,50 @@ test("alerts are switched on for this browser and stay on", async ({
   await expect(sound).toBeChecked()
 })
 
+// Stand-ins for the speaker and the notifications: what a person hears and sees is theirs to check.
+test("an alert can be tried: a sound plays and a notification is shown", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const tried = { tones: 0, shown: 0 }
+    class StandIn {
+      static permission = "granted"
+      static requestPermission = () => Promise.resolve("granted")
+      constructor() {
+        tried.shown += 1
+      }
+    }
+    const start = OscillatorNode.prototype.start
+    OscillatorNode.prototype.start = function (when) {
+      tried.tones += 1
+      start.call(this, when)
+    }
+    Object.assign(window, { Notification: StandIn, tried })
+  })
+  const tried = (what: "tones" | "shown") =>
+    page.evaluate(
+      (key) =>
+        (window as unknown as { tried: Record<string, number> }).tried[key],
+      what
+    )
+  await openPage(page, "/settings/alerts")
+  const show = page.getByRole("button", { name: "Show a notification" })
+  await expect(show).toBeDisabled()
+
+  // The two tones of a call for yes, also while the Sound switch is off.
+  await page.getByRole("button", { name: "Play a sound" }).click()
+  await expect.poll(() => tried("tones")).toBe(2)
+
+  // Turning the switch on shows a notification of its own, so only one more counts for the button.
+  await page.getByRole("switch", { name: "Browser notifications" }).click()
+  await expect.poll(() => tried("shown")).toBe(1)
+  await show.click()
+  await expect.poll(() => tried("shown")).toBe(2)
+  await expect(
+    page.getByText("Sent. If you do not see it", { exact: false })
+  ).toBeVisible()
+})
+
 test("on a page with settings of both kinds each group says where its own are kept", async ({
   page,
 }) => {
@@ -112,8 +158,8 @@ test("without a database the page says that the choices stay in the browser", as
   ).toBeVisible()
 })
 
-// The plain test: the answer may well be a 404, and that is no fault of the page.
-plain("an address that is no setting says so", async ({ page }) => {
+// Not the shared `test`: the answer may well be a 404, and that is no fault of the page.
+watched("an address that is no setting says so", async ({ page }) => {
   await page.goto("/settings/nothing-here?practice")
   await expect(page.getByText("There is no page here")).toBeVisible()
 })

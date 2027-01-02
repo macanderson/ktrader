@@ -22,6 +22,7 @@ import {
   mcpOften,
   programsOften,
 } from "../../../server/capabilities/often"
+import { MOST_CAPABILITY_BYTES } from "../../../server/http"
 import type { Limiter } from "../../../server/limits"
 import { botStatus } from "../../../server/testing/tools"
 import { readCommands } from "../bot/audit"
@@ -121,6 +122,11 @@ it("lets only a page of the app talk as the owner, also with nobody locked out",
   expect((await talk(post(MESSAGE), named(""))).status).toBe(403)
 })
 
+/** What is shared with users is for users, so the super user has none of it. */
+const THE_OWNERS = NAMES.filter(
+  (name) => CAPABILITIES[name].needs !== "shared_strategies"
+)
+
 /** The names that each door lists for the token. */
 async function listed() {
   const ask = async (get: typeof list) => {
@@ -143,7 +149,7 @@ async function listed() {
 }
 
 it("lists every capability for the token, the same at each door", async () => {
-  const every = [...NAMES]
+  const every = THE_OWNERS
   expect(await listed()).toEqual({ http: every, mcp: every, openapi: every })
 })
 
@@ -163,8 +169,14 @@ function logOfCalls(): () => object[] {
 }
 
 it("lists at no door what the account's features leave out", async () => {
-  getViewer.mockResolvedValue({ userId: "someone", role: "member" })
-  const open = NAMES.filter((name) => CAPABILITIES[name].needs === "signed_in")
+  getViewer.mockResolvedValue({
+    userId: "someone",
+    role: "member",
+    accountId: "someones",
+  })
+  const open = NAMES.filter((name) =>
+    ["signed_in", "shared_strategies"].includes(CAPABILITIES[name].needs)
+  )
   expect(await listed()).toEqual({ http: open, mcp: open, openapi: open })
 })
 
@@ -211,7 +223,7 @@ describe("who asks too often", () => {
 
 it("writes down what is stopped for its size or its form, at both doors", async () => {
   const logged = logOfCalls()
-  const large = { cursor: "x".repeat(20_000) }
+  const large = { cursor: "x".repeat(MOST_CAPABILITY_BYTES) }
   const fromCli = { ...BEARER, "x-ktrader-client": "cli" }
   const answers = [
     await use(post(large, fromCli), named("approvals_list")),
@@ -246,6 +258,20 @@ it("writes down what is stopped for its size or its form, at both doors", async 
   ])
 })
 
+it("takes at both doors what the longest input of a capability may hold", async () => {
+  // The plan of `search_set` may have 200,000 letters, and a quote takes two in JSON.
+  const input = { plan: '"'.repeat(200_000), reason: "r", expected: "e" }
+  const answers = [
+    await use(post(input, BEARER), named("search_set")),
+    await call("tools/call", { name: "search_set", arguments: input }),
+  ]
+  for (const answer of answers) {
+    expect(answer.status).not.toBe(413)
+    // It came as far as the code of the capability, which says what is wrong with the plan.
+    expect(await answer.text()).toMatch(/plan/i)
+  }
+})
+
 const call = (method: string, params?: object, headers = {}) =>
   mcp(
     post({ jsonrpc: "2.0", id: 1, method, params }, { ...BEARER, ...headers }),
@@ -266,7 +292,7 @@ it("keeps what is locked from every program: not listed, not done, and written d
   })
   for (const names of Object.values(await listed())) {
     expect(names).not.toContain("own_price_save")
-    expect(names).toHaveLength(NAMES.length - 1)
+    expect(names).toHaveLength(THE_OWNERS.length - 1)
   }
   const note = {
     ticker: "KXBTC15M-26DEC281500-00",

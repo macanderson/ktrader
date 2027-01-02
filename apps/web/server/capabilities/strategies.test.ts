@@ -1,9 +1,9 @@
 /** `strategies_list`, `strategy_read` and `strategy_catalog` as the agent, MCP, the command line and HTTP get them. */
-import type { CapabilityName } from "@ktrader/capabilities/registry"
+import type { CapabilityName, InputOf } from "@ktrader/capabilities/registry"
 import type { KScores } from "@ktrader/core/account"
 import { SCORING } from "@ktrader/core/sim/scoring"
 import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
-import { assignSet } from "@ktrader/db"
+import { assignSet, readBotControl } from "@ktrader/db"
 import { PAST_SERIES } from "@ktrader/live/bars"
 import { systemClock } from "@ktrader/live/clock"
 import { DATASETS } from "@ktrader/live/jobs/history"
@@ -365,6 +365,51 @@ describe("strategies_list", () => {
     expect((await list()).proposals).toEqual([])
   })
 
+  it("tells an agent that the plan has changed, and hands it nothing that is for a page", async () => {
+    const { toCarryOut: call } = await propose(
+      "real",
+      "learned-odds@4",
+      "learned-odds@12"
+    )
+    const input = call.input as InputOf<"bot_assign_strategies">
+    const viewer = { ...OWNER, side: "real" as const }
+    const other = findVersion("learned-odds@2")
+    if (!other) throw new Error("The catalog lost a version.")
+    await assignSet(tools.store, viewer, NOW, [
+      {
+        id: "btc",
+        rule: other.rule,
+        markets: [{ series: "KXBTC15M", share: 0.5 }],
+      },
+    ])
+    const { control: before } = await readBotControl(tools.store, viewer)
+    // The second names a rule that only the older plan held.
+    const gone = input.strategies.map((leg) => ({
+      ...leg,
+      strategy: `plan:${"0".repeat(64)}`,
+    }))
+    // One is refused when it is carried out, and the other before that.
+    for (const [strategies, reason] of [
+      [input.strategies, "not_done"],
+      [gone, "plan_changed"],
+    ] as const) {
+      const wanted = { ...input, strategies }
+      const answer = await invoke(call.capability, wanted, asker)
+      if (answer.ok) throw new Error("It undid a newer plan.")
+      expect(answer).toEqual({
+        ok: false,
+        status: 409,
+        refusal: {
+          reason,
+          error: expect.stringContaining(
+            "have changed since this was prepared"
+          ) as string,
+        },
+      })
+    }
+    expect((await readBotControl(tools.store, viewer)).control).toEqual(before)
+  })
+
   it("hands on a call for a strategy outside our setups too, with real money as on paper", async () => {
     for (const side of ["real", "paper"] as const) {
       tools = testTools()
@@ -539,7 +584,10 @@ describe("strategy_catalog", () => {
     const [first] = all.strategies
     expect(
       (await outcomeOf("strategy_catalog", { id: first?.id })).value
-    ).toEqual({ found: first, problems: [] })
+    ).toMatchObject({
+      found: { id: first?.id, versions: first?.versions },
+      problems: [],
+    })
     expect(await invoke("strategy_catalog", { id: "no-such" }, asker)).toEqual(
       expect.objectContaining({ status: 404 })
     )

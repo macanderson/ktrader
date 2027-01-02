@@ -10,6 +10,7 @@ import {
   readUnderlyingDay,
   readUnderlyingValues,
   saveUnderlyingDay,
+  withDay,
   withUnderlyingValues,
 } from "./underlying-values"
 
@@ -86,6 +87,32 @@ describe("a day", () => {
     ])
     expect(second.seconds).toEqual([{ from: TUESDAY, values: [1, 2, 3] }])
     expect(withUnderlyingValues(second, [])).toEqual(second)
+  })
+
+  it("takes what it lacks from another copy of itself, and keeps its own values", () => {
+    const empty = emptyUnderlyingDay(GOLD, TUESDAY)
+    const saved = {
+      ...withUnderlyingValues(empty, [
+        drawn(TUESDAY, SECOND, [1, 2]),
+        drawn(TUESDAY, MINUTE, [5, 6]),
+      ]),
+      events: [DAILY],
+    }
+    const other = withUnderlyingValues(empty, [
+      drawn(TUESDAY + SECOND, SECOND, [9, 3]),
+      drawn(TUESDAY + MINUTE, MINUTE, [9, 7]),
+      drawn(TUESDAY, MINUTE, [8], NEXT_DAILY),
+    ])
+    expect(withDay(saved, other)).toEqual({
+      ...saved,
+      seconds: [{ from: TUESDAY, values: [1, 2, 3] }],
+      minutes: [
+        { event: DAILY, runs: [{ from: TUESDAY, values: [5, 6, 7] }] },
+        { event: NEXT_DAILY, runs: [{ from: TUESDAY, values: [8] }] },
+      ],
+    })
+    expect(withDay(empty, other)).toEqual(other)
+    expect(withDay(saved, empty)).toEqual(saved)
   })
 
   it("keeps the whole chart of each event by the minute, whichever comes first", () => {

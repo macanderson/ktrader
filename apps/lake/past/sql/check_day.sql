@@ -17,7 +17,7 @@ WITH
     -- The walk's note at the end of the day's first hour of candles says which markets it asked
     -- (../candles.go). The newest counts when the day was walked twice.
     (
-        SELECT argMax(tuple(JSONExtract(body, 'listed', 'Nullable(Int64)'), length(JSONExtractArrayRaw(body, 'not_listed'))), recv_ns)
+        SELECT argMax(tuple(JSONExtract(body, 'listed', 'Nullable(Int64)'), length(JSONExtractArrayRaw(body, 'not_listed')), JSONExtract(body, 'left_out_by', 'Array(String)')), recv_ns)
         FROM notes
         WHERE stream = 'past-candles' AND event = 'window' AND JSONHas(body, 'markets') AND JSONExtractInt(body, 'start') = start
     ) AS asked,
@@ -53,7 +53,11 @@ SELECT
     countIf(n > 0) AS markets,
     sum(traded) AS contracts_in_trades,
     sum(candle_volume) AS kalshi_volume,
-    sum(abs(traded - candle_volume)) AS apart,
+    sum(if(left_out, 0, abs(traded - candle_volume))) AS apart,
+    -- Markets with a stored trade for which the walk asked no candles (`PAST_CANDLE_LEAVE_OUT`), and
+    -- their contracts. `ok` says nothing of them. One that has candles all the same is compared.
+    countIf(left_out) AS markets_left_out,
+    sumIf(traded, left_out) AS contracts_left_out,
     -- NULL: the candles were asked without a list of the day's markets (day_markets.sql), so only
     -- for markets with a stored trade. A market whose trades are all missing is then in neither
     -- sum, and `ok` is 0 whatever the sums say.
@@ -73,6 +77,8 @@ SELECT
         AND hours_without_trades = 0 AND hours_without_candles = 0 AND candle_walks = 1 AS ok
 FROM
 (
+    SELECT *, minutes = 0 AND arrayExists(prefix -> startsWith(ticker, prefix), asked.3) AS left_out FROM
+(
     SELECT ticker, count() AS n, countIf(held IS NULL) AS uncounted, countIf(counts > 1) AS two_counts, sum(ifNull(held, 0)) AS traded
     FROM
     (
@@ -85,5 +91,6 @@ FROM
 ) AS t
 FULL OUTER JOIN
 (
-    SELECT ticker, countIf(count_of(volume) IS NULL) AS unmeasured, sum(ifNull(count_of(volume), 0)) AS candle_volume FROM candles_1m WHERE end_ts > start AND end_ts <= start + 86400 GROUP BY ticker
+    SELECT ticker, count() AS minutes, countIf(count_of(volume) IS NULL) AS unmeasured, sum(ifNull(count_of(volume), 0)) AS candle_volume FROM candles_1m WHERE end_ts > start AND end_ts <= start + 86400 GROUP BY ticker
 ) AS c USING (ticker)
+)

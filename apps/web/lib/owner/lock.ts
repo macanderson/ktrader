@@ -1,9 +1,8 @@
 /**
  * Whether the app is locked, and with which key.
  *
- * The app is for one person. Kalshi's data may be shown to nobody but the
- * account holder, and the Bot page gives commands to the owner's bot. So the
- * app has one key, and whoever knows it is the owner. There are no accounts.
+ * The app has one key, and whoever knows it is the owner, the super user. The key also signs
+ * the sessions of members (`session.ts`), who never see it: each works in a tenant of their own.
  * Without a key a production build is shut for everybody, wherever it runs:
  * the lock does not depend on recognising the host.
  */
@@ -81,12 +80,19 @@ export interface OwnerRefusal {
     | "signed_out"
     /** Nobody can sign in. */
     | "locked"
+    /** Signed in, and this is the super user's alone. */
+    | "not_allowed"
   error: string
 }
 
 export const SIGNED_OUT: OwnerRefusal = {
   reason: "signed_out",
   error: "You are signed out. Sign in again, then repeat what you were doing.",
+}
+
+export const NOT_THE_OWNER: OwnerRefusal = {
+  reason: "not_allowed",
+  error: "This account does not include this part of ktrader.",
 }
 
 const A_SECRET = `Set ${ACCESS_KEY_NAME} to a secret of at least ${SHORTEST_KEY} characters`

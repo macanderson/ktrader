@@ -53,6 +53,7 @@ export function testTools(
     goingOn,
     store,
     openDb,
+    signals: () => Promise.resolve({ store, openDb }),
     now,
     newId,
     env: {},
@@ -94,6 +95,7 @@ export function testTools(
     coding: null,
     issues: null,
     studies: null,
+    users: null,
     waitUntil: (work) => void goingOn.push(work),
     cutOffTs: () => clock.now + 800_000,
   }

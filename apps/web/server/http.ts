@@ -16,17 +16,11 @@ import type { Viewer } from "@ktrader/db"
 import type { Check } from "@ktrader/db/check"
 import { connection } from "next/server"
 
-import {
-  askingAccount,
-  requireOwner,
-  requireOwnerOrProgram,
-  requireOwnerOrWidget,
-  viewerWith,
-} from "../app/owner"
-import type { Access } from "../app/owner"
+import { type Access, requireSession, signedOut, viewerOf } from "../app/owner"
 import { senderOf } from "../lib/owner/sender"
 import type { ProgramDoor } from "../lib/owner/session"
 
+import { mayUse } from "./capabilities/access"
 import { networkAddressOf } from "./limits"
 import type { Limiter } from "./limits"
 import { inRequest, logError, logRefusal, whereOf } from "./log"
@@ -35,6 +29,9 @@ const HEADERS = { "Cache-Control": "no-store" }
 
 /** The most that a request may send. A command or a setting is far smaller. */
 export const MOST_BYTES = 16_384
+
+/** The same at the doors for capabilities: a plan of the search, a report or an issue is long. Each input has its own limit too. */
+export const MOST_CAPABILITY_BYTES = 600_000
 
 export interface Refusal {
   /** One word for the page's code. */
@@ -109,6 +106,8 @@ export interface Checks<B> {
   programs?: ProgramDoor
   /** Whether the widgets may ask too, with a token that opens nothing else. Only for a route that reads. */
   widgets?: boolean
+  /** Whether a monitor may ask too, with the secret of the scheduled jobs. Only for a route that reads. */
+  monitors?: boolean
   /** The most that this route takes. `MOST_BYTES` unless it needs more. */
   mostBytes?: number
   /** The shape of the body. Without it the route gets whatever was sent. */
@@ -229,6 +228,10 @@ const paramsOf = async (
 ): Promise<Readonly<Record<string, string>>> =>
   ((await context?.params) ?? {}) as Record<string, string>
 
+/** What the log and the limits call the tenant. It decides nothing. */
+export const accountOf = ({ accountId, userId }: Viewer): string =>
+  accountId ?? userId
+
 /** Stands in for a request that a test leaves out. */
 const NO_REQUEST = "https://ktrader.invalid"
 
@@ -240,19 +243,19 @@ export function route<B = unknown>(
   return async (request = new Request(NO_REQUEST), context) => {
     // Without this the build would answer once, for everybody.
     if (!checks.changes) await connection()
-    const stranger = await (checks.programs
-      ? requireOwnerOrProgram(checks.programs)
-      : checks.widgets && !checks.changes
-        ? requireOwnerOrWidget()
-        : requireOwner())
-    if (stranger) return stranger
+    const session = await requireSession({
+      programs: checks.programs,
+      widgets: checks.widgets && !checks.changes,
+      monitors: checks.monitors && !checks.changes,
+    })
+    if (session instanceof Response) return session
     if (checks.changes && senderOf(request.headers) === "other_site")
       return refuse(403, OTHER_SITE)
     return send(request, async () => {
-      const viewer = await viewerWith(checks.feature)
-      if (!viewer) {
-        if (checks.changes)
-          logRefusal(NOT_ALLOWED.reason, await askingAccount())
+      const viewer = await viewerOf(session)
+      if (!viewer) return signedOut()
+      if (!mayUse(viewer, checks.feature)) {
+        if (checks.changes) logRefusal(NOT_ALLOWED.reason, accountOf(viewer))
         return refuse(403, NOT_ALLOWED)
       }
       const params = await paramsOf(context)
@@ -267,7 +270,7 @@ export function route<B = unknown>(
       const { limit } = checks
       if (limit && !limit.spares?.(body)) {
         const names = [
-          `account:${viewer.userId}`,
+          `account:${accountOf(viewer)}`,
           `address:${networkAddressOf(request.headers)}`,
         ]
         for (const taken of await Promise.all(

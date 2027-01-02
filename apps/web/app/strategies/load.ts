@@ -7,7 +7,7 @@
  * The page lists every strategy but those that the owner deleted (`deleted.ts`).
  */
 import type { BacktestStats, BotPlan, Rule } from "@ktrader/core"
-import { defaultPlan, isBotSilent, knowsSets } from "@ktrader/core"
+import { isBotSilent } from "@ktrader/core"
 import type { RunMoney } from "@ktrader/core/account"
 import { botOfRun } from "@ktrader/core/bots/run-id"
 import {
@@ -24,7 +24,9 @@ import {
   versionName,
 } from "@ktrader/core/strategy/catalog"
 import { liveByPart, type LivePart } from "@ktrader/core/strategy/compare"
+import type { ProposalEvidence } from "@ktrader/core/strategy/propose"
 import {
+  areTooOld,
   type RecentEdge,
   recentEdges,
   recentPair,
@@ -60,15 +62,19 @@ import {
   usedSealedBooks,
 } from "@ktrader/live/jobs/backtest-history"
 import { DATASETS } from "@ktrader/live/jobs/history"
+import { sealedAfter } from "@ktrader/live/jobs/seal"
 import { readScores, type StrategyScore } from "@ktrader/live/scores"
-import { readStrategies, seriesOfMarket } from "@ktrader/live/strategies"
+import {
+  isVersionFollowed,
+  readStrategies,
+  seriesOfMarket,
+} from "@ktrader/live/strategies"
 
 import { BOT_NAMES } from "../../components/strategy-results/words"
 import { type BotTools, readBot } from "../api/bot/service"
-import { endsPaperRunWords, stakeWords } from "../bot/plan-words"
+import { stakeWords } from "../bot/plan-words"
 import { type BotSide, MODES_OF } from "../bot/side"
 import type { BotReading, SetupTests } from "../bot/api"
-import { isPlanUnknown } from "../bot/reading"
 import { readSetupTests } from "../bot/setup-tests"
 import type { RunView } from "../../lib/backtest/api"
 import { readRecord } from "../../lib/backtest/server/record"
@@ -76,7 +82,9 @@ import { logError } from "../../server/log"
 import { type DeletedStrategy, readDeletedStrategies } from "./deleted"
 import { marketName } from "./markets"
 import { hashOf } from "./hash"
+import { assignedPlan, heldBy } from "./held"
 import { NEWEST_TRIALS, type StrategyRef } from "./names"
+import { type NoProposal, noProposalsFor } from "./no-proposal"
 import { type Proposal, proposalsFor } from "./proposals"
 import { type NamedTrack, readTracks } from "./tracks"
 
@@ -196,18 +204,22 @@ export interface StrategiesRead {
   strategies: { id: string; name: string; note: string; rows: StrategyRow[] }[]
   /** The owner's saved rules, and rules that a bot traded or was given and that are nowhere else. */
   own: StrategyRow[]
-  /** What any other strategy does to the paper run that the paper bot is on (`endsPaperRunWords`). Null while it is on none. */
+  /** `Held.paperRunEnds` of the paper bot. */
   paperRunEnds: string | null
-  /** How many strategies each bot trades, or will from its next start on. 1 for a bot that nobody can read. */
+  /** `Held.strategiesOn` of each bot. */
   strategiesOn: Record<BotSide, number>
-  /** True for a bot that was given a strategy and can trade another one beside it. */
+  /** `Held.canAdd` of each bot. */
   canAdd: Record<BotSide, boolean>
+  /** `Held.onPlan` of each bot. */
+  onPlan: Record<BotSide, string>
   /** What the owner deleted and can put back, the newest first. */
   deleted: DeletedRow[]
   /** When the newest nightly test ran. Null while none has. */
   testedTs: number | null
-  /** What the last days propose for each bot, real money first. Nothing moves a bot but a press. */
+  /** What the last days propose for the two bots from before the list, real money first. Nothing moves a bot but a press. */
   proposals: Proposal[]
+  /** Why nothing is proposed, for every strategy without a proposal on these two bots, real money first. */
+  noProposals: NoProposal[]
   problems: string[]
 }
 
@@ -217,6 +229,15 @@ const STORAGE_PROBLEM =
   "File storage did not answer, so some results are missing. Load the page again in a minute."
 const COMMANDS_PROBLEM =
   "The commands of a bot could not be read, so the page cannot say which strategy it trades."
+
+/** Whether a result may be missing because it could not be read, and not because there is none. */
+export const lacksResults = ({
+  problems,
+}: Pick<StrategiesRead, "problems">): boolean =>
+  problems.includes(DATABASE_PROBLEM) || problems.includes(STORAGE_PROBLEM)
+
+/** The bots in the order in which the page speaks of what the last days propose. */
+const REAL_FIRST = ["real", "paper"] as const
 
 /** Runs of all bots together that are looked through. */
 const NEWEST = 500
@@ -439,10 +460,10 @@ function marketOf(
 /** What every followed version made on each series, by `bodyHash` and then by series. */
 type FollowedBySeries = Map<string, Map<string, Followed>>
 
-/** `tests` holds the days themselves, by `testKey`. The page never gets them: they are long. */
 interface AllFollowed {
   results: FollowedBySeries
-  tests: Map<string, RecentTest>
+  /** The days themselves, by `testKey`. Null when they could not be read. The page never gets them: they are long. */
+  tests: Map<string, RecentTest> | null
 }
 const testKey = (hash: string, series: string): string => `${series} ${hash}`
 
@@ -461,7 +482,7 @@ async function readFollowed(
     )
   )
   const found: FollowedBySeries = new Map()
-  const tests: AllFollowed["tests"] = new Map()
+  const tests = new Map<string, RecentTest>()
   for (const { series, record } of records)
     for (const { hash, from, days } of record?.versions ?? []) {
       const stats = summarizeDays(days)
@@ -539,12 +560,6 @@ const inOrder = (series: readonly string[]): string[] => {
   return [...new Set(series)].sort((a, b) => place(a) - place(b))
 }
 
-/** The plan of the next start of a bot, or of the run it is on. Null while nobody can tell. */
-const assignedPlan = (reading: BotReading | null): BotPlan | null =>
-  reading === null || isPlanUnknown(reading)
-    ? null
-    : (reading.control.plan ?? defaultPlan())
-
 /** What the next start of a bot trades, or the run it is on: one strategy, or a set of them. Null while nobody can tell. */
 function assignedHashes(reading: BotReading | null): (string | null)[] | null {
   const plan = assignedPlan(reading)
@@ -597,13 +612,6 @@ function onDutyOf(reading: BotReading | null): OnDuty[] {
     }))
 }
 
-/** A bot that nobody chose a strategy for has none to keep: its first start would take the default one. */
-const canAddTo = (reading: BotReading | null): boolean =>
-  assignedHashes(reading) !== null &&
-  reading !== null &&
-  reading.control.plan !== null &&
-  knowsSets(reading.status)
-
 /** What the bot says of its run while it is on one. Null else, and while the bot is silent. */
 function runningStatus(reading: BotReading | null): BotReading["status"] {
   const status = reading?.status
@@ -644,13 +652,13 @@ function stakeLines(
 }
 
 /** One strategy where it does not stand under its name, with what its page and its buttons need. */
-export interface StrategyResult {
+export interface StrategyResult extends Pick<
+  StrategiesRead,
+  "paperRunEnds" | "strategiesOn" | "canAdd" | "onPlan"
+> {
   /** "Learned odds 2: every minute". */
   title: string
   row: StrategyRow
-  paperRunEnds: string | null
-  strategiesOn: Record<BotSide, number>
-  canAdd: Record<BotSide, boolean>
   problems: string[]
 }
 
@@ -704,9 +712,11 @@ export async function readStrategiesPage(
     paperRunEnds,
     strategiesOn,
     canAdd,
+    onPlan,
     deleted,
     testedTs,
     proposals,
+    noProposals,
     problems,
     readings,
     gone,
@@ -717,9 +727,11 @@ export async function readStrategiesPage(
     paperRunEnds,
     strategiesOn,
     canAdd,
+    onPlan,
     deleted,
     testedTs,
     proposals,
+    noProposals,
     problems: problem === null ? problems : [...problems, problem],
     ...{ tracks, setupTests, readings, gone },
   }
@@ -734,8 +746,15 @@ export async function readStrategyResults(
   bots: Record<BotSide, BotTools>,
   which: { hash: string } | { bot: BotSide }
 ): Promise<(StrategyResult | null)[]> {
-  const { byHash, assigned, paperRunEnds, strategiesOn, canAdd, problems } =
-    await readEverything(bots)
+  const {
+    byHash,
+    assigned,
+    paperRunEnds,
+    strategiesOn,
+    canAdd,
+    onPlan,
+    problems,
+  } = await readEverything(bots)
   const hashes = "bot" in which ? (assigned[which.bot] ?? [null]) : [which.hash]
   // One rule on two coins is one strategy.
   return [...new Set(hashes)].map((hash) => {
@@ -747,6 +766,7 @@ export async function readStrategyResults(
           paperRunEnds,
           strategiesOn,
           canAdd,
+          onPlan,
           problems,
         }
       : null
@@ -782,7 +802,7 @@ export async function readEverything(
       missing<AllFollowed>(
         STORAGE_PROBLEM,
         "reading the results of the strategies",
-        { results: new Map(), tests: new Map() }
+        { results: new Map(), tests: null }
       )
     ),
     readNightly(bots.paper, bots.paper.viewer).catch(
@@ -922,18 +942,37 @@ export async function readEverything(
     unnamed(hash, `run:${newestRun}`, rule)
   for (const [hash, { id, rule }] of backtests)
     unnamed(hash, `trial:${id}`, rule)
+  const onPaper = heldBy(readings.paper)
+  const withMoney = heldBy(readings.real)
+  /** Whether each of them has a test on this series or gets one. */
+  const canBeTested = (from: string, to: string, series: string): boolean =>
+    [from, to].every((hash) => {
+      const row = byHash.get(hash)
+      return !row || isVersionFollowed({ hash, rule: row.rule }, series)
+    })
+  const evidence: ProposalEvidence | null =
+    days &&
+    ((from, to, series) => {
+      const [one, other] = [from, to].map((hash) =>
+        days.get(testKey(hash, series))
+      )
+      if (!one || !other) return canBeTested(from, to, series) ? null : "never"
+      if (areTooOld(one, other, now))
+        return sealedAfter(series, bots.paper.caller) < now
+          ? "sealed"
+          : "too_old"
+      return recentPair(one, other, now)
+    })
   return {
     strategies,
     own,
-    paperRunEnds: readings.paper && endsPaperRunWords(readings.paper),
+    paperRunEnds: onPaper.paperRunEnds,
     strategiesOn: {
-      paper: assigned.paper?.length ?? 1,
-      real: assigned.real?.length ?? 1,
+      paper: onPaper.strategiesOn,
+      real: withMoney.strategiesOn,
     },
-    canAdd: {
-      paper: canAddTo(readings.paper),
-      real: canAddTo(readings.real),
-    },
+    canAdd: { paper: onPaper.canAdd, real: withMoney.canAdd },
+    onPlan: { paper: onPaper.onPlan, real: withMoney.onPlan },
     deleted: gone
       .flatMap(({ hash, name, deletedTs, wasSaved }) => {
         const row = byHash.get(hash)
@@ -948,17 +987,18 @@ export async function readEverything(
         (newest, { testedTs }) => Math.max(testedTs, newest ?? 0),
         null
       ),
-    proposals: (["real", "paper"] as const).flatMap((side) =>
-      proposalsFor(
+    proposals: REAL_FIRST.flatMap((side) =>
+      evidence === null
+        ? []
+        : proposalsFor(side, readings[side], evidence, goneHashes)
+    ),
+    noProposals: REAL_FIRST.flatMap((side) =>
+      noProposalsFor(
         side,
         readings[side],
-        (from, to, series) => {
-          const [one, other] = [from, to].map((hash) =>
-            days.get(testKey(hash, series))
-          )
-          return one && other ? recentPair(one, other, now) : null
-        },
-        goneHashes
+        evidence,
+        goneHashes,
+        (hash) => byHash.get(hash)?.title
       )
     ),
     // Storage that does not answer is asked more than once, and says it once.

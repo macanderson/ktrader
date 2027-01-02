@@ -1,7 +1,7 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
   "ui": "tui",
-  "globalDependencies": ["tsconfig.json", "turbo.json"],
+  "globalDependencies": [".nvmrc", "tsconfig.json", "turbo.json"],
   "globalEnv": ["NODE_ENV"],
   "globalPassThroughEnv": [
     "AGENT_*",
@@ -44,7 +44,7 @@
     "build": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
-      "env": ["BACKEND_URL", "VERCEL_ENV"],
+      "env": ["BACKEND_URL", "CONTENT_POLICY", "VERCEL_ENV"],
       "outputs": [".next/**", "!.next/cache/**", "!.next/dev/**"]
     },
     "transit": {
@@ -76,9 +76,44 @@
       "env": ["SIM_SEEDS"],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/apps/web/vercel.json",
+        "$TURBO_ROOT$/scripts/tests-stay-here.mjs",
         "$TURBO_ROOT$/terraform/live/data/buckets.tf"
       ]
+    },
+    "@ktrader/live#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
+    },
+    "cli#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
+    },
+    "engine#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
+    },
+    "gap-scan#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
+    },
+    "recorder#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
+    },
+    "stella#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
+    },
+    "stream#test": {
+      "dependsOn": ["transit"],
+      "env": ["SIM_SEEDS"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
     },
     "web#test": {
       "dependsOn": ["transit"],
@@ -114,11 +149,119 @@
       "env": ["SIM_SEEDS"],
       "inputs": [
         "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/.github/workflows/ci.yml",
         "$TURBO_ROOT$/apps/recorder/deploy/aws/ktrader-recorder.service",
         "$TURBO_ROOT$/apps/recorder/deploy/aws/stack.yaml",
         "$TURBO_ROOT$/scripts/tests-stay-here.mjs"
       ]
+    },
+    "e2e:part": {
+      "dependsOn": ["transit", "bot#transit"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        ".env*",
+        "$TURBO_ROOT$/.github/workflows/ci.yml",
+        "$TURBO_ROOT$/.github/actions/setup/action.yml"
+      ]
+    },
+    "image": {
+      "dependsOn": ["transit"],
+      "passThroughEnv": ["BRANCH", "GITHUB_SHA", "GITHUB_REPOSITORY"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/.github/workflows/ci.yml",
+        "$TURBO_ROOT$/.github/actions/setup/action.yml",
+        "$TURBO_ROOT$/.github/checks/*-image.sh",
+        "$TURBO_ROOT$/.github/checks/bot-*.sh",
+        "$TURBO_ROOT$/.github/checks/recorder-releases.sh",
+        "$TURBO_ROOT$/package.json",
+        "$TURBO_ROOT$/pnpm-lock.yaml",
+        "$TURBO_ROOT$/pnpm-workspace.yaml",
+        "$TURBO_ROOT$/apps/*/package.json",
+        "$TURBO_ROOT$/apps/gap-scan/**",
+        "$TURBO_ROOT$/packages/*/package.json"
+      ]
+    },
+    "migrations": {
+      "dependsOn": ["transit"],
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/.github/checks/migrations.sh"]
+    },
+    "//#tape": {
+      "inputs": [
+        ".github/checks/tape*.sh",
+        ".github/checks/go.sh",
+        "apps/tape/**",
+        "apps/lake/ask/**",
+        "apps/lake/door/*.sh",
+        "apps/lake/sql/clickhouse-version.txt",
+        "apps/stella/deploy/**",
+        "terraform/**"
+      ]
+    },
+    "//#aws-templates": {
+      "inputs": [
+        ".github/checks/aws-templates.sh",
+        ".github/checks/stacks.py",
+        "apps/bot/deploy/aws/**",
+        "apps/recorder/deploy/aws/**"
+      ]
+    },
+    "//#lake": {
+      "inputs": [
+        ".github/checks/lake.sh",
+        "apps/lake/README.md",
+        "apps/lake/ask/**",
+        "apps/lake/door/**",
+        "apps/lake/sql/**",
+        "apps/lake/testdata/**",
+        "terraform/live/lake/**",
+        "terraform/run.sh"
+      ]
+    },
+    "//#lake-loader": {
+      "inputs": [
+        ".github/checks/lake.sh",
+        ".github/checks/go.sh",
+        "apps/lake/**/*.go",
+        "!apps/lake/past/**",
+        "!apps/lake/reference/**",
+        "apps/lake/README.md",
+        ".github/checks/loader-part.mjs",
+        "apps/lake/test-seconds.json",
+        "apps/lake/go.*",
+        "apps/lake/ask/made-up-*.tsv",
+        "apps/lake/door/door.*",
+        "apps/lake/sql/**",
+        "apps/lake/testdata/**",
+        "packages/share-out/share-out.mjs"
+      ]
+    },
+    "//#lake-past": {
+      "inputs": [
+        ".github/checks/lake.sh",
+        ".github/checks/go.sh",
+        "apps/lake/past/**",
+        "apps/lake/sql/**"
+      ]
+    },
+    "//#lake-reference": {
+      "inputs": [
+        ".github/checks/lake.sh",
+        ".github/checks/go.sh",
+        "apps/lake/reference/**",
+        "apps/lake/sql/**"
+      ]
+    },
+    "//#lake-server": {
+      "inputs": ["apps/lake/**", "terraform/live/lake/**"]
+    },
+    "//#database-restore": {
+      "inputs": [".github/checks/database-commit.sh", "terraform/live/data/**"]
+    },
+    "//#research": {
+      "inputs": [".github/checks/research.sh", "research/**"]
+    },
+    "//#widgets": {
+      "inputs": [".github/checks/widgets.sh", "apps/widget/**"]
     }
   }
 }

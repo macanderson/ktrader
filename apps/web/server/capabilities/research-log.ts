@@ -156,7 +156,7 @@ export const RESEARCH_LOG: {
   },
   experiment_steps_set: {
     about: byField("id"),
-    fields: { id: "shown", steps: "kept", done: "shown" },
+    fields: { id: "shown", add: "kept", steps: "kept", done: "shown" },
     outcome: "shown",
   },
   experiment_run_start: {
@@ -213,6 +213,18 @@ export const RESEARCH_LOG: {
       expected: "shown",
       expectedPercentADay: "shown",
       experiment: "shown",
+    },
+    lines: "all",
+    outcome: "shown",
+  },
+  // What users read of a strategy, and who they are. No result is in it.
+  strategy_share: {
+    about: "nothing",
+    fields: {
+      ...{ strategy: "shown", isForAll: "shown", users: "shown" },
+      ...{ name: "shown", explanation: "shown", seen: "shown" },
+      ...{ reason: "shown", expected: "shown" },
+      ...{ expectedPercentADay: "shown", experiment: "shown" },
     },
     lines: "all",
     outcome: "shown",

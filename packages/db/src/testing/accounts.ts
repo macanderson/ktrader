@@ -38,14 +38,18 @@ import {
   saveStatementSums,
   type StatementTrade,
 } from "../profit"
+import { accounts, members, users } from "../schema"
+import { addSignInLink, noteInvited } from "../sign-in-links"
 import type { StoredSignal } from "../signals"
+import { shareStrategy } from "../strategy-shares"
 import {
   addStrategyVersion,
   linkExperimentStrategy,
   registerStrategy,
 } from "../strategies"
 import { type Operator, withAccount, withOperator } from "../tenancy"
-import type { AccountViewer } from "../viewer"
+import { saveUserProfile } from "../tenant-users"
+import type { AccountViewer, Viewer } from "../viewer"
 import {
   experimentWish,
   fill,
@@ -177,6 +181,26 @@ export async function fillAccount(db: Db, n: number): Promise<AccountViewer> {
         { id: accountId, name: `Customer ${n}`, ownerId: userId },
         NOW
       )
+      await saveUserProfile(scope, {
+        ...{ accountId, userId, email: `person-${n}@example.com` },
+        ...{ firstName: `First ${n}`, lastName: `Last ${n}` },
+      })
+      await addSignInLink(
+        scope,
+        {
+          ...{ accountId, userId },
+          linkHash: String(n).padStart(64, "a"),
+          browserHash: String(n).padStart(64, "b"),
+          expiresTs: NOW + DAY,
+        },
+        NOW
+      )
+      await noteInvited(scope, { accountId, userId }, NOW)
+      await shareStrategy(
+        scope,
+        { accountId, userId, versionId: `given-${n}@1` },
+        NOW
+      )
       await saveGrant(scope, grant({ accountId }))
       await saveSubscription(scope, {
         accountId,
@@ -206,6 +230,9 @@ export async function fillAccount(db: Db, n: number): Promise<AccountViewer> {
         keyName: `Key ${n}`,
         scopes: ["read"],
         checkedTs: null,
+        keyType: null,
+        keyHint: null,
+        addedTs: null,
       })
       await saveBot(scope, bot())
       const lease = { holder: `worker-${n}`, now: NOW, until: NOW + 1 }
@@ -288,4 +315,18 @@ export function reasonOf(error: unknown): string {
   let text = ""
   for (let e = error; e instanceof Error; e = e.cause) text += `${e.message}\n`
   return text
+}
+
+/** A tenant with its one user and nothing else. For a database without roles, as most tests have. */
+export async function addTenant(
+  db: Db,
+  { accountId = "", userId, role }: Viewer
+): Promise<void> {
+  const active = { state: "active", createdTs: NOW } as const
+  await db
+    .insert(accounts)
+    .values({ id: accountId, name: accountId, ...active })
+    .onConflictDoNothing()
+  await db.insert(users).values({ id: userId, role }).onConflictDoNothing()
+  await db.insert(members).values({ accountId, userId, role: "owner" })
 }

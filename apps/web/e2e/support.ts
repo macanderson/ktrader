@@ -22,10 +22,34 @@ export const PAGES = [
 export const SCHEMES = ["light", "dark"] as const
 
 /**
- * Every test fails when the browser logged an error, a script threw, or a
+ * Every test of a browser starts from this one: `test` below, or this itself where a page is meant
+ * to be refused something (`e2e/content-policy-everywhere.test.ts`). It fails when the content
+ * policy (`server/headers.ts`) stopped something. `blocked` holds the browser's reports, of every
+ * page of the test, of their workers, and also when a library caught the error by itself.
+ * `mustBlock` turns it around: for a hostile script, the test fails when nothing was stopped.
+ */
+export const watched = base.extend<{ blocked: string[]; mustBlock: boolean }>({
+  mustBlock: [false, { option: true }],
+  blocked: [
+    async ({ context, mustBlock }, use) => {
+      const blocked: string[] = []
+      context.on("request", (request) => {
+        if (new URL(request.url()).pathname === "/api/session/csp")
+          blocked.push(request.postData() ?? "")
+      })
+      await use(blocked)
+      if (mustBlock) return expect(blocked).not.toEqual([])
+      expect(blocked, "stopped by the content policy").toEqual([])
+    },
+    { auto: true },
+  ],
+})
+
+/**
+ * Fails as `watched` does, and when the browser logged an error, a script threw, or a
  * request failed or was answered with an error.
  */
-export const test = base.extend<{ problems: string[] }>({
+export const test = watched.extend<{ problems: string[] }>({
   problems: [
     async ({ page }, use) => {
       const problems: string[] = []
@@ -33,13 +57,21 @@ export const test = base.extend<{ problems: string[] }>({
         if (message.type() === "error")
           problems.push(`console: ${message.text()}`)
       })
-      page.on("pageerror", (error) => problems.push(`script: ${error.message}`))
+      page.on("pageerror", (error) => {
+        // Playwright switches service workers off with a script of its own, which fails in a frame
+        // without the app's origin (`e2e/library.e2e.ts`).
+        if (/'serviceWorker'.*sandboxed/.test(error.message)) return
+        problems.push(`script: ${error.message}`)
+      })
       page.on("requestfailed", (request) => {
         const error = request.failure()?.errorText ?? ""
-        // Next.js cancels the rest of a page answer that it no longer needs.
+        // Ended by the page itself. Next.js cancels the rest of a page answer that it no longer needs,
+        // and the chat ends its connection when it is closed or connects anew (`close` and
+        // `connectAgain` in `lib/agent/link.ts`).
+        const { pathname, searchParams } = new URL(request.url())
         if (
           error === "net::ERR_ABORTED" &&
-          new URL(request.url()).searchParams.has("_rsc")
+          (searchParams.has("_rsc") || pathname === "/api/agent/chat")
         )
           return
         problems.push(`request failed: ${request.url()} ${error}`)
@@ -58,6 +90,21 @@ export const test = base.extend<{ problems: string[] }>({
 /** Kept pages stay in the document, hidden, after moving on. Only what can be seen counts. */
 export const seen = (locator: Locator): Locator =>
   locator.filter({ visible: true })
+
+/**
+ * On the sign-in page: from the field for an address to the one for the access key. A click before the scripts have
+ * started does nothing.
+ */
+export async function showKey(page: Page): Promise<void> {
+  const key = page.getByLabel("Access key", { exact: true })
+  const mail = page.getByLabel("Email address", { exact: true })
+  const way = page.getByRole("button", { name: "Use the access key" })
+  await expect(key.or(mail)).toBeVisible()
+  await expect(async () => {
+    if (!(await key.isVisible())) await way.click({ timeout: 2_000 })
+    await expect(key).toBeVisible({ timeout: 2_000 })
+  }).toPass()
+}
 
 /** Every button that does something. The icons of `Explain` only say what a name means. */
 export const buttons = (within: Locator): Locator =>
@@ -160,6 +207,23 @@ export const wordsOf = (page: Page): Promise<string> =>
   })
 
 /**
+ * Waits until nothing moves on the page any more. Call it before you measure or photograph
+ * what is in a drawer: it is visible from the first frame on, and slides in for 450 ms more.
+ */
+export const atRest = (page: Page): Promise<unknown> =>
+  page.evaluate(() =>
+    // One that is taken away while it runs rejects, and one that repeats for ever never ends.
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter((one) =>
+          Number.isFinite(one.effect?.getComputedTiming().endTime)
+        )
+        .map(({ finished }) => finished)
+    )
+  )
+
+/**
  * What the accessibility checker finds wrong, one line each. Empty when all is well.
  *
  * Transitions are off while it looks. A new call fades a button from one colour to
@@ -191,7 +255,13 @@ export async function accessibilityProblems(page: Page): Promise<string[]> {
     )
     return sheet
   })
-  const { violations } = await new AxeBuilder({ page }).analyze()
+  let { violations } = await new AxeBuilder({ page }).analyze()
+  // A page that is read again in between, as after a change that was refused, can lose its
+  // title for a moment too. One that does not get it back fails here.
+  if (violations.some(({ id }) => id === "document-title")) {
+    await expect(page).toHaveTitle(/\S/)
+    ;({ violations } = await new AxeBuilder({ page }).analyze())
+  }
   await still.evaluate((sheet) => {
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
       (each) => each !== sheet

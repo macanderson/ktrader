@@ -1,25 +1,39 @@
+import { generateKeyPairSync } from "node:crypto"
+
 import type { Viewer } from "@ktrader/db"
-import { beforeEach, describe, expect, it } from "vitest"
+import { memoryStore } from "@ktrader/db/blob"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { sampleLedger } from "../../e2e/reports-samples"
+import { sampleLedger, samplePaperLedger } from "../../e2e/reports-samples"
+import { readKeyOf } from "../../server/read-key"
+import { storageOf } from "../../server/storage"
 
-import { askedStatement, statementQuery } from "./api"
+import { askedStatement, type StatementAsk, statementQuery } from "./api"
 import { forgetLedger, readStatement, type StatementTools } from "./load"
+import { statementToolsOfPerson } from "./for-person"
 
 /** 1 January 2027, 9 PM in New York. */
 const NOW = Date.UTC(2027, 0, 2, 2)
-const viewer = { userId: "owner" } as Viewer
+const viewer: Viewer = { userId: "owner", role: "owner" }
 
 const tools = (more: Partial<StatementTools> = {}): StatementTools => ({
   viewer,
+  store: memoryStore(),
+  caller: "person",
   openDb: () => Promise.resolve(null),
   now: () => NOW,
-  readKey: () => Promise.resolve({ credentials: null }),
-  sample: sampleLedger("reports-account", NOW),
+  key: () => Promise.resolve({ credentials: null }),
+  sample: {
+    real: sampleLedger("reports-account", NOW),
+    paper: samplePaperLedger("reports-account", NOW),
+  },
   ...more,
 })
 
-const DEFAULT = { from: null, to: null, manual: false, balances: false }
+const DEFAULT: StatementAsk = {
+  ...{ money: "real", bots: null, from: null, to: null },
+  ...{ manual: false, balances: false },
+}
 
 beforeEach(forgetLedger)
 
@@ -67,11 +81,45 @@ describe("the statement as the page and the agent read it", () => {
     })
   })
 
+  it("is of play money when asked, with the main paper bot alone unless others are chosen", async () => {
+    const answer = await readStatement(tools(), {
+      ...{ ...DEFAULT, money: "paper", balances: true },
+    })
+    if (answer.state !== "ready") throw new Error(answer.state)
+    expect(answer.money).toBe("paper")
+    expect(answer.chosen.map(({ id }) => id)).toEqual(["paper"])
+    expect(answer.bots.map(({ id }) => id)).toEqual(["paper"])
+    const { statement } = answer
+    expect(statement.cash).toMatchObject({
+      ...{ started: 1_000_000_000, deposits: 0, unexplained: 0 },
+    })
+    expect(statement.trades.every(({ bot }) => bot === "paper")).toBe(true)
+    // The bot is called by its name in the groups, and no trade of it is among the real ones.
+    const name = answer.chosen[0]?.name
+    expect(statement.performance.groups.bot).toMatchObject([{ name }])
+    const real = await readStatement(tools(), DEFAULT)
+    if (real.state !== "ready") throw new Error(real.state)
+    expect(real.statement.trades.some(({ bot }) => bot === "paper")).toBe(false)
+  })
+
+  it("never puts a bot with the other kind of money into it", async () => {
+    for (const [money, bot] of [
+      ["paper", "real"],
+      ["real", "paper"],
+    ] as const) {
+      const answer = await readStatement(tools(), {
+        ...{ ...DEFAULT, money, bots: [bot], balances: true },
+      })
+      expect(answer.state).toBe("wrong_bots")
+      expect(Object.keys(answer)).not.toContain("statement")
+    }
+  })
+
   it("says that the key is missing, and asks again the next time", async () => {
     let asked = 0
     const none = tools({
       sample: undefined,
-      readKey: () => {
+      key: () => {
         asked += 1
         return Promise.resolve({ credentials: null })
       },
@@ -82,10 +130,70 @@ describe("the statement as the page and the agent read it", () => {
   })
 })
 
+describe("the statement of a member", () => {
+  const anna: Viewer = { accountId: "anna", userId: "user-a", role: "member" }
+  const { privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2_048,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  })
+  const reached = vi.fn(() => Promise.reject(new Error("Nobody is asked.")))
+
+  beforeEach(() => {
+    reached.mockClear()
+    vi.stubGlobal("fetch", reached)
+    vi.stubEnv("KALSHI_API_KEY_ID", "the-owners-key")
+    vi.stubEnv("KALSHI_PRIVATE_KEY", privateKey)
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+  })
+
+  it("is not read with the key of the environment, which is the owner's", async () => {
+    expect((await readKeyOf(viewer)).credentials).not.toBeNull()
+    expect((await readKeyOf(anna)).credentials).toBeNull()
+    const answer = await readStatement(
+      await statementToolsOfPerson(storageOf(anna)),
+      DEFAULT
+    )
+    expect(answer).toEqual({
+      state: "no_key",
+      problem:
+        "Your account at Kalshi is not connected to ktrader, so there is no statement of it.",
+    })
+    expect(reached).not.toHaveBeenCalled()
+  })
+
+  it("is not the one that is kept for the owner", async () => {
+    const asked: string[] = []
+    const read = (who: Viewer) =>
+      readStatement(
+        tools({
+          viewer: who,
+          sample: undefined,
+          key: () => {
+            asked.push(who.userId)
+            // The owner's reading goes on, so it is kept.
+            return who === viewer
+              ? new Promise(() => undefined)
+              : readKeyOf(who)
+          },
+        }),
+        DEFAULT
+      )
+    void read(viewer)
+    void read(viewer)
+    expect((await read(anna)).state).toBe("no_key")
+    void read(viewer)
+    expect(asked).toEqual(["owner", "user-a"])
+  })
+})
+
 describe("the address of a statement", () => {
   it("carries a choice there and back", () => {
-    const ask = {
-      ...{ from: "2026-12-01", to: "2026-12-31" },
+    const ask: StatementAsk = {
+      ...{ money: "real", bots: null, from: "2026-12-01", to: "2026-12-31" },
       ...{ manual: true, balances: false },
     }
     expect(statementQuery(ask)).toBe("?from=2026-12-01&to=2026-12-31&manual=1")
@@ -97,6 +205,25 @@ describe("the address of a statement", () => {
   it("is the owner's default when it says nothing", () => {
     expect(statementQuery(DEFAULT)).toBe("")
     expect(askedStatement(new URLSearchParams())).toEqual(DEFAULT)
+  })
+
+  it("names the money and the bots, each once", () => {
+    const ask: StatementAsk = {
+      ...DEFAULT,
+      ...{ money: "paper", bots: ["paper", "b00001"] },
+    }
+    expect(statementQuery(ask)).toBe("?money=paper&bot=paper&bot=b00001")
+    expect(
+      askedStatement(
+        new URLSearchParams("money=paper&bot=paper&bot=b00001&bot=paper")
+      )
+    ).toEqual(ask)
+    expect(askedStatement(new URLSearchParams("money=play"))).toHaveProperty(
+      "problem"
+    )
+    expect(askedStatement(new URLSearchParams("bot=../x"))).toHaveProperty(
+      "problem"
+    )
   })
 
   it("refuses a day that is none and days the wrong way round", () => {

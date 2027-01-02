@@ -41,11 +41,13 @@ import { missingSettings } from "../../lib/setup"
 
 import { readCredentials } from "../agent/credentials"
 import { showAgent } from "../agent/provider"
+import { readKalshiKey } from "../kalshi-key"
 import { missingForAgent } from "../agent/settings"
 
 import { plainCapture } from "./capture"
 import { plainCommands } from "./given-commands"
 import { type Context, no, type Readers, yes } from "./handler"
+import { readLakeHealth } from "./lake"
 import { plainLook } from "./look"
 import {
   at,
@@ -80,14 +82,11 @@ const MOST_LINES = 40
 /** Enough in `bot_status` to see who started, stopped or changed a bot last. `bot_history` has the others. */
 const NEWEST_COMMANDS = 5
 
-const sourcesOf = ({ tools, viewer }: Context) => ({
-  sample: null,
-  now: tools.now(),
-  viewer,
-  caller: "agent" as const,
-  store: tools.store,
-  openDb: tools.openDb,
-})
+const sourcesOf = async ({ tools, viewer }: Context) => {
+  const { store, openDb } = (await tools.signals()) ?? tools
+  const caller = "agent" as const
+  return { sample: null, now: tools.now(), viewer, caller, store, openDb }
+}
 
 const DEFAULTS_NOTE = `A setting that is not listed has its default: the watch aims at one false alarm a year, and sends no mail when a sign is only in doubt.`
 
@@ -140,6 +139,7 @@ export const recordReaders: Pick<
   | "bot_activity"
   | "settings_read"
   | "agent_settings_read"
+  | "kalshi_key_read"
   | "system_health"
   | "kalshi_check"
   | "approvals_list"
@@ -148,7 +148,7 @@ export const recordReaders: Pick<
     const choice = askedContracts(asked)
     if (!choice.ok) return choice
     const { data, held, problems, older, ts, from } = await readJournal(
-      sourcesOf(context),
+      await sourcesOf(context),
       { show, before, most, choice: choice.value }
     )
     const entries = data?.entries ?? []
@@ -184,7 +184,7 @@ export const recordReaders: Pick<
 
   async lab_read(_, context) {
     const { scores, weights, held, problems } = await readLab(
-      sourcesOf(context)
+      await sourcesOf(context)
     )
     return yes({
       scores,
@@ -455,6 +455,27 @@ export const recordReaders: Pick<
     })
   },
 
+  async kalshi_key_read(_, { viewer, tools }) {
+    const { key, lacks, usesServerKey } = await readKalshiKey({
+      ...tools,
+      viewer,
+    })
+    return yes({
+      saved: key && {
+        type: key.type,
+        keyId: key.hint,
+        canTrade: key.trades,
+        subaccount: key.subaccount,
+        added: key.addedTs === null ? null : at(key.addedTs),
+        lastWorked: key.workedTs === null ? null : at(key.workedTs),
+        refusedSince: key.isRefused,
+      },
+      usedFor: "Nothing yet. It is checked and kept.",
+      usesServerKey,
+      canBeSaved: lacks === null,
+    })
+  },
+
   async agent_settings_read(_, { viewer, tools }) {
     const { credentials, claudes, isLive, lacks } = await showAgent({
       ...tools,
@@ -478,14 +499,16 @@ export const recordReaders: Pick<
 
   async system_health(_, { viewer, tools }) {
     const { checks, env } = tools
-    const [jobs, recorder, agent] = await Promise.all([
+    const [jobs, recorder, lake, agent] = await Promise.all([
       found(checks.jobs),
       found(checks.recorder),
+      readLakeHealth(tools.store, tools.now()),
       readCredentials({ ...tools, viewer }),
     ])
     return yes({
       jobs,
       recorder,
+      lake,
       agentLacks: [
         ...missingForAgent(env),
         ...(agent.every(({ key }) => key === null)

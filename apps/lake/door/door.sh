@@ -25,6 +25,9 @@ ask --multiquery <<SQL
 CREATE DATABASE IF NOT EXISTS lake;
 CREATE DATABASE IF NOT EXISTS lake_sealed;
 CREATE DATABASE IF NOT EXISTS lake_log;
+-- The policies below ask it. The very statement of ../hidden.go, which says what the empty name means.
+CREATE DATABASE IF NOT EXISTS lake_load;
+CREATE TABLE IF NOT EXISTS lake_load.unsorted (src_key String) ENGINE = MergeTree ORDER BY src_key AS SELECT '' AS src_key;
 
 -- Reading only, and the one setting that a reader may choose is the purpose. Nothing else can be
 -- changed, the settings of the log among them. ALTER and not REPLACE: a replaced profile would leave
@@ -47,7 +50,8 @@ GRANT SELECT, INSERT, ALTER, CREATE, DROP, TRUNCATE, OPTIMIZE, SHOW, SYSTEM, KIL
 GRANT READ, WRITE ON S3 TO loader;
 
 -- The server makes the table of the log when it first writes to it.
-SYSTEM FLUSH LOGS;
+-- This one alone: the others can be minutes behind while much is sorted, and then a flush of all ends with 159.
+SYSTEM FLUSH LOGS query_log;
 -- What was read, by whom and for what. A login gets no right to it but \`loader\`: the numbers of rows
 -- that \`judge\` was given would tell something of the held days.
 CREATE OR REPLACE VIEW lake_log.reads SQL SECURITY INVOKER AS

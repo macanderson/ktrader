@@ -23,6 +23,9 @@ const SETTINGS: Record<string, [CapabilityName, string] | string> = {
   watchFalseAlarms: ["settings_save", "falseAlarms"],
   watchTellsDoubt: ["settings_save", "mailWhenInDoubt"],
   "agent-keys": ["agent_settings_save", "order"],
+  sharing: ["strategy_share", "strategy"],
+  "kalshi-key":
+    "A Kalshi key never passes through an agent. kalshi_key_read says whether one is saved.",
   sound: DEVICE,
   notifications: DEVICE,
   backgroundAlerts: DEVICE,
@@ -31,6 +34,11 @@ const SETTINGS: Record<string, [CapabilityName, string] | string> = {
   "alert-test": "It plays a sound on the device in front of the person.",
   avatar: "It only shows who is signed in.",
   name: "It only shows who is signed in.",
+  users: ["user_add", "email"],
+  "own-address":
+    "Whoever could change it could sign in as the owner, so no agent can, whoever asks.",
+  "sign-out-everywhere":
+    "It ends the sessions of the person in front of the page, who would not see an agent do it.",
 }
 
 it("has a capability for every setting", () => {
@@ -70,6 +78,7 @@ const PAGES: Record<
     "It is a notice for whoever sets up the server. system_health says what does not run.",
   settings:
     "It says which fields are locked. settings_read has the values, and a page reads those at /api/settings.",
+  shared: { names: ["shared_strategies_list"], reader: "readShared" },
   trading: { names: ["trading_overview"], reader: "readTrading" },
   contract: { names: ["trading_overview"], reader: "readContract" },
   strategies: { names: ["strategies_list"], reader: "readStrategiesPage" },
@@ -93,6 +102,16 @@ const PAGES: Record<
     names: ["lab_overview"],
     reader: "overviewOf",
     loader: "lib/lab/experiments/load.ts",
+  },
+  labSearch: {
+    names: ["search_read"],
+    reader: "readSearch",
+    loader: "lib/lab/search/load.ts",
+  },
+  labGaps: {
+    names: ["gap_scan_read"],
+    reader: "gapScanOf",
+    loader: "lib/lab/gaps/load.ts",
   },
   experiments: {
     names: ["experiments_list"],

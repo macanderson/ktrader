@@ -138,7 +138,11 @@ it("answers the strategies of the Lab, also for one that the catalog does not ha
     told: { found: null },
   })
   // An account without bots gets none of it.
-  getViewer.mockResolvedValue({ userId: "someone", role: "member" })
+  getViewer.mockResolvedValue({
+    userId: "someone",
+    role: "member",
+    accountId: "someones",
+  })
   expect(await told("labStrategies", null)).toEqual({ told: null })
   expect(await told("labStrategy", "learned-odds")).toEqual({ told: null })
 })

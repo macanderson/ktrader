@@ -24,9 +24,9 @@ The session that built this could not reserve a number for a decision record: wh
 
 One `i8g.2xlarge` with Amazon Linux 2023 in the network of `../platform`: 8 processors, 64 GB, one fast disk of
 1,875 GB that comes with the machine. No port is open, there is no SSH key, and ClickHouse listens on 127.0.0.1
-only. The way in is Session Manager. The role lists and reads the tape's and the market's bucket, reads and
-writes the lake, adds files below `rest/v1/` of the tape's bucket for the reference recorder, sends numbers to
-CloudWatch, and is refused every parameter, the bot's keys among them.
+only. The way in is Session Manager. The role lists and reads the tape's and the market's bucket and `lake/v1/` of
+the documents', reads and writes the lake, adds files below `rest/v1/` of the tape's bucket for the reference
+recorder, sends numbers to CloudWatch, and is refused every parameter, the bot's keys among them.
 
 ## Switch it on
 
@@ -52,7 +52,7 @@ the machine (`server/update.sh`), which installs, fetches the list, runs the doo
 (`server/start.sh`): with a `lake rebuild` first when the bucket holds Parquet and the disk is empty. ClickHouse
 restarts only for another version or other settings. Then the checks, a line for each, `pass` or `FAIL`: what
 has to run does, with one loader; the list is the one that was applied; a second loader and a rebuild beside it
-are refused; everything since 30 December 2026 is loaded; `lake health`; the newest row is under 15 minutes old
+are refused; everything since 30 December 2026 is loaded and sorted as this commit sorts; `lake health`; the newest row is under 15 minutes old
 for an hour on end; `lake check 2026-12-31`, and every whole day with `--every-day`; a query over that day of
 all trades within 10 seconds, from the fast disk and from S3; `lake ask` as `author` and as `judge` through
 Session Manager; a sealed row refused to both, by asking for a count; held rows for `judge` alone; the log of
@@ -85,7 +85,10 @@ the loader again. When it fails the loader stays off until one went through.
 Terraform puts that file into the lake's private bucket as `server/sealed.tsv`, and writes its name and hash into the
 plan and the state, never a line. `ktrader-lake-seal` fetches it at every install, before every start of the loader and
 every five minutes. A list with a fault is not taken, the one before stays, and `ktrader-lake-silent` rings.
-**A changed list:** merge it in `ktrader-data`, then `terraform/run.sh lake apply`.
+**A changed list:** merge it in `ktrader-data`, then `terraform/run.sh lake apply`. Files with rows that a new line can
+shut are read by nobody but the loader at once, and come back one by one as the loader has sorted them again, newest
+first. The same holds after an update whose loader sorts better than the one before (`apps/lake/hidden.go`), and the
+check of the backlog waits for it: `SELECT count() FROM lake_load.unsorted` as `loader` says how many are left.
 
 Through the bucket and not through Parameter Store (decision of 1 January 2027, no ADR number: cloud session): the
 machine reads that bucket anyway, and its role goes on without a right to any parameter.
@@ -107,6 +110,7 @@ built from `apps/lake` with `go build .`. The loader's unit `ktrader-lake.servic
 | ---------------------------------------- | ------------------------------------------------------------------------- |
 | `LAKE_BUCKET`                            | Where Parquet goes                                                        |
 | `TAPE_BUCKET`, `MARKET_BUCKET`           | The raw files of Kalshi and of the price sources. `lake load` only reads  |
+| `DOCUMENTS_BUCKET`                       | Our bots' records, below `lake/v1/`. `server/lake.sh` makes the name      |
 | `REGION`, `AWS_REGION`                   | `us-east-2`                                                               |
 | `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` | The login `loader` of ClickHouse                                          |
 | `HOLD_DAYS`                              | For the door only                                                         |
@@ -135,6 +139,13 @@ What the machine asks of the program:
 - `lake load` goes on until it is told to stop. An exit with 78 means a wrong setting, and it is not started again.
 
 `server/heartbeat.sh` asks once a minute, and `tests/boot.sh` fails when the answer has another form.
+
+**Is every day there, and whole?** Two timers answer that for the app's `system_health` (`lake`):
+
+- `ktrader-lake-days`, once an hour: `lake check` of one finished day that nobody has counted yet, the newest first. It
+  reads the day's raw files again, line by line, against the Parquet. The results stay in `/var/lib/ktrader-lake/days/`.
+- `ktrader-lake-state`, every ten minutes: the days that are loaded, the days that were counted and `lake health`, as
+  `lake/health.json` in the app's documents. `apps/web/server/capabilities/lake.ts` says from it what is wrong.
 
 ## Who may ask
 

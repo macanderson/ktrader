@@ -1912,4 +1912,228 @@ ALTER TABLE "ktrader"."predictions" ADD COLUMN "spot_price" double precision;-->
 ALTER TABLE "ktrader"."predictions" ADD COLUMN "spot_venue" text;--> statement-breakpoint
 ALTER TABLE "ktrader"."predictions" ADD COLUMN "spot_ts" timestamp with time zone;`,
   },
+  {
+    tag: "0019_tenants",
+    when: 1798853877599,
+    sql: `CREATE TABLE "ktrader"."strategy_shares" (
+	"account_id" text NOT NULL,
+	"user_id" text NOT NULL,
+	"version_id" text NOT NULL,
+	"shared_ts" timestamp with time zone NOT NULL,
+	"ended_ts" timestamp with time zone,
+	CONSTRAINT "strategy_shares_account_id_user_id_version_id_pk" PRIMARY KEY("account_id","user_id","version_id"),
+	CONSTRAINT "strategy_shares_version" CHECK ("ktrader"."strategy_shares"."version_id" ~ '^[^@]+@[1-9][0-9]*$')
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."strategy_shares" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."user_profiles" (
+	"account_id" text NOT NULL,
+	"user_id" text NOT NULL,
+	"email" text,
+	"first_name" text NOT NULL,
+	"last_name" text NOT NULL,
+	CONSTRAINT "user_profiles_account_id_user_id_pk" PRIMARY KEY("account_id","user_id"),
+	CONSTRAINT "user_profiles_email_form" CHECK ("ktrader"."user_profiles"."email" = lower("ktrader"."user_profiles"."email") and "ktrader"."user_profiles"."email" ~ '^[^[:space:]@]+@[^[:space:]@]+$')
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."user_profiles" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "ktrader"."strategy_shares" ADD CONSTRAINT "strategy_shares_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."strategy_shares" ADD CONSTRAINT "strategy_shares_member" FOREIGN KEY ("account_id","user_id") REFERENCES "ktrader"."members"("account_id","user_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."user_profiles" ADD CONSTRAINT "user_profiles_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."user_profiles" ADD CONSTRAINT "user_profiles_member" FOREIGN KEY ("account_id","user_id") REFERENCES "ktrader"."members"("account_id","user_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "user_profiles_email" ON "ktrader"."user_profiles" USING btree ("email");--> statement-breakpoint
+ALTER TABLE "ktrader"."users" ADD CONSTRAINT "users_one_super_user" CHECK ("ktrader"."users"."role" <> 'owner' or "ktrader"."users"."id" = 'owner');--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."strategy_shares" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."strategy_shares"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."strategy_shares"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."strategy_shares" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."user_profiles" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."user_profiles"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."user_profiles"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."user_profiles" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."strategy_shares" FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE "ktrader"."user_profiles" FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+-- A tenant sees what it was given and what its users are called. It gives itself nothing.
+GRANT SELECT ON "ktrader"."strategy_shares", "ktrader"."user_profiles" TO "ktrader_app";
+--> statement-breakpoint
+GRANT UPDATE ("first_name", "last_name") ON "ktrader"."user_profiles" TO "ktrader_app";
+--> statement-breakpoint
+GRANT SELECT, INSERT, UPDATE, DELETE ON "ktrader"."strategy_shares", "ktrader"."user_profiles" TO "ktrader_operator";
+`,
+  },
+  {
+    tag: "0020_shared_market",
+    when: 1798868370626,
+    sql: `-- What markets paid belongs to nobody, and a tenant's own trades are read together with it:
+-- without these no tenant but the owner's could read the record of its bots. Nobody changes
+-- them with this role, and ktrader's own signals stay closed to it.
+GRANT SELECT ON "ktrader"."outcomes", "ktrader"."market_payouts" TO "ktrader_app";
+`,
+  },
+  {
+    tag: "0021_sign_in",
+    when: 1798870107598,
+    sql: `CREATE TABLE "ktrader"."sign_in_links" (
+	"account_id" text NOT NULL,
+	"link_hash" text NOT NULL,
+	"user_id" text NOT NULL,
+	"browser_hash" text NOT NULL,
+	"created_ts" timestamp with time zone NOT NULL,
+	"expires_ts" timestamp with time zone NOT NULL,
+	"used_ts" timestamp with time zone,
+	"code_hash" text,
+	"code_tries" integer DEFAULT 0 NOT NULL,
+	"done_ts" timestamp with time zone,
+	CONSTRAINT "sign_in_links_account_id_link_hash_pk" PRIMARY KEY("account_id","link_hash"),
+	CONSTRAINT "sign_in_links_hashes" CHECK ("ktrader"."sign_in_links"."link_hash" ~ '^[0-9a-f]{64}$' and "ktrader"."sign_in_links"."browser_hash" ~ '^[0-9a-f]{64}$' and ("ktrader"."sign_in_links"."code_hash" is null or "ktrader"."sign_in_links"."code_hash" ~ '^[0-9a-f]{64}$'))
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."sign_in_links" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "ktrader"."user_access" (
+	"account_id" text NOT NULL,
+	"user_id" text NOT NULL,
+	"invited_ts" timestamp with time zone,
+	"first_ts" timestamp with time zone,
+	"last_ts" timestamp with time zone,
+	"sessions_from_ts" timestamp with time zone,
+	CONSTRAINT "user_access_account_id_user_id_pk" PRIMARY KEY("account_id","user_id")
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."user_access" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "ktrader"."sign_in_links" ADD CONSTRAINT "sign_in_links_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."sign_in_links" ADD CONSTRAINT "sign_in_links_member" FOREIGN KEY ("account_id","user_id") REFERENCES "ktrader"."members"("account_id","user_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."user_access" ADD CONSTRAINT "user_access_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "ktrader"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "ktrader"."user_access" ADD CONSTRAINT "user_access_member" FOREIGN KEY ("account_id","user_id") REFERENCES "ktrader"."members"("account_id","user_id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE UNIQUE INDEX "sign_in_links_hash" ON "ktrader"."sign_in_links" USING btree ("link_hash");--> statement-breakpoint
+CREATE INDEX "sign_in_links_browser" ON "ktrader"."sign_in_links" USING btree ("browser_hash");--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."sign_in_links" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."sign_in_links"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."sign_in_links"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."sign_in_links" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."user_access" AS PERMISSIVE FOR ALL TO "ktrader_app" USING ("ktrader"."user_access"."account_id" = (select nullif(current_setting('app.account_id', true), ''))) WITH CHECK ("ktrader"."user_access"."account_id" = (select nullif(current_setting('app.account_id', true), '')));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."user_access" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."sign_in_links" FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+ALTER TABLE "ktrader"."user_access" FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+-- Whether a session still counts is asked as the tenant. A tenant changes neither of the two.
+GRANT SELECT ON "ktrader"."sign_in_links", "ktrader"."user_access" TO "ktrader_app";
+--> statement-breakpoint
+GRANT SELECT, INSERT, UPDATE, DELETE ON "ktrader"."sign_in_links", "ktrader"."user_access" TO "ktrader_operator";
+`,
+  },
+  {
+    tag: "0022_kalshi_key_facts",
+    when: 1798870130207,
+    sql: `ALTER TABLE "ktrader"."trading_connections" ADD COLUMN "key_type" text;--> statement-breakpoint
+ALTER TABLE "ktrader"."trading_connections" ADD COLUMN "key_hint" text;--> statement-breakpoint
+ALTER TABLE "ktrader"."trading_connections" ADD COLUMN "added_ts" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "ktrader"."trading_connections" ADD CONSTRAINT "trading_connections_key_type" CHECK ("ktrader"."trading_connections"."key_type" in ('ed25519', 'rsa'));--> statement-breakpoint
+-- A tenant reads what its key is, and still not the key: \`encrypted_key\` stays out of this list.
+GRANT SELECT ("key_type", "key_hint", "added_ts") ON "ktrader"."trading_connections" TO "ktrader_app";
+`,
+  },
+  {
+    tag: "0023_strategy_offers",
+    when: 1798870246646,
+    sql: `CREATE TABLE "ktrader"."strategy_offers" (
+	"version_id" text PRIMARY KEY NOT NULL,
+	"name" text NOT NULL,
+	"explanation" text NOT NULL,
+	"rule" jsonb NOT NULL,
+	"rule_hash" text NOT NULL,
+	"results" jsonb,
+	"for_all_ts" timestamp with time zone,
+	"updated_ts" timestamp with time zone NOT NULL,
+	CONSTRAINT "strategy_offers_version" CHECK ("ktrader"."strategy_offers"."version_id" ~ '^[^@]+@[1-9][0-9]*$'),
+	CONSTRAINT "strategy_offers_hash" CHECK ("ktrader"."strategy_offers"."rule_hash" ~ '^[0-9a-f]{64}$'),
+	CONSTRAINT "strategy_offers_words" CHECK (btrim("ktrader"."strategy_offers"."name") <> '' and btrim("ktrader"."strategy_offers"."explanation") <> '')
+);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."strategy_offers" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE POLICY "account" ON "ktrader"."strategy_offers" AS PERMISSIVE FOR SELECT TO "ktrader_app" USING ((select nullif(current_setting('app.account_id', true), '')) is not null and ("ktrader"."strategy_offers"."for_all_ts" is not null or exists (select 1 from "ktrader"."strategy_shares" where "ktrader"."strategy_shares"."version_id" = "ktrader"."strategy_offers"."version_id" and "ktrader"."strategy_shares"."account_id" = (select nullif(current_setting('app.account_id', true), '')) and "ktrader"."strategy_shares"."ended_ts" is null)));--> statement-breakpoint
+CREATE POLICY "operator" ON "ktrader"."strategy_offers" AS PERMISSIVE FOR ALL TO "ktrader_operator" USING (true) WITH CHECK (true);
+--> statement-breakpoint
+ALTER TABLE "ktrader"."strategy_offers" FORCE ROW LEVEL SECURITY;
+--> statement-breakpoint
+-- A tenant reads what was shared with it in words, what it made, and the hash by which its bot knows the rule.
+-- Not the rule itself: a query for that is refused.
+GRANT SELECT ("version_id", "name", "explanation", "rule_hash", "results", "for_all_ts", "updated_ts") ON "ktrader"."strategy_offers" TO "ktrader_app";
+--> statement-breakpoint
+GRANT SELECT, INSERT, UPDATE, DELETE ON "ktrader"."strategy_offers" TO "ktrader_operator";
+`,
+  },
+  {
+    tag: "0024_factory_ledger",
+    when: 1798888041662,
+    sql: `CREATE TABLE "ktrader"."factory_ledger" (
+	"place" integer PRIMARY KEY NOT NULL,
+	"id" text NOT NULL,
+	"rev" integer NOT NULL,
+	"ts" timestamp with time zone NOT NULL,
+	"kind" text NOT NULL,
+	"state" text NOT NULL,
+	"body" jsonb NOT NULL,
+	"by" text NOT NULL,
+	"cost" bigint,
+	"usage" bigint,
+	"prev_hash" text NOT NULL,
+	"hash" text NOT NULL,
+	CONSTRAINT "factory_ledger_kind" CHECK ("ktrader"."factory_ledger"."kind" in ('idea', 'freeze', 'reading', 'verdict', 'scan', 'plant', 'lesson', 'ticket')),
+	CONSTRAINT "factory_ledger_spent" CHECK ("ktrader"."factory_ledger"."cost" >= 0 and "ktrader"."factory_ledger"."usage" >= 0)
+);
+--> statement-breakpoint
+CREATE TABLE "ktrader"."factory_link" (
+	"from_id" text NOT NULL,
+	"to_id" text NOT NULL,
+	"how" text NOT NULL,
+	CONSTRAINT "factory_link_from_id_to_id_how_pk" PRIMARY KEY("from_id","to_id","how"),
+	CONSTRAINT "factory_link_how" CHECK ("ktrader"."factory_link"."how" in ('came_from', 'tested_by', 'killed_by', 'rests_on', 'same_trades'))
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX "factory_ledger_rev" ON "ktrader"."factory_ledger" USING btree ("id","rev");--> statement-breakpoint
+CREATE INDEX "factory_ledger_ts" ON "ktrader"."factory_ledger" USING btree ("ts");--> statement-breakpoint
+CREATE INDEX "factory_link_to" ON "ktrader"."factory_link" USING btree ("to_id");--> statement-breakpoint
+
+-- The ledger of the factory: what it tried, what came of it and what it is at. A row follows on the
+-- newest one, and a thing gets its next revision. Whoever writes works the hashes out
+-- (packages/core/src/factory/ledger-chain.ts). Here only the links of the chain are checked.
+CREATE FUNCTION "ktrader"."guard_factory_ledger"() RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $$
+DECLARE
+	last record;
+	known record;
+BEGIN
+	SELECT place, ts, hash INTO last FROM ktrader.factory_ledger ORDER BY place DESC LIMIT 1;
+	IF NEW.place <> coalesce(last.place, 0) + 1
+		OR NEW.prev_hash <> coalesce(last.hash, repeat('0', 64))
+		OR NEW.ts < last.ts
+		OR NEW.hash !~ '^[0-9a-f]{64}$'
+	THEN
+		RAISE EXCEPTION 'row % does not follow on the newest row of the ledger', NEW.place
+			USING ERRCODE = 'check_violation', CONSTRAINT = 'factory_ledger_follows';
+	END IF;
+	SELECT rev, kind INTO known FROM ktrader.factory_ledger WHERE id = NEW.id ORDER BY rev DESC LIMIT 1;
+	IF NEW.rev <> coalesce(known.rev, 0) + 1 OR NEW.kind <> coalesce(known.kind, NEW.kind) THEN
+		RAISE EXCEPTION 'row % is not the next revision of %', NEW.place, NEW.id
+			USING ERRCODE = 'check_violation', CONSTRAINT = 'factory_ledger_next';
+	END IF;
+	RETURN NEW;
+END $$;
+--> statement-breakpoint
+CREATE TRIGGER "follows" BEFORE INSERT ON "ktrader"."factory_ledger" FOR EACH ROW EXECUTE FUNCTION "ktrader"."guard_factory_ledger"();
+--> statement-breakpoint
+CREATE TRIGGER "only_added_to" BEFORE UPDATE OR DELETE ON "ktrader"."factory_ledger" FOR EACH ROW EXECUTE FUNCTION "ktrader"."refuse_change"();
+--> statement-breakpoint
+CREATE TRIGGER "never_emptied" BEFORE TRUNCATE ON "ktrader"."factory_ledger" FOR EACH STATEMENT EXECUTE FUNCTION "ktrader"."refuse_change"();
+--> statement-breakpoint
+CREATE TRIGGER "only_added_to" BEFORE UPDATE OR DELETE ON "ktrader"."factory_link" FOR EACH ROW EXECUTE FUNCTION "ktrader"."refuse_change"();
+--> statement-breakpoint
+CREATE TRIGGER "never_emptied" BEFORE TRUNCATE ON "ktrader"."factory_link" FOR EACH STATEMENT EXECUTE FUNCTION "ktrader"."refuse_change"();
+--> statement-breakpoint
+
+-- \`ktrader_runtime\` gets every right on a new table by default (scripts/logins.sql). The roles for
+-- customers and for operators get none: this belongs to no account.
+REVOKE ALL ON "ktrader"."factory_ledger", "ktrader"."factory_link" FROM "ktrader_runtime";
+--> statement-breakpoint
+GRANT SELECT, INSERT ON "ktrader"."factory_ledger", "ktrader"."factory_link" TO "ktrader_runtime";
+`,
+  },
 ]

@@ -3,8 +3,10 @@ import { describe, expect, it } from "vitest"
 import {
   carriesJobSecret,
   isAccessKey,
+  makeMemberSession,
   makeSession,
   needsSecureCookie,
+  readSession,
   sameText,
   SESSION_COOKIE,
   SESSION_MS,
@@ -243,6 +245,62 @@ describe("needsSecureCookie", () => {
         request("http://localhost:3000/api", { "x-forwarded-proto": "https" })
       )
     ).toBe(true)
+  })
+})
+
+describe("a member's session", () => {
+  const WHO = { accountId: "tenant-a", userId: "user-a" }
+  const made = (who = WHO, until = LATER) =>
+    makeMemberSession(MADE_UP_KEY, who, until)
+
+  it("says which tenant and which user, and is nobody else's", async () => {
+    expect(await readSession(MADE_UP_KEY, await made(), NOW)).toEqual({
+      who: "member",
+      ...WHO,
+      sinceTs: NOW,
+    })
+    const owners = await makeSession(MADE_UP_KEY, LATER)
+    expect(await readSession(MADE_UP_KEY, owners, NOW)).toEqual({
+      who: "owner",
+      sinceTs: NOW,
+    })
+  })
+
+  it("is never the owner's", async () => {
+    expect(await verifySession(MADE_UP_KEY, await made(), NOW)).toBe(false)
+    for (const who of [
+      { ...WHO, accountId: "owner" },
+      { ...WHO, userId: "owner" },
+      { ...WHO, accountId: "a.b" },
+      { ...WHO, userId: "" },
+      { ...WHO, accountId: "a/../owner" },
+    ])
+      await expect(made(who), JSON.stringify(who)).rejects.toThrow()
+  })
+
+  it("is refused once it is over, or with any part changed", async () => {
+    const session = await made()
+    const [version = "", tenant = "", user = "", until = "", sign = ""] =
+      session.split(".")
+    const owners = (await makeSession(MADE_UP_KEY, LATER)).split(".")
+    expect(await readSession(MADE_UP_KEY, session, LATER)).toBeNull()
+    expect(await readSession(OTHER_MADE_UP_KEY, session, NOW)).toBeNull()
+    for (const parts of [
+      [version, "tenant-b", user, until, sign],
+      [version, "owner", user, until, sign],
+      [version, tenant, "user-b", until, sign],
+      [version, tenant, "owner", until, sign],
+      [version, tenant, user, String(LATER + 1), sign],
+      [version, tenant, user, until, owners[2] ?? ""],
+      ["v1", until, sign],
+      ["v1", tenant, user, until, sign],
+      [version, until, sign],
+      [version, tenant, user, until, ""],
+    ])
+      expect(
+        await readSession(MADE_UP_KEY, parts.join("."), NOW),
+        parts.join(".")
+      ).toBeNull()
   })
 })
 
