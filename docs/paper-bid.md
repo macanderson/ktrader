@@ -49,15 +49,16 @@ bid in the book its sender would have traded with us. The **count with offers** 
 fill the part that is still open after them (`withOffered`), so a contract of a bid counts once. Offers take
 nothing from the strict count, which decides when a bid ends and what the limit of a day still allows.
 
-| Case                                     | What counts as `offered`                               |
-| ---------------------------------------- | ------------------------------------------------------ |
-| The offer was there when the bid arrived | Nothing: the bid is refused                            |
-| Several offers                           | Their sum, up to what the bid has open                 |
-| Made smaller, taken away, sent again     | Only the growth over the most ever offered to this bid |
-| A trade takes the offer later            | That trade is a buy and fills no bid                   |
-| A book sent anew                         | Nothing new in it: nobody knows when it came           |
-| Messages were missed                     | The bid ends there, and nothing later counts           |
-| The cancel is on its way                 | Offers count until it arrives, as trades do            |
+| Case                                     | What counts as `offered`                                                |
+| ---------------------------------------- | ----------------------------------------------------------------------- |
+| The offer was there when the bid arrived | Nothing: the bid is refused                                             |
+| Several offers                           | Their sum, up to what the bid has open                                  |
+| Made smaller, taken away, sent again     | Only the growth over the most ever offered to this bid                  |
+| Our bid moves, and the offer follows it  | Again, for the new bid: the count with offers can hold one seller twice |
+| A trade takes the offer later            | That trade is a buy and fills no bid                                    |
+| A book sent anew                         | Nothing new in it: nobody knows when it came                            |
+| Messages were missed                     | The bid ends there, and nothing later counts                            |
+| The cancel is on its way                 | Offers count until it arrives, as trades do                             |
 
 Every change of a book is looked at, so an offer that is gone after a moment counts too. While a book is crossed it is not read.
 
