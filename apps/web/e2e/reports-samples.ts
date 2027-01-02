@@ -52,7 +52,9 @@ const transfer = (
   method: string,
   state: LedgerTransfer["state"] = "done"
 ): LedgerTransfer => ({
-  ...{ id, kind, ts, amount: dollars * DOLLAR, fee: 0, method, state },
+  ...{ id, kind, ts, amount: dollars * DOLLAR, method, state },
+  // A deposit by card costs two percent, as at Kalshi.
+  fee: kind === "deposit" && method === "debit" ? dollars * 0.02 * DOLLAR : 0,
 })
 
 function account(now: number): AccountLedger {
@@ -129,7 +131,7 @@ function account(now: number): AccountLedger {
       } else if (!isOpen) {
         if (ago <= LISTED_DAYS)
           settlements.push({
-            ...{ ticker, ts: closeTs + MINUTE, result, fee: 0 },
+            ...{ ticker, ts: closeTs + MINUTE, result },
             paid: wins ? qty * 10_000 : 0,
           })
         else ends[ticker] = { result, ts: closeTs + MINUTE }

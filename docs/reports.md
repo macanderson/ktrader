@@ -54,6 +54,12 @@ minute, so a change of the days or of a choice asks Kalshi nothing.
   over all exchanges and subaccounts together. Only a transfer that arrived moves cash. What
   the lists do not explain of today's cash is shown as one amount (`unexplained`) and is in
   every balance, so a gap in Kalshi's lists shows as a number and not as a wrong balance.
+- **Fees** are on the fills alone. A settlement's `fee_cost` repeats the fees of its market's
+  fills and is not read: counted, every fee is in the cash twice.
+- **A deposit** arrives less its fee (`depositFees`). Kalshi does not document this. It is how
+  the rebuilt cash of an account with many card deposits came out at zero wherever the account
+  was empty. No withdrawal with a fee was seen, so that fee is shown and not taken off. When an
+  account shows otherwise, `unexplained` says by how much.
 - **Against the period before**: each number to watch is held against the same number of days
   right before the period (`pulseOf` in `packages/core/src/records/pulse.ts`). A period that
   begins with the account has nothing to be held against.

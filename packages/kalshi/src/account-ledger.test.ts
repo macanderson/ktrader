@@ -66,7 +66,7 @@ describe("the whole ledger of the account at Kalshi", () => {
     ])
   })
 
-  it("reads what a market paid and what Kalshi took for it", async () => {
+  it("reads what a market paid, and not the fees of its fills a second time", async () => {
     const { rest } = listsOf({
       "/portfolio/settlements": [
         {
@@ -85,12 +85,11 @@ describe("the whole ledger of the account at Kalshi", () => {
     expect(await readSettlementsEver(rest)).toEqual([
       {
         ...{ ticker: "KXBTC15M-A", result: "yes", held: 10 * CONTRACT },
-        ...{ paid: 10 * DOLLAR, fee: 0.05 * DOLLAR },
-        ts: Date.UTC(2026, 11, 30, 17, 15),
+        ...{ paid: 10 * DOLLAR, ts: Date.UTC(2026, 11, 30, 17, 15) },
       },
       {
         ...{ ticker: "KXBTC15M-B", result: "no", held: 4 * CONTRACT },
-        ...{ paid: 0, fee: 0, ts: Date.UTC(2026, 11, 30, 17, 30) },
+        ...{ paid: 0, ts: Date.UTC(2026, 11, 30, 17, 30) },
       },
     ])
   })

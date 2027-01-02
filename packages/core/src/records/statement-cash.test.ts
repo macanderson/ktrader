@@ -40,7 +40,7 @@ describe("the cash of an account, line by line", () => {
         settlements: [
           {
             ...{ ticker: "KXBTC15M-A", ts: at(15), result: "yes" },
-            ...{ paid: 10 * DOLLAR, fee: 0 },
+            paid: 10 * DOLLAR,
           },
         ],
         cash: 105_930_000,
@@ -134,7 +134,7 @@ describe("the cash of an account, line by line", () => {
     const { lines, unexplained } = cashLinesOf(
       ledgerOf({
         transfers: [
-          transfer({ id: "a" }),
+          transfer({ id: "a", fee: 2 * DOLLAR }),
           transfer({ id: "b", ts: at(-50), state: "waiting" }),
           transfer({
             ...{ id: "c", kind: "withdrawal", ts: at(-40) },
@@ -153,33 +153,34 @@ describe("the cash of an account, line by line", () => {
             amount: 5 * DOLLAR,
           }),
         ],
-        cash: 76 * DOLLAR,
+        cash: 74 * DOLLAR,
       })
     )
     expect(lines.map(({ id, cash }) => [id, cash])).toEqual([
-      ["a", 100 * DOLLAR],
+      // A deposit arrives less its fee. A withdrawal's fee is not taken off the cash.
+      ["a", 98 * DOLLAR],
       ["b", 0],
       ["c", -30 * DOLLAR],
       ["d", 0],
       ["e", 5 * DOLLAR],
     ])
-    expect(lines.at(-1)?.balance).toBe(76 * DOLLAR)
+    expect(lines.at(-1)?.balance).toBe(74 * DOLLAR)
     expect(unexplained).toBe(1 * DOLLAR)
   })
 
-  it("takes the amount that the exchange names for a settlement, and its fee off it", () => {
+  it("works out what a settlement paid when the exchange names no amount", () => {
     const { lines } = cashLinesOf(
       ledgerOf({
         fills: [fill({})],
         settlements: [
           {
             ...{ ticker: "KXBTC15M-A", ts: at(15), result: 2_500 },
-            ...{ paid: null, fee: 0.05 * DOLLAR },
+            paid: null,
           },
         ],
       })
     )
     // A market that ended in between pays 25 cents for each YES.
-    expect(lines[1]?.cash).toBe(2.5 * DOLLAR - 0.05 * DOLLAR)
+    expect(lines[1]).toMatchObject({ cash: 2.5 * DOLLAR, fee: 0 })
   })
 })

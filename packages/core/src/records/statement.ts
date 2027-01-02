@@ -68,7 +68,10 @@ export interface StatementCash {
   /** Before the first line of the period and after its last. Null when today's cash is not known. */
   opening: Micros | null
   closing: Micros | null
+  /** What was sent, before `depositFees`. */
   deposits: Micros
+  /** What the way of paying took off the deposits before they arrived. */
+  depositFees: Micros
   withdrawals: Micros
   credits: Micros
   /** What fills and settlements did to the cash together, fees taken off. Below zero when more was paid than came back. */
@@ -190,6 +193,11 @@ function cashOf(
   const market = period.filter(
     ({ kind }) => kind === "trade" || kind === "settlement"
   )
+  const depositFees = sum(
+    period
+      .filter((l) => l.kind === "deposit" && l.state === "done")
+      .map(({ fee }) => fee)
+  )
   const closing =
     ledger.cash === null
       ? null
@@ -198,7 +206,8 @@ function cashOf(
     opening:
       closing === null ? null : closing - sum(period.map(({ cash }) => cash)),
     closing,
-    deposits: moved("deposit"),
+    deposits: moved("deposit") + depositFees,
+    depositFees,
     withdrawals: moved("withdrawal"),
     credits: moved("credit"),
     trading: sum(market.map(({ cash }) => cash)),

@@ -145,6 +145,8 @@ export const statementReaders: Pick<Readers, "account_statement"> = {
       cash: cash && {
         balanceAtStartDollars: inDollars(cash.opening),
         depositsDollars: inDollars(cash.deposits),
+        // Taken off the deposits before they arrived.
+        depositFeesDollars: inDollars(cash.depositFees),
         withdrawalsDollars: inDollars(cash.withdrawals),
         creditsDollars: inDollars(cash.credits),
         tradesAndPaidMarketsDollars: inDollars(cash.trading),

@@ -41,11 +41,11 @@ const LEDGER: AccountLedger = {
   settlements: [
     {
       ...{ ticker: "KXBTC15M-A", ts: noon(29, 15), result: "yes" },
-      ...{ paid: 10 * DOLLAR, fee: 0 },
+      paid: 10 * DOLLAR,
     },
     {
       ...{ ticker: "KXBTC15M-B", ts: noon(30, 15), result: "no" },
-      ...{ paid: 0, fee: 0 },
+      paid: 0,
     },
   ],
   ends: { "KXETH15M-D": { result: "no", ts: noon(30, 15) } },
@@ -128,7 +128,7 @@ describe("the statement of a period", () => {
     const made = statementOf(LEDGER, { ...DAY, manual: false, balances: true })
     expect(made.cash).toEqual({
       ...{ opening: 106 * DOLLAR, closing: 110.5 * DOLLAR },
-      ...{ deposits: 0, withdrawals: 0, credits: 0 },
+      ...{ deposits: 0, depositFees: 0, withdrawals: 0, credits: 0 },
       ...{ trading: 4.5 * DOLLAR, fees: 0.1 * DOLLAR, unexplained: 0 },
     })
     expect(made.ledger?.map(({ kind }) => kind)).toEqual([
@@ -152,6 +152,25 @@ describe("the statement of a period", () => {
     })
     expect(made.pulse.before).toBeNull()
     expect(made.stats.net).toBe(10.5 * DOLLAR)
+  })
+
+  it("names what a deposit lost on its way in, so that the cash adds up", () => {
+    const made = statementOf(
+      {
+        ...LEDGER,
+        transfers: LEDGER.transfers.map((one) => ({ ...one, fee: 2 * DOLLAR })),
+        cash: (LEDGER.cash ?? 0) - 2 * DOLLAR,
+      },
+      { from: null, to: "2026-12-31", manual: true, balances: true }
+    )
+    expect(made.cash).toMatchObject({
+      ...{ opening: 0, deposits: 100 * DOLLAR, depositFees: 2 * DOLLAR },
+      ...{ trading: 10.5 * DOLLAR, closing: 108.5 * DOLLAR, unexplained: 0 },
+    })
+    expect(made.ledger?.[0]).toMatchObject({
+      ...{ kind: "deposit", amount: 100 * DOLLAR, fee: 2 * DOLLAR },
+      ...{ cash: 98 * DOLLAR, balance: 98 * DOLLAR },
+    })
   })
 
   it("leaves nothing out when the exchange cannot say who placed an order", () => {

@@ -42,8 +42,8 @@ export interface LedgerSettlement {
   ts: number
   /** Null when the exchange does not say. */
   result: Ending | null
+  /** Fees are on the fills alone: a settlement takes none. */
   paid: Micros | null
-  fee: Micros
 }
 
 /** How a market ended and when, as the exchange publishes it for everybody. */
@@ -62,8 +62,9 @@ export interface LedgerTransfer {
   /** Above zero. */
   amount: Micros
   /**
-   * What the way of paying cost. Shown, and never taken off the cash: Kalshi does not
-   * document whether it comes out of the account or out of the amount.
+   * What the way of paying cost. A deposit arrives less its fee: with that, the cash of an
+   * account came out at zero at the same place day after day (119 deposits by card,
+   * 2 January 2027). No withdrawal with a fee was seen yet, so one is shown and not taken off.
    */
   fee: Micros
   /** The way of paying, or the reason of a credit. */
@@ -192,14 +193,15 @@ export function cashLinesOf(ledger: AccountLedger): CashLines {
         )
 
   const settled = new Set<string>()
-  ledger.settlements.forEach(({ ticker, ts, result, paid, fee }, at) => {
+  ledger.settlements.forEach(({ ticker, ts, result, paid }, at) => {
     const first = !settled.has(ticker)
     settled.add(ticker)
     lines.push({
-      ...{ kind: "settlement", id: `${ticker}:${at}`, ticker, ts, result, fee },
+      ...{ kind: "settlement", id: `${ticker}:${at}`, ticker, ts, result },
+      fee: 0,
       // A market that the exchange lists twice is two subaccounts: each row has its own amount.
       held: first ? netOf(ticker) : 0,
-      cash: (paid ?? (first ? payOf(ticker, result) : 0)) - fee,
+      cash: paid ?? (first ? payOf(ticker, result) : 0),
       balance: null,
     })
   })
@@ -218,10 +220,15 @@ export function cashLinesOf(ledger: AccountLedger): CashLines {
     })
   }
   for (const { id, kind, ts, amount, fee, method, state } of ledger.transfers) {
-    const sign = kind === "withdrawal" ? -1 : 1
+    const moved =
+      kind === "withdrawal"
+        ? -amount
+        : kind === "deposit"
+          ? amount - fee
+          : amount
     lines.push({
       ...{ kind, id, ts, amount, fee, method, state },
-      cash: state === "done" ? sign * amount : 0,
+      cash: state === "done" ? moved : 0,
       balance: null,
     })
   }

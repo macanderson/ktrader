@@ -108,7 +108,16 @@ export function Cash({ cash }: { cash: NonNullable<Statement["cash"]> }) {
     >
       <StatRow>
         <StatTile label="Balance at the start" value={money(cash.opening)} />
-        <StatTile label="Deposits" value={dollars(cash.deposits)} />
+        <StatTile
+          label="Deposits"
+          value={dollars(cash.deposits)}
+          note={
+            cash.depositFees > 0
+              ? `${dollars(cash.depositFees)} of it fees`
+              : undefined
+          }
+          explain="What you sent to Kalshi. A fee for the way of paying comes out of it before it arrives."
+        />
         <StatTile label="Withdrawals" value={dollars(cash.withdrawals)} />
         <StatTile label="Credits" value={dollars(cash.credits)} />
         <StatTile

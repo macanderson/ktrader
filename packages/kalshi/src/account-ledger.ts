@@ -90,26 +90,23 @@ export const readOrderNamesEver = (
     { fromTs, signal }
   )
 
-/** A settlement with what Kalshi took for it, which is nothing on most markets. */
-export type PaidSettlement = Settlement & { fee: Micros }
-
 /**
  * What every market paid that the account held to the end. Kalshi moves old ones to a list
  * of another form (`/historical/positions`), which is not read: the statement works the
  * payment of those out of the fills and the market's result.
+ *
+ * A row's `fee_cost` is no charge of the settlement: it repeats the fees of the market's
+ * fills (the same sum in all 393 markets of an account, 2 January 2027), so it is not read.
  */
 export async function readSettlementsEver(
   rest: ReadOnlyRest,
   signal?: AbortSignal
-): Promise<PaidSettlement[]> {
+): Promise<Settlement[]> {
   const rows = await rest.list("/portfolio/settlements", "settlements", {
     query: { limit: 1_000 },
     signal,
   })
-  return rows.map((row) => ({
-    ...settlementFrom(row),
-    fee: optional(readMoney, row, "fee_cost") ?? 0,
-  }))
+  return rows.map(settlementFrom)
 }
 
 /** How far a payment got. `returned` is a deposit that the bank took back. */

@@ -356,6 +356,7 @@ export async function statementPdf(
     sheet.pairs([
       ["Balance at the start", money(cash.opening)],
       ["Deposits", dollars(cash.deposits)],
+      ["Fees taken off deposits", dollars(cash.depositFees)],
       ["Withdrawals", dollars(cash.withdrawals)],
       ["Credits", dollars(cash.credits)],
       ["Trades and markets that paid", signedDollars(cash.trading)],

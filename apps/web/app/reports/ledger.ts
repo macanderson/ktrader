@@ -135,8 +135,8 @@ export async function readLedger(
       ...{ maker: fill.maker, ts: fill.ts, subaccount: fill.subaccount },
       by: placedBy(fill),
     })),
-    settlements: settlements.map(({ ticker, ts, result, paid, fee }) => ({
-      ...{ ticker, ts, result, paid, fee },
+    settlements: settlements.map(({ ticker, ts, result, paid }) => ({
+      ...{ ticker, ts, result, paid },
     })),
     ends: await readEnds(sources, unsettled),
     transfers: [...transfers.map(transferOf), ...credits.map(creditOf)],
