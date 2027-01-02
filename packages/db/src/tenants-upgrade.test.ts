@@ -37,7 +37,13 @@ const BEFORE = MIGRATIONS.slice(
   0,
   MIGRATIONS.findIndex(({ tag }) => tag.endsWith("_tenants"))
 )
-const MADE = ["strategy_offers", "strategy_shares", "user_profiles"]
+const MADE = [
+  "sign_in_links",
+  "strategy_offers",
+  "strategy_shares",
+  "user_access",
+  "user_profiles",
+]
 
 let test: TestDatabase
 let owner: Viewer

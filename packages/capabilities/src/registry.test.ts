@@ -58,6 +58,11 @@ const CHANGES = [
   "issue_create",
   "issue_update",
   "issue_comment",
+  "user_add",
+  "user_invite_again",
+  "user_rename",
+  "user_switch_off",
+  "user_switch_on",
 ]
 
 it("knows what changes something", () => {
@@ -102,6 +107,11 @@ const WITHOUT_WHY: Readonly<Record<string, string>> = {
     "is a text for people and agents, and changes nothing that trades",
   issue_update: "changes a text, and nothing that trades",
   issue_comment: "is a text, and changes nothing that trades",
+  user_add: "is the owner's own request, and changes nothing that trades",
+  user_invite_again: "sends a mail once more",
+  user_rename: "a name changes nothing else",
+  user_switch_off: "is the owner's own request",
+  user_switch_on: "is the owner's own request",
 }
 
 it("asks for the reason and the expected result of every change to a bot, a strategy or a setting", () => {

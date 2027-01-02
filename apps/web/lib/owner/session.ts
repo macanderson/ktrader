@@ -3,8 +3,9 @@
  * deployment can work out. `v1` is the owner's. `v2` is a member's and names the tenant and the
  * user, so neither can be exchanged without breaking the signature.
  *
- * Nothing is stored on the server. The signing key is derived from the access
- * key, so a new access key ends every session at once. Hashing and signing use
+ * No session is stored on the server. The signing key is derived from the access
+ * key, so a new access key ends every session at once. "Sign out everywhere" keeps one moment
+ * for each user: a session that began before it is over (`sinceTs`). Hashing and signing use
  * Web Crypto, which the proxy and the route handlers both have. Time is an
  * argument.
  */
@@ -107,7 +108,12 @@ export async function verifySession(
 
 /** Whom a session names. */
 export type Session =
-  { who: "owner" } | { who: "member"; accountId: string; userId: string }
+  | {
+      who: "owner"
+      /** When it began, epoch ms. Not there without a cookie: no lock, or a token of a program. */
+      sinceTs?: number
+    }
+  | { who: "member"; accountId: string; userId: string; sinceTs: number }
 
 /**
  * The value of the cookie of a member: `v2.<tenant>.<user>.<expiry>.<signature>`. Whoever calls
@@ -143,7 +149,8 @@ export async function readSession(
   cookie: string | null | undefined,
   now: number
 ): Promise<Session | null> {
-  if (await verifySession(accessKey, cookie, now)) return { who: "owner" }
+  if (await verifySession(accessKey, cookie, now))
+    return { who: "owner", sinceTs: Number(cookie?.split(".")[1]) - SESSION_MS }
   if (accessKey === "" || !cookie || cookie.length > LONGEST_COOKIE) return null
   const [version, accountId = "", userId = "", expiry = "", , ...more] =
     cookie.split(".")
@@ -157,7 +164,7 @@ export async function readSession(
     await makeMemberSession(accessKey, { accountId, userId }, expiresAt)
   )
   return isSigned && now < expiresAt
-    ? { who: "member", accountId, userId }
+    ? { who: "member", accountId, userId, sinceTs: expiresAt - SESSION_MS }
     : null
 }
 
@@ -188,12 +195,8 @@ export function sessionCookie(value: string, secure: boolean): string {
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"])
 
-/**
- * Whether the cookie of this request has to be marked `Secure`. Always, except
- * for plain http to a developer's own machine, where such a cookie would never
- * come back.
- */
-export function needsSecureCookie(request: Request): boolean {
+/** How a request came in from outside, also behind a load balancer. */
+function wayOf(request: Request): { protocol: string; isLocal: boolean } {
   const url = new URL(request.url)
   const forwarded = request.headers.get("x-forwarded-proto")
   const protocol =
@@ -205,7 +208,23 @@ export function needsSecureCookie(request: Request): boolean {
     url.host
   const name = host.trim().toLowerCase().replace(/:\d+$/, "")
   const isLocal = LOCAL_HOSTS.has(name) || name.endsWith(".localhost")
+  return { protocol, isLocal }
+}
+
+/**
+ * Whether the cookie of this request has to be marked `Secure`. Always, except
+ * for plain http to a developer's own machine, where such a cookie would never
+ * come back.
+ */
+export function needsSecureCookie(request: Request): boolean {
+  const { protocol, isLocal } = wayOf(request)
   return !(protocol === "http" && isLocal)
+}
+
+/** Whether others on the way could read what was sent: plain http from another machine. */
+export function comesInTheOpen(request: Request): boolean {
+  const { protocol, isLocal } = wayOf(request)
+  return protocol === "http" && !isLocal
 }
 
 /** Whether a request carries the secret of the scheduled jobs, the way Vercel sends it. */

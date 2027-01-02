@@ -119,6 +119,7 @@ const REFUSED: Record<string, [table: Table | PlatformTable, change: Row]> = {
   ],
   trading_connections_state: ["trading_connections", { state: "'gone'" }],
   trading_connections_key: ["trading_connections", { encrypted_key: "null" }],
+  trading_connections_key_type: ["trading_connections", { key_type: "'dsa'" }],
   experiments_id: ["experiments", { id: "'Sample exit'" }],
   experiments_subject: ["experiments", { subject: "'sample-'" }],
   experiments_status: ["experiments", { status: "'finished'" }],
@@ -170,6 +171,7 @@ const REFUSED: Record<string, [table: Table | PlatformTable, change: Row]> = {
   strategy_offers_version: ["strategy_offers", { version_id: "'above-98'" }],
   strategy_offers_hash: ["strategy_offers", { rule_hash: "'F'" }],
   strategy_offers_words: ["strategy_offers", { name: "' '" }],
+  sign_in_links_hashes: ["sign_in_links", { link_hash: "'a link'" }],
   strategy_shares_version: ["strategy_shares", { version_id: "'above-98'" }],
   experiment_strategies_role: ["experiment_strategies", { role: "'likes'" }],
 }

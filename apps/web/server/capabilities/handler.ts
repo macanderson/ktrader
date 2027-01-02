@@ -14,6 +14,7 @@ import type { Viewer } from "@ktrader/db"
 
 import type { Answer } from "../http"
 import type { AgentGiver } from "../record/giver"
+import type { AskedWords } from "./asked-words"
 import type { Tools } from "./tools"
 import type { WebVisit } from "./web"
 
@@ -24,6 +25,8 @@ export interface Context {
   over?: AbortSignal
   /** What one answer in the chat may still do on the web. A program that calls by itself has none. */
   web?: WebVisit
+  /** What the owner wrote in the chat, for the changes that only their own words may cause. */
+  words?: AskedWords
 }
 /** Whoever makes a change says how it was asked for, so that it is told later. */
 export interface ChangeContext extends Context {

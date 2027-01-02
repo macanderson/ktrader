@@ -34,6 +34,11 @@ export const ON_RECORD = [
   "strategy_share",
   "shared_strategy_start",
   "shared_strategy_stop",
+  "user_add",
+  "user_invite_again",
+  "user_rename",
+  "user_switch_off",
+  "user_switch_on",
 ] as const satisfies readonly ChangeName[]
 export type OnRecord = (typeof ON_RECORD)[number]
 

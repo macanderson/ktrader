@@ -10,8 +10,10 @@ import { changeBotControl, readBotState, readBotStatus } from "@ktrader/db"
 import { OLD_BOTS } from "@ktrader/core/bots/list"
 import { ensureSchema } from "@ktrader/db/client"
 import { saveStrategyOffer } from "@ktrader/db/strategy-offers"
+import { endSessions } from "@ktrader/db/sign-in-links"
 import type { OperatorScope } from "@ktrader/db/tenancy"
 import { withOperator } from "@ktrader/db/tenancy"
+import { setAccountState } from "@ktrader/db/accounts"
 import { createTenant } from "@ktrader/db/tenant-users"
 import { openTestDatabase } from "@ktrader/db/testing/database"
 
@@ -209,6 +211,59 @@ describe("the bot of a member", () => {
     expect(await readBotStatus(store, PAPER)).not.toBeNull()
     started.signals.emit("SIGTERM")
     await started.run(5_000)
+    await database.close()
+  })
+
+  it("goes on for a user who is signed out and switched off, and not for one whose account is closed", async () => {
+    const database = await openTestDatabase()
+    const { db } = database
+    await ensureSchema(db)
+    const asOperator = <T>(work: (scope: OperatorScope) => Promise<T>) =>
+      withOperator({ operatorId: "owner" }, "test", work, db)
+    const who = { accountId: ANNA.accountId, userId: ANNA.userId }
+    const name = { firstName: "Anna", lastName: "Example" }
+    const anna = await asOperator((scope) =>
+      createTenant(scope, { ...who, ...name, email: "a@example.com" }, START)
+    )
+    await asOperator((scope) =>
+      saveStrategyOffer(
+        scope,
+        {
+          ...{ versionId: "calm-river@1", name: "Calm river" },
+          ...{ explanation: "Waits for a good price.", rule: WAITS },
+          ...{ results: null, isForAll: false, users: [anna] },
+        },
+        START
+      )
+    )
+    const starts = async () => {
+      const problems: (string | null | undefined)[] = []
+      const started = processWith(
+        {
+          ...{ MEMBER_ACCOUNT: ANNA.accountId, MEMBER_USER: ANNA.userId },
+          DATABASE_URL: "postgres://stand-in",
+        },
+        { getDb: () => Promise.resolve(db) },
+        {
+          runProcess: (env, clients) =>
+            runMemberBot(env, clients, (_env, { clock }, _work, place) => {
+              problems.push(place?.sharedOnly.problem(WAITS, clock.now()))
+              return Promise.resolve(0)
+            }),
+        }
+      )
+      return { code: await started.ended, problems }
+    }
+    // What the super user does on the page of users with "Let their bots go on".
+    await asOperator(async (scope) => {
+      await setAccountState(scope, ANNA.accountId, "suspended")
+      await endSessions(scope, who, START + 86_400_000)
+    })
+    expect(await starts()).toEqual({ code: 0, problems: [null] })
+    await asOperator((scope) =>
+      setAccountState(scope, ANNA.accountId, "closed")
+    )
+    expect(await starts()).toEqual({ code: EXIT.wrongSettings, problems: [] })
     await database.close()
   })
 

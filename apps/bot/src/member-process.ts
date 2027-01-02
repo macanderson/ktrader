@@ -4,7 +4,8 @@
  * It is `runBot` with a place of its own, apart from the process of the owner's bots, which
  * knows nothing of it. What is different here:
  *
- * - The tenant comes from `MEMBER_ACCOUNT` and `MEMBER_USER`, and has to be an active one.
+ * - The tenant comes from `MEMBER_ACCOUNT` and `MEMBER_USER`, and has to be one whose account
+ *   is not closed.
  * - It trades the first paper bot of that tenant and nothing else.
  * - It has no key to trade with, whatever the environment holds, and asks for none. Nothing
  *   falls back to the owner's key. Prices are read with the key of the system, at a small
@@ -18,7 +19,7 @@ import { OLD_BOTS } from "@ktrader/core/bots/list"
 import { tenantDb } from "@ktrader/db/tenant-db"
 import { listSharedStrategies } from "@ktrader/db/strategy-offers"
 import { withAccount } from "@ktrader/db/tenancy"
-import { memberOfSession } from "@ktrader/db/tenant-users"
+import { memberOfBot } from "@ktrader/db/tenant-users"
 
 import { ConfigError } from "./config"
 import type { Env } from "./config"
@@ -69,17 +70,17 @@ export async function runMemberBot(
         "Without the database nobody can say what is shared with this user. Set DATABASE_URL."
       )
     const who = { accountId, userId }
-    const viewer = await memberOfSession(who, db)
+    const viewer = await memberOfBot(who, db)
     if (!viewer)
       throw new ConfigError(
-        "There is no active user with the ids in MEMBER_ACCOUNT and MEMBER_USER."
+        "There is no user with an open account and the ids in MEMBER_ACCOUNT and MEMBER_USER."
       )
     const sharedOnly = createSharedOnly({
       clock,
       log,
       async read() {
         // An account that was closed meanwhile has nothing any more.
-        if (!(await memberOfSession(who, db))) return []
+        if (!(await memberOfBot(who, db))) return []
         const shared = await withAccount(viewer, listSharedStrategies, db)
         return shared.map(({ ruleHash }) => ruleHash)
       },

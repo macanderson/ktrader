@@ -40,10 +40,12 @@ import { isNumber, shape } from "./check"
 import { type Db, ensureSchema, sqlState } from "./client"
 import {
   addConnection,
+  KeyInUseError,
   listConnections,
   noteConnectionCheck,
   readEncryptedKey,
   revokeConnection,
+  setOnlyConnection,
 } from "./connections"
 import {
   appendLog,
@@ -514,6 +516,9 @@ describe("connections", () => {
     keyName: "Mine",
     scopes: ["read", "write::trade"],
     checkedTs: null,
+    keyType: "ed25519",
+    keyHint: "0b6f…c1e0",
+    addedTs: NOW,
   } as const
   const add = (encryptedKey: string) =>
     asOne((scope) =>
@@ -576,6 +581,66 @@ describe("connections", () => {
         readEncryptedKey(scope, "account-1", "second")
       )
     ).toBe(null)
+  })
+
+  it("can be one alone at an exchange, and the key before it is forgotten", async () => {
+    const set = (who: typeof asOne, id: string | null) =>
+      who((scope) =>
+        setOnlyConnection(
+          scope,
+          "kalshi",
+          id === null
+            ? null
+            : {
+                ...connection,
+                id,
+                scopes: [...connection.scopes],
+                encryptedKey: `sealed ${id}`,
+              }
+        )
+      )
+    const states = async (who: typeof asOne) =>
+      Object.fromEntries(
+        (await who(listConnections)).map(({ id, state }) => [id, state])
+      )
+    await set(asOne, "first")
+    await set(asTwo, "first")
+    await set(asOne, "next")
+    // The one that the samples bring is at the practice exchange, and stays.
+    const mine = { connection: "active", first: "revoked" }
+    expect(await states(asOne)).toEqual({ ...mine, next: "active" })
+    await set(asOne, null)
+    expect(await states(asOne)).toEqual({ ...mine, next: "revoked" })
+    expect(await states(asTwo)).toEqual({
+      connection: "active",
+      first: "active",
+    })
+    const read = (id: string) =>
+      asOperator((scope) => readEncryptedKey(scope, "account-1", id))
+    expect([await read("first"), await read("next")]).toEqual([null, null])
+  })
+
+  it("keep the key of a bot that trades with it", async () => {
+    await asOne((scope) =>
+      setOnlyConnection(scope, "kalshi", {
+        ...connection,
+        scopes: [...connection.scopes],
+        encryptedKey: "sealed",
+      })
+    )
+    const live = bot({ id: "live", mode: "live", connectionId: "second" })
+    await asOne((scope) => saveBot(scope, live))
+    const forget = () =>
+      asOne((scope) => setOnlyConnection(scope, "kalshi", null))
+    await expect(forget()).rejects.toThrow(KeyInUseError)
+    expect(await asOne(listConnections)).toContainEqual(
+      expect.objectContaining({ id: "second", state: "active" })
+    )
+    await asOne((scope) => saveBot(scope, { ...live, state: "archived" }))
+    await forget()
+    expect(await asOne(listConnections)).toContainEqual(
+      expect.objectContaining({ id: "second", state: "revoked" })
+    )
   })
 
   it("cannot be used by a bot of another account", async () => {

@@ -59,11 +59,13 @@ import { GET as getCapabilities } from "./capabilities/route"
 import { GET as getCoins } from "./coins/route"
 import { GET as getJobs } from "./jobs/health/route"
 import { GET as getKalshiCheck } from "./kalshi/check/route"
+import { GET as getKalshiKey, POST as postKalshiKey } from "./kalshi/key/route"
 import { POST as postMcp } from "./mcp/route"
 import { GET as getPage } from "./pages/[name]/route"
 import { GET as getHealth } from "./recorder/health/route"
 import { GET as getStatementPdf } from "./reports/statement/pdf/route"
 import { GET as getStatement } from "./reports/statement/route"
+import { POST as signOutEverywhere } from "./session/everywhere/route"
 import { GET as getSession } from "./session/route"
 import { GET as getSettings, POST as postSettings } from "./settings/route"
 import { GET as getStart } from "./start/route"
@@ -78,6 +80,8 @@ import { GET as getResults } from "./strategies/results/route"
 import { GET as getVersionRuns } from "./strategies/runs/route"
 import { GET as getStream } from "./stream/route"
 import { GET as getTrading } from "./trading/route"
+import { POST as postOwnAddress } from "./users/own-address/route"
+import { GET as getUsers, POST as postUsers } from "./users/route"
 
 const { cookies, headers, getViewer, getDocuments, getDb } = vi.hoisted(() => ({
   cookies:
@@ -150,6 +154,9 @@ const FOR_MONITORS = /\/(?:recorder|jobs)\/health$/
 const NOT_THE_OWNERS: Record<string, string> = {
   "POST /api/session": "Signing in.",
   "POST /api/session/sign-out": "Signing out.",
+  "POST /api/session/email": "Asking for a link to sign in with.",
+  "POST /api/session/link": "Signing in with the link of a mail.",
+  "POST /api/session/code": "Signing in with the code of a link.",
   "POST /api/session/csp":
     "What a browser blocked. It holds nothing of the owner's.",
 }
@@ -299,6 +306,11 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
   ["POST /api/mcp", () => postMcp(post("/api/mcp", {}, SAME_SITE))],
   ["GET /api/jobs/health", () => getJobs()],
   ["GET /api/kalshi/check", () => getKalshiCheck(get("/api/kalshi/check"))],
+  ["GET /api/kalshi/key", () => getKalshiKey(get("/api/kalshi/key"))],
+  [
+    "POST /api/kalshi/key",
+    () => postKalshiKey(post("/api/kalshi/key", {}, SAME_SITE)),
+  ],
   [
     "GET /api/pages/[name]",
     () =>
@@ -318,11 +330,34 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
   ["GET /api/start", () => getStart()],
   ["GET /api/stream", () => getStream(get("/api/stream"))],
   ["GET /api/session", () => getSession()],
+  [
+    "POST /api/session/everywhere",
+    () => signOutEverywhere(post("/api/session/everywhere", {}, SAME_SITE)),
+  ],
   ["GET /api/settings", () => getSettings()],
   [
     "POST /api/settings",
     () =>
       postSettings(post("/api/settings", { values: { risk: 500 } }, SAME_SITE)),
+  ],
+  ["GET /api/users", () => getUsers()],
+  [
+    "POST /api/users",
+    () =>
+      postUsers(
+        post("/api/users", { kind: "switch_on", id: "user-1" }, SAME_SITE)
+      ),
+  ],
+  [
+    "POST /api/users/own-address",
+    () =>
+      postOwnAddress(
+        post(
+          "/api/users/own-address",
+          { email: "owner@example.com" },
+          SAME_SITE
+        )
+      ),
   ],
 ]
 
@@ -395,7 +430,7 @@ describe("with the lock on", () => {
     carry(await ownersSession())
     for (const [name, ask] of ROUTES.filter(
       // The stream stays open, and Kalshi and Kraken are not asked from a test.
-      ([name]) => !/stream|kalshi|start|coins/.test(name)
+      ([name]) => !/stream|kalshi\/check|start|coins/.test(name)
     )) {
       const answer = await ask()
       expect(answer.status, name).not.toBe(401)
