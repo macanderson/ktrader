@@ -39,6 +39,8 @@ export type PackageSays =
       modelVersion: string
       model: number | null
       blended: number | null
+      /** `ContractView.why`: what the model itself says about why it has none. */
+      why?: string
     }
   /** Why there can be no odds, in words for the owner. */
   | { problem: string }
@@ -229,7 +231,7 @@ export class PackageOdds {
       problem: !isLong
         ? null
         : isFresh
-          ? `The package has no odds for ${ticker} right now. Its model lacks something that it needs, such as a new price of the underlying. ${BUYS_NOTHING}`
+          ? `The package has no odds for ${ticker} right now: ${whyNone(answer.says)}. ${BUYS_NOTHING}`
           : `The package does not answer in time. Its model is busy, or it is being started again. ${BUYS_NOTHING}`,
     }
   }
@@ -239,6 +241,10 @@ export class PackageOdds {
       if (now - askedTs > FORGET_MS) this.asked.delete(ticker)
   }
 }
+
+const whyNone = (says: PackageSays): string =>
+  ("why" in says ? says.why : undefined) ??
+  "its model does not say why. It may lack a new price of the underlying"
 
 const BUYS_NOTHING = "The strategy buys nothing until there are odds."
 

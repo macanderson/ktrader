@@ -4,6 +4,7 @@ import { numbersOf } from "@ktrader/core/pricing/nightly"
 import type { Rule } from "@ktrader/core"
 
 import { inputNews } from "./inputs"
+import { reasonOf, sentence } from "./log"
 import type { Log } from "./log"
 import type { SeenOdds } from "./package-odds"
 
@@ -12,10 +13,21 @@ export interface PackageView {
   isOfPackage?: true
 }
 
+const NO_ODDS = { model: null, blended: null, minuteTs: null }
 const NOBODY_TO_ASK: SeenOdds = {
-  ...{ model: null, blended: null, minuteTs: null },
+  ...NO_ODDS,
   problem:
     "This bot cannot ask a package of contract types for odds, so the strategy buys nothing.",
+}
+
+/** An error here would end the look, and with it that of the bot's other strategies. */
+function asked(ask: () => SeenOdds): SeenOdds {
+  try {
+    return ask()
+  } catch (error) {
+    const problem = `The package of contract types cannot be asked for odds. ${sentence(reasonOf(error))}`
+    return { ...NO_ODDS, problem }
+  }
 }
 
 /**
@@ -30,7 +42,7 @@ export function withPackageOdds(
 ): LiveView & PackageView {
   const { entry } = rule
   const modelVersion = entry.kind === "edge" ? (entry.modelVersion ?? "") : ""
-  const odds = oddsOf?.(found, modelVersion) ?? NOBODY_TO_ASK
+  const odds = asked(() => oddsOf?.(found, modelVersion) ?? NOBODY_TO_ASK)
   const { model, blended, minuteTs } = odds
   problems.set(found.spec.seriesTicker, modelVersion, odds.problem, found.ts)
   return {

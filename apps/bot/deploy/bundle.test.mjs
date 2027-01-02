@@ -17,7 +17,7 @@ import { promisify } from "node:util"
 import { build } from "esbuild"
 import { afterEach, beforeEach, expect, it } from "vitest"
 
-import { BUNDLE } from "./bundle.mjs"
+import { BUNDLE, PACKAGE_BUNDLE } from "./bundle.mjs"
 
 /** Next to `src`, as `bundle` is. The real files would hide the source from everybody who starts the bot meanwhile. */
 const outdir = fileURLToPath(
@@ -74,3 +74,124 @@ it("finds the process that learns in place of the web app", async () => {
   )
   expect(JSON.parse(stdout)).toMatchObject({ report: { state: "up_to_date" } })
 })
+
+/**
+ * A stand-in for the bot's image: the thread with the packages in `bundle/`, packages in
+ * `node_modules`, and a program that asks it as a thread that trades does.
+ */
+async function imageWithPackages() {
+  const bundle = join(folder, "bundle")
+  const packages = join(folder, "node_modules/@example")
+  /** @param {string} name @param {string} code */
+  const install = async (name, code) => {
+    await mkdir(join(packages, name), { recursive: true })
+    await writeFile(
+      join(packages, name, "package.json"),
+      JSON.stringify({
+        name: `@example/${name}`,
+        type: "module",
+        main: "./index.js",
+      })
+    )
+    await writeFile(join(packages, name, "index.js"), code)
+  }
+  // As ktrader's own package is: plain JavaScript with all that it uses inside.
+  await install("sample", "")
+  await build({
+    ...{ bundle: true, format: "esm", platform: "node", target: "node22" },
+    absWorkingDir: BUNDLE.absWorkingDir,
+    entryPoints: ["../../packages/contracts/src/sample/index.ts"],
+    outfile: join(packages, "sample/index.js"),
+    allowOverwrite: true,
+  })
+  /** The sample with another model. @param {string} read */
+  const sampleThat = (read) => `
+    import { contracts as sample } from "@example/sample"
+    export const contracts = {
+      ...sample,
+      strategies: [],
+      contractTypes: sample.contractTypes.map((type) => ({
+        ...type,
+        createModel: () => ({ push() {}, update() {}, read() { ${read} } }),
+      })),
+    }
+  `
+  await install("hangs", sampleThat("for (;;);"))
+  await install(
+    "grows",
+    sampleThat(
+      "for (const all = []; ;) all.push(Array(1e5).fill(all.length + 0.5));"
+    )
+  )
+  await install(
+    "curious",
+    sampleThat("throw new Error(Object.keys(process.env).sort().join(' '))")
+  )
+  await install("broken", "throw new Error('It is broken')")
+  await build({ ...PACKAGE_BUNDLE, outdir: bundle })
+  const program = join(folder, "program.ts")
+  const src = fileURLToPath(new URL("../src", import.meta.url))
+  await writeFile(
+    program,
+    `
+    import { packageStarter, packageWire } from ${JSON.stringify(join(src, "package-thread"))}
+    import { market, OPEN } from ${JSON.stringify(fileURLToPath(new URL("../../../packages/core/src/sim/testing", import.meta.url)))}
+    const channel = packageWire("ktrader-package-odds")
+    const thread = packageStarter(process.env)()
+    const now = OPEN + 300_000
+    const spec = market({ ticker: "KXBTC15M-26DEC311215-15", seriesTicker: "KXBTC15M" })
+    const quote = { ticker: spec.ticker, ts: now, bid: 4000, bidQty: 100, ask: 4200, askQty: 100, last: null }
+    const tick = { ts: now, value: 50_100, source: "official" }
+    const ask = { kind: "ask", from: "me", now, minuteTs: null, spec, quote, index: [{ type: "index", tick }] }
+    let turns = 0
+    const say = (what) => {
+      console.log(JSON.stringify({ turns, ...what }))
+      process.exit(0)
+    }
+    channel.onNews((news) => news.kind === "answer" && say({ says: news.says }))
+    void thread.ended.then((how) => say({ how }))
+    // The thread that asks goes on meanwhile: each turn of this timer is a look of a bot.
+    setInterval(() => {
+      turns++
+      channel.post(ask)
+      if (process.env.END_AFTER && turns >= Number(process.env.END_AFTER)) thread.end()
+    }, 10)
+  `
+  )
+  await build({ ...BUNDLE, entryPoints: { process: program }, outdir: bundle })
+  /** @param {string} name @param {Record<string, string>} more */
+  return async (name, more = {}) => {
+    const { stdout } = await promisify(execFile)(
+      process.execPath,
+      [join(bundle, "process.mjs")],
+      { env: { CONTRACT_PACKAGES: name, KALSHI_TRADE_KEY: "secret", ...more } }
+    )
+    return JSON.parse(stdout)
+  }
+}
+
+it("has a thread that gives the odds of a package, and the others trade on whatever that package does", async () => {
+  const ask = await imageWithPackages()
+  const [good, hangs, grows, curious, broken, missing, unset] =
+    await Promise.all([
+      ask("@example/sample"),
+      ask("@example/hangs", { END_AFTER: "200" }),
+      ask("@example/grows"),
+      ask("@example/curious"),
+      ask("@example/broken"),
+      ask("@example/missing"),
+      ask(""),
+    ])
+  expect(good.says).toMatchObject({ modelVersion: "sample-1" })
+  expect(good.says.model).toBeGreaterThan(0.5)
+  // It never answered, every look came, and it could be ended.
+  expect(hangs).toEqual({ turns: 200, how: "It ended with code 1." })
+  expect(grows.how).toContain("ERR_WORKER_OUT_OF_MEMORY")
+  expect(curious.says.problem).toContain("failed: CONTRACT_PACKAGES")
+  expect(curious.says.problem).not.toContain("KALSHI")
+  expect(broken.says.problem).toContain("could not be loaded. It is broken")
+  expect(missing.says.problem).toContain(
+    "@example/missing, which is not installed here"
+  )
+  expect(unset.says.problem).toContain("CONTRACT_PACKAGES is not set")
+}, 60_000)

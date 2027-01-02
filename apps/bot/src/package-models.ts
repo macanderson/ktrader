@@ -141,6 +141,7 @@ export function packageModels(
         modelVersion: type.modelVersion,
         model: oddsIn(found?.score.model),
         blended: oddsIn(found?.score.blended),
+        ...(found?.why !== undefined && { why: found.why }),
       }
     })
     return says ?? { problem: one.failed?.why ?? "" }
