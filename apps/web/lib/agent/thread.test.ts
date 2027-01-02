@@ -232,3 +232,8 @@ it("tells the model of a change that an answer made and never spoke of", () => {
     { role: "event", text: "Start the bot: Started the bot." },
   ])
 })
+
+it("goes on without what it does not know, as from a newer server", () => {
+  const thread: Thread = { id: "talk", items: [] }
+  expect(receive(thread, { type: "later" } as never)).toBe(thread)
+})

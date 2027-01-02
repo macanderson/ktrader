@@ -293,11 +293,14 @@ function Group({
           variant="ghost"
           size="sm"
           disabled={isLoading}
-          aria-label={`Read more of ${title}`}
           className="ml-6 text-muted-foreground touch-target"
           onClick={onMore}
         >
-          {isLoading ? "Loading" : `Read more, ${left} left`}
+          <span>
+            {isLoading ? "Loading" : "Read more"}
+            <span className="sr-only"> of {title}</span>
+            {!isLoading && `, ${left} left`}
+          </span>
         </Button>
       )}
     </section>
