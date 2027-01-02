@@ -8,6 +8,7 @@ import { createSeconds } from "./seconds"
 import { checkSettings } from "./settings"
 import {
   ALL_SETTINGS,
+  inOrder,
   madeUpFacts,
   madeUpMarket,
   MORE_SETTINGS,
@@ -102,6 +103,91 @@ describe("what a contract says of itself", () => {
     }
     expect(at(5, {}, [later]).result_before).toBe(-1)
     expect(at(6, {}, [later]).result_before).toBe(1)
+  })
+})
+
+describe("a gap in what the contracts say", () => {
+  const OTHER = "KXTEST15M-30JAN021230-30"
+  const gap = (tickers: readonly string[] | null): MarketEvent => ({
+    ...{ type: "gap", stream: "facts", tickers, ...seen(100) },
+  })
+  /** The facts come again at second 110, as they were or changed. */
+  const again = (own: Partial<MarketFacts> = {}): MarketEvent => ({
+    ...madeUpFacts(NOON, own),
+    ...{ ts: ms(110), ...seen(110) },
+  })
+  const index = readings(130, () => 50_010)
+
+  it("leaves nothing known of them, nor of the index that they name, until they come again", () => {
+    const known = { is_updown: 1, strike_rank: 2, edge_distance: 10 }
+    const unknown = { is_updown: null, strike_rank: null, edge_distance: null }
+    expect(at(100, {}, [...index, gap(null)])).toMatchObject(known)
+    for (const tickers of [null, [TICKER]]) {
+      expect(at(101, {}, [...index, gap(tickers)])).toMatchObject(unknown)
+      // Those from before do not count again, however long it takes.
+      const later = [...index, gap(tickers), again()]
+      expect(at(110, {}, later)).toMatchObject(unknown)
+      expect(at(111, {}, later)).toMatchObject(known)
+    }
+    expect(
+      at(111, {}, [...index, gap(null), again({ eventStrikes: [50_000] })])
+    ).toMatchObject({ ...known, strike_rank: 1 })
+  })
+
+  it("is about the named markets alone", () => {
+    expect(at(101, {}, [...index, gap([OTHER])])).toMatchObject({
+      is_updown: 1,
+    })
+  })
+
+  it("gives the same rows to a bot with a timer and to a job without one", () => {
+    const events = inOrder([
+      madeUpFacts(),
+      ...madeUpMarket({ seed: 21, seconds: 130 }),
+      gap(null),
+      again(),
+    ])
+    const runOf = (some: readonly MarketEvent[], withTimer: boolean) => {
+      const seconds = createSeconds({
+        registry,
+        tallies: () => [],
+        closeOf: neverCloses,
+      })
+      let before = NOON
+      const rows = some.flatMap((event) => {
+        const between = withTimer
+          ? seconds.advance((before + event.seenTs) / 2)
+          : []
+        before = event.seenTs
+        return [...between, ...seconds.hear(event)]
+      })
+      rows.push(...seconds.advance(NOON + 140_000))
+      return { rows, seconds }
+    }
+    const job = runOf(events, false)
+    expect(runOf(events, true).rows).toEqual(job.rows)
+    const column = job.seconds.columns.market.indexOf("is_updown_v1")
+    const known = job.rows.filter(({ of }) => of === TICKER)
+    expect(
+      known.flatMap(({ ts, raw }) =>
+        raw[column] === null ? [(ts - NOON) / 1_000] : []
+      )
+    ).toEqual([101, 102, 103, 104, 105, 106, 107, 108, 109, 110])
+  })
+
+  it("is nothing to a registry without them", () => {
+    const before = createRegistry(MORE_SETTINGS)
+    const rowsOf = (some: readonly MarketEvent[]) => {
+      const seconds = createSeconds({
+        registry: before,
+        tallies: () => [],
+        closeOf: neverCloses,
+      })
+      const rows = some.flatMap((event) => seconds.hear(event))
+      return [...rows, ...seconds.advance(NOON + 140_000), seconds.tallies()]
+    }
+    const events = madeUpMarket({ seed: 22, seconds: 130 })
+    expect(rowsOf(inOrder([...events, gap(null)]))).toEqual(rowsOf(events))
   })
 })
 
