@@ -3,6 +3,7 @@
   "agent-sessions.e2e.ts": 3,
   "agent.e2e.ts": 2.5,
   "backtest.e2e.ts": 3,
+  "backtest.e2e.ts › hands a test to the server, which goes on without the page": 12,
   "backtest.e2e.ts › practices on made-up contracts without storage": 9.5,
   "backtest.e2e.ts › runs a rule on the sample and shows the engine's numbers": 14.3,
   "backtest.e2e.ts › tests a strategy on whole hours, one trade for all levels of an hour": 10.7,

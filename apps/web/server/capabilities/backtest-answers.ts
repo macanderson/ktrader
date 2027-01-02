@@ -81,7 +81,7 @@ const isRunAnswer = shape<RunAnswer>({
   cutOffTs: isMoment,
   answer: orNull(isAnswer),
   isChecking: isBoolean,
-  page: (value): value is unknown => true,
+  page: (_): _ is unknown => true,
 })
 
 /** @param run Letters, digits and dashes: the contract of `backtest_result` lets nothing else through. */
