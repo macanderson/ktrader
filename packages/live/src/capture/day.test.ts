@@ -270,7 +270,11 @@ describe("the seals", () => {
       },
     ]
     const turns = { sinceTs: 0, list }
-    const found = await read({ ...bot, turns, looks: { list, isWhole: true } })
+    const looks = {
+      list: list.map((one) => ({ ...one, ts: one.turn })),
+      isWhole: true,
+    }
+    const found = await read({ ...bot, turns, looks })
     const text = JSON.stringify(found)
     // Not one name of a window, not even of the one that was bought.
     expect(text).not.toContain(`${BITCOIN}-`)

@@ -190,9 +190,9 @@ describe("what the trader tells of a decision", () => {
     })
     // The capture ledger reads these looks in place of turns.
     expect(notes.map((note) => lookOfNote(note, rule))).toEqual(
-      minutes.map((minute) => ({
+      minutes.map((minute, at) => ({
         ...{ leg: null, ticker: spec.ticker, turn: minute * 60_000 },
-        outcome: "no_signal",
+        ...{ ts: notes[at]?.ts, outcome: "no_signal" },
       }))
     )
   })
@@ -242,7 +242,7 @@ it("is in the store when a bot on paper has traded, and the turns of the ledger 
   expect(await readTurns(bot.store, OWNER, span)).toEqual([])
   // The capture ledger reads the looks of a rule without turns from here.
   const looks = await readStudyTurns(bot.store, OWNER, span, (note) =>
-    lookOfNote(note, { maxEntries: 1 })
+    lookOfNote(note, ruleWith())
   )
   expect(looks.lost).toBe(0)
   expect(looks.turns).toHaveLength(only("turn").length)

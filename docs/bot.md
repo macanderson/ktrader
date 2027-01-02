@@ -1077,7 +1077,8 @@ no limit and no gate.
 - _A strategy without turns_ decides at every look, so the bot counts none. The ledger goes by the first look of each
   minute, which is in the notes for studies (`capture/looks.ts`, `readStudyTurns`). A replay of bars a minute shows a
   signal at that same moment. Where the rule still wanted to buy, the last refusal in the log says why, because the same
-  refusal is written down once. `assumed` is left for what was before the first look, and for a day on which the bot lost notes.
+  refusal is written down once. An order on that market ends it: after one the bot writes the refusal again. `assumed` is left
+  for what was before the first look, for a day on which the bot lost notes, and for refusals with different causes, of which nobody knows which one held.
 - _Totals_ count one side of one contract in one minute once, however many versions wanted it: taken
   when one took it, and otherwise missed for the cause that is nearest to a trade. `parts` has each strategy
   on each series by itself, so the parts add up to more than the totals.

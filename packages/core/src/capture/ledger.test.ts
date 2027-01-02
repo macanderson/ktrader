@@ -295,9 +295,12 @@ describe("captureLedger", () => {
     over: Partial<CapturedRun> = {},
     isWhole = true
   ) =>
-    ledger([run({ looks: { list, isWhole }, ...over }, ALWAYS)], {
+    ledger([run({ looks: { list: looks(list), isWhole }, ...over }, ALWAYS)], {
       versions: [ALWAYS],
     })
+  /** Each began at the moment of `line` in that minute. */
+  const looks = (list: KeptTurn[]) =>
+    list.map((one) => ({ ...one, ts: one.turn + 2_000 }))
 
   it("knows of a strategy without turns why each signal was missed, by its look in that minute", () => {
     const times = possibleSignals(ALWAYS, day(FLAT)).map(({ ts }) => ts)
@@ -347,6 +350,63 @@ describe("captureLedger", () => {
     expect(
       own.filter(({ side }) => side === "yes").map(({ cause }) => cause)
     ).toEqual(causesOf(looked(list)))
+    // Nor does a sale that waits at the target, which is an offer of this side.
+    const sale = line(1, {
+      ...{ order: null, refused: "No cash." },
+      reason: "Waiting at the profit target.",
+    })
+    const sold = looked(list, { signals: chained([sale]) })
+    expect(new Set(causesOf(sold))).toEqual(new Set(["filtered_out"]))
+  })
+
+  describe("when such a strategy was refused and nothing says since when it was not", () => {
+    const list = [1, 2, 3, 4, 5].map((n) => turn(n, "bought"))
+    const NO_CASH = "$0.10 in cash does not cover this order."
+    const OLD = "The last price is 9.0 seconds old. The limit is 5."
+    const refusedAt = (n: number, refused: string) =>
+      line(n, { order: null, refused })
+    /** The signals of minutes 1, 3 and 5. The log has lines for the first two at most. */
+    const last = (lines: SignalLine[]) => {
+      const all = looked(list, {
+        ...{ signals: chained(lines), fills: [fillOf(2)] },
+      }).list.filter((one) => one.side === "yes" && one.ticker === TICKER)
+      expect(all.map(({ ts }) => ts)).toEqual([minute(1), minute(3), minute(5)])
+      return all.at(-1)
+    }
+    const PAUSED = { cause: "filtered_out", isAssumed: false }
+
+    it("goes by no refusal from before an order, because the bot would have written it again", () => {
+      expect(last([refusedAt(1, NO_CASH), line(2)])).toMatchObject(PAUSED)
+      expect(last([line(1), refusedAt(2, NO_CASH)])).toMatchObject({
+        ...{ cause: "no_cash", isAssumed: false },
+      })
+      // An order of another strategy or for the other side ends it too.
+      for (const over of [{ leg: "other" }, { side: "no" as const }])
+        expect(last([refusedAt(1, NO_CASH), line(2, over)])).toMatchObject(
+          PAUSED
+        )
+      // One on another market does not.
+      expect(
+        last([refusedAt(1, NO_CASH), line(2, {}, `${SERIES}-W2-00`)])
+      ).toMatchObject({ cause: "no_cash" })
+    })
+
+    it("goes by what stood in the log when it looked, and not by what came later in that minute", () => {
+      const after = line(5, { ts: minute(5) + 30_000, leg: "other" })
+      const signals = chained([refusedAt(1, NO_CASH), after])
+      const made = looked(list, { signals })
+      expect(made.list.at(-1)).toMatchObject({ cause: "no_cash" })
+    })
+
+    it("assumes the last of several refusals with other causes, and is sure of several with one", () => {
+      expect(last([refusedAt(1, OLD), refusedAt(2, NO_CASH)])).toMatchObject({
+        ...{ cause: "no_cash", isAssumed: true },
+      })
+      const other = "Kalshi refuses the order for lack of money."
+      expect(last([refusedAt(1, other), refusedAt(2, NO_CASH)])).toMatchObject({
+        ...{ cause: "no_cash", isAssumed: false },
+      })
+    })
   })
 
   it("says of which parts it has only what the bot wrote down", () => {

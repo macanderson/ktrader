@@ -18,13 +18,14 @@ import { isSaleOrder } from "../orders"
 import { delayOf, delaySums } from "../records/order-delay"
 import type { DelaySums, OrderDelay } from "../records/order-delay"
 import type { LedgerFill, LedgerTrade } from "../records/run-ledger"
-import type { KeptTurn, TurnOutcome } from "../records/turn-counts"
+import type { KeptTurn } from "../records/turn-counts"
 import { bestOffer, onYesScale } from "../rules/side"
 import { CONTRACT } from "../units"
 import type { Micros } from "../units"
 import { causeOfLine, causeOfTurn, MISS_CAUSES } from "./causes"
 import type { MissCause, OrderEnd } from "./causes"
 import { minuteOf } from "./looks"
+import type { KeptLook } from "./looks"
 import { capturedMarket, lookOf, profitOf } from "./signals"
 import type { CapturedVersion, PossibleSignal } from "./signals"
 
@@ -59,7 +60,7 @@ export interface CapturedRun {
    * from then has `isAssumed`. `isWhole` is false when the bot lost some, and then so has one
    * that falls into a minute without a look.
    */
-  looks?: { list: readonly KeptTurn[]; isWhole: boolean }
+  looks?: { list: readonly KeptLook[]; isWhole: boolean }
 }
 
 export interface CapturedSignal {
@@ -71,7 +72,10 @@ export interface CapturedSignal {
   side: Side
   /** Null for a signal that was taken. */
   cause: MissCause | null
-  /** The bot wrote nothing about it, and nobody can tell more than that its rule saw no signal. */
+  /**
+   * The bot wrote nothing about it, and nobody can tell more than that its rule saw no signal. Or
+   * it wrote several refusals with different causes, and nobody can tell which one held then.
+   */
   isAssumed: boolean
   /** What one contract made after fees: the bot's own when it was taken. Zero where nobody sold at the price, and null while nobody knows the result. */
   profit: Micros | null
@@ -191,7 +195,7 @@ function ownSignals(
   { legs, signals, trades, fills, turns }: CapturedRun,
   results: ReadonlyMap<string, Ending>
 ): OwnSignal[] {
-  const outcomes = outcomesOf(legs, turns?.list ?? [])
+  const outcomes = byTurnKey(legs, turns?.list ?? [])
   const found = new Map<string, OwnSignal>()
   const nth = new Map<string, number>()
   const ends = new Map<string, OrderEnd>()
@@ -222,7 +226,7 @@ function ownSignals(
         ? null
         : causeOfLine(
             line,
-            outcomes.get(turnKey(leg.id, version, ticker, look)),
+            outcomes.get(turnKey(leg.id, version, ticker, look))?.outcome,
             end
           )
     const signal: OwnSignal = {
@@ -256,24 +260,24 @@ const turnKey = (
   turn: number
 ): string => `${leg ?? ""} ${capturedMarket(rule, ticker)} ${turn}`
 
-/** What each turn was counted as, by `turnKey`. A turn that was told twice counts as told last. */
-function outcomesOf(
+/** What was kept, by `turnKey`. Of a turn that was told twice the last one counts. */
+function byTurnKey<T extends KeptTurn>(
   legs: CapturedRun["legs"],
-  turns: readonly KeptTurn[]
-): Map<string, TurnOutcome> {
+  turns: readonly T[]
+): Map<string, T> {
   const versions = new Map(legs.map(({ id, version }) => [id, version]))
-  const outcomes = new Map<string, TurnOutcome>()
-  for (const { leg, ticker, turn, outcome } of turns) {
-    const version = versions.get(leg)
-    if (version) outcomes.set(turnKey(leg, version, ticker, turn), outcome)
+  const found = new Map<string, T>()
+  for (const one of turns) {
+    const version = versions.get(one.leg)
+    if (version) found.set(turnKey(one.leg, version, one.ticker, one.turn), one)
   }
-  return outcomes
+  return found
 }
 
 /** A run with what it kept of its turns and looks, by `turnKey`, and the minute of the first look of each strategy. */
 interface KnownRun extends CapturedRun {
-  outcomes: Map<string, TurnOutcome>
-  seen: Map<string, TurnOutcome>
+  outcomes: Map<string, KeptTurn>
+  seen: Map<string, KeptLook>
   seenSince: Map<string | null, number>
 }
 
@@ -284,13 +288,41 @@ function knownRun(run: CapturedRun): KnownRun {
     seenSince.set(leg, Math.min(turn, seenSince.get(leg) ?? Infinity))
   return {
     ...run,
-    outcomes: outcomesOf(legs, turns?.list ?? []),
-    seen: outcomesOf(legs, looks?.list ?? []),
+    outcomes: byTurnKey(legs, turns?.list ?? []),
+    seen: byTurnKey(legs, looks?.list ?? []),
     seenSince,
   }
 }
 
 type Unseen = { cause: MissCause; isAssumed: boolean }
+
+/**
+ * The causes of the refusals of one side that held at a look, the newest first. The bot writes a
+ * reason down once and forgets all of a market when an order leaves there, whichever strategy or
+ * side it is of (`refuse` and `signal` in apps/bot/src/trader.ts). So one from before such an order
+ * is over: it would have been written down again.
+ */
+function refusedFor(
+  signals: CapturedRun["signals"],
+  { leg, ticker, ts }: KeptLook,
+  side: Side
+): MissCause[] {
+  const lines = signals.flatMap(({ line }) =>
+    line.kind === "signal" && line.ticker === ticker && line.ts <= ts
+      ? [line]
+      : []
+  )
+  return lines
+    .slice(lines.findLastIndex(({ order }) => order !== null) + 1)
+    .filter(
+      (line) =>
+        (line.leg ?? null) === leg &&
+        line.side === side &&
+        !isSaleOrder({ reduceOnly: false, reason: line.reason })
+    )
+    .map((line) => causeOfLine(line))
+    .reverse()
+}
 
 /** `whyUnseen` for a strategy without turns: by its look in the minute of the signal. */
 function whyUnseenLook(
@@ -299,30 +331,20 @@ function whyUnseenLook(
   { looks, seen, seenSince, signals }: KnownRun
 ): Unseen {
   const minute = minuteOf(ts)
-  const told = seen.get(turnKey(id, version, ticker, minute))
-  if (told === undefined) {
+  const look = seen.get(turnKey(id, version, ticker, minute))
+  if (look === undefined) {
     const isKnown =
       looks?.isWhole === true && minute >= (seenSince.get(id) ?? Infinity)
     return isKnown
       ? { cause: "not_watched", isAssumed: false }
       : { cause: "filtered_out", isAssumed: true }
   }
-  if (told !== "bought") return { cause: causeOfTurn(told), isAssumed: false }
-  // The rule wanted to buy, and the log has nothing of it. An order that is turned down again for
-  // the same reason is not written down again, so the last one says why. Else the rule paused.
-  const refused = signals.findLast(
-    ({ line }) =>
-      line.kind === "signal" &&
-      line.order === null &&
-      (line.leg ?? null) === id &&
-      line.ticker === ticker &&
-      line.side === side &&
-      minuteOf(line.ts) <= minute
-  )?.line
+  // The rule wanted to buy, and the log has nothing of it: a refusal that is written down already, or else the rule paused.
+  const refused =
+    look.outcome === "bought" ? refusedFor(signals, look, side) : []
   return {
-    cause:
-      refused?.kind === "signal" ? causeOfLine(refused) : causeOfTurn(told),
-    isAssumed: false,
+    cause: refused[0] ?? causeOfTurn(look.outcome),
+    isAssumed: new Set(refused).size > 1,
   }
 }
 
@@ -337,7 +359,7 @@ function whyUnseen(signal: PossibleSignal, runs: readonly KnownRun[]): Unseen {
       if (leg.version.hash !== version || !leg.trades(series)) continue
       const byTurn = (): Unseen => {
         const told = outcomes.get(turnKey(leg.id, leg.version, ticker, look))
-        if (told) return { cause: causeOfTurn(told), isAssumed: false }
+        if (told) return { cause: causeOfTurn(told.outcome), isAssumed: false }
         return turns !== null && ts >= turns.sinceTs
           ? { cause: "not_watched", isAssumed: false }
           : { cause: "filtered_out", isAssumed: true }
