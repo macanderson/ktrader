@@ -229,6 +229,15 @@ export async function calibration(
   )
   const { sealed } = sealedNote()
   if (sealed !== undefined) sources.add(sealed)
+  if (bins.length === 0)
+    throw new Missing(
+      [
+        `No odds of the last ${SCORED_DAYS} days have a result that can be counted.`,
+        sealed,
+      ]
+        .filter(Boolean)
+        .join(" ")
+    )
   return {
     panes: [
       pane(
