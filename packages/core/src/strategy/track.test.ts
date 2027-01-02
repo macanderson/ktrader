@@ -41,9 +41,9 @@ const dayOf = (day: string, trades: number, net: number): DayTally => ({
 
 describe("the days that a bot traded", () => {
   const runs = [
-    { id: "one/btc", rule: LEARNED_ODDS },
-    { id: "one/eth", rule: EVERY_MINUTE },
-    { id: "two", rule: LEARNED_ODDS },
+    { id: "one/btc", rule: LEARNED_ODDS, account: "paper" },
+    { id: "one/eth", rule: EVERY_MINUTE, account: "paper" },
+    { id: "two", rule: LEARNED_ODDS, account: "paper" },
   ]
 
   it("have a line for each strategy, series and day, with the runs behind it", () => {

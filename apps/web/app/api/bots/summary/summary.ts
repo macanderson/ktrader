@@ -15,7 +15,7 @@ import type { Quote } from "@ktrader/core/market"
 import type { Position, RunMode } from "@ktrader/core/orders"
 import { type OpenProfit, openProfit } from "@ktrader/core/records/open-profit"
 import { returnsOf } from "@ktrader/core/records/returns"
-import { liveDays } from "@ktrader/core/strategy/compare"
+import { boughtDays } from "@ktrader/core/strategy/compare"
 import type { LegTally } from "@ktrader/core/strategy/run-legs"
 import type { Micros } from "@ktrader/core/units"
 import { can, listLegTallies, notedPayouts, readBotList } from "@ktrader/db"
@@ -155,7 +155,7 @@ async function pricesOf(
 
 const madeOf = (groups: Iterable<readonly LegTally[]>, now: number): Made => {
   // Each bot by itself: two that bought in one market made two trades.
-  const days = [...groups].flatMap((tallies) => liveDays(tallies))
+  const days = [...groups].flatMap((tallies) => boughtDays(tallies))
   const { today, week, all } = returnsOf(days, now)
   return { today: today.pnl, week: week.pnl, all: all.pnl }
 }

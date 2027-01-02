@@ -15,6 +15,7 @@ import {
 } from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
 import { openTestDatabase } from "@ktrader/db/testing/database"
+import { WAITING_AT_TARGET } from "@ktrader/core/orders"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
@@ -123,6 +124,13 @@ describe("the looks of a log", () => {
     expect(offersIn([...looks, ...twice, ...none])).toEqual({
       KXBTC15M: many(LEAST_LOOKS, () => 300),
     })
+  })
+
+  it("takes no sale that waits at its target for a look at the other side", () => {
+    const sales = many(LEAST_LOOKS, (n) =>
+      lookAt("run-1", n, 300, { reason: WAITING_AT_TARGET })
+    )
+    expect(offersIn(sales)).toEqual({})
   })
 
   it("leaves out a series with too few looks, and keeps the newest of many", () => {
