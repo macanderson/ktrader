@@ -1924,6 +1924,15 @@ export const CAPABILITIES = {
     input: z.strictObject({
       ...why,
       commit: z.string().regex(/^[0-9a-f]{40}$/),
+      package: z
+        .string()
+        .min(1)
+        .max(100)
+        .nullable()
+        .optional()
+        .describe(
+          "Which version of the private package, as bot_status names it beside that commit. Null for the one without. Left out, the only one of that commit that is ready or was before."
+        ),
       paper: z
         .string()
         .max(200)

@@ -1,8 +1,9 @@
-# The bot with a private package: the design
+# The bot with a private package
 
 How a strategy that goes by the odds of `@macanderson/ktrader-contracts` gets to the bot's
 server, and what the package and the prices have to bring. What runs today is in `docs/bot.md`,
-"Strategies that go by a package". **The server part below is a design: no script does it.**
+"Strategies that go by a package". How the image gets to the server is from "The image" on. None of that has
+run on AWS yet.
 
 ## What the bot needs from others
 
@@ -78,46 +79,66 @@ the time, and gives the new memory and when to call it next, such as after the c
 
 ## The image
 
-The public image stays as it is, without the package. A second one is made on top of it:
+The public image has no package. A second one is made on top of it:
 
-1. The workflow `release.yml` of the private repository checks out a commit of `main` here, builds the public
-   image, and adds the package at an exact version with `deploy/Dockerfile`.
-2. It pushes the result to the private registry on AWS (ECR, `ktrader/bot`). It signs in with a short-lived
-   token for its role. No password of a registry exists that could leak.
-3. The server fetches it with the role of the machine. That login lasts 12 hours and is removed after each fetch.
+1. The workflow `release.yml` of the private repository checks out a commit of `main` here, fetches the public
+   image that CI made of that commit, which is the proof that it passed, and adds the package at an exact version
+   with `deploy/Dockerfile`. It gives the image two labels, `commit` (the full hash here) and `package` (the exact
+   version).
+2. Before it pushes, `scripts/check-image.sh` starts `bundle/package-odds-main.mjs` of the image with
+   `CONTRACT_PACKAGES` set and no network, and asks about a contract of each contract type. A package that is not
+   installed, cannot be loaded or cannot be used, such as one without a contract type, fails the release. So does a
+   contract type for which `scripts/probe-tickers.json` there names no ticker that it accepts.
+3. It pushes the image to the private registry on AWS (ECR, `ktrader/bot`), tagged
+   `<version>-<12 characters of the commit>-<run>-<attempt>`. It signs in with a short-lived token for its role.
+   No password of a registry exists that could leak.
+4. The server fetches it with the role of the machine. That login is removed after each fetch.
 
 So the package is in the private repository, its CI, the private registry and the server, and nowhere else.
 Anybody who can read this repository sees the name of the package and no more.
 
-### What changes in `ktrader-contracts`
+## The server
 
-- `release.yml` gives the bot's image two labels: `commit`, the full hash of the commit here, and `package`, the
-  exact version. The server refuses an image without them.
-- It runs for a commit here only after that commit's public image exists, which is the proof that it passed.
-- `scripts/check-image.sh` stops leaving out the bot: it starts `bundle/package-odds-main.mjs` of the image as a
-  process with `CONTRACT_PACKAGES` set and no network, and asks for a contract of each contract type. An answer
-  that it is not installed or could not be loaded fails the release. It prints no odds.
+Everything here holds only with the parameter `/ktrader/bot/BOT_IMAGES`, the address of the repository in the
+registry. It has the number of the AWS account in it, so it is never written here. Without the parameter the server
+takes the public images as `docs/bot-on-aws.md` says.
 
-### What changes in `apps/bot/deploy/aws`
+- **Parameter Store.** The script asks for `BOT_IMAGES` and `CONTRACT_PACKAGES` once, for some seconds at most, and
+  keeps a file in `/var/lib/ktrader-bot` for each that it found (`bot-images`, `contract-packages`). With the file,
+  no answer means that no image is fetched, `update` changes nothing, and a start with packages waits for the next
+  try. Without the file, no answer counts as "not there", so a server that never had them does not depend on the
+  answer. **So the first minute after you set `BOT_IMAGES` is open:** until the server has looked once, an `update`
+  while Parameter Store is silent takes a public image. Step 5 says how to see that it has looked. A parameter
+  that is deleted takes its file along.
+- **Right.** `PrivateImage` in `apps/bot/deploy/aws/stack.yaml`, and in the recorder's stack for a server with an
+  alarm address, lets the role read the one repository `ktrader/bot` and ask for a login. It cannot push.
+- **Settings.** `ktrader-bot secrets` writes `CONTRACT_PACKAGES` from the parameter of that name into the bot's
+  settings at every start, whenever it is set. An image without packages loads none.
+- **New versions.** Once a minute the server lists the repository and walks `main` from the newest commit down to
+  the code that trades, at most 500 commits. It fetches a release by its digest, checks both labels against its tag
+  and signs out. It fetches no public image. A registry that refuses or does not answer is said on the Bot page.
+- **Which is newer.** Another commit that changes the bot, or the same code with a higher version of the package
+  (`1.1.0-rc.1` is before `1.1.0`). Of the releases of one code the highest version counts, on whichever of its
+  commits it is. Releasing the same version again changes nothing.
+- **Wrong labels.** An image whose labels do not say what its tag says is not used and not fetched again (its
+  digest is kept in `/var/lib/ktrader-bot/bad-images`). The Bot page says so while it would be the newest.
+- **No build.** An image that the server builds has no package. `ktrader-bot update <commit>` takes the private
+  image of that commit, or, when it has none, of a released commit that makes the same bot, and says which. So the
+  command that the Bot page shows works after a release of the same code. When there is neither, it changes
+  nothing. It also refuses a commit from before private images, whose script would install the public one. A move
+  by click needs no such check: the server offers only releases of newer code or of the code that trades, and
+  "Go back" keeps the script that runs. `ktrader-bot install` on a new server still builds the public image, and
+  the Bot page then offers the private one.
+- **Versions.** Where a version has a package, `release.json` (`packages/db/src/bot-release.ts`) and the move that
+  the page asks for name it beside the commit (`packages/core/src/release.ts`). The page, `bot_status`,
+  `ktrader-bot status` and `check` show it. One commit can so be there twice, and "Go back" and the move go between
+  the two in both directions.
+- **Mixed ages.** A script from before this reads the commit alone and ignores the rest. A page from before this
+  names the commit alone, which moves when only one version of that commit is ready or before, and else says to
+  name the package. A document without a package reads as it always did.
 
-- `stack.yaml`: the role of the server may fetch from the one repository `ktrader/bot` and from no other
-  (`ecr:BatchGetImage`, `ecr:GetDownloadUrlForLayer`, `ecr:DescribeImages`), and may ask for a login
-  (`ecr:GetAuthorizationToken`). It may not push.
-- `ktrader-bot.sh`, all of it only when the optional parameter `/ktrader/bot/BOT_IMAGES` is set. It holds the
-  address of the private registry, which has the number of the AWS account in it, so it is never written here:
-  - `secrets` writes `CONTRACT_PACKAGES` from an optional parameter of that name into the bot's settings. This is
-    the one change that also holds without `BOT_IMAGES`, and it does nothing in an image without packages.
-  - `fetch_image` signs in, looks for the newest image of the commit, fetches it by its digest, checks both labels and
-    signs out. Without one, the next older commit is tried, as today.
-  - `build` is not used: an image that the server makes itself has no package. `update <commit>` says so and ends.
-  - `same`, `is_newer` and `already_trades` compare the commit and the version of the package. Today they compare
-    the commit alone, so a new package on the same commit would never be seen.
-  - Messages name the version of the package and nothing else of it.
-- `release.json` (`packages/db/src/bot-release.ts`) gets the version of the package as an optional field, and so does
-  the click that asks for a move. The Bot page shows it. A server with the old script goes on reading commits alone.
-
-Tests come with it: the script against a stand-in for `docker` and `aws`, once without `BOT_IMAGES` with the same
-commands as before, and once with it.
+The checks are `.github/checks/bot-releases.sh` (without the parameter) and `.github/checks/bot-private-images.sh`
+(with it), both against stand-ins for Docker and AWS.
 
 ## How a running bot keeps its version
 
@@ -131,22 +152,103 @@ commands as before, and once with it.
 
 ## How it is undone
 
-| What is wrong                   | What undoes it                                                                               |
-| ------------------------------- | -------------------------------------------------------------------------------------------- |
-| The new version as a whole      | "Go back" on the Bot page: the other place still has the image from before                   |
-| The package alone               | Choose another strategy, or stop that bot. The others do not notice the package              |
-| The private image as a way      | Delete `BOT_IMAGES`. From the next newer commit on the server fetches the public image again |
-| The right of the server to read | Take the statement out of `stack.yaml` and update the stack                                  |
+| What is wrong                   | What undoes it                                                                                       |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| The new version as a whole      | "Go back" on the Bot page: the other place still has the image from before. It stops trading briefly |
+| The package alone               | Choose another strategy, or stop that bot. The others do not notice the package                      |
+| The private image as a way      | Delete `BOT_IMAGES` (below). From the next newer commit on the server fetches the public image again |
+| The right of the server to read | Take `PrivateImage` out of the stack's template and update the stack as in step 2                    |
+
+```bash
+aws ssm delete-parameter --profile ktrader --region us-east-2 --name /ktrader/bot/BOT_IMAGES
+```
 
 ## What the owner does
 
-Nobody but the owner can sign in to AWS and GitHub for these, and the third needs a time that the owner picks:
+Once, in this order. **Steps 1 to 3 can be done today. Steps 4 to 6 wait until the package exports a contract
+type:** the release refuses an empty one. Steps 3 and 6 stop trading for some seconds; pick a quiet quarter of an
+hour for them. The others stop nothing.
 
-1. In the private repository, environment `release`: set `AWS_RELEASE_ROLE_ARN` if it is not set, from the output
-   `ReleaseRoleArn` of the shared stack. That stack has to exist, because it has the registry.
-2. Update the bot's stack with the new right. Look at the change set first: it changes the role and replaces
-   nothing. No bot stops.
-3. **Pick a time** for one `pnpm bot:update <commit>`, which brings the new script. The old version trades until
-   the new one is ready, and for some seconds in between nobody trades. A quiet quarter of an hour is enough.
-4. Set the parameters `BOT_IMAGES` and `CONTRACT_PACKAGES` under `/ktrader/bot/`.
-5. Press "Move both bots" when the page offers the version with the package.
+What AWS refuses is written into the server's journal and can name the role's address and the account number. Do
+not paste those lines anywhere public.
+
+**1. The registry and the role of the release.** Steps 1 and 2 of `infra/RUNBOOK.md`, of which only
+`pnpm cdk deploy ktrader-shared --profile ktrader` is needed after the bootstrap. In `ktrader-contracts`, make the
+environment `release` (Settings, Environments, allowed for `main` only), then:
+
+```bash
+gh variable set AWS_RELEASE_ROLE_ARN --env release -R macanderson/ktrader-contracts --body "$(aws cloudformation describe-stacks --profile ktrader --region us-east-2 --stack-name ktrader-shared --query "Stacks[0].Outputs[?OutputKey=='ReleaseRoleArn'].OutputValue" --output text)"
+```
+
+It worked when `gh variable list --env release -R macanderson/ktrader-contracts` shows it. Undo: delete the
+variable. The role can add images to the repositories of the shared stack and pull them. It cannot delete one or
+start anything.
+
+**2. The server's right to read.** In an up-to-date checkout of this repository. Use `ktrader-recorder` and
+`apps/recorder/deploy/aws/stack.yaml` when the bot is a guest on the recorder's server, which needs `AlarmEmail`
+to be set, and `ktrader-bot` and `apps/bot/deploy/aws/stack.yaml` when it has a server of its own.
+
+```bash
+aws cloudformation create-change-set --profile ktrader --region us-east-2 \
+  --stack-name ktrader-recorder --change-set-name bot-private-image \
+  --capabilities CAPABILITY_IAM \
+  --template-body file://apps/recorder/deploy/aws/stack.yaml \
+  --parameters ParameterKey=Commit,UsePreviousValue=true ParameterKey=ImageId,UsePreviousValue=true \
+    ParameterKey=AlarmEmail,UsePreviousValue=true ParameterKey=AlarmCopyEmail,UsePreviousValue=true
+aws cloudformation wait change-set-create-complete --profile ktrader --region us-east-2 \
+  --stack-name ktrader-recorder --change-set-name bot-private-image
+aws cloudformation describe-change-set --profile ktrader --region us-east-2 \
+  --stack-name ktrader-recorder --change-set-name bot-private-image \
+  --query 'Changes[].ResourceChange.[Action,LogicalResourceId,Replacement]' --output text
+```
+
+It must add `PrivateImage`. If it lists `Server`, stop: something else is in the template. Then:
+
+```bash
+aws cloudformation execute-change-set --profile ktrader --region us-east-2 \
+  --stack-name ktrader-recorder --change-set-name bot-private-image
+```
+
+It worked when `aws cloudformation wait stack-update-complete --profile ktrader --region us-east-2 --stack-name ktrader-recorder` ends without an error. Undo: the table above.
+
+**3. The new script. Stops trading briefly.** "Move both bots" on the Bot page once it offers a commit with this
+change, or `pnpm bot:update <commit>`. It worked when `sudo ktrader-bot check` on the server ends well and names
+that commit. Undo: "Go back".
+
+**4. The first release.** In `ktrader-contracts`: `git submodule update --remote ktrader`, raise `version` in
+`package.json`, merge, then:
+
+```bash
+gh workflow run release.yml -R macanderson/ktrader-contracts --ref main
+gh run watch -R macanderson/ktrader-contracts
+```
+
+It worked when the run is green and this names a tag with the new version:
+
+```bash
+aws ecr describe-images --profile ktrader --region us-east-2 --repository-name ktrader/bot --query 'sort_by(imageDetails,&imagePushedAt)[-1].imageTags'
+```
+
+Nothing changes on the server. Undo: nothing to undo.
+
+**5. The two parameters.** From this step on the server fetches no public image: new code of the bot arrives only
+with a release, whose `ktrader/` points at that code.
+
+```bash
+aws ssm put-parameter --profile ktrader --region us-east-2 --type SecureString \
+  --name /ktrader/bot/CONTRACT_PACKAGES --value @macanderson/ktrader-contracts
+aws ssm put-parameter --profile ktrader --region us-east-2 --type SecureString \
+  --name /ktrader/bot/BOT_IMAGES --value "$(aws ecr describe-repositories --profile ktrader --region us-east-2 --repository-names ktrader/bot --query 'repositories[0].repositoryUri' --output text)"
+```
+
+The server has looked once `ls /var/lib/ktrader-bot/bot-images` on it shows the file, within some minutes; do
+not run `update` before that. It worked when, within some minutes, the Bot page offers a version with the package. Else the panel "Version" under
+Settings says why, and `journalctl -u ktrader-bot-releases -n 50` on the server has the details. When the page says
+nothing, the release's commit is older than the code that trades: do step 4 again. Undo: delete `BOT_IMAGES`, as
+above.
+
+**6. The move. Stops trading briefly.** Press "Move both bots" when the page offers the version with the package.
+It worked when `sudo ktrader-bot check` ends well and names the commit and the package. Undo: "Go back".
+
+Each later version of the package is one release (step 4, without the submodule when the code did not change) and
+one "Move both bots".

@@ -6,7 +6,7 @@ import type {
   StrategyPicks,
 } from "@ktrader/core/release"
 import { planFor } from "@ktrader/core"
-import { isMoving } from "@ktrader/core/release"
+import { askedPackage, isMoving } from "@ktrader/core/release"
 import { findVersion } from "@ktrader/core/strategy/catalog"
 import { Button } from "@ktrader/ui/components/button"
 import {
@@ -34,6 +34,7 @@ import {
   MOVE_WORDS,
   moveTo,
   type NewStrategy,
+  packageNews,
   pickWords,
   releaseNews,
   strategiesToPick,
@@ -107,7 +108,8 @@ export function NewVersion({
     )
   }
   const move = async (to: ReadyVersion): Promise<void> => {
-    const { botNow } = await send(moveTo(to.commit, picks, offer?.plans))
+    const asked = release ? askedPackage(release, to) : {}
+    const { botNow } = await send(moveTo(to.commit, picks, offer?.plans, asked))
     if (botNow !== undefined)
       setOffer((was) => was && { ...was, plans: botNow.plans })
   }
@@ -175,6 +177,11 @@ export function NewVersion({
             </DialogHeader>
             <section aria-label="What is new" className="grid gap-2">
               <h3 className="text-sm font-semibold">What is new</h3>
+              {release && packageNews(version, release.current) !== null && (
+                <p className="text-sm text-soft">
+                  {packageNews(version, release.current)}
+                </p>
+              )}
               <ul className="grid list-disc gap-1 pl-5 text-sm wrap-anywhere text-soft">
                 {version.changes.map((change, n) => (
                   // Two changes can have the same title.
@@ -318,7 +325,16 @@ export function VersionPanel({ reading, now, onCommand }: Told) {
               <NotNow />
               <Button
                 disabled={isSending}
-                onClick={() => void send(moveTo(target.commit, NO_PICKS))}
+                onClick={() =>
+                  void send(
+                    moveTo(
+                      target.commit,
+                      NO_PICKS,
+                      {},
+                      askedPackage(release, target)
+                    )
+                  )
+                }
                 className="touch-target"
               >
                 {isSending ? "Asking the server" : "Go back"}
