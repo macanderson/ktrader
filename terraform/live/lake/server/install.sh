@@ -8,6 +8,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 checkout=$(cd "$here/../../../.." && pwd)
 # shellcheck source=/dev/null
 . /etc/ktrader/lake.conf
+# As in lake.sh: a machine that runs got its lake.conf before there was this bucket.
+DOCUMENTS_BUCKET=${DOCUMENTS_BUCKET:-ktrader-documents-${LAKE_BUCKET#ktrader-lake-}}
 # One exact version, from ClickHouse's own packages. A new one: change it here, run this file on the
 # machine, and restart ClickHouse when no question runs.
 clickhouse=26.12.13.5
@@ -112,7 +114,7 @@ install -d /etc/systemd/system/clickhouse-server.service.d
 install -m 0644 "$here/units/clickhouse-server.conf" /etc/systemd/system/clickhouse-server.service.d/ktrader.conf
 
 settings=/etc/clickhouse-server/config.d/ktrader.xml
-sed "s|LAKE_BUCKET|$LAKE_BUCKET|; s|TAPE_BUCKET|$TAPE_BUCKET|; s|MARKET_BUCKET|$MARKET_BUCKET|; s|REGION|$REGION|g" \
+sed "s|LAKE_BUCKET|$LAKE_BUCKET|; s|TAPE_BUCKET|$TAPE_BUCKET|; s|MARKET_BUCKET|$MARKET_BUCKET|; s|DOCUMENTS_BUCKET|$DOCUMENTS_BUCKET|; s|REGION|$REGION|g" \
   "$here/clickhouse.xml" >"$settings.new"
 changed=no
 cmp --silent "$settings.new" "$settings" || changed=yes

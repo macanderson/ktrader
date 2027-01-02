@@ -46,7 +46,7 @@ apps/lake/ask/lake ask "SELECT count() FROM lake.loaded" --purpose "issue 251: h
   `sql/README.md` says what a column holds.
 - **Open** to `author` whole: `trades`, `perp_trades`, `under_trades`, `poly_trades`, candles,
   `index_1s`, `index_5hz`, `life`, `poly_life`, `poly_markets`, `ref_*`, `match`, `loaded`.
-  **Held**, so only old days: every other table, the books and `quotes` among them.
+  **Held**, so only old days: every other table, the books, `quotes` and our own `bot_log` among them.
 - **Trades have two views.** Both recorders hear every trade and both are loaded, so that a trade which one
   of them missed is there. Ask both by `ts_ms`, the moment of the trade and the same for both nodes, or by
   `ticker`:
@@ -75,10 +75,13 @@ apps/lake/ask/lake ask "SELECT count() FROM lake.loaded" --purpose "issue 251: h
   `poly_*` shows fewer markets than were recorded, and a market appears when its twin is known (`twins.go`).
 - Prices are YES prices in dollars and sizes are contracts, both as exact decimals. A series is the
   part of a ticker before its first `-`.
+- **`bot_log`** is what our own bots wrote down: decisions, orders, fills, and the turns without an order
+  (`sql/bot_log.sql`). It is a copy, up to two hours old, made by the job `bot-records` (`docs/jobs.md`): without the
+  runs that were deleted, and never what an account is judged by. Count a fill by `bot` and `client_id`.
 - A `ref_*` table has one row for each time an answer of Kalshi named the object: take the newest with
   `argMax(<column>, recv_ns)`, and never count versions with `count()` (`reference/README.md`).
 
-## Ten questions
+## Eleven questions
 
 `ask/ask.test.mjs` runs every one of them as `author` on made-up rows, so a question that stops
 working fails a check. A new question goes under a heading of the same form.
@@ -238,3 +241,38 @@ WHERE event IN ('gap', 'disconnected', 'connected')
     AND toDate(fromUnixTimestamp64Nano(recv_ns), 'UTC') = {day:Date}
 ORDER BY recv_ns
 ```
+
+### 11. How much waited before our own orders when they went out?
+
+Held. Every order of our bots for a market, with the best prices and the size at its price at that moment: the
+last full book, and every change after it. A change with our own order in it comes later, so it is not counted.
+`--param_ticker=<a market's ticker> --param_day=2026-12-31`
+
+```sql
+SELECT
+    fromUnixTimestamp64Nano(ours.recv_ns, 'UTC') AS at,
+    ours.bot,
+    ours.client_id,
+    ours.book_side,
+    ours.price,
+    ours.qty,
+    ours.bid,
+    ours.ask,
+    arraySum(level -> if(level.1 = ours.price, level.2, 0), if(ours.book_side = 'bid', full.yes, full.no))
+        + ifNull(sum(changes.delta), 0) AS waited,
+    (ours.recv_ns - full.recv_ns) / 1e9 AS full_book_age_s
+FROM (SELECT * FROM lake.bot_log
+    WHERE ticker = {ticker:String} AND toDate(fromUnixTimestamp64Nano(recv_ns), 'UTC') = {day:Date}
+        AND type = 'signal_log' AND kind = 'signal' AND client_id IS NOT NULL) AS ours
+ASOF INNER JOIN (SELECT ticker, recv_ns, yes, no FROM lake.book_full WHERE ticker = {ticker:String}) AS full
+    ON full.ticker = ours.ticker AND full.recv_ns <= ours.recv_ns
+LEFT JOIN (SELECT ticker, recv_ns, side, price, delta FROM lake.book_changes WHERE ticker = {ticker:String}) AS changes
+    ON changes.ticker = ours.ticker AND changes.price = ours.price
+        AND changes.side = if(ours.book_side = 'bid', 'yes', 'no')
+        AND changes.recv_ns > full.recv_ns AND changes.recv_ns <= ours.recv_ns
+GROUP BY ALL
+ORDER BY at
+```
+
+What an order filled is the row of `bot_log` with `kind = 'fill'` and the same `bot` and `client_id`, and `signal` is the
+`seq` of its decision. A turn without an order has `type = 'turn'` and why in `status`.

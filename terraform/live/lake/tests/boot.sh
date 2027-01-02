@@ -304,7 +304,7 @@ inside systemctl start ktrader-lake
 # The loader for real, on a day and some minutes of made-up frames, and what ../up.mjs asks of the server then.
 inside systemctl stop ktrader-lake
 ask "DROP TABLE lake.quotes"
-inside bash -c "printf 'LAKE_S3=http://127.0.0.1:9100\nLAKE_SINCE=%s\n' $yesterday >>/etc/ktrader/lake.conf"
+inside bash -c "printf 'LAKE_S3=http://127.0.0.1:9100\nLAKE_SINCE=%s\nLAKE_BOTS_SINCE=%s\n' $yesterday $yesterday >>/etc/ktrader/lake.conf"
 docker cp --quiet "$work/units/s3.xml" "$name:/etc/clickhouse-server/config.d/made-up-s3.xml"
 inside chmod 0644 /etc/clickhouse-server/config.d/made-up-s3.xml
 inside systemctl start ktrader-made-up

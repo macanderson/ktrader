@@ -24,9 +24,9 @@ The session that built this could not reserve a number for a decision record: wh
 
 One `i8g.2xlarge` with Amazon Linux 2023 in the network of `../platform`: 8 processors, 64 GB, one fast disk of
 1,875 GB that comes with the machine. No port is open, there is no SSH key, and ClickHouse listens on 127.0.0.1
-only. The way in is Session Manager. The role lists and reads the tape's and the market's bucket, reads and
-writes the lake, adds files below `rest/v1/` of the tape's bucket for the reference recorder, sends numbers to
-CloudWatch, and is refused every parameter, the bot's keys among them.
+only. The way in is Session Manager. The role lists and reads the tape's and the market's bucket and `lake/v1/` of
+the documents', reads and writes the lake, adds files below `rest/v1/` of the tape's bucket for the reference
+recorder, sends numbers to CloudWatch, and is refused every parameter, the bot's keys among them.
 
 ## Switch it on
 
@@ -107,6 +107,7 @@ built from `apps/lake` with `go build .`. The loader's unit `ktrader-lake.servic
 | ---------------------------------------- | ------------------------------------------------------------------------- |
 | `LAKE_BUCKET`                            | Where Parquet goes                                                        |
 | `TAPE_BUCKET`, `MARKET_BUCKET`           | The raw files of Kalshi and of the price sources. `lake load` only reads  |
+| `DOCUMENTS_BUCKET`                       | Our bots' records, below `lake/v1/`. `server/lake.sh` makes the name      |
 | `REGION`, `AWS_REGION`                   | `us-east-2`                                                               |
 | `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` | The login `loader` of ClickHouse                                          |
 | `HOLD_DAYS`                              | For the door only                                                         |

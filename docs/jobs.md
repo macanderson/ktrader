@@ -888,8 +888,7 @@ may be shown to anyone else.
 ## The bot-records job
 
 `runBotRecords` in `jobs/bot-records.ts` copies each line of the bots' signal logs, what became of each turn and
-the notes for studies into hourly files, which the lake loads as `bot_log`, `bot_turns` and `bot_notes`
-(`apps/lake/README.md`). So a question can join an order with the order book of its moment.
+the notes for studies into hourly files, which the lake loads as its table `bot_log` (`apps/lake/sql/bot_log.sql`). So a question can join an order with the order book of its moment.
 
 - **A copy.** The bots' own documents stay what counts, and no bot reads the copy. Remove `lake/bots.json` and the
   next run makes every file again, the same.

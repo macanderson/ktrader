@@ -1,8 +1,7 @@
 /**
  * Copies what the bots write down into files that the lake loads: each line of the signal
  * logs (decisions, orders, fills), what became of each turn, and the notes for studies. The
- * lake (`apps/lake`) turns them into the tables `bot_log`, `bot_turns` and `bot_notes`, beside
- * the order books of the same moment.
+ * lake (`apps/lake`) turns them into its table `bot_log`, beside the order books of the same moment.
  *
  * One file holds one hour of all bots: `lake/v1/date=<day>/hour=<hour>/stream=bots/<ns>.tsv.zst`
  * in the store, one record a line as `<time in ns>\t<JSON>`. `msg`, the last field, is the record

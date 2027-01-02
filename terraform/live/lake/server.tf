@@ -39,7 +39,16 @@ data "aws_iam_policy_document" "lake" {
   }
   statement {
     actions   = ["s3:GetObject"]
-    resources = [for bucket in values(local.raw) : "arn:aws:s3:::${bucket}/*"]
+    resources = concat([for bucket in values(local.raw) : "arn:aws:s3:::${bucket}/*"], ["arn:aws:s3:::${local.documents}/lake/v1/*"])
+  }
+  statement {
+    actions   = ["s3:ListBucket"]
+    resources = ["arn:aws:s3:::${local.documents}"]
+    condition {
+      test     = "StringLike"
+      variable = "s3:prefix"
+      values   = ["lake/v1/*"]
+    }
   }
   # The recorder of reference data (server/units/ktrader-lake-reference.service) adds files of its own to the
   # tape's bucket, and only below this folder.
