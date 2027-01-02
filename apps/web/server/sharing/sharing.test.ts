@@ -15,7 +15,12 @@ import { DOLLAR } from "@ktrader/core/units"
 import type * as Db from "@ktrader/db"
 import { changeBotControl, readBotControl, writeBotStatus } from "@ktrader/db"
 import { saveRule } from "@ktrader/db/personal"
-import { ownVersionId } from "@ktrader/db/strategy-offers"
+import {
+  type OfferResults,
+  ownVersionId,
+  saveOfferResults,
+} from "@ktrader/db/strategy-offers"
+import { withOperator } from "@ktrader/db/tenancy"
 import {
   deployAndSignIn,
   openTestDatabase,
@@ -270,6 +275,73 @@ describe("sharing", () => {
   })
 })
 
+describe("what is written down of the results", () => {
+  const made = { trades: 140, days: 30, paid: 7_000, net: 121, margin: 95 }
+  const known: OfferResults = {
+    ...{ asOfTs: NOW - 1, contracts: "Bitcoin" },
+    ...{ test: made, paper: made, real: null },
+  }
+  const write = (results: OfferResults) =>
+    withOperator(
+      { operatorId: "owner" },
+      "test",
+      (scope) => saveOfferResults(scope, new Map([[OLD, results]])),
+      test.db
+    )
+  const readByAnna = async () => (await seenBy(ANNA)).strategies[0]?.results
+  beforeEach(async () => {
+    await share({ strategy: OLD, users: [idOf(ANNA)] })
+    await write(known)
+  })
+
+  it("stays while the database or the store does not answer", async () => {
+    const down = () => Promise.reject(new Error("No answer."))
+    const tools = owners()
+    const broken: SharingTools = {
+      ...tools,
+      async bots() {
+        const { paper, real } = await tools.bots()
+        return { paper: { ...paper, openDb: down }, real }
+      },
+    }
+    vi.spyOn(console, "error").mockImplementation(() => undefined)
+    await refreshSharedResults(broken)
+    expect(await readByAnna()).toMatchObject({
+      ...{ asOfTs: NOW - 1, paper: { trades: 140 } },
+    })
+    await changeSharing(broken, {
+      ...{ strategy: OLD, isForAll: true, users: [] },
+      name: "Calm lake",
+    })
+    expect(await namesSeenBy(ANNA)).toEqual(["Calm lake"])
+    expect(await readByAnna()).toMatchObject({ test: { trades: 140 } })
+    vi.mocked(console.error).mockRestore()
+  })
+
+  it("stays when an agent shares it, who reads no sealed day", async () => {
+    const { viewer } = THE_OWNER
+    const storage = storageOf(viewer)
+    const tools = {
+      ...testTools(viewer, storage.openDb),
+      store: storage.store,
+    }
+    expect(
+      await invokeWithWhy(
+        "strategy_share",
+        {
+          ...{ strategy: OLD, isForAll: false },
+          ...{ users: [idOf(ANNA)], name: "Calm lake" },
+        },
+        { ...{ viewer, via: "http", conversation: null, tools } }
+      )
+    ).toMatchObject({ ok: true })
+    expect(await namesSeenBy(ANNA)).toEqual(["Calm lake"])
+    expect(await readByAnna()).toMatchObject({
+      ...{ asOfTs: NOW - 1, test: { trades: 140 } },
+    })
+  })
+})
+
 describe("what a user is told", () => {
   it("holds no rule, no version and nothing of the super user", async () => {
     await share({ strategy: OLD, users: [idOf(ANNA)] })
@@ -286,6 +358,17 @@ describe("what a user is told", () => {
   it("has an id for each strategy that is this user's alone", () => {
     expect(sharedIdOf(ANNA.viewer, OLD)).not.toBe(sharedIdOf(BERT.viewer, OLD))
     expect(sharedIdOf(ANNA.viewer, OLD)).not.toBe(sharedIdOf(ANNA.viewer, NEW))
+  })
+
+  it("has an id that nobody can work out from the names in the public catalog", () => {
+    const withKey = (key: string): string => {
+      vi.stubEnv("OWNER_ACCESS_KEY", key)
+      return sharedIdOf(ANNA.viewer, OLD)
+    }
+    const one = withKey("a".repeat(40))
+    expect(withKey("b".repeat(40))).not.toBe(one)
+    expect(withKey("a".repeat(40))).toBe(one)
+    vi.unstubAllEnvs()
   })
 })
 

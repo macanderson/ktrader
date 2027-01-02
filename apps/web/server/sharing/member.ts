@@ -6,7 +6,7 @@
  * REAL MONEY is refused here for everybody (`REAL_MONEY_NEEDS`), and no key is looked for: the
  * owner's is never an answer. `docs/shared-strategies.md` says what has to be there first.
  */
-import { createHash } from "node:crypto"
+import { createHmac } from "node:crypto"
 
 import { isBotSilent, planFor, planProblem } from "@ktrader/core"
 import {
@@ -28,6 +28,7 @@ import { isBoolean, isNumber, isText, oneOf, shape } from "@ktrader/db/check"
 import { saveSharedStart } from "@ktrader/db/shared-start"
 import { tenantOf } from "@ktrader/db/tenant"
 
+import { deploymentLock } from "../../lib/owner/deployment"
 import type { SharedShown, SharedStartAsked } from "../../lib/sharing/api"
 import type { Answer } from "../http"
 import { sharedRuleFor, sharedWith } from "../storage"
@@ -79,9 +80,19 @@ const NOT_SHARED = no(
 const NO_SERVER =
   "Your bot is not running yet, so nothing can be started right now. Ask the person who invited you to switch it on."
 
-/** The id that a user knows a strategy by. It is theirs alone and says nothing about which version it is. */
+/** Empty only where nobody has to sign in. */
+const serverKey = (): string => {
+  const lock = deploymentLock()
+  return lock.state === "locked" ? lock.key : ""
+}
+
+/**
+ * The id that a user knows a strategy by. It is theirs alone and says nothing about which
+ * version it is: the catalog is public, so without the server's key anybody could try every
+ * version until one fits, and then read its rule. With another key a page asks for the new ids.
+ */
 export const sharedIdOf = (viewer: Viewer, versionId: string): string =>
-  createHash("sha256")
+  createHmac("sha256", serverKey())
     .update(`shared:${tenantOf(viewer)}:${versionId}`)
     .digest("hex")
     .slice(0, 16)

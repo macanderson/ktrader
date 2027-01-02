@@ -21,10 +21,12 @@ import {
   type StrategyOffer,
 } from "@ktrader/db/strategy-offers"
 import { listUserProfiles, type UserProfile } from "@ktrader/db/tenant-users"
+import { isSealedFor } from "@ktrader/live/jobs/seal"
 
 import type { BotTools } from "../../app/api/bot/service"
 import type { BotSide } from "../../app/bot/side"
 import {
+  lacksResults,
   readStrategiesPage,
   type StrategiesRead,
   type StrategyRow,
@@ -50,10 +52,7 @@ export interface SharingTools {
   viewer: Viewer
   openDb: () => Promise<Db | null>
   now: () => number
-  /**
-   * The super user's two bots, for the results. As a page reads them: what is written down for
-   * users goes into no answer to an agent.
-   */
+  /** The super user's two bots, for the results. Each says who reads (`caller`). */
   bots: () => Promise<Record<BotSide, BotTools>>
 }
 
@@ -362,7 +361,7 @@ export async function changeSharing(
     planned.value
   const now = tools.now()
   const results = await currentResults(tools)
-    .then((all) => all.get(versionId) ?? null)
+    .then((all) => all?.get(versionId) ?? null)
     .catch((error: unknown) => {
       logError("reading what a shared strategy made", error)
       return null
@@ -390,10 +389,18 @@ export async function changeSharing(
   return yes(`"${name}" is shared with ${whoWords(planned.value)} now.${ended}`)
 }
 
+/**
+ * Null when this reading would tell users less than is known, so what was written down stays:
+ * a store did not answer, or an agent asks, who gets no sealed day. `refreshSharedResults`
+ * fills it in within the hour.
+ */
 const currentResults = async (
   tools: SharingTools
-): Promise<Map<string, OfferResults>> => {
-  const page = await readStrategiesPage(await tools.bots())
+): Promise<Map<string, OfferResults> | null> => {
+  const bots = await tools.bots()
+  if (isSealedFor(bots.paper.caller)) return null
+  const page = await readStrategiesPage(bots)
+  if (lacksResults(page)) return null
   const now = tools.now()
   return new Map(
     shareable(page).map(({ strategy, row }) => [strategy, resultsOf(row, now)])
@@ -414,6 +421,7 @@ export async function refreshSharedResults(tools: SharingTools): Promise<void> {
   const shared = offers.filter((one) => isShared({ offer: offerShown(one) }))
   if (shared.length === 0) return
   const all = await currentResults(tools)
+  if (all === null) return
   const fresh = new Map(
     shared.flatMap(({ versionId }) => {
       const results = all.get(versionId)

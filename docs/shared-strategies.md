@@ -11,30 +11,31 @@ chosen. "Shared" means that users have it.
 - **A share is for one version and its rule.** The offer keeps the rule as it was. A saved rule gets the id `own-<hash>@1`, so a
   changed rule is another one and is not shared.
 - **A user sees words and results, never the rule.** Postgres lets the role of a tenant read every column of an offer but `rule`. Only
-  the server copies it, into the plan of that user's own bot. Ids are made for each user (`sharedIdOf`), so two people cannot
-  compare them, and one that was guessed gets the same answer as one that is not shared: 404 `not_shared`.
+  the server copies it, into the plan of that user's own bot. Ids are made for each user with the server's key (`sharedIdOf`), so nobody can
+  compare them or find the version in the public catalog, and one that was guessed gets the same answer as one that is not shared: 404 `not_shared`.
 - **Every start asks again** whether the strategy is shared with this user: the page, the agent, the command line and the API
-  end in `startSharedStrategy`. A member has no other way to a bot: `bot` and `system` are not among their features.
+  end in `startShared`. A member has no other way to a bot: `bot` and `system` are not among their features.
 - **The bot asks too.** `shared-only.ts` reads every 10 seconds what is shared. Without an answer for a minute it opens nothing.
 - **Real money is off.** See below.
 
 ## Where it is
 
-| Part                                          | What it does                                                                                                              |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `packages/db/src/strategy-offers.ts`          | The table `strategy_offers`: name, explanation, rule, results, for all or not. Who has it by name is in `strategy_shares` |
-| `packages/db/src/shared-start.ts`             | The document that says what a user started, and when                                                                      |
-| `packages/core/src/strategy/shared.ts`        | The numbers that a user reads, how sure they are, and the careful limits                                                  |
-| `apps/web/server/sharing/owner.ts`            | The list for the super user, and the change                                                                               |
-| `apps/web/server/sharing/member.ts`           | What a user sees, starts and stops                                                                                        |
-| `apps/web/server/sharing/results.ts`          | Writes the results into an offer. The track job calls it every hour (`jobs.md`)                                           |
-| `/settings/sharing`, `/api/sharing`           | The page of the super user. Feature `system`                                                                              |
-| `/shared`, `/api/shared`, `…/start`, `…/stop` | The page of a user. Feature `shared_strategies`, which the super user does not have. `/` leads there                      |
-| `apps/bot/src/member-process.ts`              | The process of one user's bot                                                                                             |
+| Part                                          | What it does                                                                                                                         |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `packages/db/src/strategy-offers.ts`          | The table `strategy_offers`: name, explanation, rule, results, for all or not. Who has it by name is in `strategy_shares`            |
+| `packages/db/src/shared-start.ts`             | The document that says what a user started, and when                                                                                 |
+| `packages/core/src/strategy/shared.ts`        | The numbers that a user reads, how sure they are, and the careful limits                                                             |
+| `apps/web/server/sharing/owner.ts`            | The list for the super user, and the change                                                                                          |
+| `apps/web/server/sharing/member.ts`           | What a user sees, starts and stops                                                                                                   |
+| `apps/web/server/sharing/results.ts`          | The results and scores of a strategy. `refreshSharedResults` in `owner.ts` writes them into the offers, in the track job (`jobs.md`) |
+| `/settings/sharing`, `/api/sharing`           | The page of the super user. Feature `system`                                                                                         |
+| `/shared`, `/api/shared`, `…/start`, `…/stop` | The page of a user. Feature `shared_strategies`, which the super user does not have. `/` leads there                                 |
+| `apps/bot/src/member-process.ts`              | The process of one user's bot                                                                                                        |
 
 The capabilities are `strategy_sharing_read` and `strategy_share` for the super user, and `shared_strategies_list`, `shared_strategy_start` and
 `shared_strategy_stop` for a user. They call the same functions, and each change is in the record of changes. They tell no
-results, because some weeks are sealed for agents.
+results, because some weeks are sealed for agents. For the same reason a share by an agent writes none down: the results that users read stay as they
+were, or are missing until the track job has run.
 
 ## When sharing ends under a bot
 
@@ -58,7 +59,7 @@ not run, a start is refused with 409 `not_now`. A start gives $100 of play money
 
 ## What real money needs first
 
-`startSharedStrategy` refuses it with 409 `no_real_money` and looks for no key. All of this has to be there before that changes:
+`startShared` refuses it with 409 `no_real_money` and looks for no key. All of this has to be there before that changes:
 
 1. **The user's own key**, locked by `packages/vault`, which the web app can lock and only that user's process can open. Never the
    owner's: `findTradeKey` must not be asked for a member.
