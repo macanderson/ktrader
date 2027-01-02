@@ -241,7 +241,8 @@ export class OrderNotes {
   private askIn(one: Followed, ms: number): void {
     if (!asksExchange(one)) return
     one.stopWaiting = this.options.clock.after(ms, () => {
-      this.ask(one, one.queue.length === 0 ? "first" : "waiting", (limited, triedTs) => {
+      const phase = one.queue.length === 0 ? "first" : "waiting"
+      this.ask(one, phase, (limited, triedTs) => {
         // Its note was given away while the question was out.
         if (this.followed.get(one.request.clientId) !== one) return
         if (one.overTs !== null) {
