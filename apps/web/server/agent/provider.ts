@@ -24,6 +24,7 @@ import {
 } from "@ktrader/agent/provider"
 import { type ModelAsker, problemWords } from "@ktrader/agent/turn"
 import type { Viewer } from "@ktrader/db"
+import { tenantFolder } from "@ktrader/db/tenant-documents"
 import { isMoment, isText, recordOf, shape } from "@ktrader/db/check"
 import { jsonDocument, updateDocument } from "@ktrader/db/documents"
 
@@ -49,8 +50,8 @@ export interface ProviderTools extends CredentialTools {
 
 /** The last time each key was refused, by its id. One that answered since is not in it. */
 const isRefusals = recordOf(shape<RefusalShown>({ ts: isMoment, text: isText }))
-const refusalsOf = ({ userId }: Viewer) =>
-  jsonDocument(`agent/${userId}/refusals.json`, (saved) =>
+const refusalsOf = (viewer: Viewer) =>
+  jsonDocument(`${tenantFolder("agent", viewer)}refusals.json`, (saved) =>
     isRefusals(saved) ? saved : null
   )
 

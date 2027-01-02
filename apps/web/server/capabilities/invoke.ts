@@ -4,7 +4,8 @@
  * once: nothing waits for a yes.
  */
 import { type ApprovalCard, ask, cardOf } from "@ktrader/capabilities/approval"
-import { type Chart, chartSummary } from "@ktrader/capabilities/chart"
+import type { Chart } from "@ktrader/capabilities/chart"
+import { chartSummary } from "@ktrader/capabilities/chart-summary"
 import { botOf, inputProblems } from "@ktrader/capabilities/capability"
 import {
   CAPABILITIES,
@@ -13,7 +14,7 @@ import {
 } from "@ktrader/capabilities/registry"
 import { whyOf } from "@ktrader/capabilities/why"
 
-import type { Answer } from "../http"
+import { accountOf, type Answer } from "../http"
 import { logCall, logError, logRefusal } from "../log"
 
 import { mayUse } from "./access"
@@ -63,7 +64,7 @@ export async function invoke(
     logCall({
       capability: isCapabilityName(name) ? name : null,
       via: asker.via,
-      account: asker.viewer.userId,
+      account: accountOf(asker.viewer),
       outcome,
     })
   }
@@ -79,7 +80,7 @@ async function answerTo(
   const { needs, input } = CAPABILITIES[name]
   if (!mayUse(asker.viewer, needs)) {
     // These ways in ask a route for `signed_in` only, so the line of a refused change is written here.
-    if (isChange(name)) logRefusal("not_allowed", asker.viewer.userId)
+    if (isChange(name)) logRefusal("not_allowed", accountOf(asker.viewer))
     return no(
       403,
       "not_allowed",
@@ -114,7 +115,7 @@ async function answerTo(
     return no(
       503,
       "no_file_storage",
-      "There is no file storage, so no change can be written down. Connect a Blob store and deploy again."
+      "There is no file storage, so no change can be written down. Set DOCUMENTS_BUCKET on the server and restart it."
     )
   if (asker.over?.aborted) return TOO_LATE
   const askedTs = asker.tools.now()

@@ -27,6 +27,7 @@ export function bitstampSpot(pair: string): Exchange {
       const data = get(message, "data")
       const micros = num(get(data, "microtimestamp"))
       const ts = micros === null ? null : Math.floor(micros / 1_000)
+      const tsUs = Math.floor((micros ?? 0) % 1_000)
       switch (get(message, "event")) {
         case "data": {
           const best = (side: string) => num(list(list(get(data, side))[0])[0])
@@ -34,13 +35,13 @@ export function bitstampSpot(pair: string): Exchange {
           const ask = best("asks")
           return ts === null || bid === null || ask === null
             ? null
-            : { kind: "book", ts, bid, ask, last: null }
+            : { kind: "book", ts, tsUs, bid, ask, last: null }
         }
         case "trade": {
           const price = num(get(data, "price"))
           return ts === null || price === null
             ? null
-            : { kind: "trade", ts, price }
+            : { kind: "trade", ts, tsUs, price }
         }
         case "bts:request_reconnect":
           return { kind: "restart", reason: "Bitstamp asked us to reconnect." }

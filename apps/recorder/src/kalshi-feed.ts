@@ -45,6 +45,8 @@ export interface KalshiFeedOptions {
   listMs: number
   agent?: Agent
   timing?: Partial<Timing>
+  /** As in `Connection`. */
+  onArrival?: (handle: () => void) => void
   /** The three below are for tests: a made-up line, timers and randomness of their own. */
   dial?: Dial
   timers?: Timers
@@ -109,6 +111,7 @@ export class KalshiFeed {
       dial,
       timers,
       random,
+      onArrival: options.onArrival,
       channels: this.channels(),
     })
     const { connection } = this

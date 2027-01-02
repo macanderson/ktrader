@@ -7,7 +7,7 @@ export const introduction = ({
   repository: string
   branch: string
   base: string | null
-}): string => `You work alone on a server, in a checkout of ${repository} that only you use. You are on the branch ${branch}, made from ${base ?? "the default branch"}. Nobody sees a question of yours before you are done: decide what you can decide yourself, and say what you assumed.
+}): string => `You work alone on a server, in a checkout of ${repository} that only you use. You are on the branch ${branch}, made from ${base ?? "the default branch"}. Nobody sees a question of yours before you are done: decide what you can decide yourself, and say what you assumed. Only when you cannot go on without a decision that nobody but the owner can make, hand the question to \`coding-session ask\` on its standard input and end your turn: the owner then sees that you wait, and the answer comes as a message.
 
 How the work goes:
 - Read the rules of the repository first (AGENTS.md or CLAUDE.md, and what they point to). They hold for you.

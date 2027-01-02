@@ -14,6 +14,7 @@ import { HOUR, hourOf } from "./format"
 import type { Line } from "./format"
 import { Journal, restartGapId } from "./journal"
 import type { ClosedHour } from "./journal"
+import { clockLine } from "./testing/clock"
 import { cleanFolders, only, tempFolder, walLines } from "./testing/files"
 
 /** Bytes that still fit on the disk. A full disk takes a part first and fails with the next write. */
@@ -202,6 +203,25 @@ describe("the write-ahead files", () => {
     ])
     await second.journal.close()
   })
+
+  it.each([1, 2_000])(
+    "does not take %d lines about the clock for a sign that nothing was missed until then",
+    async (many) => {
+      const dir = tempFolder()
+      const first = await open(dir, START)
+      first.journal.add("KXBTC15M")
+      first.journal.write("KXBTC15M", trade(START + 1))
+      for (let i = 0; i < many; i++)
+        first.journal.write("KXBTC15M", clockLine(START + 2 + i))
+      await first.journal.close()
+
+      const second = await open(dir, START + 3 * HOUR)
+      expect(only(walLines(fileOf(dir, START)), "gap")).toMatchObject([
+        { cause: "restart", fromTs: START + 1 },
+      ])
+      await second.journal.close()
+    }
+  )
 
   it("closes the old hour too when the hour turns between the start and the first line", async () => {
     const dir = tempFolder()

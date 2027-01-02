@@ -24,6 +24,7 @@
 import type {
   CalibrationBin,
   MarketKind,
+  OddsSource,
   ParentOrder,
   PickRecord,
   Price,
@@ -216,6 +217,8 @@ export interface ScoresQuery {
   secondsLeft?: { min: number; max: number }
   /** Which contracts count. All of them unless said otherwise. */
   choice?: ContractChoice
+  /** Whose odds `bins` is about. The combined ones unless said otherwise. */
+  odds?: OddsSource
 }
 
 export interface Scores {
@@ -223,7 +226,7 @@ export interface Scores {
   scores: ScoreLine[] | null
   /** The combined odds, the ones the calls are based on. */
   score: ScoreLine | null
-  /** How often things given these odds happened, for the combined odds. */
+  /** How often things given these odds happened, for the odds that were asked for. */
   bins: CalibrationBin[]
   /** Predictions with a result that were read for this. */
   scored: number
@@ -248,6 +251,7 @@ export async function loadScores(
     kind,
     secondsLeft = SCORED_SECONDS_LEFT,
     choice = EVERY_CONTRACT,
+    odds = "blended",
   }: ScoresQuery = {}
 ): Promise<Scores> {
   // All of them are read whatever is chosen: the score of the whole stands beside it.
@@ -277,7 +281,7 @@ export async function loadScores(
   return {
     scores: scores.length > 0 ? scores : null,
     score,
-    bins: calibrationBins(resolved, "blended"),
+    bins: calibrationBins(resolved, odds),
     scored: chosen.length,
     everyScore: isEveryContract(choice)
       ? score

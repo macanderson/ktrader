@@ -15,12 +15,17 @@ import {
   type OldRecord,
   planImport,
 } from "./experiments-import"
+import { addTenant } from "./testing/accounts"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
 import { experimentWish, NOW } from "./testing/samples"
 import type { Viewer } from "./viewer"
 
 const owner: Viewer = { userId: "owner", role: "owner" }
-const other: Viewer = { userId: "other", role: "member" }
+const other: Viewer = {
+  userId: "other",
+  role: "member",
+  accountId: "other",
+}
 const FILE = "notes/old.md"
 
 let test: TestDatabase
@@ -29,6 +34,7 @@ beforeAll(async () => {
   test = await openTestDatabase()
   db = test.db
   await ensureSchema(db)
+  await addTenant(db, other)
 })
 afterAll(() => test.close())
 beforeEach(() => test.postgres.exec("delete from ktrader.experiments"))

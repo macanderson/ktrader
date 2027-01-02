@@ -4,10 +4,11 @@
  */
 import type { BotPlan, Rule } from "@ktrader/core"
 import type { KScores } from "@ktrader/core/account"
-import { EVERY_SERIES, legsOf } from "@ktrader/core/plan-legs"
+import { EVERY_SERIES, growsFrom, legsOf } from "@ktrader/core/plan-legs"
 import { factsOf, type Named, placeOf } from "@ktrader/kalshi/contract-kinds"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 
+import { percentOf } from "../bot/plan-set"
 import { legName } from "../bot/plan-words"
 import { byClass, contractName } from "../trading/contracts"
 import { hashOf } from "./hash"
@@ -64,6 +65,11 @@ export interface PickedLine {
   contracts: string
   /** Of the stake. 1 is all of it. */
   share: number
+  /**
+   * "12.55% of the stake", and "to start" for a part that grows. Unlike `stakeWords` it
+   * rounds nothing: two plans that differ only in this have to read differently here.
+   */
+  stake: string
   /** Null when no test gave it scores there. */
   scores: TwoScores | null
 }
@@ -75,7 +81,8 @@ export function pickedOf(
 ): { of: Named; lines: PickedLine[] }[] {
   const all = legsOf(plan, DEFAULT_SERIES)
     .flatMap(({ id, rule, markets }) =>
-      markets.map(({ series, share }) => {
+      markets.map((market) => {
+        const { series, share } = market
         const facts = factsOf(series)
         return {
           facts,
@@ -87,6 +94,7 @@ export function pickedOf(
                 ? "Every contract of its kind"
                 : contractName(facts),
             share,
+            stake: `${percentOf(share)}% of the stake${growsFrom(market) < 1 ? " to start" : ""}`,
             scores: scoresHere(book, rule, series),
           },
         }

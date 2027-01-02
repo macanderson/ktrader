@@ -32,6 +32,7 @@ import {
   jsonDocument,
   type Viewer,
 } from "@ktrader/db"
+import { tenantFolder } from "@ktrader/db/tenant-documents"
 import {
   isAmount,
   isCount,
@@ -136,11 +137,11 @@ const isSaved = shape<Saved>({
 
 /** Where the results on one series are kept, for the versions whose rule goes by these numbers. */
 export const documentOf = (
-  { userId }: Viewer,
+  viewer: Viewer,
   series: PastSeries,
   numbers?: Numbers
 ): JsonDocument<Saved> => {
-  const folder = `strategies/${userId}/${numbers === "nightly" ? "nightly/" : ""}`
+  const folder = `${tenantFolder("strategies", viewer)}${numbers === "nightly" ? "nightly/" : ""}`
   return jsonDocument(`${folder}${series}.json`, (saved) =>
     isSaved(saved) && saved.calculation === CALCULATION ? saved : null
   )

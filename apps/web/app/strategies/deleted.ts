@@ -19,6 +19,7 @@ import {
   updateDocument,
   type Viewer,
 } from "@ktrader/db"
+import { tenantFolder } from "@ktrader/db/tenant-documents"
 import { isId, isMoment, isText, listOf, shape } from "@ktrader/db/check"
 
 import type { Answer, BotTools } from "../api/bot/service"
@@ -55,8 +56,8 @@ const isRecord = shape<DeletedRecord>({
   ),
 })
 
-const deletedDocument = ({ userId }: Viewer): JsonDocument<DeletedRecord> =>
-  jsonDocument(`strategies/${userId}/deleted.json`, (saved) =>
+const deletedDocument = (viewer: Viewer): JsonDocument<DeletedRecord> =>
+  jsonDocument(`${tenantFolder("strategies", viewer)}deleted.json`, (saved) =>
     isRecord(saved) ? saved : null
   )
 

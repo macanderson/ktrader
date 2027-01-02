@@ -247,7 +247,11 @@ describe("the ledger of a run", () => {
   })
 
   it("is for nobody without a bot", async () => {
-    const viewer = { ...tools.viewer, role: "member" as const }
+    const viewer = {
+      ...tools.viewer,
+      role: "member" as const,
+      accountId: "someones",
+    }
     expect(await readRunLedger({ ...tools, viewer }, null)).toMatchObject({
       status: 403,
     })

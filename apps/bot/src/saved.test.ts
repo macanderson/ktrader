@@ -211,8 +211,7 @@ describe("the saved state", () => {
       amount: 5 * DOLLAR,
       decidedTs: 1,
     }
-    const left = { shard: 0, amount: DOLLAR, ts: 1 }
-    const note = { open, seen: "transfer-1", left: [left] }
+    const note = { open }
     const read = (cashMoves: unknown) =>
       booksOf({ ...old([]), cashMoves } as BotSaved).books.cashMoves
     expect(read(note)).toEqual(note)
@@ -226,17 +225,10 @@ describe("the saved state", () => {
       { decidedTs: null },
     ]
     for (const part of broken)
-      expect(read({ ...note, open: { ...open, ...part } })).toEqual({
-        ...note,
-        open: null,
-      })
-    expect(read({ open: "x", seen: 3, left: { 0: DOLLAR } })).toEqual({
-      open: null,
-      seen: null,
-      left: [],
-    })
-    const parts = [{ ...left, shard: "0" }, left, { ...left, amount: NaN }, 5]
-    expect(read({ ...note, left: parts })).toEqual(note)
+      expect(read({ open: { ...open, ...part } })).toEqual({ open: null })
+    // A version from before 2 January 2027 also noted what it left where somebody else had moved it.
+    const left = [{ shard: 0, amount: DOLLAR, ts: 1 }]
+    expect(read({ ...note, seen: "transfer-1", left })).toEqual(note)
   })
 
   it("reads back what it wrote, and leaves out what makes no sense", () => {

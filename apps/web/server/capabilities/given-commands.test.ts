@@ -57,7 +57,7 @@ it("tells the owner's commands from those of each agent", async () => {
     expect.stringContaining("HTTP"),
     expect.stringContaining("command line"),
     expect.stringContaining("MCP"),
-    "the owner, through the agent in the app",
+    "the owner, through K Agent",
     "the owner, on the Bot page",
   ])
 })

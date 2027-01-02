@@ -44,7 +44,7 @@ export function goOn(key: AnswerKey, runner: Runner): void {
   )
 }
 
-/** Goes on with every answer of this owner whose server is gone. */
+/** Goes on with every answer of this tenant whose server is gone. */
 async function sweepAnswers(viewer: Viewer): Promise<void> {
   const runner = deployedRunner(viewer)
   if (runner.stopping.aborted) return

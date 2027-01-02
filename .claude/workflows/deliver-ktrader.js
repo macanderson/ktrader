@@ -25,7 +25,7 @@ You work alone on one lane of ktrader, for an owner who is away. Nobody answers 
 - Commit after each step. Push the lane's own branch. When that push is refused, push the branch that this session may use and open a pull request that replaces the old one, with a link to it.
 - Never rewrite what is pushed. Never skip, weaken or delete a test or a check.
 - Never start, stop or move a bot, place an order, open the sealed weeks from 6 December 2026, or put anything private into the public repository macanderson/ktrader.
-- A pull request or a note that says the owner wants to decide on it is not merged by you, green or not. Finish the rest, and report the question under "owner".
+- A pull request or a note that leaves a decision or the merge to the owner is yours to decide and to merge ("First: you are in charge" in AGENTS.md). Read why it was held back, settle that first, and report what you decided.
 - CI runs lint, types, tests and builds. On the owner's own computer never run them yourself. In a cloud machine run the tests of what you change first.
 - To wait for CI, ask GitHub with \`gh api\` in a loop with \`sleep 30\` that ends by itself after 9 minutes, as often as needed.
 - What only a person can do is not a reason to stop: do all the rest, and report it under "owner" with the exact step.

@@ -22,10 +22,31 @@ export const PAGES = [
 export const SCHEMES = ["light", "dark"] as const
 
 /**
- * Every test fails when the browser logged an error, a script threw, or a
+ * Every test of a browser starts from this one: `test` below, or this itself where a page is meant
+ * to be refused something (`e2e/content-policy-everywhere.test.ts`). It fails when the content
+ * policy (`server/headers.ts`) stopped something. `blocked` holds the browser's reports, of every
+ * page of the test, of their workers, and also when a library caught the error by itself.
+ */
+export const watched = base.extend<{ blocked: string[] }>({
+  blocked: [
+    async ({ context }, use) => {
+      const blocked: string[] = []
+      context.on("request", (request) => {
+        if (new URL(request.url()).pathname === "/api/session/csp")
+          blocked.push(request.postData() ?? "")
+      })
+      await use(blocked)
+      expect(blocked, "stopped by the content policy").toEqual([])
+    },
+    { auto: true },
+  ],
+})
+
+/**
+ * Fails as `watched` does, and when the browser logged an error, a script threw, or a
  * request failed or was answered with an error.
  */
-export const test = base.extend<{ problems: string[] }>({
+export const test = watched.extend<{ problems: string[] }>({
   problems: [
     async ({ page }, use) => {
       const problems: string[] = []
@@ -191,7 +212,13 @@ export async function accessibilityProblems(page: Page): Promise<string[]> {
     )
     return sheet
   })
-  const { violations } = await new AxeBuilder({ page }).analyze()
+  let { violations } = await new AxeBuilder({ page }).analyze()
+  // A page that is read again in between, as after a change that was refused, can lose its
+  // title for a moment too. One that does not get it back fails here.
+  if (violations.some(({ id }) => id === "document-title")) {
+    await expect(page).toHaveTitle(/\S/)
+    ;({ violations } = await new AxeBuilder({ page }).analyze())
+  }
   await still.evaluate((sheet) => {
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
       (each) => each !== sheet

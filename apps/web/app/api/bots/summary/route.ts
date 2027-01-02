@@ -1,8 +1,8 @@
-import { getDocuments } from "@ktrader/db"
 import { KalshiRest } from "@ktrader/kalshi/rest"
 
 import { route } from "../../../../server/http"
 import { sharedLimiter } from "../../../../server/limits"
+import { systemDocuments } from "../../../../server/storage"
 import { botTools } from "../../bot/tools"
 import { readBotsSummary } from "./summary"
 
@@ -14,7 +14,7 @@ const often = sharedLimiter({
   most: 30,
   withinMs: 60_000,
   now: () => Date.now(),
-  store: getDocuments,
+  store: systemDocuments,
 })
 
 // Kept between requests: it remembers how much may be asked.

@@ -51,7 +51,7 @@ export function newsNotice(
     return {
       title: "No news yet",
       description:
-        "Headlines and scheduled releases are kept in file storage, and this deployment has none. Connect a Blob store, then deploy again.",
+        "Headlines and scheduled releases are kept in file storage, and this server has none. Set DOCUMENTS_BUCKET on the server and restart it.",
     }
   if (lacks("jobs"))
     return {

@@ -37,7 +37,12 @@ export interface ModelAnswer extends Omit<CompletionResult, "cost_usd"> {
 export interface AskModel {
   (
     request: CompletionRequest,
-    on: { text: (piece: string) => void; signal: AbortSignal }
+    on: {
+      text: (piece: string) => void
+      /** What the model thinks, where its provider gives the words out. Left out: nobody reads it, so they are not asked for. */
+      thinking?: (piece: string) => void
+      signal: AbortSignal
+    }
   ): Promise<ModelAnswer>
 }
 

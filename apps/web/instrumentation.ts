@@ -24,7 +24,8 @@ export async function register(): Promise<void> {
     if (isFrontend || isOnVercel) return
     const { startSweeping } = await import("./server/agent/deployed")
     const { getViewer } = await import("@ktrader/db")
-    // With tenants: every owner with an answer that runs, each with a viewer of its own.
+    // A job of the super user, in the owner's tenant alone. A member's answer goes on, in their
+    // own tenant, as soon as they follow it: `revive` of `server/agent/follow.ts`.
     startSweeping(getViewer)
   }
 }

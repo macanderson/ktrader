@@ -34,7 +34,7 @@ a_day() { [[ ${1:-} =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || fail "Name a UTC day, 
 
 case ${1:-} in
 units)
-  for unit in clickhouse-server ktrader-lake ktrader-lake-reference ktrader-lake-door.timer ktrader-lake-heartbeat.timer ktrader-lake-seal.timer ktrader-lake-tables.timer; do
+  for unit in clickhouse-server ktrader-lake ktrader-lake-reference ktrader-lake-door.timer ktrader-lake-heartbeat.timer ktrader-lake-seal.timer ktrader-lake-tables.timer ktrader-lake-days.timer ktrader-lake-state.timer; do
     systemctl is-active --quiet "$unit" || fail "$unit does not run: systemctl status $unit"
     systemctl is-enabled --quiet "$unit" || fail "$unit does not come back after a restart of the machine."
   done
