@@ -352,7 +352,8 @@ test("the tabs work with the keyboard at 375 pixels, and no page is wider", asyn
   await page.keyboard.press("Tab")
   await enter("Odds", "/lab/odds")
   await looksRight(page, "lab-375-odds")
-  for (let n = 0; n < 5; n++) await page.keyboard.press("Shift+Tab")
+  // From the last tab back to the first.
+  for (let n = 0; n < 6; n++) await page.keyboard.press("Shift+Tab")
   await enter("Results", "/lab")
   await page.keyboard.press("Tab")
   await enter("Experiments", "/lab/experiments")
