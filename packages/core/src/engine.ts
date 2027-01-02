@@ -135,6 +135,8 @@ export interface QueueAnswer {
   /** As the exchange wrote it: contracts ahead at the same price, "12.00". Null when there is none, and then `error` says why. */
   position: string | null
   error: string | null
+  /** `kept` when nothing was sent, and `sent` when no answer came. So neither counts as an answer, however late. */
+  reach: OrderReach
   /** The request stayed here or was turned away, because of the rate limit. */
   isLimited: boolean
 }

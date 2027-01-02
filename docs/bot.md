@@ -1495,8 +1495,9 @@ whose clock it is on: `packages/core/src/records/study-log.ts`.
   (`accepted`), and one of these two:
   - `queue`, at a real exchange: Kalshi's word on the place in the line. It is asked when the order is accepted,
     every half a second for the first 20 times and then every 10 seconds, and a quarter of a second after its end. A
-    reading that is missing has `position: null` and an `error`, and never a zero. An order that was still out, or
-    had just ended, when the bot stopped has no reading at its end.
+    reading that is missing has `position: null` and an `error`, and never a zero. `askedTs` is null when nothing was
+    sent, and `answeredTs` when no answer came. An order that was still out, or had just ended, when the bot stopped
+    has no reading at its end.
   - `paper`: when the order reached the pretend exchange, which delay that assumes and from where, the book it met
     there, how many contracts waited ahead and what moved them, and the book or trade of each fill. Kalshi never
     hears of such an order, so nothing here is called `exchangeTs`.
