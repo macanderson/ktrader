@@ -31,7 +31,7 @@ const CAUSES: Record<TurnOutcome, MissCause> = {
   not_seen: "not_watched",
   no_odds: "no_model",
   no_strike: "no_model",
-  // It bought the other side then: on this one its rule said no.
+  // It bought the other side then: on this one its rule said no. A rule without turns paused after its last try (`whyUnseenLook` in ledger.ts).
   bought: "filtered_out",
   fair: "filtered_out",
   small_edge: "filtered_out",
