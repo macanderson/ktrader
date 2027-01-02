@@ -453,7 +453,8 @@ export class Recorder {
       return storedHours(
         await Promise.all(days.map((day) => this.archive.manifest(day))),
         this.streams,
-        now
+        now,
+        this.startedTs
       )
     } catch {
       return null
