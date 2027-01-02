@@ -81,7 +81,8 @@ Every relation has one doubt that no rule takes away: Kalshi may review an outco
 Each gap that is not `unconfirmed` and pays within 7 days is tried with $100 and with $1,000, at two speeds:
 `bot`, about what the bot needs (`DELAYS` in `record.ts`), and `slow`, about ten times as long. The orders
 arrive one leg after another, and each is filled from the book as it stands when it arrives, up to the limit
-that the gap had. What one try took is gone for the next one.
+that the gap had. What one try took is gone for the next one while that offer stands. When it has left the book, what
+comes at its price is a new offer. It can be from the same maker, and after a real trade they might not have put it there.
 
 A leg that was filled without the others is a lone leg. It is counted as sold at once at the bid, after
 fees, and once the results are known also as held. **What was on offer is no proof of a fill**: others see

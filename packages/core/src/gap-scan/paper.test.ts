@@ -109,6 +109,55 @@ describe("a try on paper", () => {
     expect(bench.tries).toHaveLength(4)
   })
 
+  it("takes an offer that is new, also at the price of one that it took before", () => {
+    const bench = new Bench(lineOf(ladder([10, 20])))
+    bench.book(HIGH, [[50, 20]], [[55, 20]])
+    bench.book(LOW, [[38, 20]], [[40, 60]])
+    const bought = () =>
+      bench.tries
+        .filter(({ pace, purse }) => pace === "bot" && purse === 1_000)
+        .map(({ sets }) => sets)
+    bench.pass(5_000)
+    bench.change(HIGH, "bid", 50, -20)
+    bench.change(HIGH, "bid", 50, 20)
+    bench.pass(5_000)
+    expect(bought()).toEqual([2_000, 2_000])
+    // The same from a fresh book that no longer had it.
+    bench.book(HIGH, [[35, 20]], [[55, 20]])
+    bench.change(HIGH, "bid", 50, 20)
+    bench.pass(5_000)
+    expect(bought()).toEqual([2_000, 2_000, 2_000])
+    // All 60 on the other leg are taken, and they still stand there.
+    bench.change(HIGH, "bid", 50, -20)
+    bench.change(HIGH, "bid", 50, 20)
+    bench.pass(5_000)
+    expect(bought()).toHaveLength(3)
+  })
+
+  it("still knows what it took of an offer after an order that met a paused book", () => {
+    const bench = new Bench(lineOf(ladder([10, 20])))
+    bench.book(HIGH, [[50, 20]], [[55, 20]])
+    bench.book(LOW, [[38, 20]], [[40, 40]])
+    const again = () => {
+      bench.change(HIGH, "bid", 50, -20)
+      bench.change(HIGH, "bid", 50, 20)
+    }
+    bench.pass(5_000)
+    // Half of the offer at 40 is taken. The orders for the rest find the contract paused.
+    again()
+    bench.scanner.pause([LOW], true, bench.now)
+    bench.pass(5_000)
+    bench.scanner.pause([LOW], false, bench.now)
+    for (let i = 0; i < 2; i++) {
+      again()
+      bench.pass(5_000)
+    }
+    const bought = bench.tries
+      .filter(({ pace, purse }) => pace === "bot" && purse === 1_000)
+      .map(({ legs }) => legs.find(({ ticker }) => ticker === LOW)?.filled)
+    expect(bought).toEqual([2_000, 0, 2_000])
+  })
+
   it("says what it came to once the results are known, and frees the money", () => {
     const bench = withGap(1_000)
     bench.now += 120

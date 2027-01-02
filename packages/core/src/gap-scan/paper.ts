@@ -254,6 +254,22 @@ export class Paper {
     }
   }
 
+  /**
+   * Less stands at `price` than before. What is put there later is a new offer, so what was taken
+   * must not count against it. Without `price` it looks at the whole side, after a fresh book.
+   */
+  shrank(
+    ticker: string,
+    side: Side,
+    offers: () => readonly BookLevel[],
+    price?: Price
+  ): void {
+    const key = price === undefined ? null : offerKey(ticker, side, price)
+    for (const purse of Object.values(this.purses))
+      if (key === null || purse.taken[key] !== undefined)
+        left(purse, ticker, side, offers())
+  }
+
   /** What YES of a contract paid, from nothing to a dollar. */
   paid(ticker: string, yes: Price): void {
     const done: Waiting[] = []
@@ -304,12 +320,10 @@ export class Paper {
     for (const order of run.orders) {
       const { leg, limit, arrivesTs } = order
       if (order.done || leg.ticker !== ticker || arrivesTs > ts) continue
-      const offers = left(
-        run.purse,
-        ticker,
-        leg.side,
-        shelf(leg.side)?.offers ?? []
-      )
+      const stands = shelf(leg.side)
+      // A book that nobody knows says nothing of what was taken of it before.
+      const offers =
+        stands === null ? [] : left(run.purse, ticker, leg.side, stands.offers)
       const got = trade(offers, run.wanted, leg.fees, "buy", limit)
       order.done = { filled: got.qty, paid: got.cash }
       this.take(run.purse, leg, offers, got.qty)

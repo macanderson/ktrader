@@ -9,7 +9,7 @@
  */
 import { type Levels, LiveBook } from "../flow/orderbook"
 import type { BookSide } from "../orders"
-import type { Price, Qty } from "../units"
+import { opposite, type Price, type Qty } from "../units"
 import { bestSize, bidsOf, offersOf, type Priced, topCost } from "./cost"
 import type { Group, Line, Pick, ScanContract } from "./line"
 import { Paper, type PaperState, type SeenGap } from "./paper"
@@ -168,6 +168,8 @@ export class GapScanner {
     }
     this.settle(ticker, ts)
     this.books.set(ticker, book)
+    for (const taken of ["yes", "no"] as const)
+      this.paper.shrank(ticker, taken, () => offersOf(book, taken))
     for (const open of places.flatMap(({ line }) => this.open.get(line) ?? []))
       if (open.unchecked.delete(ticker)) {
         if (!isSame) open.gap.isConfirmed = false
@@ -196,6 +198,15 @@ export class GapScanner {
       this.events.onIgnored("book_wrong")
       this.lost([ticker], now)
       return false
+    }
+    if (delta < 0) {
+      const taken = side === "ask" ? "yes" : "no"
+      this.paper.shrank(
+        ticker,
+        taken,
+        () => offersOf(book, taken),
+        side === "ask" ? price : opposite(price)
+      )
     }
     const after = book.top(side)
     const isSameTop =
