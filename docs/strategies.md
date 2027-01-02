@@ -561,8 +561,9 @@ still tested on the past, or after the nightly job has failed for days.
   line for each bot at its end, and agents read them under `noProposals` in `strategies_list`.
 - **Both are about every bot in use with real money, and every paper bot that was not made for one
   version** (`hasProposals` in `apps/web/app/strategies/load.ts`). A bot that was made for a version
-  is there to try that one, so it gets neither a proposal nor a reason. An agent reads of the
-  paper bots the main one alone: another one can be in a blind test.
+  is there to try that one, so it gets neither a proposal nor a reason, and neither does one that
+  nobody gave a strategy. An agent reads of the paper bots the main one alone: another one can be
+  in a blind test.
 - **A proposal moves no bot.** It is worked out when the page is read, and
   nothing is stored. The press sends `assign`, or `assign_set` with everything else of the
   plan as it was (`apps/web/app/strategies/proposals.ts`). It names the plan that it was made

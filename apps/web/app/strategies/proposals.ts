@@ -11,7 +11,7 @@
  * What gets no proposal gets a reason: `no-proposal.ts`.
  */
 import { type BotPlan, type BotSide, defaultPlan, planFor } from "@ktrader/core"
-import type { ListedBot } from "@ktrader/core/bots/list"
+import { type ListedBot, MAIN_PAPER_BOT } from "@ktrader/core/bots/list"
 import { planKey } from "@ktrader/core/plan-key"
 import { EVERY_SERIES, legsOf, rulesOf } from "@ktrader/core/plan-legs"
 import { STRATEGY_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
@@ -68,7 +68,23 @@ export interface Proposal extends OfBot {
   }
   /** What the bot trades then. */
   plan: BotPlan
+  /**
+   * `Held.paperRunEnds` of the bot that it is for. A backend that is some minutes older than the
+   * page leaves it out. Read it with `runEndedBy`.
+   */
+  paperRunEnds?: string | null
 }
+
+/** What the move does to the paper run that its bot is on. `ofMain` is the same of the main paper bot, which an older backend tells alone. */
+export const runEndedBy = (
+  proposal: Pick<Proposal, "paperRunEnds" | "side" | "bot">,
+  ofMain: string | null
+): string | null =>
+  proposal.paperRunEnds === undefined
+    ? botOfProposal(proposal).id === MAIN_PAPER_BOT
+      ? ofMain
+      : null
+    : proposal.paperRunEnds
 
 /** What a proposal needs to know of a bot. */
 export type ProposalReading = Pick<BotReading, "controlProblem" | "lost"> & {

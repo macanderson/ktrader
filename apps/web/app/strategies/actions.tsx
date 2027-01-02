@@ -1,7 +1,7 @@
 "use client"
 
 import { planFor } from "@ktrader/core"
-import { MAIN_PAPER_BOT } from "@ktrader/core/bots/list"
+import { isOldBot } from "@ktrader/core/bots/list"
 import { Badge } from "@ktrader/ui/components/badge"
 import { Button, buttonVariants } from "@ktrader/ui/components/button"
 import {
@@ -43,7 +43,12 @@ import { type Held, heldBy, heldOnPage } from "./held"
 import type { StrategiesRead, StrategyRow } from "./load"
 import type { StrategyRef } from "./names"
 import { scoreBook, type ScoreBook } from "./picked"
-import { botOfProposal, type Proposal } from "./proposals"
+import {
+  botOfProposal,
+  type Proposal,
+  type ProposalBot,
+  runEndedBy,
+} from "./proposals"
 
 const OFFLINE =
   "The server did not answer. Check the connection, then try again."
@@ -130,9 +135,13 @@ interface Asks extends Pick<StrategiesAsk, "title" | "yes"> {
   canAdd: boolean
 }
 
-const endsRun = (paperRunEnds: string, yes: string): Asks => ({
+const endsRun = (
+  paperRunEnds: string,
+  yes: string,
+  { id, name }: ProposalBot
+): Asks => ({
   title: "End the paper run?",
-  text: `The paper bot is on the paper run, which trades one frozen rule. ${paperRunEnds}`,
+  text: `${isOldBot(id) ? "The paper bot" : name} is on the paper run, which trades one frozen rule. ${paperRunEnds}`,
   yes,
   canAdd: false,
 })
@@ -143,7 +152,9 @@ function asksFirst(
   { paperRunEnds, strategiesOn: count, canAdd }: Held
 ): Asks {
   if (paperRunEnds !== null)
-    return endsRun(paperRunEnds, "End the run and assign")
+    return endsRun(paperRunEnds, "End the run and assign", {
+      ...{ id: side, name: side, side },
+    })
   const isOne = count < 2
   if (isOne && !canAdd)
     return {
@@ -272,6 +283,26 @@ export function AssignButtons({
   )
 }
 
+/** Carries a proposal out on the bot that it is for, and on no other. Never rejects. */
+export const sendProposal = ({ command, ...whose }: Proposal): Promise<Sent> =>
+  sendTo(botOfProposal(whose).id, command)
+
+/** What is asked before that. */
+export function asksBeforeMove(
+  proposal: Proposal,
+  /** `runEndedBy`. */
+  runEnds: string | null
+): Pick<Asks, "title" | "yes" | "text"> {
+  const bot = botOfProposal(proposal)
+  return runEnds === null
+    ? {
+        title: "Trade this version?",
+        yes: moveWords(proposal),
+        text: `${proposalTitle(proposal)} for ${botInSentence(bot)}. This is all that it trades then.`,
+      }
+    : endsRun(runEnds, "End the run and move", bot)
+}
+
 /**
  * What the last days propose, each with the one press that carries it out. Nothing else
  * sends a proposal's command: no timer, no job and no load of the page. How a press ended
@@ -288,12 +319,7 @@ export function Proposals({
   // It stays when the dialog closes, as `asked` above.
   const [asked, setAsked] = React.useState<Proposal | null>(null)
   const [isAsking, setAsking] = React.useState(false)
-  const move = ({ key, command, ...whose }: Proposal): Promise<Sent> =>
-    run(key, () => sendTo(botOfProposal(whose).id, command))
-  /** What the move ends, where the bot is the one that `paperRunEnds` is about. */
-  const endsOf = (proposal: Proposal): string | null =>
-    botOfProposal(proposal).id === MAIN_PAPER_BOT ? paperRunEnds : null
-  const runEnds = asked && endsOf(asked)
+  const asks = asked && asksBeforeMove(asked, runEndedBy(asked, paperRunEnds))
   const count = proposals.length
   if (count === 0 && ended === null) return null
   return (
@@ -319,7 +345,7 @@ export function Proposals({
         <ul className="grid gap-5">
           {proposals.map((proposal) => {
             const { key } = proposal
-            const ends = endsOf(proposal)
+            const ends = runEndedBy(proposal, paperRunEnds)
             const title = proposalTitle(proposal)
             return (
               <li
@@ -370,15 +396,9 @@ export function Proposals({
         </ul>
         <ConfirmStrategies
           ask={
-            asked && {
-              ...(runEnds === null
-                ? { title: "Trade this version?", yes: moveWords(asked) }
-                : endsRun(runEnds, "End the run and move")),
-              lines: [
-                runEnds === null
-                  ? `${proposalTitle(asked)} for ${botInSentence(botOfProposal(asked))}. This is all that it trades then.`
-                  : endsRun(runEnds, "").text,
-              ],
+            asked &&
+            asks && {
+              ...{ title: asks.title, yes: asks.yes, lines: [asks.text] },
               plan: asked.plan,
               scores,
               sending: "Moving",
@@ -390,10 +410,12 @@ export function Proposals({
           close={() => setAsking(false)}
           onYes={() => {
             if (asked !== null)
-              void move(asked).then(({ ok, botNow }) => {
-                // A proposal fits one plan only. The page reads those for the plan of now.
-                if (ok || botNow !== undefined) setAsking(false)
-              })
+              void run(asked.key, () => sendProposal(asked)).then(
+                ({ ok, botNow }) => {
+                  // A proposal fits one plan only. The page reads those for the plan of now.
+                  if (ok || botNow !== undefined) setAsking(false)
+                }
+              )
           }}
         />
       </div>

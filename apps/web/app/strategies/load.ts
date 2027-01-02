@@ -80,6 +80,7 @@ import {
 import { nameOfBot } from "../../components/strategy-results/words"
 import { type BotTools, readBot } from "../api/bot/service"
 import { stakeWords } from "../bot/plan-words"
+import { isPlanUnknown } from "../bot/reading"
 import { type BotSide, MODES_OF } from "../bot/side"
 import type { BotReading, SetupTests } from "../bot/api"
 import { readSetupTests } from "../bot/setup-tests"
@@ -862,13 +863,20 @@ export async function readStrategyResults(
   })
 }
 
-/** What a bot is on. One of the list that nobody gave a strategy is on nothing until it runs: its plan reads as the default one. */
-const dutyOf = (id: string, reading: BotReading | null): OnDuty[] =>
+/**
+ * False for a bot of the list that nobody gave a strategy, until it runs: its plan reads as the
+ * default one, and it may not even be allowed to trade that. True while nobody can tell.
+ */
+const hasStrategy = (id: string, reading: BotReading | null): boolean =>
   isOldBot(id) ||
-  (reading !== null && reading.control.plan !== null) ||
+  reading === null ||
+  isPlanUnknown(reading) ||
+  reading.control.plan !== null ||
   runningStatus(reading) !== null
-    ? onDutyOf(reading)
-    : []
+
+/** What a bot is on. */
+const dutyOf = (id: string, reading: BotReading | null): OnDuty[] =>
+  hasStrategy(id, reading) ? onDutyOf(reading) : []
 
 /** Every bot of `listed` and every one that only the database knows, while the list cannot be read. */
 function eachBotOf(
@@ -904,14 +912,19 @@ function eachBotOf(
 }
 
 /**
- * Whether the last days propose anything for a bot: not for one that was put away, and not for a
- * paper bot that was made for one strategy version. Another version would end what it is there for.
+ * Whether the last days propose anything for a bot: not for one that was put away, not for one
+ * without a strategy, and not for a paper bot that was made for one strategy version. Another
+ * version would end what it is there for.
  */
-const hasProposals = (listed: readonly ListedBot[], id: string): boolean =>
+const hasProposals = (
+  listed: readonly ListedBot[],
+  { id, reading }: Pick<EachBot, "id" | "reading">
+): boolean =>
   isOldBot(id) ||
-  listed.some(
-    (bot) => bot.id === id && bot.archivedTs === null && bot.version === null
-  )
+  (hasStrategy(id, reading) &&
+    listed.some(
+      (bot) => bot.id === id && bot.archivedTs === null && bot.version === null
+    ))
 
 /** In place of the list of the deleted strategies when it cannot be read. */
 const DELETED_UNREAD: DeletedStrategy[] = []
@@ -988,7 +1001,7 @@ export async function readEverything(
   const eachBot = eachBotOf(onList, found.byBot, (id) =>
     id === "paper" || id === "real" ? readings[id] : (others.get(id) ?? null)
   )
-  const proposedTo = eachBot.filter(({ id }) => hasProposals(onList, id))
+  const proposedTo = eachBot.filter((bot) => hasProposals(onList, bot))
   if (assigned.paper === null || assigned.real === null)
     problems.push(COMMANDS_PROBLEM)
   if (found.lacksPayouts) problems.push(PAYOUTS_PROBLEM)
@@ -1144,7 +1157,12 @@ export async function readEverything(
     proposals: proposedTo.flatMap((bot) =>
       evidence === null
         ? []
-        : proposalsFor(bot, bot.reading, evidence, goneHashes)
+        : proposalsFor(bot, bot.reading, evidence, goneHashes).map(
+            (proposal) => ({
+              ...proposal,
+              paperRunEnds: heldBy(bot.reading).paperRunEnds,
+            })
+          )
     ),
     noProposals: proposedTo.flatMap((bot) =>
       noProposalsFor(
