@@ -98,6 +98,13 @@ const open = async (page: Page): Promise<void> => {
   await page.getByRole("button", { name: "K Agent", exact: true }).click()
   await page.getByRole("button", { name: "Sessions" }).click()
   await expect(list(page)).toBeVisible()
+  // The panel slides in from the right. Until it is there all in it lies beyond the edge.
+  await page
+    .getByRole("dialog")
+    .filter({ has: list(page) })
+    .evaluate((panel) =>
+      Promise.allSettled(panel.getAnimations().map(({ finished }) => finished))
+    )
 }
 const list = (page: Page) =>
   page.getByRole("region", { name: "Sessions", exact: true })
