@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { WebSocketServer } from "ws"
 import type { WebSocket } from "ws"
 
+import { createFactsFeed } from "./facts-feed"
 import { KalshiSocket } from "./socket"
 import type { Followed, SocketEvent, SocketOptions } from "./socket"
 import { NOON, testClock, windowSpec } from "./testing/markets"
@@ -16,23 +17,15 @@ import { ScriptLine } from "./testing/script-line"
 import { StepClock } from "./testing/step-clock"
 
 const market = (n: number) => windowSpec(NOON + n * 900_000)
-/** Set by a test: every feed of facts then fails on every message, as a fault of its own would. */
-const factsFault = vi.hoisted(() => ({ isOn: false }))
+/** How many feeds of facts were made, by anyone. */
+const feedsMade = vi.hoisted(() => ({ count: 0 }))
 vi.mock(import("./facts-feed"), async (importOriginal) => {
   const real = await importOriginal()
   return {
     ...real,
     createFactsFeed: (options) => {
-      const feed = real.createFactsFeed(options)
-      return {
-        get size() {
-          return feed.size
-        },
-        hear: (message, seenTs) => {
-          if (factsFault.isOn) throw new TypeError("a fault of the feed")
-          return feed.hear(message, seenTs)
-        },
-      }
+      feedsMade.count++
+      return real.createFactsFeed(options)
     },
   }
 })
@@ -671,6 +664,7 @@ describe("the facts of markets", () => {
     const heard: MarketEvent[] = []
     const { ticker, clock } = await tell({
       onMarketEvent: (event) => heard.push(event),
+      factsFeed: createFactsFeed(),
     })
     const facts = heard.filter((event) => event.type === "facts")
     expect(facts.map((one) => [one.ticker, one.facts.floorStrike])).toEqual([
@@ -684,26 +678,39 @@ describe("the facts of markets", () => {
     }
   })
 
+  it("are not there, and no feed is made, unless a feed is handed in", async () => {
+    const made = feedsMade.count
+    const heard: MarketEvent[] = []
+    await tell({ onMarketEvent: (event) => heard.push(event) })
+    expect(heard.filter((event) => event.type === "facts")).toEqual([])
+    expect(feedsMade.count).toBe(made)
+  })
+
   it("change nothing of what the others hear, also when their feed fails", async () => {
     const without = await tell({})
     const heard: MarketEvent[] = []
     const onMarketEvent = (event: MarketEvent) => heard.push(event)
-    const listening = await tell({ onMarketEvent })
+    const listening = await tell({
+      onMarketEvent,
+      factsFeed: createFactsFeed(),
+    })
     expect(listening.told).toEqual(without.told)
     expect(heard.filter((event) => event.type === "facts")).not.toEqual([])
 
     heard.length = 0
-    factsFault.isOn = true
-    try {
-      const faulty = await tell({ onMarketEvent })
-      expect(faulty.told).toEqual(without.told)
-      // The connection did not take it for a message that it could not read.
-      expect(faulty.only("missed")).toHaveLength(1)
-      expect(faulty.socket.status().isLive).toBe(true)
-      expect(heard.filter((event) => event.type === "facts")).toEqual([])
-    } finally {
-      factsFault.isOn = false
-    }
+    const hear = vi.fn(() => {
+      throw new TypeError("a fault of the feed")
+    })
+    const faulty = await tell({
+      onMarketEvent,
+      factsFeed: { size: 0, hear },
+    })
+    expect(hear).toHaveBeenCalled()
+    expect(faulty.told).toEqual(without.told)
+    // The connection did not take it for a message that it could not read.
+    expect(faulty.only("missed")).toHaveLength(1)
+    expect(faulty.socket.status().isLive).toBe(true)
+    expect(heard.filter((event) => event.type === "facts")).toEqual([])
   })
 })
 

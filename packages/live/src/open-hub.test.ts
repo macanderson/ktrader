@@ -2,6 +2,7 @@ import { generateKeyPairSync } from "node:crypto"
 
 import type { LiveEvent } from "@ktrader/core"
 import { upDownOf } from "@ktrader/kalshi/coins"
+import { createFactsFeed } from "@ktrader/kalshi/facts-feed"
 import { NOON, testClock } from "@ktrader/kalshi/testing/markets"
 import { MockExchange } from "@ktrader/kalshi/testing/mock-exchange"
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -236,11 +237,21 @@ describe("openHub", SLOW, () => {
       hosts: exchange.hosts,
       clock: { ...systemClock, now },
       onMarketEvent: ({ type }) => heard.add(type),
+      factsFeed: createFactsFeed(),
     })
     cleanups.push(() => hub.stop())
     hub.start()
     await eventually(() => expect([...heard]).toContain("book"))
     await eventually(() => expect([...heard]).toContain("complete"))
+    // A feed that is handed in hears the news of the markets on the same line.
+    const { ticker, openTs, closeTs } = windowSpec(NOON + 15 * MINUTE)
+    await eventually(() => {
+      exchange.announce({
+        ...{ event_type: "created", market_ticker: ticker },
+        ...{ open_ts: openTs / 1_000, close_ts: closeTs / 1_000 },
+      })
+      expect([...heard]).toContain("facts")
+    })
   })
 
   it("lets several hubs spend from one allowance of requests", async () => {
