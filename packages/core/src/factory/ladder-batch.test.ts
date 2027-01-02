@@ -48,14 +48,23 @@ const readOn = (trades: readonly MarketBars[]) =>
     ],
   })
 
-it("reads a program on ladders that overlap for days, and finds its plants there", () => {
-  const { words, check, numbers } = readOn(ladders)
-  expect(words.get("late")).toBe("not passed")
-  expect(numbers["candidate: late"]?.stats?.days).toBeGreaterThan(20)
-  expect(check).toMatchObject({
-    ...{ canary: "quiet", fakesPassed: [], fakesBroken: [], plantsMissed: [] },
-  })
-}, SLOW)
+it(
+  "reads a program on ladders that overlap for days, and finds its plants there",
+  () => {
+    const { words, check, numbers } = readOn(ladders)
+    expect(words.get("late")).toBe("not passed")
+    expect(numbers["candidate: late"]?.stats?.days).toBeGreaterThan(20)
+    expect(check).toMatchObject({
+      ...{
+        canary: "quiet",
+        fakesPassed: [],
+        fakesBroken: [],
+        plantsMissed: [],
+      },
+    })
+  },
+  SLOW
+)
 
 it("refuses one ladder a day before anybody has run: four weeks of it hold 28 results", () => {
   const one = ladders.filter(({ openTs }) => openTs % DAY === 0)
@@ -76,12 +85,16 @@ const firstPlantAt = (life: number, gapOf: (ladder: number) => number) => {
 }
 const HOUR = 3_600_000
 
-it("plants in the time since the settlement before, whether a contract lives for 12 hours or for exactly a day", () => {
-  for (const life of [12 * HOUR, DAY])
-    expect(firstPlantAt(life, (ladder) => ladder * 4 * HOUR)).toBe(3_240)
-  expect(firstPlantAt(DAY, (ladder) => ladder * HOUR * 0.5)).toBe(1_620)
-  // Two ladders within ten minutes are one settlement.
-  const pairs = (ladder: number): number =>
-    Math.floor(ladder / 2) * 8 * HOUR + (ladder % 2) * 300_000
-  expect(firstPlantAt(DAY, pairs)).toBe(3_240)
-}, SLOW)
+it(
+  "plants in the time since the settlement before, whether a contract lives for 12 hours or for exactly a day",
+  () => {
+    for (const life of [12 * HOUR, DAY])
+      expect(firstPlantAt(life, (ladder) => ladder * 4 * HOUR)).toBe(3_240)
+    expect(firstPlantAt(DAY, (ladder) => ladder * HOUR * 0.5)).toBe(1_620)
+    // Two ladders within ten minutes are one settlement.
+    const pairs = (ladder: number): number =>
+      Math.floor(ladder / 2) * 8 * HOUR + (ladder % 2) * 300_000
+    expect(firstPlantAt(DAY, pairs)).toBe(3_240)
+  },
+  SLOW
+)
