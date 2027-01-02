@@ -10,16 +10,11 @@ import { Button } from "@ktrader/ui/components/button"
 import { Skeleton } from "@ktrader/ui/components/skeleton"
 import { LoadingSteps } from "@ktrader/ui/kit/brand"
 import { Explain } from "@ktrader/ui/kit/explain"
-import {
-  ArrowDownIcon,
-  ArrowUpIcon,
-  CheckIcon,
-  PlusIcon,
-  TriangleAlertIcon,
-} from "lucide-react"
+import { ArrowDownIcon, ArrowUpIcon, PlusIcon } from "lucide-react"
 import * as React from "react"
 
 import { KeyForm } from "@/components/settings/agent-key-form"
+import { Note } from "@/components/settings/note"
 import {
   changeAgentSettings,
   readAgentSettings,
@@ -368,27 +363,5 @@ function KeyRow({
         )}
       </div>
     </div>
-  )
-}
-
-function Note({
-  kind,
-  children,
-}: {
-  kind: "good" | "bad"
-  children: React.ReactNode
-}) {
-  const Icon = kind === "good" ? CheckIcon : TriangleAlertIcon
-  return (
-    <p
-      className={
-        kind === "good"
-          ? "flex items-start gap-2 text-ui"
-          : "flex items-start gap-2 rounded-lg bg-warn-wash p-3 text-ui"
-      }
-    >
-      <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-      <span className="min-w-0 break-words">{children}</span>
-    </p>
   )
 }

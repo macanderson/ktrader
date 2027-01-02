@@ -54,6 +54,7 @@ const FOR_ALL = {
   "apps/web/app/api/bot/commands/route.ts": HOW_OFTEN,
   "apps/web/app/api/bots/route.ts": HOW_OFTEN,
   "apps/web/app/api/bots/summary/route.ts": HOW_OFTEN,
+  "apps/web/app/api/kalshi/key/route.ts": HOW_OFTEN,
   "apps/web/app/api/session/route.ts": "Counts wrong keys, in limits/.",
   "apps/web/app/api/start/route.ts":
     "What the odds learned from the market, the same for everybody.",

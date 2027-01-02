@@ -58,7 +58,8 @@ export function openKey(
   try {
     const theirs = createPublicKey({
       key: ephemeral,
-      ...{ format: "der", type: "spki" },
+      format: "der",
+      type: "spki",
     })
     const cipher = createDecipheriv(
       CIPHER,

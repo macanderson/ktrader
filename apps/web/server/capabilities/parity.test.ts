@@ -53,6 +53,9 @@ type Entry = readonly CapabilityName[] | string
 
 /** Every address and method with the capabilities that do the same, or a sentence that says why it has none. */
 const ROUTES: Record<string, Entry> = {
+  "kalshi/key GET": ["kalshi_key_read"],
+  "kalshi/key POST":
+    "A key is typed in on the page by its owner. No agent may hold one, so it must not pass through a capability, a conversation or the log of changes.",
   "agent/settings GET": ["agent_settings_read"],
   "agent/settings POST": ["agent_settings_save"],
   "agent/sessions GET": ["session_list", "coding_list"],

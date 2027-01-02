@@ -23,6 +23,8 @@ const SETTINGS: Record<string, [CapabilityName, string] | string> = {
   watchFalseAlarms: ["settings_save", "falseAlarms"],
   watchTellsDoubt: ["settings_save", "mailWhenInDoubt"],
   "agent-keys": ["agent_settings_save", "order"],
+  "kalshi-key":
+    "A Kalshi key never passes through an agent. kalshi_key_read says whether one is saved.",
   sound: DEVICE,
   notifications: DEVICE,
   backgroundAlerts: DEVICE,

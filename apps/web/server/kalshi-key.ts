@@ -52,7 +52,7 @@ export interface KalshiKeyTools {
 }
 
 /** A key of Kalshi's practice exchange is another thing and is not taken here. */
-const EXCHANGE = "kalshi"
+const EXCHANGE = "kalshi" as const
 
 /** Work on the rows of whoever asks. Postgres refuses every other tenant's. */
 const withOwn = <T>(
@@ -212,14 +212,12 @@ export async function saveKalshiKey(
   const { credentials, scopes, facts } = checked.value
   const id = tools.newId()
   const now = tools.now()
-  const place = {
-    accountId: tenantOf(tools.viewer),
-    ...{ id, exchange: EXCHANGE },
-  } as const
+  const place = { id, exchange: EXCHANGE }
+  const accountId = tenantOf(tools.viewer)
   const done = await put(tools, db, {
-    ...{ id, exchange: EXCHANGE, keyName: "Kalshi", scopes },
+    ...{ ...place, keyName: "Kalshi", scopes },
     subaccount: facts.subaccount,
-    encryptedKey: lockKey(lock, place, credentials),
+    encryptedKey: lockKey(lock, { accountId, ...place }, credentials),
     ...{ keyType: facts.type, keyHint: facts.hint },
     ...{ addedTs: now, checkedTs: now },
   })

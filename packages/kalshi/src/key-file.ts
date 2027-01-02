@@ -5,7 +5,7 @@
  * sentence here holds a part of what was given.
  */
 import { createPrivateKey, createPublicKey } from "node:crypto"
-import type { KeyObject } from "node:crypto"
+import type { KeyObject, PublicKeyInput } from "node:crypto"
 
 import { CredentialError, parsePrivateKey } from "./sign"
 
@@ -98,11 +98,11 @@ export const isPair = (privateKey: KeyObject, publicKey: KeyObject): boolean =>
 const spki = (key: KeyObject): Buffer =>
   key.export({ type: "spki", format: "der" })
 
-const spkiOf = (body: string) =>
-  ({
-    key: Buffer.from(body.replace(/\s+/g, ""), "base64"),
-    ...{ format: "der", type: "spki" },
-  }) as const
+const spkiOf = (body: string): PublicKeyInput => ({
+  key: Buffer.from(body.replace(/\s+/g, ""), "base64"),
+  format: "der",
+  type: "spki",
+})
 
 /** Node's own error names what it could not read, so it goes no further. */
 function read(work: () => KeyObject): KeyObject | null {

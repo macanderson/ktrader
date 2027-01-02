@@ -41,6 +41,7 @@ import { missingSettings } from "../../lib/setup"
 
 import { readCredentials } from "../agent/credentials"
 import { showAgent } from "../agent/provider"
+import { readKalshiKey } from "../kalshi-key"
 import { missingForAgent } from "../agent/settings"
 
 import { plainCapture } from "./capture"
@@ -138,6 +139,7 @@ export const recordReaders: Pick<
   | "bot_activity"
   | "settings_read"
   | "agent_settings_read"
+  | "kalshi_key_read"
   | "system_health"
   | "kalshi_check"
   | "approvals_list"
@@ -450,6 +452,27 @@ export const recordReaders: Pick<
       saved: values,
       defaults: pickSettings(DEFAULT_SETTINGS, ACCOUNT_KEYS),
       note: DEFAULTS_NOTE,
+    })
+  },
+
+  async kalshi_key_read(_, { viewer, tools }) {
+    const { key, lacks, usesServerKey } = await readKalshiKey({
+      ...tools,
+      viewer,
+    })
+    return yes({
+      saved: key && {
+        type: key.type,
+        keyId: key.hint,
+        canTrade: key.trades,
+        subaccount: key.subaccount,
+        added: key.addedTs === null ? null : at(key.addedTs),
+        lastWorked: key.workedTs === null ? null : at(key.workedTs),
+        refusedSince: key.isRefused,
+      },
+      usedFor: "Nothing yet. It is checked and kept.",
+      usesServerKey,
+      canBeSaved: lacks === null,
     })
   },
 

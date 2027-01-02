@@ -1623,6 +1623,14 @@ export const CAPABILITIES = {
     effect: "read",
     input: nothing,
   }),
+  kalshi_key_read: capability({
+    title: "Read whether a Kalshi key is saved",
+    description:
+      "The Kalshi key that the person saved in the settings, under Kalshi: its type, a few characters of its ID, whether it can trade or only read, when it was added and when it last worked. Nothing uses a saved key yet: usesServerKey says whether the bots and the prices go on with the key of the server. Never the key itself, and no capability adds, replaces or removes one: the person does that on that page. Never ask for a key in a conversation.",
+    needs: "signed_in",
+    effect: "read",
+    input: nothing,
+  }),
   agent_settings_save: capability({
     title: "Change which model answers",
     description:
