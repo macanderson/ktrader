@@ -56,6 +56,14 @@ export const COINS: readonly Coin[] = COIN_ROWS.filter(isFollowed)
 
 const BY_ID = new Map(COINS.map((one) => [one.id, one]))
 
+/** No code here prices these: the odds of a package are all that a rule can go by. */
+const PACKAGE_BY_ID = new Map(
+  COIN_ROWS.filter(({ source }) => source === "pyth").map((one) => [
+    one.id,
+    one,
+  ])
+)
+
 /** Whether a day of the week has room for one contract. Without, the search for the next one would never end. */
 const fits = ({ tradingHours }: Coin, minutes: number): boolean =>
   tradingHours === "always" ||
@@ -63,23 +71,36 @@ const fits = ({ tradingHours }: Coin, minutes: number): boolean =>
     .flat()
     .some(([from, to]) => (Math.ceil(from / minutes) + 1) * minutes <= to)
 
-/** Every series of up-or-down contracts that is followed, Bitcoin's 15-minute one first. */
-export const UPDOWN_SERIES: readonly UpDownSeries[] = KALSHI_SERIES.flatMap(
-  ({ series, asset, kind, minutes, title, tested = false }) => {
-    need(
-      [...COIN_ROWS, ...ASSETS].find(({ id }) => id === asset),
-      `asset ${asset}, which ${series} names`
-    )
-    const coin = BY_ID.get(asset)
-    if (!coin || kind !== "updown") return []
-    if (!fits(coin, minutes))
-      throw new Error(
-        `The trading hours of ${coin.name} in series-rows.ts have no room for a contract of ${series}.`
+/** The up-or-down series of these underlyings, in the order of the rows. */
+const upDownAmong = (
+  underlyings: ReadonlyMap<string, Coin>
+): readonly UpDownSeries[] =>
+  KALSHI_SERIES.flatMap(
+    ({ series, asset, kind, minutes, title, tested = false }) => {
+      need(
+        [...COIN_ROWS, ...ASSETS].find(({ id }) => id === asset),
+        `asset ${asset}, which ${series} names`
       )
-    const dataset = `${asset.toLowerCase()}-${minutes}m`
-    return [{ series, coin, minutes, title, dataset, tested }]
-  }
-)
+      const coin = underlyings.get(asset)
+      if (!coin || kind !== "updown") return []
+      if (!fits(coin, minutes))
+        throw new Error(
+          `The trading hours of ${coin.name} in series-rows.ts have no room for a contract of ${series}.`
+        )
+      const dataset = `${asset.toLowerCase()}-${minutes}m`
+      return [{ series, coin, minutes, title, dataset, tested }]
+    }
+  )
+
+/** Every series of up-or-down contracts that is followed, Bitcoin's 15-minute one first. */
+export const UPDOWN_SERIES = upDownAmong(BY_ID)
+
+/**
+ * The up-or-down series that a bot follows only for the odds of a package. Nothing is
+ * kept, learned or tested of them, so they are not in `UPDOWN_SERIES`, and `coinOf`,
+ * `upDownOf` and `coinOfTicker` do not know them.
+ */
+export const PACKAGE_SERIES = upDownAmong(PACKAGE_BY_ID)
 
 /**
  * The series that a rule was tested on, Bitcoin's first: the ones to offer where
@@ -111,6 +132,17 @@ export const coinOf = (id: string): Coin | null => BY_ID.get(id) ?? null
 /** What is known about a series of up-or-down contracts. Null for every other series. */
 export const upDownOf = (series: string): UpDownSeries | null =>
   BY_SERIES.get(series) ?? null
+
+const HEARD = new Map(
+  [...UPDOWN_SERIES, ...PACKAGE_SERIES].map((one) => [one.series, one])
+)
+
+/**
+ * The same for every series that a bot can follow, those of `PACKAGE_SERIES` too: for
+ * whoever reads tickers and markets. Null for every other series.
+ */
+export const heardOf = (series: string): UpDownSeries | null =>
+  HEARD.get(series) ?? null
 
 /** The series that a series, event or market ticker begins with. */
 export const seriesOf = (ticker: string): string => {

@@ -25,7 +25,7 @@ import type {
   watchExchanges,
 } from "@ktrader/feeds/exchanges/watch"
 import { createIndexEstimator } from "@ktrader/feeds/index-estimate"
-import { BITCOIN, BITCOIN_15M, upDownOf } from "@ktrader/kalshi/coins"
+import { BITCOIN, BITCOIN_15M, heardOf } from "@ktrader/kalshi/coins"
 import type { UpDownSeries } from "@ktrader/kalshi/coins"
 import type { KalshiRest } from "@ktrader/kalshi/rest"
 
@@ -149,7 +149,7 @@ export function createHub(options: HubOptions): Hub {
     clock,
     of,
     refreshEvery: (series) =>
-      REFRESH_EVERY[mode][upDownOf(series) ? "window" : "hourly"],
+      REFRESH_EVERY[mode][heardOf(series) ? "window" : "hourly"],
     onRead(rows) {
       answered()
       for (const { spec, quote } of rows) listed.set(spec.ticker, quote)

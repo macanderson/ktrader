@@ -39,7 +39,7 @@ import type {
 } from "@ktrader/db"
 import { watchExchanges } from "@ktrader/feeds/exchanges/watch"
 import type { MarketEvent } from "@ktrader/core/variables/events"
-import { seriesOf, upDownOfTicker } from "@ktrader/kalshi/coins"
+import { seriesOf, upDownOf, upDownOfTicker } from "@ktrader/kalshi/coins"
 import type { Coin } from "@ktrader/kalshi/coins"
 import { DEMO_HOSTS, LIVE_HOSTS } from "@ktrader/kalshi/hosts"
 import type { IndexListOptions } from "@ktrader/kalshi/index-list"
@@ -627,15 +627,18 @@ export async function runBot(
       }
       await Promise.all([
         // Each coin's odds rest on its own last hours, and each series on what was learned about it.
-        ...desk.followed().map(({ series, coin }) =>
-          read(
-            tellOf(`${coin.name}'s last hours`),
-            clients.readMinutes(now, coin).then((history) => {
-              const { closes } = history
-              if (closes.length > 0) desk.addCloses(series, closes)
-              return hoursNews(history, coin, now)
-            })
-          )
+        // Not for a series of `PACKAGE_SERIES`: Kalshi draws no such chart, and no odds of ours rest on one.
+        ...desk.followed().flatMap(({ series, coin }) =>
+          upDownOf(series) === null
+            ? []
+            : read(
+                tellOf(`${coin.name}'s last hours`),
+                clients.readMinutes(now, coin).then((history) => {
+                  const { closes } = history
+                  if (closes.length > 0) desk.addCloses(series, closes)
+                  return hoursNews(history, coin, now)
+                })
+              )
         ),
         read(
           tellOfInputs.learned,
