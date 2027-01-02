@@ -34,7 +34,11 @@ const settle = async (): Promise<void> => {
   for (let i = 0; i < 20; i++) await Promise.resolve()
 }
 
-async function setUp(startTs = CLOSE - 10 * 60 * MINUTE - 5_000) {
+async function setUp(
+  startTs = CLOSE - 10 * 60 * MINUTE - 5_000,
+  /** The lines that an earlier start left in the file of `CLOSE`. */
+  left: BidLine[] = []
+) {
   let now = startTs
   const timers: { at: number; every?: number; run: () => void }[] = []
   const add = (ms: number, run: () => void, every?: number) => {
@@ -55,7 +59,7 @@ async function setUp(startTs = CLOSE - 10 * 60 * MINUTE - 5_000) {
     ask: 4000,
     levels: [spec],
   }
-  const lines: BidLine[] = []
+  const lines: BidLine[] = [...left]
   const said: string[] = []
   const book = (): Book => ({
     ticker,
@@ -95,7 +99,10 @@ async function setUp(startTs = CLOSE - 10 * 60 * MINUTE - 5_000) {
     },
     levelsOf: () => Promise.resolve(world.levels.map((one) => ({ ...one }))),
     bids: (write) => new PaperBids(write),
-    store: { read: () => [], write: (_, line) => lines.push(line) },
+    store: {
+      read: (closeTs) => (closeTs === CLOSE ? [...lines] : []),
+      write: (_, line) => lines.push(line),
+    },
     say: (message) => said.push(message),
   })
   const run = async (ms: number): Promise<void> => {
@@ -118,7 +125,7 @@ async function setUp(startTs = CLOSE - 10 * 60 * MINUTE - 5_000) {
   await run(10_000)
   const reasons = () =>
     lines.flatMap((x) => (x.type === "ended" ? [x.reason] : []))
-  return { world, lines, said, run, reasons, runner }
+  return { world, lines, said, run, reasons, runner, now: () => now }
 }
 
 describe("PaperBidRunner", () => {
@@ -213,5 +220,71 @@ describe("PaperBidRunner", () => {
     expect(end?.ts).toBeLessThan(CLOSE - 60 * MINUTE + 1_000)
     await run(50 * MINUTE)
     expect(lines).toHaveLength(2)
+  })
+
+  it("sees each change of a book, and fills nothing from one sent anew", async () => {
+    const { runner, lines, run, now } = await setUp()
+    const sent = (asks: [number, number][]) => {
+      runner.onMarketEvent({
+        type: "book",
+        ticker,
+        ts: now(),
+        bids: [[3000, 100]],
+        asks,
+        seenTs: now(),
+      })
+    }
+    const change = (side: "bid" | "ask", price: number, delta: number) => {
+      runner.onMarketEvent({
+        ...{ type: "change", ticker, ts: now(), seenTs: now() },
+        ...{ side, price, delta },
+      })
+    }
+    sent([[4000, 100]])
+    await run(1_000)
+    // Gone again before the socket would hand out a book.
+    change("ask", 3100, 200)
+    change("ask", 3100, -200)
+    change("bid", 3200, 50)
+    await run(1_000)
+    sent([[3100, 900]])
+    runner.stop()
+    expect(lines.filter((x) => x.type === "fill")).toEqual([
+      expect.objectContaining({ by: "offered", qty: 200 }),
+    ])
+    expect(lines.filter((x) => x.type === "stranger")).toEqual([
+      expect.objectContaining({ price: 3200, qty: 50, next: null }),
+    ])
+  })
+
+  it("writes down the result once and says what the fills made", async () => {
+    const first = await setUp(CLOSE - 61 * MINUTE - 5_000)
+    const [placed] = first.lines
+    if (placed?.type !== "placed") throw new Error("There is no bid.")
+    const fill: BidLine = {
+      ...{ type: "fill", id: placed.id, ticker, side: "yes", ts: placed.ts },
+      ...{ tradeId: "t", tradePrice: 3000, price: 3100, qty: 400 },
+      ...{ by: "through", withOffered: 100 },
+    }
+    // The program starts again after the close, with that fill in the file.
+    const { world, lines, said, run } = await setUp(CLOSE + 5_000, [
+      placed,
+      fill,
+    ])
+    expect(lines.filter((x) => x.type === "result")).toEqual([])
+    world.levels = [
+      {
+        ...spec,
+        result: "yes",
+        fees: { kind: "quadratic", multiplier: 1 },
+      },
+    ]
+    await run(12 * MINUTE)
+    expect(lines.filter((x) => x.type === "result")).toEqual([
+      expect.objectContaining({ ticker, ending: "yes", form: 2 }),
+    ])
+    expect(said).toContain(
+      "Results of 2027-01-05, after fees: through 4 contracts 276.0 cents, at_price 0 contracts 0.0 cents, offered 0 contracts 0.0 cents, strict 4 contracts 276.0 cents, withOffers 1 contracts 69.0 cents."
+    )
   })
 })

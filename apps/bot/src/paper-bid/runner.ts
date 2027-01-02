@@ -16,6 +16,7 @@ import { chanceAbove, MINUTE, swingAt } from "./forecast"
 import type { Model } from "./forecast"
 import type { PricesAt } from "./prices"
 import type { BidLine } from "./records"
+import { Results } from "./results"
 import { bidFor, isBidTime, nextClose } from "./rule"
 
 const SECOND = 1_000
@@ -24,8 +25,12 @@ const TICK = SECOND / 4
 const LATE_LOOK = 2 * SECOND
 /** How long after a minute's end its price may come. Then the bids of the minute before are taken out. */
 const PATIENCE = 20 * SECOND
-/** New levels can be listed during the day. */
+/** New levels can be listed during the day. Results are asked for as often. */
 const LEVELS_EVERY = 5 * MINUTE
+/** At a start, the results that so many earlier closes still lack are asked for. */
+const EARLIER = 7
+/** From one close this far back, the next one is the close before it. */
+const ONE_BACK = 28 * 60 * MINUTE
 
 export interface PaperCoin {
   /** The series of the coin's price levels. */
@@ -78,6 +83,8 @@ export class PaperBidRunner {
   /** Of our own, because the socket hands its books out only a few times a second. */
   private readonly books = new Map<string, LiveBook>()
   private bids: PaperBids
+  private readonly results: Results
+  private resultsTs = -Infinity
   private closeTs = 0
   private minuteTs = 0
   /** What was last said about the line to Kalshi. */
@@ -92,6 +99,11 @@ export class PaperBidRunner {
       judgedTs: 0,
     }))
     this.bids = options.bids(() => undefined)
+    this.results = new Results({
+      ...options,
+      series: options.coins.map(({ series }) => series),
+      now: () => this.now(),
+    })
   }
 
   start(): void {
@@ -182,6 +194,10 @@ export class PaperBidRunner {
     // A minute later, so that the trades until the last cancel arrived are still counted.
     const closeTs = nextClose(minuteTs - MINUTE)
     if (closeTs !== this.closeTs) this.startEvent(closeTs, now)
+    if (now - this.resultsTs >= LEVELS_EVERY) {
+      this.resultsTs = now
+      void this.results.read()
+    }
     for (const coin of this.coins) {
       if (now - coin.levelsTs >= LEVELS_EVERY) void this.readLevels(coin, now)
       if (!isBidTime(minuteTs, closeTs) || now - minuteTs > LATE_LOOK) continue
@@ -202,11 +218,20 @@ export class PaperBidRunner {
   private startEvent(closeTs: number, now: number): void {
     const { store, bids } = this.options
     this.bids.close(now)
+    const isFirst = this.closeTs === 0
     this.closeTs = closeTs
     this.bids = bids((line) => {
       store.write(closeTs, line)
+      this.results.owe(closeTs, [line])
     })
-    this.bids.restore(store.read(closeTs), now)
+    const lines = store.read(closeTs)
+    this.results.owe(closeTs, lines)
+    this.bids.restore(lines, now)
+    let earlier = closeTs
+    for (let i = 0; isFirst && i < EARLIER; i++) {
+      earlier = nextClose(earlier - ONE_BACK)
+      this.results.owe(earlier, store.read(earlier))
+    }
     for (const coin of this.coins) {
       coin.levels = new Map()
       coin.levelsTs = -Infinity

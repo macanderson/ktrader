@@ -37,7 +37,8 @@ export class Strangers {
   hearBook(book: Book, isAnew: boolean): void {
     if (isCrossed(book)) return
     const { ticker, ts } = book
-    for (const watch of this.watching(ticker, ts))
+    // Nobody can say when what is new in a book sent anew came.
+    for (const watch of isAnew ? [] : this.watching(ticker, ts))
       if (watch.next === null && offeredTo(watch, book) > 0)
         this.sold(watch, "it", "offer", ts)
     for (const side of SIDES) {
@@ -50,7 +51,6 @@ export class Strangers {
           : opposite(top.price)
       const before = this.best.get(key)
       this.best.set(key, price)
-      // Nobody can say when what is new in a book sent anew came.
       if (isAnew || before === undefined || !top || price === null) continue
       if (before !== null && price <= before) continue
       for (const watch of this.watching(ticker, ts))

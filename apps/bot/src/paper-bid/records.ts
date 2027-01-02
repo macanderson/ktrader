@@ -2,7 +2,7 @@
  * The lines that the paper bids write. Prices are 1/10,000 dollar and sizes 1/100 contract.
  * Prices named `bid`, `ask`, `tradePrice` and `offerPrice` are YES prices, `price` is that of `side`.
  */
-import type { Price, Qty, Side } from "@ktrader/core"
+import type { Ending, FeeSchedule, Price, Qty, Side } from "@ktrader/core"
 
 import type { NoBid } from "./rule"
 
@@ -23,6 +23,7 @@ export type EndReason =
 
 export type BidEvent =
   | StrangerBid
+  | ContractResult
   | {
       type: "placed" | "refused"
       id: string
@@ -114,6 +115,16 @@ export interface StrangerBid {
   reason: EndReason | null
   /** Data may be missing: leave it out. */
   isIncomplete: boolean
+}
+
+/** How a contract ended, written once for each that has a `placed` or a `stranger` line. */
+export interface ContractResult {
+  type: "result"
+  ticker: string
+  ts: number
+  /** "yes", "no", or what one YES contract paid. */
+  ending: Ending
+  fees: FeeSchedule
 }
 
 /** A line as it is in the file. */
