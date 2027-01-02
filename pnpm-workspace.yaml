@@ -4,7 +4,7 @@ packages:
 
 # One place for the versions every workspace must agree on ("typescript": "catalog:").
 catalog:
-  typescript: 6.0.3
+  typescript: 7.1.2
   eslint: ^10.17.0
   vitest: ^5.1.2
   "@types/node": ^26.6.0
