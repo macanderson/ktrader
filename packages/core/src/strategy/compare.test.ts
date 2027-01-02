@@ -212,7 +212,8 @@ describe("the average of a bot's trades", () => {
   })
 
   it("counts contracts and money as a replay does, whatever the order of both sides", () => {
-    const random = createRandom(220).uniform
+    const source = createRandom(220)
+    const random = () => source.uniform()
     for (let round = 0; round < 300; round++) {
       const result = random() < 0.5 ? "yes" : "no"
       const booked = nothingBooked()
