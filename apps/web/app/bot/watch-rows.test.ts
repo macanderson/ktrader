@@ -1,8 +1,30 @@
 import type { GapSignStanding } from "@ktrader/live/gap-sign-standing"
 import type { ResultSignStanding } from "@ktrader/live/result-sign-standing"
+import { signTests } from "@ktrader/live/sign-tests"
+import { signTestsTold } from "@ktrader/live/trial-sign-standing"
+import type {
+  FallSignStanding,
+  SignalDaysStanding,
+  SignTestsTold,
+} from "@ktrader/live/trial-sign-standing"
 import { describe, expect, it } from "vitest"
 
 import { falseAlarmWords, watchRows } from "./watch-rows"
+
+/** What a watch tells of the tests of its signs when none has rung. */
+const NO_ALARMS = signTestsTold(
+  signTests(
+    {
+      ...{ gaps: null, falls: null, signals: null, verdicts: [] },
+      streams: { results: null, odds: null },
+    },
+    0
+  )
+)
+const NOTHING = {
+  ...{ signs: [], resultSigns: [], tests: NO_ALARMS },
+  onTrial: { fallSigns: [], signalDays: [] },
+}
 
 const gap = (changes: Partial<GapSignStanding> = {}): GapSignStanding => ({
   series: "eth-15m",
@@ -49,7 +71,7 @@ const result = (
   ...changes,
 })
 const states = (...signs: GapSignStanding[]) =>
-  watchRows({ signs, resultSigns: [] }).markets.map(({ state, wayToAlarm }) => [
+  watchRows({ ...NOTHING, signs }).markets.map(({ state, wayToAlarm }) => [
     state,
     wayToAlarm,
   ])
@@ -105,7 +127,7 @@ describe("watchRows", () => {
   })
 
   it("tells beside the level how long a lost edge takes to show, and what was refused", () => {
-    const [row] = watchRows({ signs: [], resultSigns: [result()] }).bot
+    const [row] = watchRows({ ...NOTHING, resultSigns: [result()] }).bot
     expect(row).toMatchObject({
       name: "Our odds",
       about: "Made up, Ethereum's 15-minute windows",
@@ -116,12 +138,12 @@ describe("watchRows", () => {
       rang: null,
     })
     const [young] = watchRows({
-      signs: [],
+      ...NOTHING,
       resultSigns: [result({ daysToSee: null })],
     }).bot
     expect(young?.toSee).toBe("about 8,700 rounds")
     const [silent] = watchRows({
-      signs: [],
+      ...NOTHING,
       resultSigns: [
         result({
           roundsToSee: null,
@@ -140,7 +162,7 @@ describe("watchRows", () => {
 
   it("puts a sign of the bot that rang first, then the nearest to an alarm", () => {
     const { bot } = watchRows({
-      signs: [],
+      ...NOTHING,
       resultSigns: [
         result({ stream: "low", wayToAlarm: 0.1 }),
         result({ stream: "waits", stage: "waits", wayToAlarm: 0 }),
@@ -160,6 +182,83 @@ describe("watchRows", () => {
       "odds waits",
     ])
     expect(bot[0]?.rang).toBe("Rang 2 times, last Jan 20, 2027")
+  })
+})
+
+describe("the signs on trial and the tests", () => {
+  const fall = (changes: Partial<FallSignStanding> = {}): FallSignStanding => ({
+    ...{ series: "eth-15m", contracts: "Ethereum's 15-minute windows" },
+    ...{ stage: "watching", falseAlarmOnceInDays: 2_922, wayToAlarm: 0.3 },
+    ...{ daysCounted: 4, daysRefused: 1, lastDay: "2027-02-01", rangOn: [] },
+    ...changes,
+  })
+  const signals = (
+    changes: Partial<SignalDaysStanding> = {}
+  ): SignalDaysStanding => ({
+    ...{ stream: "paper KXETH15M abc", bot: "paper", botName: "the paper bot" },
+    ...{ strategy: "Made up", version: null, series: "KXETH15M" },
+    ...{ contracts: "Ethereum's 15-minute windows", stage: "filling" },
+    ...{ pastFilled: { days: 3, of: 56 }, wayToAlarm: null, inDoubt: false },
+    ...{ daysCounted: 0, daysRefused: 0, lastDay: "2027-01-05", rangOn: [] },
+    ...changes,
+  })
+  const failed = (...names: (keyof SignTestsTold)[]): SignTestsTold => ({
+    ...NO_ALARMS,
+    ...Object.fromEntries(
+      names.map((name) => [name, { ...NO_ALARMS[name], failed: true }])
+    ),
+  })
+  const all = {
+    signs: [gap({ inDoubt: true })],
+    resultSigns: [result(), result({ sign: "results", wayToAlarm: 0.05 })],
+    onTrial: {
+      fallSigns: [fall(), fall({ stage: "blind", wayToAlarm: null })],
+      signalDays: [signals(), signals({ stage: "watching", pastFilled: null })],
+    },
+  }
+  const states = (tests: SignTestsTold) => {
+    const { markets, bot, trial } = watchRows({ ...all, tests })
+    return [markets, bot, trial].map((rows) =>
+      rows.map(({ name, state }) => `${name}: ${state}`)
+    )
+  }
+
+  it("keeps the signs that count for nothing apart from those that do", () => {
+    expect(states(NO_ALARMS)).toEqual([
+      ["Gap to the price: In doubt"],
+      ["Our odds: Watching", "Results: Watching"],
+      [
+        "Fall of the gap: Watching",
+        "Fall of the gap: Silent after an alarm",
+        "Signals a day: Learning, 3 of 56 days",
+        "Signals a day: Watching",
+      ],
+    ])
+  })
+
+  it("puts the fall of the gap in the place of a gap sign that failed", () => {
+    const [markets, , trial] = states(failed("gap"))
+    expect(markets).toEqual([
+      "Gap to the price: Failed its test",
+      "Fall of the gap: Watching",
+      "Fall of the gap: Silent after an alarm",
+    ])
+    expect(trial).toHaveLength(2)
+    const both = states(failed("gap", "fall"))
+    expect(both[0]).toEqual(["Gap to the price: Failed its test"])
+    expect(both[2]?.slice(0, 2)).toEqual([
+      "Fall of the gap: Failed its test",
+      "Fall of the gap: Failed its test",
+    ])
+  })
+
+  it("says of one sign on the bots that it failed, and leaves the other", () => {
+    expect(states(failed("odds"))[1]).toEqual([
+      "Our odds: Failed its test",
+      "Results: Watching",
+    ])
+    const { markets } = watchRows({ ...all, tests: failed("gap") })
+    expect(markets[0]?.inDoubt).toBe(false)
   })
 })
 

@@ -3,11 +3,12 @@
  * (`@ktrader/core/watch/sign-test`), over all its series and streams. Whoever tells the
  * owner or wakes the shepherd asks here first: a sign that failed is silent (`watchNews`).
  *
- * The sign that counts signals is judged by the days after its alarms (`signal-days.ts`). The signs on results and odds judge their alarms by the rounds after them
- * (`SavedResultStream.judged`). Those that read the markets are judged by the research
- * tables, which the app does not have: whoever has read them writes the verdict down with
- * the capability `watch_judge`, and it is kept in "watch/verdicts.json". A verdict is given
- * once and never changed.
+ * The alarms on results and odds are judged by the rounds after them
+ * (`SavedResultStream.judged`), and those on signals a day by the days after them
+ * (`signal-days.ts`). Those that read the markets are judged by the research tables, which
+ * the app does not have: whoever has read them writes the verdict down with the capability
+ * `watch_judge`, and it is kept in "watch/verdicts.json". A verdict is given once and never
+ * changed.
  */
 import type { ResultSignName } from "@ktrader/core/watch/result-sign"
 import {
@@ -112,25 +113,27 @@ export async function readWatchRecords(
   return { gaps, falls, streams, signals, verdicts }
 }
 
-const marketAlarms = (
+function marketAlarms(
   name: MarketSignName,
   { gaps, falls, verdicts }: WatchRecords
-): JudgedAlarm[] =>
-  Object.entries((name === "gap" ? gaps : falls)?.signs ?? {}).flatMap(
-    ([dataset, { alarms }]) =>
-      alarms.map((place: number): JudgedAlarm => {
-        const told = verdicts.find(
-          (one) =>
-            one.sign === name && one.dataset === dataset && one.place === place
-        )
-        return {
-          about: dataset,
-          ts: place * DAY,
-          verdict: told?.verdict ?? "open",
-          knownTs: told?.ts ?? 0,
-        }
-      })
+): JudgedAlarm[] {
+  const signs: Readonly<Record<string, { alarms: number[] }>> =
+    (name === "gap" ? gaps : falls)?.signs ?? {}
+  return Object.entries(signs).flatMap(([dataset, { alarms }]) =>
+    alarms.map((place) => {
+      const told = verdicts.find(
+        (one) =>
+          one.sign === name && one.dataset === dataset && one.place === place
+      )
+      return {
+        about: dataset,
+        ts: place * DAY,
+        verdict: told?.verdict ?? "open",
+        knownTs: told?.ts ?? 0,
+      }
+    })
   )
+}
 
 const streamAlarms = (
   name: ResultSignName,

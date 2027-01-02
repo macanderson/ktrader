@@ -29,7 +29,6 @@ import type { DocumentStore, JsonDocument } from "@ktrader/db"
 import { botIdOf, jsonDocument } from "@ktrader/db"
 import {
   isAmount,
-  isCount,
   isId,
   isInteger,
   isOdds,
