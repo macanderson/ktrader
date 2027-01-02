@@ -12,7 +12,8 @@
 //   - and in the fast tables, for the tables whose fast part holds the day (window.go): each
 //     file has to have as many rows of as many lines there as in Parquet, and the same parts;
 //   - every five minutes of a stream that a recorder has a file of have to be loaded from one
-//     node, and every file of a stream that is loaded from all nodes;
+//     node, and every file of a stream that is loaded from all nodes. A filler (fill.go) is beside them:
+//     its rows are counted against the lines that the loader took from it, as only the loader knows which;
 //   - every loaded file was converted by today's SQL (`source.conversion`);
 //   - no table may hold rows of a file that `loaded` does not name;
 //   - every row is sorted by the list of what is kept shut once more, and none may lie on the
@@ -29,7 +30,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -82,7 +82,7 @@ func (l *loader) check(ctx context.Context, day time.Time, out io.Writer) error 
 		if err != nil && !unknownTable(err) {
 			return err
 		}
-		held, wrote := map[string]bool{}, map[string]uint64{}
+		held, wrote, took := map[string]bool{}, map[string]uint64{}, map[string]uint64{}
 		var again []rawFile
 		for _, row := range loaded {
 			f, isFile := s.parse(row.Key)
@@ -90,6 +90,9 @@ func (l *loader) check(ctx context.Context, day time.Time, out io.Writer) error 
 				continue
 			}
 			held[row.Key], wrote[row.Key] = true, row.Rows
+			if strings.Contains(row.Version, fillMark) {
+				took[row.Key] = row.Lines
+			}
 			// The rest of the version is the list of what is kept shut: `misplaced` looks at the rows themselves.
 			if conversion, _, _ := strings.Cut(row.Version, "."); conversion != strconv.Itoa(s.conversion) {
 				unitOf(f).wrong = append(unitOf(f).wrong, fmt.Sprintf("%s is of conversion %q, and today's is %d", row.Key, conversion, s.conversion))
@@ -111,8 +114,9 @@ func (l *loader) check(ctx context.Context, day time.Time, out io.Writer) error 
 			if s.everyNode(f.stream) || len(s.nodes) == 0 {
 				slot = f.key
 			}
-			covered[slot] = covered[slot] || held[f.key]
-			if held[f.key] {
+			_, filler := took[f.key]
+			covered[slot] = covered[slot] || (held[f.key] && !filler)
+			if held[f.key] && !filler {
 				if other, found := from[slot]; found && other.node != f.node {
 					unitOf(f).wrong = append(unitOf(f).wrong, fmt.Sprintf("the same five minutes are loaded from two nodes: %s and %s", other.key, f.key))
 				}
@@ -128,31 +132,17 @@ func (l *loader) check(ctx context.Context, day time.Time, out io.Writer) error 
 				unitOf(f).wrong = append(unitOf(f).wrong, fmt.Sprintf("nothing is loaded of the five minutes from %s, and %s is there", at, f.key))
 			}
 		}
-		// The raw files again, several at a time.
-		counts := make([]fileCount, len(again))
-		failed := make([]error, len(again))
-		jobs := make(chan int)
-		var wait sync.WaitGroup
-		for range l.set.workers {
-			wait.Add(1)
-			go func() {
-				defer wait.Done()
-				for i := range jobs {
-					counts[i], failed[i] = l.countRaw(ctx, again[i])
-				}
-			}()
+		// The raw files again, several at a time. Of a filler only the loader knows which lines were wanted.
+		counts, err := l.countAll(ctx, slices.DeleteFunc(slices.Clone(again), func(f rawFile) bool { _, filler := took[f.key]; return filler }))
+		if err != nil {
+			return err
 		}
-		for i := range again {
-			jobs <- i
-		}
-		close(jobs)
-		wait.Wait()
 		raw := map[string]uint64{}
-		for i, f := range again {
-			if failed[i] != nil {
-				return fmt.Errorf("reading %s again: %w", f.key, failed[i])
+		for _, f := range again {
+			raw[f.key] = counts[f.key].Lines - counts[f.key].Blank
+			if lines, filler := took[f.key]; filler {
+				raw[f.key] = lines
 			}
-			raw[f.key] = counts[i].Lines - counts[i].Blank
 			unitOf(f).files++
 			unitOf(f).raw += raw[f.key]
 		}

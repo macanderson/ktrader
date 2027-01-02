@@ -276,6 +276,7 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 	}()
 	conn.SetReadLimit(64 << 20)
 	began := time.Now()
+	s.stats.since.Store(began.UnixNano())
 	s.note("connected", nil)
 	// Several goroutines write. The library allows that.
 	say := func(commands []string) error {
@@ -965,7 +966,8 @@ func lookAtCoins(now, started time.Time, sources []*source, tokens *tokenList, w
 			}
 		}
 		// A pair that is refused stands in `missing`. It holds up no upgrade, or nobody could take it out of the list.
-		if (s.pairs == nil || len(wanted) > 0) && (!r.Connected || now.Sub(started) < settledAfter || s.stats.heard.Load() == 0 || s.book != nil && s.booked.Load() == 0) {
+		since := s.stats.since.Load()
+		if (s.pairs == nil || len(wanted) > 0) && (!r.Connected || since == 0 || now.Sub(time.Unix(0, since)) < settledAfter || s.book != nil && s.booked.Load() < since) {
 			h.Lacking = append(h.Lacking, s.name)
 		}
 		h.Missing = append(h.Missing, missing...)

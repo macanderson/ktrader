@@ -97,6 +97,14 @@ func TestThePageSaysWhichConnectionsLackBooks(t *testing.T) {
 		t.Errorf("with a channel that Kalshi does not give: %v, wanted trades", got)
 	}
 	trades.stats.channelsRefused.Store(0)
+	// A break of the perpetual futures is a break. Away for long, Kalshi has closed them.
+	perps := newLine("perps-books", credentials{}, &pacer{})
+	for ago, lacking := range map[time.Duration]int{time.Minute: 1, time.Hour: 0} {
+		perps.stats.left.Store(time.Now().Add(-ago).UnixNano())
+		if got := look(settings{}, time.Now(), []*line{perps}, &store{}).Lacking; len(got) != lacking {
+			t.Errorf("perpetual futures away for %s: %v lack some", ago, got)
+		}
+	}
 	trades.stats.connected.Store(false)
 	if got := page(); !slices.Equal(got, []string{"trades"}) {
 		t.Errorf("with a connection down: %v, wanted trades", got)
