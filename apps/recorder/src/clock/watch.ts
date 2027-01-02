@@ -42,7 +42,7 @@ export interface ClockSource {
 }
 
 /**
- * chronyd looks at its source every 16 seconds, and the clock drifts less than a tenth of a
+ * chronyd looks at its source every 16 to 64 seconds, and the clock drifts less than a tenth of a
  * microsecond in a second once its speed is known. So a minute misses nothing, and its lines
  * are a few kilobytes an hour in each file.
  */
