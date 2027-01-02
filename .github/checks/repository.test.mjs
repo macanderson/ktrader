@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { describe, it } from "node:test"
 
@@ -43,6 +43,26 @@ describe(".gitignore", () => {
       "--exclude-standard"
     )
     assert.equal(stdout, "")
+  })
+})
+
+describe("the name of the agent in the app", () => {
+  // ADR 0017. What was decided and recorded keeps its words, and the prompt forbids the old name.
+  const MAY_SAY_IT =
+    /^docs\/adr\/|^apps\/web\/server\/agent\/prompt(\.test)?\.ts$|(^|\/)pnpm-lock\.yaml$|^\.github\/checks\/repository\.test\.mjs$/
+  it("is K Agent, and nowhere the old one", () => {
+    const old = /(?<![a-z0-9])k[ -]?ai(?![a-z0-9])|\bKai(?:Mark|Name)\b/i
+    const isText = /\.(tsx?|mjs|js|css|md|html|json|ya?ml|svg|swift|py|sh|txt)$/
+    assert.deepEqual(
+      tracked.filter(
+        (path) =>
+          isText.test(path) &&
+          !MAY_SAY_IT.test(path) &&
+          existsSync(join(ROOT, path)) &&
+          old.test(readFileSync(join(ROOT, path), "utf8"))
+      ),
+      []
+    )
   })
 })
 

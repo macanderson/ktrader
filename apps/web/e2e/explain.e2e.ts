@@ -19,6 +19,16 @@ const icon = (page: Page, about: string) =>
 const opened = (page: Page, about: string) =>
   page.getByRole("dialog", { name: about, exact: true })
 
+/** Opens it. The icon is there before the page answers to a press. A press that came too early comes again. */
+async function press(page: Page, about: string): Promise<Locator> {
+  const panel = opened(page, about)
+  await expect(async () => {
+    if ((await panel.count()) === 0) await icon(page, about).click()
+    await expect(panel).toBeVisible({ timeout: 1_000 })
+  }).toPass({ timeout: 15_000 })
+  return panel
+}
+
 /**
  * The edges of a panel that are not on the screen once it has opened. `toBeInViewport({ ratio: 1 })`
  * cannot tell: on a phone Chrome gives 0.99999988 for a panel at rest that is whole on the
@@ -45,9 +55,7 @@ test.beforeEach(async ({ page }) => {
 test("a press opens a short explanation, and one beside it closes it", async ({
   page,
 }) => {
-  await icon(page, SHORT.about).click()
-  const panel = opened(page, SHORT.about)
-  await expect(panel).toBeVisible()
+  const panel = await press(page, SHORT.about)
   await expect(panel).toContainText(SHORT.says)
   // The panel fits the screen, also from an icon at its edge.
   expect(await edgesOutside(panel)).toEqual([])
@@ -94,8 +102,7 @@ test("a pointer that rests on it opens it without a press", async ({
 test("a long explanation opens in a window with its name on it", async ({
   page,
 }) => {
-  await icon(page, LONG.about).click()
-  const window = opened(page, LONG.about)
+  const window = await press(page, LONG.about)
   await expect(window.getByRole("heading", { name: LONG.about })).toBeVisible()
   await expect(window).toContainText(LONG.says)
   expect(await accessibilityProblems(page)).toEqual([])

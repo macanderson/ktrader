@@ -1,4 +1,5 @@
 /** The worker of the live pages. Everything it does is in `session.ts`. */
+import "../lib/no-eval"
 import type { ToWorker, Update } from "../lib/live/messages"
 import { createLiveSource } from "./live-source"
 import { createPracticeSource } from "./practice-source"

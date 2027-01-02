@@ -40,6 +40,7 @@ describe("kraken", () => {
     expect(kraken.read(krakenTicker())).toEqual({
       kind: "book",
       ts: Date.UTC(2027, 0, 5, 14, 30, 0, 123),
+      tsUs: 456,
       bid: 61000.1,
       ask: 61000.2,
       last: 61000.2,
@@ -47,6 +48,15 @@ describe("kraken", () => {
     expect(kraken.read(krakenTicker({ last: undefined }))).toMatchObject({
       last: null,
     })
+  })
+
+  it.each([
+    ["2027-01-05T14:30:00.123456Z", 456],
+    ["2027-01-05T14:30:00.12345Z", 450],
+    ["2027-01-05T14:30:00.12Z", 0],
+    ["2027-01-05T14:30:00Z", 0],
+  ])("reads the microseconds of %s", (timestamp, tsUs) => {
+    expect(kraken.read(krakenTicker({ timestamp }))).toMatchObject({ tsUs })
   })
 
   it.each([{ bid: undefined }, { ask: null }, { timestamp: "soon" }])(
@@ -130,6 +140,7 @@ describe("bitstamp", () => {
     ).toEqual({
       kind: "book",
       ts: 1799159400123,
+      tsUs: 456,
       bid: 61000.1,
       ask: 61000.9,
       last: null,
@@ -155,7 +166,12 @@ describe("bitstamp", () => {
           microtimestamp: "1799159401000000",
         },
       })
-    ).toEqual({ kind: "trade", ts: 1799159401000, price: 61000.5 })
+    ).toEqual({
+      kind: "trade",
+      ts: 1799159401000,
+      tsUs: 0,
+      price: 61000.5,
+    })
   })
 
   it("starts again when asked to, or when refused", () => {
@@ -205,6 +221,7 @@ describe("the other coins", () => {
     ).toEqual({
       kind: "book",
       ts: 1799159400123,
+      tsUs: 456,
       bid: 150.1,
       ask: 150.2,
       last: null,

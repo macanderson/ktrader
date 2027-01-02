@@ -7,7 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { routeClassOf } from "./lib/owner/gate"
 import { VERCEL_SIGNS } from "./lib/owner/lock"
-import { makeSession, SESSION_COOKIE, SESSION_MS } from "./lib/owner/session"
+import {
+  makeMemberSession,
+  makeSession,
+  SESSION_COOKIE,
+  SESSION_MS,
+} from "./lib/owner/session"
 import { MADE_UP_KEY } from "./lib/owner/testing"
 import { config, proxy } from "./proxy"
 import {
@@ -360,5 +365,31 @@ describe("the host name for MCP", () => {
     expect(seen(`https://${HOST}/_next/static/chunk.js`)).toBe(true)
     expect(seen("https://ktrader.test/_next/static/chunk.js")).toBe(false)
     expect(seen("https://ktrader.test/api/bot")).toBe(true)
+  })
+})
+
+describe("a member who is signed in", () => {
+  const member = async () => ({
+    [SESSION_COOKIE]: await makeMemberSession(
+      MADE_UP_KEY,
+      { accountId: "tenant-a", userId: "user-a" },
+      Date.now() + SESSION_MS
+    ),
+  })
+
+  it("gets pages, and a browser that keeps their settings apart from the owner's", async () => {
+    const response = await ask("/", {
+      ...(await member()),
+      "ktrader-account": "owner",
+    })
+    expect(response.headers.get("x-middleware-next")).toBe("1")
+    expect(response.headers.get("set-cookie")).toContain(
+      "ktrader-account=user-a;"
+    )
+  })
+
+  it("is not sent on from the sign-in page, which looks whether they still have an account", async () => {
+    const response = await ask("/sign-in", await member())
+    expect(response.headers.get("x-middleware-next")).toBe("1")
   })
 })

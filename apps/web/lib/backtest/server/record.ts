@@ -14,6 +14,7 @@ import { setTimeout as sleep } from "node:timers/promises"
 import type { Reaction, Rule } from "@ktrader/core"
 import { backtestHash } from "@ktrader/core/rules/trade-hash"
 import type { DocumentStore, JsonDocument, Viewer } from "@ktrader/db"
+import { tenantFolder } from "@ktrader/db/tenant-documents"
 import { jsonDocument } from "@ktrader/db"
 import {
   type Check,
@@ -104,8 +105,8 @@ const inShapeOfToday = (saved: unknown): unknown =>
     : saved
 
 /** The document's name. A dataset's id is a plain word, and so is a person's. */
-export const recordName = ({ userId }: Viewer, datasetId: string): string =>
-  `backtest/${userId}/${datasetId}.json`
+export const recordName = (viewer: Viewer, datasetId: string): string =>
+  `${tenantFolder("backtest", viewer)}${datasetId}.json`
 
 const documentOf = (
   viewer: Viewer,

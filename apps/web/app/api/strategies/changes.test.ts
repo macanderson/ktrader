@@ -74,7 +74,11 @@ it("changes nothing for a strategy that nobody knows, or another page's request"
 })
 
 it("refuses an account without this part", async () => {
-  getViewer.mockResolvedValue({ userId: "someone", role: "member" })
+  getViewer.mockResolvedValue({
+    userId: "someone",
+    role: "member",
+    accountId: "someones",
+  })
   for (const to of [deleteThem, putBack])
     expect((await send(to, { strategies: [ONE] })).status).toBe(403)
 })

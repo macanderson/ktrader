@@ -1,5 +1,6 @@
 "use client"
 
+import { SAMPLES } from "@ktrader/charts/samples"
 import type { BacktestResult, Desk } from "@ktrader/core"
 import { BITCOIN_15M, BITCOIN_HOURLY } from "@ktrader/kalshi/coins"
 import { factsOf, SERIES_FACTS } from "@ktrader/kalshi/contract-kinds"
@@ -33,6 +34,7 @@ import { sampleShepherd, shepherdNeverAwake } from "@/app/kit/shepherd-samples"
 import type { SampleName } from "@/app/kit/sample-names"
 import { contractName, contractPath } from "@/app/trading/contracts"
 import { NOT_TRADED } from "@/app/trading/model"
+import { AgentChart } from "@/components/agent/chart"
 import { type Live, LiveProvider } from "@/components/live-provider"
 import { HourLive } from "@/components/contract/hour-live"
 import { UpDownLive } from "@/components/contract/up-down-live"
@@ -173,6 +175,13 @@ const VIEWS: Record<SampleName, React.ReactNode> = {
         <CandidatesView page={noCandidates} />
       </div>
     </>
+  ),
+  charts: (
+    <div className="grid gap-6 lg:grid-cols-2">
+      {Object.entries(SAMPLES).map(([name, chart]) => (
+        <AgentChart key={name} chart={chart} />
+      ))}
+    </div>
   ),
   loading: (
     <div className="grid gap-16">

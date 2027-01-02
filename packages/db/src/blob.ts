@@ -292,15 +292,8 @@ export function folderStore(root: string): DocumentStore {
       ),
     async list(prefix) {
       await mkdir(root, { recursive: true })
-      const names = (
-        await readdir(root, { recursive: true, withFileTypes: true })
-      )
-        .filter((entry) => entry.isFile() && !entry.name.endsWith(".tmp"))
-        .map((entry) =>
-          join(entry.parentPath, entry.name)
-            .slice(root.length + 1)
-            .replaceAll(sep, "/")
-        )
+      const names = (await filesIn(root))
+        .map((path) => path.slice(root.length + 1).replaceAll(sep, "/"))
         .filter((name) => name.startsWith(prefix))
         .sort()
       const documents: { name: string; etag: string }[] = []
@@ -314,6 +307,28 @@ export function folderStore(root: string): DocumentStore {
       for (const name of names) await rm(pathOf(name), { force: true })
     },
   }
+}
+
+/**
+ * Every whole file below a folder. Not `readdir` with `recursive`: that one fails when the folder of a
+ * lock goes away while it walks.
+ */
+async function filesIn(folder: string): Promise<string[]> {
+  const entries = await readdir(folder, { withFileTypes: true }).catch(
+    (error: unknown) => {
+      if (codeOf(error) === "ENOENT") return []
+      throw error
+    }
+  )
+  const found = await Promise.all(
+    entries.map(async (entry) => {
+      const path = join(folder, entry.name)
+      if (entry.isDirectory())
+        return entry.name.endsWith(".lock") ? [] : filesIn(path)
+      return entry.isFile() && !entry.name.endsWith(".tmp") ? [path] : []
+    })
+  )
+  return found.flat()
 }
 
 /** Runs `work` while nobody else, in this process or another, holds the same path. */

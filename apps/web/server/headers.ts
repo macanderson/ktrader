@@ -7,17 +7,30 @@
 export const REPORT_PATH = "/api/session/csp"
 
 /**
- * What a page may load and talk to. Report-only for now: a browser says what
- * it would have blocked, and blocks nothing.
+ * `CONTENT_POLICY`: what a browser does with what the policy below does not list. Not set or
+ * `report`, it says so and lets it happen. `block`, it says so and stops it. It counts when the
+ * app is built, as everything in `next.config.ts` does.
  */
+const POLICY_NAME = "CONTENT_POLICY"
+
+function policyHeader(said: string): string {
+  if (said === "block") return "Content-Security-Policy"
+  if (said === "" || said === "report")
+    return "Content-Security-Policy-Report-Only"
+  throw new Error(
+    `${POLICY_NAME} is neither "report" nor "block". Set it to one of them, or remove it, then build again.`
+  )
+}
+
+/** What a page and its workers may load and talk to. */
 const CONTENT_POLICY: Readonly<Record<string, readonly string[]>> = {
   "default-src": ["'self'"],
   "script-src": [
     "'self'",
     // Pages are kept as built, so Next's inline scripts cannot carry a fresh nonce.
     "'unsafe-inline'",
-    // zod tries once whether it may build code, and `next dev` needs it.
-    "'unsafe-eval'",
+    // `next dev` builds code out of text. Nothing in a production build may: `lib/no-eval.ts`.
+    ...(process.env.NODE_ENV === "development" ? ["'unsafe-eval'"] : []),
   ],
   "style-src": ["'self'", "'unsafe-inline'"],
   "img-src": ["'self'", "data:", "blob:"],
@@ -30,7 +43,7 @@ const CONTENT_POLICY: Readonly<Record<string, readonly string[]>> = {
   "base-uri": ["'self'"],
   "form-action": ["'self'"],
   "frame-ancestors": ["'none'"],
-  // Without an address for reports a browser ignores a policy that only reports.
+  // Needed when it blocks too: a mistake in the list shows nowhere else.
   "report-uri": [REPORT_PATH],
 }
 
@@ -38,7 +51,7 @@ const TWO_YEARS = 2 * 365 * 24 * 60 * 60
 
 export const SECURITY_HEADERS: readonly { key: string; value: string }[] = [
   {
-    key: "Content-Security-Policy-Report-Only",
+    key: policyHeader(process.env[POLICY_NAME]?.trim() ?? ""),
     value: Object.entries(CONTENT_POLICY)
       .map(([name, sources]) => [name, ...sources].join(" "))
       .join("; "),

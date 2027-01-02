@@ -27,7 +27,11 @@ const PRIVATE_KEY = generateKeyPairSync("rsa", { modulusLength: 2048 })
 const SECOND_TOKEN = "vercel_blob_rw_second_notarealtoken"
 const SECRET = "a-long-secret-for-the-scheduler"
 const owner: Viewer = { userId: "owner", role: "owner" }
-const member: Viewer = { userId: "someone", role: "member" }
+const member: Viewer = {
+  userId: "someone",
+  role: "member",
+  accountId: "someones",
+}
 
 const ALL_SET = {
   CRON_SECRET: SECRET,
@@ -170,7 +174,7 @@ describe("GET /api/recorder/health", () => {
     expect(read).not.toHaveBeenCalled()
     expect(answer.recording).toBe(false)
     expect(answer.missing).toEqual([
-      "The Blob store is not connected, so nothing can be recorded. Connect a private Blob store to the project on Vercel and deploy again.",
+      "The document store is not connected, so nothing can be recorded. Set DOCUMENTS_BUCKET on the server and restart it.",
       "There is no API key. Set KALSHI_API_KEY_ID and KALSHI_PRIVATE_KEY to a read-only key and deploy again. Nothing is recorded without it.",
       "CRON_SECRET is not set, so no shift is started and nothing is packed. Add it to the project's settings on Vercel and deploy again.",
       NO_SECOND_COPY,

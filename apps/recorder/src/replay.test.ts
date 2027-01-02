@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import type { Line } from "./format"
 import { bookAt, replayBooks } from "./replay"
+import { clockLine } from "./testing/clock"
 
 const A = "KXBTC15M-A"
 const B = "KXBTC15M-B"
@@ -179,6 +180,14 @@ describe("replaying line by line", () => {
     replay.apply(snapshot(1, A, [["0.4000", "1.00"]]))
     replay.apply(delta(2, A, "yes", "0.4000", "-2.00"))
     expect(replay.book(A)).toBeNull()
+  })
+
+  it("passes over the lines about the clock", async () => {
+    const lines = HOUR.flatMap((line) => [line, clockLine(line.seenTs)])
+    for (const seenTs of [100, 250, 400, 550, 700])
+      expect(await bookAt(lines, A, seenTs)).toEqual(
+        await bookAt(HOUR, A, seenTs)
+      )
   })
 
   it("counts no change twice that the whole book before it holds", () => {

@@ -14,12 +14,17 @@ import { type Db, ensureSchema } from "./client"
 import { saveBotHistory } from "./personal"
 import { listRunBooks } from "./run-books"
 import { marketPayouts, outcomes, predictions } from "./schema"
+import { addTenant } from "./testing/accounts"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
 import { fill, followed, NOW, outcome, run } from "./testing/samples"
 import type { Viewer } from "./viewer"
 
 const ME: Viewer = { userId: "owner", role: "owner" }
-const OTHER: Viewer = { userId: "other", role: "member" }
+const OTHER: Viewer = {
+  userId: "other",
+  role: "member",
+  accountId: "other",
+}
 
 describe("what ktrader booked", () => {
   let test: TestDatabase
@@ -28,6 +33,7 @@ describe("what ktrader booked", () => {
     test = await openTestDatabase()
     db = test.db
     await ensureSchema(db)
+    await addTenant(db, OTHER)
     const save = (
       who: Viewer,
       id: string,

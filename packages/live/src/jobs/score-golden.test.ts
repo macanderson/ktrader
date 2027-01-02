@@ -52,6 +52,12 @@ import {
   SECOND,
 } from "./testing/scores"
 
+/**
+ * Each test computes for half a minute, and for more than one on a busy machine of CI, whose
+ * limit for a test is 60 seconds. It fails by what it finds and not by how fast the machine is.
+ */
+const MAX_MS = 300_000
+
 /** Enough for K scores of a strategy that first learns for two weeks. */
 const DAYS = 36
 /** The coins of the sets, each with a seed of its own. */
@@ -202,16 +208,24 @@ async function wordsIn(store: DocumentStore): Promise<string> {
   return `${lines.join("\n")}\n`
 }
 
-it("gives the same days the same results as before while SCORING is the same", async () => {
-  await expect(await wordsIn(blobLike())).toMatchFileSnapshot(
-    `./testing/scores-${SCORING}.txt`
-  )
-})
+it(
+  "gives the same days the same results as before while SCORING is the same",
+  async () => {
+    await expect(await wordsIn(blobLike())).toMatchFileSnapshot(
+      `./testing/scores-${SCORING}.txt`
+    )
+  },
+  MAX_MS
+)
 
-it("does the same where order books offer too little", async () => {
-  const store = blobLike()
-  await writeBooks(store)
-  await expect(await wordsIn(store)).toMatchFileSnapshot(
-    `./testing/scores-${SCORING}-books.txt`
-  )
-})
+it(
+  "does the same where order books offer too little",
+  async () => {
+    const store = blobLike()
+    await writeBooks(store)
+    await expect(await wordsIn(store)).toMatchFileSnapshot(
+      `./testing/scores-${SCORING}-books.txt`
+    )
+  },
+  MAX_MS
+)

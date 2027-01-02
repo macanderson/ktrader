@@ -46,6 +46,7 @@ import {
   startExchange,
 } from "./testing/exchange"
 import type { TestExchange } from "./testing/exchange"
+import { testClockSource, TRACKING } from "./testing/clock"
 import {
   all,
   cleanFolders,
@@ -659,6 +660,162 @@ describe("health", () => {
   })
 })
 
+describe("the recorder's clock on the tape", () => {
+  /** A recorder whose clock can be asked. */
+  async function runWithClock(says: Partial<typeof TRACKING> | null = {}) {
+    const at = { now: (): number => START }
+    const source = testClockSource(() => at.now())
+    source.says = says && { ...TRACKING, ...says }
+    const test = await run({}, { clockSource: source.clockSource })
+    at.now = () => test.clock.now()
+    return { ...test, source }
+  }
+
+  it("is the first line of every file after its header, and comes again each minute and in the next hour", async () => {
+    const test = await runWithClock()
+    await flowing(test)
+    for (const stream of STREAMS)
+      expect(test.wal(stream)[1]).toEqual({
+        t: "clock",
+        ts: null,
+        seenTs: expect.any(Number) as number,
+        wallUs: expect.any(Number) as number,
+        monoUs: expect.any(Number) as number,
+        ...TRACKING,
+        // Nobody knows what happened to the clock before.
+        stepUs: null,
+      })
+    const before = test.clock.now()
+    test.clock.jump(61_000)
+    await until(async () => {
+      await test.recorder.settled()
+      return STREAMS.every(
+        (stream) => only(test.wal(stream), "clock").length === 2
+      )
+    }, "the clock lines of the next minute")
+    expect(
+      only(test.wal("SPOT"), "clock").at(-1)?.seenTs
+    ).toBeGreaterThanOrEqual(before + 61_000)
+
+    test.clock.jump(HOUR)
+    await until(() => hasHour(test, "SPOT"), "the next hour")
+    await test.recorder.settled()
+    for (const stream of STREAMS)
+      expect(test.wal(stream)[1]).toMatchObject({
+        t: "clock",
+        offsetUs: -1.311,
+      })
+    expect(test.recorder.health()).toMatchObject({
+      clock: { offsetUs: -1.311, errorUs: 91.788, unknown: null },
+    })
+  })
+
+  it("comes again after a restart, which nobody watched the clock through", async () => {
+    const test = await runWithClock()
+    await flowing(test)
+    await test.recorder.stop("a restart")
+    await test.again()
+    await test.recorder.settled()
+    await until(
+      () => only(test.wal("INDEX"), "clock").length === 2,
+      "the line of the second run"
+    )
+    expect(
+      only(test.wal("INDEX"), "clock").map(({ stepUs }) => stepUs)
+    ).toEqual([null, null])
+  })
+
+  it("writes unknown when nobody can say, tells a step at once, and warns of it", async () => {
+    const test = await runWithClock()
+    await flowing(test)
+    test.source.says = null
+    test.source.stepUs = -250_000
+    await until(async () => {
+      await test.recorder.settled()
+      return only(test.wal("INDEX"), "clock").length === 2
+    }, "the line about the step")
+    expect(only(test.wal("INDEX"), "clock").at(-1)).toMatchObject({
+      offsetUs: null,
+      errorUs: null,
+      synchronised: null,
+      stepUs: -250_000,
+      why: "chronyd did not answer within 1000 ms",
+    })
+    test.clock.jump(4 * MINUTE)
+    await until(
+      () =>
+        test.recorder
+          .health()
+          .warnings.some((warning) =>
+            warning.includes("server's clock is off")
+          ),
+      "the warning"
+    )
+    expect(test.recorder.health().problems.join(" ")).not.toContain("clock")
+  })
+
+  // `comes_up` in deploy/aws/ktrader-recorder.sh asks for `recording` and `ok`.
+  it.each([
+    [
+      "follows no time source",
+      { offsetUs: null, errorUs: null, synchronised: false, source: null },
+    ],
+    ["may be off by more than 10 ms", { offsetUs: 20_000 }],
+  ])(
+    "stays ok when the clock %s, so that an update is not taken back for it",
+    async (says, tracking) => {
+      const test = await runWithClock(tracking)
+      await flowing(test)
+      expect(test.recorder.health()).toMatchObject({
+        ok: true,
+        recording: true,
+        problems: [],
+        warnings: [expect.stringContaining(says)],
+      })
+    }
+  )
+
+  it("says when each message arrived to the microsecond, and only messages", async () => {
+    const test = await runWithClock()
+    await flowing(test)
+    test.exchange.floor.trade(test.ticker, "yes", 6_000, 200)
+    await until(async () => {
+      await test.recorder.settled()
+      return only(test.wal(FAMILY), "trade").length > 0
+    }, "the trade")
+    const lines = STREAMS.flatMap((stream) => test.wal(stream))
+    for (const line of lines)
+      expect([line.t, line.seenUs]).toEqual([
+        line.t,
+        ["snapshot", "delta", "trade", "index", "spot", "market"].includes(
+          line.t
+        )
+          ? 321
+          : undefined,
+      ])
+    // A copy of our own book did not arrive from anywhere.
+    test.clock.jump(HOUR)
+    await until(() => hasHour(test, FAMILY), "the next hour")
+    await test.recorder.settled()
+    const copies = only(test.wal(FAMILY), "snapshot").filter(
+      ({ src }) => src !== "kalshi"
+    )
+    expect(copies.length).toBeGreaterThan(0)
+    for (const copy of copies) expect(copy.seenUs).toBeUndefined()
+  })
+
+  it("says nothing of a clock that nobody can ask about, as in every file from before", async () => {
+    const test = await run()
+    await flowing(test)
+    for (const stream of STREAMS) {
+      expect(only(test.wal(stream), "clock")).toEqual([])
+      for (const line of test.wal(stream))
+        expect(line).not.toHaveProperty("seenUs")
+    }
+    expect(test.recorder.health()).not.toHaveProperty("clock")
+  })
+})
+
 describe("when the disk is nearly full", () => {
   it("stops recording, says so plainly, and starts again with a gap and fresh books when there is room", async () => {
     const test = await run()
@@ -1091,13 +1248,7 @@ describe("exchanges this project may not use", () => {
     const { write } = test.recorder as unknown as {
       write: (stream: string, line: Line) => void
     }
-    for (const venue of [
-      "gemini",
-      "bullish",
-      "crypto.com",
-      "coinbase",
-      "binance",
-    ])
+    for (const venue of ["gemini", "bullish", "crypto.com", "binance"])
       write("SPOT", {
         t: "spot",
         ts: test.clock.now(),
@@ -1117,7 +1268,7 @@ describe("exchanges this project may not use", () => {
         join(test.dataDir, "wal", `2027-01-05T17.SPOT.ndjson`),
         "utf8"
       )
-    ).not.toMatch(/gemini|bullish|crypto\.com|coinbase|binance/)
+    ).not.toMatch(/gemini|bullish|crypto\.com|binance/)
     expect(
       logged(
         test,
@@ -1125,5 +1276,31 @@ describe("exchanges this project may not use", () => {
       )
     ).toBe(true)
     expect(test.recorder.health().ok).toBe(true)
+  })
+})
+
+describe("the fast feeds beside it", () => {
+  it("shows them in health, and stays healthy when they are down", async () => {
+    const note = "The fast feeds are not recorded: their process is down."
+    const test = await run(
+      {},
+      {
+        fast: () => ({
+          spot: { "coinbase:BTC": null },
+          notes: [note],
+          fast: { running: false, starts: 7, status: null },
+        }),
+      }
+    )
+    await flowing(test)
+    const health = test.recorder.health()
+    expect(health.ok).toBe(true)
+    expect(health.problems).toEqual([])
+    expect(health.notes).toContain(note)
+    expect(health.spot).toMatchObject({
+      "kraken:BTC": expect.any(Number) as number,
+      "coinbase:BTC": null,
+    })
+    expect(health.fast).toMatchObject({ running: false, starts: 7 })
   })
 })

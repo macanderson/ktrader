@@ -30,10 +30,9 @@ resource "aws_vpc_security_group_ingress_rule" "postgres" {
   to_port                      = 5432
 }
 
-# 80: Ubuntu's own packages, which are signed. 5432: the copy from Neon. Take that one away
-# when the move is over.
+# 80: Ubuntu's own packages, which are signed. 443: AWS and Postgres's packages.
 resource "aws_vpc_security_group_egress_rule" "out" {
-  for_each          = toset(["80", "443", "5432"])
+  for_each          = toset(["80", "443"])
   security_group_id = aws_security_group.database.id
   ip_protocol       = "tcp"
   cidr_ipv4         = "0.0.0.0/0"
@@ -70,10 +69,6 @@ data "aws_iam_policy_document" "database" {
   statement {
     actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
     resources = ["${aws_s3_bucket.this["backups"].arn}/postgres/*"]
-  }
-  statement {
-    actions   = ["s3:PutObject"]
-    resources = ["${aws_s3_bucket.this["backups"].arn}/neon/*"]
   }
   statement {
     actions   = ["ssm:GetParameter", "ssm:PutParameter"]

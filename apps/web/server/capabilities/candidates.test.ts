@@ -616,7 +616,11 @@ it("needs an account that may backtest", async () => {
   expect(isChange("candidate_write")).toBe(true)
   expect(isChange("candidates_list")).toBe(false)
 
-  const member = { userId: "somebody", role: "member" } as const
+  const member = {
+    userId: "somebody",
+    role: "member",
+    accountId: "someones",
+  } as const
   for (const [name, input] of [
     ["candidates_list", {}],
     ["candidate_write", wish(FAVORITES)],

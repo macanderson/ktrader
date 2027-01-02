@@ -60,7 +60,11 @@ const LAST_DAY = FIRST_DAY + DAYS * DAY
 const NOW = Date.UTC(2026, 9, 21, 15)
 
 const owner: Viewer = { userId: "owner", role: "owner" }
-const member: Viewer = { userId: "someone", role: "member" }
+const member: Viewer = {
+  userId: "someone",
+  role: "member",
+  accountId: "someones",
+}
 
 let test: TestDatabase
 let db: Db

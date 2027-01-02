@@ -24,6 +24,7 @@ import {
   jsonDocument,
   type Viewer,
 } from "@ktrader/db"
+import { tenantFolder } from "@ktrader/db/tenant-documents"
 import {
   type Check,
   isAmount,
@@ -164,11 +165,12 @@ const isRecord = shape<ScoresRecord>({
 })
 
 export const scoresDocument = (
-  { userId }: Viewer,
+  viewer: Viewer,
   datasetId: string
 ): JsonDocument<ScoresRecord> =>
-  jsonDocument(`strategies/${userId}/scores/${datasetId}.json`, (saved) =>
-    isRecord(saved) ? saved : null
+  jsonDocument(
+    `${tenantFolder("strategies", viewer)}scores/${datasetId}.json`,
+    (saved) => (isRecord(saved) ? saved : null)
   )
 
 /** The numbers of a test that read sealed days, taken off it. It keeps its place, with the reason. */
@@ -236,11 +238,12 @@ const isSetRecord = shape<SetScoresRecord>({
   ),
 })
 
-export const setScoresDocument = ({
-  userId,
-}: Viewer): JsonDocument<SetScoresRecord> =>
-  jsonDocument(`strategies/${userId}/scores/sets.json`, (saved) =>
-    isSetRecord(saved) ? saved : null
+export const setScoresDocument = (
+  viewer: Viewer
+): JsonDocument<SetScoresRecord> =>
+  jsonDocument(
+    `${tenantFolder("strategies", viewer)}scores/sets.json`,
+    (saved) => (isSetRecord(saved) ? saved : null)
   )
 
 /** The same for a set: one of its parts is enough. */

@@ -1,5 +1,5 @@
 /** Kraken spot, https://docs.kraken.com/api/docs/websocket-v2/ticker */
-import { get, list, num, text, time } from "../json"
+import { get, list, microsOf, num, text, time } from "../json"
 import type { Exchange } from "./exchange"
 
 /** The best prices of one pair, named as Kraken names it: "ETH/USD". One connection each. */
@@ -40,7 +40,14 @@ export function krakenSpot(symbol: string): Exchange {
       const ask = num(get(data, "ask"))
       return ts === null || bid === null || ask === null
         ? null
-        : { kind: "book", ts, bid, ask, last: num(get(data, "last")) }
+        : {
+            kind: "book",
+            ts,
+            tsUs: microsOf(get(data, "timestamp")),
+            bid,
+            ask,
+            last: num(get(data, "last")),
+          }
     },
   }
 }
