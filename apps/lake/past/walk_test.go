@@ -554,3 +554,74 @@ func TestACandleStandsInTheHourInWhichItsMinuteStarts(t *testing.T) {
 		t.Fatal("no candles")
 	}
 }
+
+// The server in AWS shares the past among walks that run side by side, and asks the candles when
+// all trades are there (terraform/live/past).
+func TestTradesInSlicesAndCandlesAfterwardsGiveTheFilesOfOneWalk(t *testing.T) {
+	s, from, to := twoDays(t)
+	now := to.Add(30 * day)
+	run := func(folder Folder, name string, from, to time.Time, candleDays int, only bool) (*Walk, error) {
+		walk, _, _ := newWalk(t, s, now, from, to)
+		walk.Store, walk.Name, walk.CandleDays, walk.OnlyCandles = folder, name, candleDays, only
+		return walk, walk.Run(context.Background())
+	}
+	one, sliced := Folder(t.TempDir()), Folder(t.TempDir())
+	if _, err := run(one, "test", from, to, 730, false); err != nil {
+		t.Fatal(err)
+	}
+	// The second slice is there first. The first day's candles lack their trades, and the run says so.
+	if _, err := run(sliced, "b", from.Add(day), to, 0, false); err != nil {
+		t.Fatal(err)
+	}
+	if candles, err := run(sliced, "candles", from, to, 730, true); !errors.Is(err, ErrNoFile) {
+		t.Fatalf("candles without their trades: %v", err)
+	} else if _, err := candles.LoadState(context.Background()); !errors.Is(err, ErrNoFile) {
+		t.Fatalf("a day was called done: %v", err)
+	}
+	if _, err := run(sliced, "a", from, from.Add(day), 0, false); err != nil {
+		t.Fatal(err)
+	}
+	asked := len(s.asked)
+	candles, err := run(sliced, "candles", from, to, 730, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range s.asked[asked:] {
+		if strings.Contains(path, "/trades") {
+			t.Errorf("the walk for candles asked %s", path)
+		}
+	}
+	// `walk` in the notes of candles is a name by chance and no part of storedLine.
+	if got, want := stored(t, sliced), stored(t, one); !reflect.DeepEqual(got, want) {
+		t.Errorf("%d files from slices differ from %d files of one walk", len(got), len(want))
+	}
+	st, err := candles.LoadState(context.Background())
+	if err != nil || !candles.Ended(st) {
+		t.Errorf("the walk for candles has not ended: %+v, %v", st, err)
+	}
+}
+
+func TestEndedSaysWhetherAnythingIsLeftBeforeTo(t *testing.T) {
+	s, from, to := twoDays(t)
+	for _, c := range []struct {
+		name            string
+		to              time.Time
+		candleDays      int
+		trades, candles time.Time
+		want            bool
+	}{
+		{"all done", to, 730, to, to, true},
+		{"trades left", to, 730, to.Add(-time.Hour), to, false},
+		{"candles left", to, 730, to, from.Add(day), false},
+		{"no candles wanted", to, 0, to, from, true},
+		{"all days too old for candles", to, 20, to, from, true},
+		{"the last day is young enough", to, 31, to, from, false},
+		{"for ever", time.Time{}, 0, to, to, false},
+	} {
+		walk, _, _ := newWalk(t, s, to.Add(30*day), from, c.to)
+		walk.CandleDays = c.candleDays
+		if got := walk.Ended(State{TradesNext: c.trades.Unix(), CandlesNext: c.candles.Unix()}); got != c.want {
+			t.Errorf("%s: ended is %v", c.name, got)
+		}
+	}
+}

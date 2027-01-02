@@ -1,7 +1,8 @@
 // past: every trade and the one-minute candles that Kalshi's public API still gives, into the
 // raw form `rest/v1/`. `past run` goes on for weeks, `past check <date>` compares a day with
 // Kalshi's own volume, `past markets <date>` stores the list of a day's markets from its input,
-// `past status` says how far the walk is. ../../README.md has the rest.
+// `past status` says how far the walk is, and `past ended` whether it has reached PAST_TO.
+// ../../README.md has the rest.
 package main
 
 import (
@@ -31,6 +32,7 @@ type settings struct {
 	bucket, folder, region, dir, name, url string
 	from, to                               time.Time
 	tokens, candleDays                     int
+	onlyCandles                            bool
 }
 
 func readSettings(env func(string) string) (settings, error) {
@@ -67,6 +69,16 @@ func readSettings(env func(string) string) (settings, error) {
 		// of their own, and the lists of markets on this machine need some too.
 		tokens: number("PAST_TOKENS", 100, 1, 2000), candleDays: number("PAST_CANDLE_DAYS", 730, 0, 36500),
 	}
+	switch text("PAST_ONLY_CANDLES", "no") {
+	case "no":
+	case "yes":
+		s.onlyCandles = true
+		if s.from.IsZero() || s.to.IsZero() || s.candleDays == 0 {
+			problems = append(problems, errors.New("PAST_ONLY_CANDLES needs PAST_FROM, PAST_TO and PAST_CANDLE_DAYS above 0"))
+		}
+	default:
+		problems = append(problems, errors.New("PAST_ONLY_CANDLES must be yes or no"))
+	}
 	if (s.bucket == "") == (s.folder == "") {
 		problems = append(problems, errors.New("set PAST_BUCKET, or PAST_FOLDER for a trial on the disk, and not both"))
 	}
@@ -91,8 +103,8 @@ func main() {
 	if len(os.Args) > 1 {
 		command = os.Args[1]
 	}
-	if command != "run" && command != "status" && !((command == "check" || command == "markets") && len(os.Args) == 3) {
-		fmt.Fprintln(os.Stderr, "usage: past run | past check <UTC day> | past markets <UTC day> < tickers, one a line | past status")
+	if command != "run" && command != "status" && command != "ended" && !((command == "check" || command == "markets") && len(os.Args) == 3) {
+		fmt.Fprintln(os.Stderr, "usage: past run | past check <UTC day> | past markets <UTC day> < tickers, one a line | past status | past ended")
 		os.Exit(2)
 	}
 	s, err := readSettings(os.Getenv)
@@ -116,7 +128,7 @@ func main() {
 			Base: s.url, HTTP: &http.Client{Timeout: 2 * time.Minute}, Tokens: float64(s.tokens),
 			Now: time.Now, Sleep: past.SleepFor, Log: log.Printf,
 		},
-		Store: store, Dir: s.dir, Name: s.name, From: s.from, To: s.to, CandleDays: s.candleDays,
+		Store: store, Dir: s.dir, Name: s.name, From: s.from, To: s.to, CandleDays: s.candleDays, OnlyCandles: s.onlyCandles,
 		BatchReach: 40 * 24 * time.Hour, Behind: time.Hour, PageSize: 1000,
 		Now: time.Now, Sleep: past.SleepFor, Log: log.Printf,
 	}
@@ -128,6 +140,14 @@ func main() {
 			log.Fatalf("stopped: %v", err)
 		}
 		log.Print("ended")
+	case "ended":
+		st, err := walk.LoadState(ctx)
+		if err != nil && !errors.Is(err, past.ErrNoFile) {
+			log.Fatal(err)
+		}
+		if err != nil || !walk.Ended(st) {
+			os.Exit(1)
+		}
 	case "status":
 		st, err := walk.LoadState(ctx)
 		if errors.Is(err, past.ErrNoFile) {
