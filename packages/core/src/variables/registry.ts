@@ -7,6 +7,7 @@
  * another asset. A variable is no strategy: nothing trades on one until a new strategy version
  * reads it and somebody chooses that version.
  */
+import { moreBookOf } from "./book-variables"
 import { clockOf } from "./clock-variables"
 import { contractOf } from "./contract-variables"
 import { spreadOf } from "./history"
@@ -321,6 +322,7 @@ export const createRegistry = (
       ...contractOf(settings),
       ...clockOf(settings),
       ...minutesOf(settings),
+      ...moreBookOf(settings),
     ].filter((one) => only === undefined || only.includes(columnOf(one)))
   )
 

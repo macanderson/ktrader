@@ -296,9 +296,10 @@ describe("a registry without the age of the facts", () => {
     const names = before.variables.map(columnOf)
     expect(names).not.toContain("is_updown_v1")
     expect(names).not.toContain("weekday_v1")
-    expect(names).toEqual(
-      registry.variables.map(columnOf).slice(0, names.length)
-    )
+    // In the same order, which is a part of the id. What needs no setting of its own stands behind these variables.
+    expect(
+      registry.variables.map(columnOf).filter((one) => names.includes(one))
+    ).toEqual(names)
     const [first, ...rest] = events
     if (!first) throw new Error("No event.")
     expect(runOf([first, { ...madeUpFacts(), seenTs: NOON }, ...rest])).toEqual(
