@@ -35,8 +35,9 @@ import {
 
 import { type BotTools, readHistory } from "../../app/api/bot/service"
 import type { Answer } from "../http"
+import { NO_SIGNALS } from "../storage"
 
-import { type Context, no, NO_SIGNALS, yes } from "./handler"
+import { type Context, no, yes } from "./handler"
 import { inCents, inContracts, inDollars, NO_SUCH_COIN } from "./plain"
 
 const MINUTE = 60_000

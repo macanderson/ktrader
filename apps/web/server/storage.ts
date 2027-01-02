@@ -39,6 +39,8 @@ export const signalsFor = async (
   viewer: Viewer
 ): Promise<TenantStorage | null> =>
   can(viewer, "journal") ? systemStorage() : null
+/** What to tell somebody who gets null there. */
+export const NO_SIGNALS = "This account does not include ktrader's own odds."
 
 const database = async () => (await getDb()) ?? undefined
 

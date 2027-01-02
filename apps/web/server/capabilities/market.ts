@@ -25,7 +25,9 @@ import {
 } from "../../app/flow/history"
 import { readNews } from "../../app/news/load"
 
-import { no, NO_SIGNALS, type Readers, yes } from "./handler"
+import { NO_SIGNALS } from "../storage"
+
+import { no, type Readers, yes } from "./handler"
 import {
   NO_SUCH_COIN,
   at,

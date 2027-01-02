@@ -70,9 +70,6 @@ export type Readers = {
   [Name in ReaderName]: Reader<Name>
 }
 
-/** To somebody whose account does not include the signals. */
-export const NO_SIGNALS = "This account does not include ktrader's own odds."
-
 export const yes = <T>(value: T): Answer<T> => ({ ok: true, value })
 export const no = (
   status: number,
