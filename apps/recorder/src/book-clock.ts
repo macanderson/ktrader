@@ -3,6 +3,8 @@
  * which of two messages about the same market is newer: a whole book holds every
  * change with a clock at or below its own, and none above it
  * (docs.kalshi.com/websockets/orderbook-updates). Several changes can share one.
+ * The newest change in a book that was asked for often comes in no line of its
+ * own: `OnlyInBook` in `contracts.ts`.
  * Clocks of two markets do not compare. Nor do clocks from before and after the
  * exchange's maintenance, when a market's clock can go down. The connection may
  * stay open through it, so `isIncluded` asks for the time of the change as well.

@@ -18,7 +18,7 @@ import type { Side } from "../market"
 import { WAITING_AT_TARGET } from "../orders"
 import type { Order, OrderRequest } from "../orders"
 import { turnPause } from "../rule"
-import type { Entry, Filters, Rule } from "../rule"
+import type { Entry, Filters, Pace, Rule } from "../rule"
 import {
   edgeAt,
   entryPrice,
@@ -53,6 +53,10 @@ export interface RuleState {
   readonly realized: Micros
   /** When each order that is still listed was asked to go. */
   readonly canceled: Readonly<Record<string, number>>
+  /** The turn whose look at the stop line is done. Only for a rule that looks there once in a turn (`pace.exits`). */
+  readonly lineTurn?: number
+  /** When each order and cancel of the last minute was asked for. Only for a rule with a pace, whose cap counts them. */
+  readonly recent?: readonly number[]
 }
 
 /** The order, or pair of orders, that is trying to get in. */
@@ -91,6 +95,8 @@ interface Trade {
 export interface RuleStep {
   readonly state: RuleState
   readonly intents: readonly Intent[]
+  /** True when the rule wanted to buy and the cap of its pace held it back. The next look asks again. */
+  readonly isCapped?: true
 }
 
 export const NEW_RULE_STATE: RuleState = {
@@ -113,6 +119,8 @@ const CANCEL_AGAIN_MS = 2_000
 export const TURN_MS = 5_000
 /** An order of a turn has to be over before the next turn is decided, so none goes out later than this long before it. */
 const LAST_ORDER_MS = TAKE_LIFE_MS + 2_000
+/** How long before the next turn a rule that buys at every change stops. Its last order is then over when that turn begins. */
+export const CHANGE_LEAD_MS = LAST_ORDER_MS
 /** How far below the best bid a sale may go when the rule has to get out. */
 const EXIT_SLIPPAGE = 5 * CENT
 
@@ -131,6 +139,7 @@ const BID_FIRST_WORDS = "It waits at the best bid first."
 const BID_BELOW_OFFER_WORDS = "It waits one price step below the offer first."
 const AFTER_BID_WORDS = "This is what the bid did not buy."
 const BID_OVER_WORDS = "The wait at the bid is over."
+const OUTBID_WORDS = "Others bid more, so it moves up."
 const NOT_AT_ONCE_WORDS = "It did not trade at once."
 
 const LEAVE_WORDS: Record<LeaveReason, string> = {
@@ -151,8 +160,54 @@ export function stepRule(
   sizeOf: EntrySizer = entrySize,
   reactionMs = 0
 ): RuleStep {
-  if (rule.every !== undefined)
-    return takeTurn(rule, rule.every * 1_000, before, view, sizeOf, reactionMs)
+  const step =
+    rule.every === undefined
+      ? stepFree(rule, before, view, sizeOf)
+      : takeTurn(rule, rule.every * 1_000, before, view, sizeOf, reactionMs)
+  return rule.pace === undefined
+    ? step
+    : withinPace(rule.pace, before, step, view)
+}
+
+const MINUTE_MS = 60_000
+const inLastMinute = (
+  { recent = [] }: Pick<RuleState, "recent">,
+  ts: number
+): number[] => recent.filter((at) => at > ts - MINUTE_MS && at <= ts)
+
+/**
+ * Keeps a rule to the orders and cancels a minute that its pace allows. Only what buys is held
+ * back, and then the whole step: the state stays as it was, so the next look decides anew. A
+ * sale and a cancel go whatever the count says, and they are counted.
+ */
+function withinPace(
+  { perMinute }: Pace,
+  before: RuleState,
+  step: RuleStep,
+  view: MarketView
+): RuleStep {
+  if (step.intents.length === 0) return step
+  const sent = inLastMinute(before, view.ts)
+  const held = view.position.qty
+  const buys = step.intents.filter(
+    (intent) =>
+      intent.kind === "place" &&
+      !intent.request.reduceOnly &&
+      (held === 0 || held > 0 === (intent.request.book === "bid"))
+  ).length
+  if (buys > 0 && sent.length + 2 * buys > perMinute)
+    return { state: before, intents: [], isCapped: true }
+  const recent = [...sent, ...step.intents.map(() => view.ts)]
+  return { ...step, state: { ...step.state, recent } }
+}
+
+/** A rule without turns, which decides at every look. */
+function stepFree(
+  rule: Rule,
+  before: RuleState,
+  view: MarketView,
+  sizeOf: EntrySizer
+): RuleStep {
   const step: RuleStep = { state: notice(rule, before, view), intents: [] }
   const { spec, ts, orders } = view
   if (spec.status !== "open" || ts >= spec.closeTs) return step
@@ -281,6 +336,35 @@ export const sinceTurn = (
   closeTs: number,
   ts: number
 ): number => (everyMs - ((closeTs - ts) % everyMs)) % everyMs
+
+/** Whether a rule in turns looks for a buy at every change, and not at its turn alone. */
+export const buysAtChanges = ({ pace }: Pick<Rule, "pace">): boolean =>
+  pace?.entries === "change"
+
+/**
+ * Whether a turn that began `late` ms ago can still be decided. At the pace of the turns only
+ * its first moments can. A rule that buys at every change has the whole turn, up to the time
+ * that its last order needs. The one that bids first needs the time of its bid too.
+ */
+export function isTurnOpen(rule: Rule, late: number): boolean {
+  if (late <= TURN_MS) return true
+  if (!buysAtChanges(rule) || rule.every === undefined) return false
+  return late <= rule.every * 1_000 - CHANGE_LEAD_MS - (bidTime(rule) ?? 0)
+}
+
+/**
+ * The moment that the filters of a rule go by: that of the turn while the turn is new, for
+ * both paces alike, and after that the time itself. So whatever a rule buys at its turn, the
+ * same rule at every change buys there too, unless it has bought before.
+ */
+export function judgedAt(
+  rule: Rule,
+  { ts, spec }: Pick<MarketView, "ts" | "spec">
+): number {
+  if (rule.every === undefined) return ts
+  const late = sinceTurn(rule.every * 1_000, spec.closeTs, ts)
+  return buysAtChanges(rule) && late > TURN_MS ? ts : ts - late
+}
 
 /**
  * What a rule that buys in turns makes of one turn: the order it wants, or why it
@@ -416,14 +500,16 @@ function takeTurn(
   reactionMs: number
 ): RuleStep {
   const { spec, ts, orders, bid, ask } = view
-  const first: RuleStep = {
+  const listed: RuleStep = {
     state: forgetCanceled(before, orders),
     intents: [],
   }
-  if (spec.status !== "open" || ts >= spec.closeTs) return first
-  if (orders.some(({ status }) => status !== "resting")) return first
-  const leaving = leaveAtLine(rule, first, view)
+  if (spec.status !== "open" || ts >= spec.closeTs) return listed
+  if (orders.some(({ status }) => status !== "resting")) return listed
+  const leaving = leaveAtLine(rule, listed, view)
   if (leaving !== null) return leaving
+  const noted = noteLine(rule, listed.state, view)
+  const first = noted === listed.state ? listed : { ...listed, state: noted }
   const { attempt } = first.state
   const step =
     attempt === null
@@ -439,15 +525,17 @@ function takeTurn(
     )
   if (state.entries >= rule.maxEntries || ts < state.pausedUntil) return step
   const late = sinceTurn(everyMs, spec.closeTs, ts)
-  if (late > TURN_MS) return step
+  if (!isTurnOpen(rule, late)) return step
   const { entry } = rule
   if (bid === null && ask === null) return step
   if (entry.kind === "edge" && view[entry.odds] === null) return step
 
   const turn = ts - late
   const decided = { ...state, pausedUntil: turn + everyMs }
-  const judged = judgeTurn(rule, view, turn, sizeOf)
-  if (judged.request === null) return { state: decided, intents: [] }
+  const judged = judgeTurn(rule, view, judgedAt(rule, view), sizeOf)
+  // At every change the turn stays open: the next change may bring what it waits for.
+  if (judged.request === null)
+    return buysAtChanges(rule) ? step : { state: decided, intents: [] }
   const { side, request } = judged
   // Counted from the turn, so that a look that came late does not cost the next one.
   const pausedUntil = turn + turnPause(everyMs / 1_000, rule.cooldown) * 1_000
@@ -486,14 +574,44 @@ function takeTurn(
  * of a turn that waits, because this sale waits for nothing.
  */
 export function leavesAtLine(
-  { exit: { stopLine } }: Pick<Rule, "exit">,
-  { trade }: Pick<RuleState, "trade">,
+  rule: Pick<Rule, "exit" | "every" | "pace">,
+  state: Pick<RuleState, "trade" | "lineTurn">,
   view: MarketView
 ): boolean {
+  const { stopLine } = rule.exit
   if (stopLine === undefined || view.position.qty === 0) return false
-  if (trade !== null) return true
+  if (state.trade !== null) return true
+  if (!isLineDue(rule, state, view)) return false
   const bid = bestBid(view.position.qty > 0 ? "yes" : "no", view)
   return bid !== null && bid <= priceFromCents(stopLine)
+}
+
+/** Whether a rule looks at its stop line now: at every look, or once in each turn (`pace.exits`). */
+function isLineDue(
+  { every, pace }: Pick<Rule, "every" | "pace">,
+  { lineTurn }: Pick<RuleState, "lineTurn">,
+  { spec, ts }: MarketView
+): boolean {
+  if (pace?.exits !== "turn" || every === undefined) return true
+  const late = sinceTurn(every * 1_000, spec.closeTs, ts)
+  return late <= TURN_MS && lineTurn !== ts - late
+}
+
+/** Notes that the line was looked at in this turn, for a rule that does so once. The same state when there is nothing to note. */
+function noteLine(rule: Rule, state: RuleState, view: MarketView): RuleState {
+  const { every, pace, exit } = rule
+  const { position, spec, ts } = view
+  if (pace?.exits !== "turn" || every === undefined) return state
+  if (exit.stopLine === undefined || state.trade !== null) return state
+  // Without a bid nobody can say, so the next look asks again.
+  if (
+    position.qty === 0 ||
+    bestBid(position.qty > 0 ? "yes" : "no", view) === null
+  )
+    return state
+  return isLineDue(rule, state, view)
+    ? { ...state, lineTurn: ts - sinceTurn(every * 1_000, spec.closeTs, ts) }
+    : state
 }
 
 function leaveAtLine(
@@ -509,7 +627,8 @@ function leaveAtLine(
   const side = position.qty > 0 ? "yes" : "no"
   const bid = bestBid(side, view)
   const isReached = bid !== null && bid <= priceFromCents(stopLine)
-  if (trade === null && !isReached) return null
+  if (trade === null && !(isReached && isLineDue(rule, step.state, view)))
+    return null
   const now: Trade = trade ?? { side, since: ts, leaving: "stop", triedTs: 0 }
   const state: RuleState = {
     ...step.state,
@@ -551,7 +670,17 @@ function afterBid(
   const over = bidOverTs(rule, step.state)
   if (orders.length > 0) {
     // Only the bid waits.
-    if (over !== null && ts < over) return step
+    if (over !== null && ts < over) {
+      const why = whyTakeBack(rule, side, orders, view)
+      if (why === null) return step
+      // Without its limit nothing buys what the bid leaves: the signal that wanted it is gone.
+      const { limit: _, ...ended } = attempt
+      const gone: RuleStep = {
+        ...step,
+        state: { ...step.state, attempt: ended },
+      }
+      return orders.reduce((soFar, one) => cancel(soFar, one, ts, why), gone)
+    }
     const words = over === null ? NOT_AT_ONCE_WORDS : BID_OVER_WORDS
     return orders.reduce((soFar, one) => cancel(soFar, one, ts, words), step)
   }
@@ -601,6 +730,22 @@ function afterBid(
       pausedUntil: turn + pause,
     },
   }
+}
+
+/**
+ * Why the first bid of a turn goes before its time is over. Only for a rule whose exits follow
+ * every change, and never while the prices are hidden: then nobody can say what has changed.
+ */
+function whyTakeBack(
+  rule: Rule,
+  side: Attempt["side"],
+  orders: readonly Order[],
+  view: MarketView
+): string | null {
+  const [bid] = orders
+  if (rule.pace?.exits !== "change" || side === "both" || !bid) return null
+  if (view.bid === null && view.ask === null) return null
+  return whySignalIsGone(rule, side, bid, view)
 }
 
 function entryOrder(
@@ -653,18 +798,18 @@ function pullOrders(
   view: MarketView
 ): RuleStep {
   return orders.reduce((soFar, order) => {
-    const reason = whyPull(rule, step.state.attempt, order, view)
+    const reason = whyPull(rule, step.state, order, view)
     return reason === null ? soFar : cancel(soFar, order, view.ts, reason)
   }, step)
 }
 
 function whyPull(
   rule: Rule,
-  attempt: Attempt | null,
+  { attempt, recent }: RuleState,
   order: Order,
   view: MarketView
 ): string | null {
-  const { entry, filters } = rule
+  const { filters } = rule
   const { ts, spec, past } = view
   if (attempt === null) return "It is left over from a finished trade."
   if (rule.order.kind === "take") return "It did not trade at once."
@@ -684,14 +829,47 @@ function whyPull(
       spec.kind === "range" ? Math.abs(rise) : side === "yes" ? -rise : rise
     if (!(against < cancelOnMove)) return "Bitcoin moved against it."
   }
+  return (
+    whySignalIsGone(rule, side, order, view) ??
+    (isOutbid(rule, side, order, view, recent) ? OUTBID_WORDS : null)
+  )
+}
+
+/** Why a waiting order is not wanted any more by what the market shows now. */
+function whySignalIsGone(
+  rule: Rule,
+  side: Side,
+  order: Order,
+  view: MarketView
+): string | null {
+  const { entry } = rule
   if (hasTurned(rule, side, view)) return "The signal turned around."
-  if (entry.kind === "edge") {
-    const price = onYesScale(side, order.price)
-    const edge = edgeAt(rule, side, price, view, entry.odds)
-    if (edge === null) return "The odds are not known."
-    if (!(edge > 0)) return "The odds no longer beat its price."
-  }
-  return null
+  if (entry.kind !== "edge") return null
+  const price = onYesScale(side, order.price)
+  const edge = edgeAt(rule, side, price, view, entry.odds)
+  if (edge === null) return "The odds are not known."
+  return edge > 0 ? null : "The odds no longer beat its price."
+}
+
+/**
+ * Whether others bid so much more than a waiting order that it moves (`pace.moveBy`). It never
+ * moves for a lower bid: the best one may be its own. The cancel leaves `BUY_AGAIN_MS` before
+ * the next order, so it moves every few seconds at most.
+ */
+function isOutbid(
+  { pace }: Rule,
+  side: Side,
+  order: Order,
+  view: MarketView,
+  sent: RuleState["recent"] = []
+): boolean {
+  if (pace?.moveBy === undefined) return false
+  // The cancel, the order in its new place and the cancel of that one. Without room for them it would only leave.
+  if (inLastMinute({ recent: sent }, view.ts).length + 3 > pace.perMinute)
+    return false
+  const best = bestBid(side, view)
+  const own = onYesScale(side, order.price)
+  return best !== null && best - own >= priceFromCents(pace.moveBy)
 }
 
 /* Getting out */
@@ -887,7 +1065,10 @@ export function withoutFuture(
       ? Math.max(cooldown * 1_000, BUY_AGAIN_MS)
       : turnPause(every, cooldown) * 1_000
   /** The latest moment that a rule in turns can have begun the turn that comes next. */
-  const latestTry = every === undefined ? ts : turn + everyMs + TURN_MS
+  const latestTry =
+    every === undefined
+      ? ts
+      : turn + everyMs + (buysAtChanges(rule) ? everyMs : TURN_MS)
   const { pausedUntil, attempt, trade, canceled } = state
   const isPauseRight = pausedUntil <= turn + everyMs + pause
   const isAttemptRight = attempt === null || attempt.ts <= latestTry

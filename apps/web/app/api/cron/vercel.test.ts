@@ -33,7 +33,9 @@ const settings = {
 const LONGEST = 800
 
 const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
-  "app/api/agent/turn/route.ts": () => import("../agent/turn/route"),
+  "app/api/agent/chat/route.ts": () => import("../agent/chat/route"),
+  "app/api/agent/message/route.ts": () => import("../agent/message/route"),
+  "app/api/agent/stop/route.ts": () => import("../agent/stop/route"),
   "app/api/capabilities/[name]/route.ts": () =>
     import("../capabilities/[name]/route"),
   "app/api/mcp/route.ts": () => import("../mcp/route"),
@@ -244,13 +246,13 @@ describe("vercel.json and jobs.json", () => {
     }
   })
 
-  it("lets the stream and the agent hear when their reader is gone, and nothing that has to finish", () => {
+  it("lets the two streams hear when their reader is gone, and nothing that has to finish", () => {
     const cancellable = Object.entries(settings.functions)
       .filter(([, { supportsCancellation }]) => supportsCancellation)
       .map(([file]) => file)
-    // The agent stops paying for models then. A change that began goes on in `waitUntil`.
+    // The first only reads what was saved. The answer itself is never tied to a reader.
     expect(cancellable.sort()).toEqual([
-      "app/api/agent/turn/route.ts",
+      "app/api/agent/chat/route.ts",
       "app/api/stream/route.ts",
     ])
   })

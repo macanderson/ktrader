@@ -23,6 +23,10 @@ early-drop@1 on btc-15m: 36 days, 35 trades, -3.49 made, account 100.00 to 100.8
 above-98@1 on btc-15m: 36 days, 400 trades, 4.01 made, account 100.00 to 278.68, K 55/88, 6c0971c17dc7
 above-98@2 on btc-15m: 36 days, 400 trades, 4.01 made, account 100.00 to 278.68, K 55/88, 93f7c31cab1c
 above-98@3 on btc-15m: 36 days, 400 trades, 4.01 made, account 100.00 to 278.68, K 55/88, 86c348645f58
+pace-test@1 on btc-15m: 36 days, 532 trades, 11.22 made, account 100.00 to 131.73, K 18/34, e02d0940e2e3
+pace-test@2 on btc-15m: This data has one price every 60 seconds, too few for this rule. It decides at every change of the market.
+pace-test@3 on btc-15m: 36 days, 532 trades, 7.46 made, account 100.00 to 118.11, K 9/42, b3637c5cf6c9
+pace-test@4 on btc-15m: This data has one price every 60 seconds, too few for this rule. It decides at every change of the market.
 patient-favorite@1 on btc-hourly: 36 days, 5928 trades, 34.91 made, account 100.00 to 1313.43, K 100/49, c4b089b195b4
 long-shot@1 on btc-hourly: 36 days, 5119 trades, -1985.62 made, account 100.00 to 96.72, K 1/18, 3984cb0c9241
 hourly-learned-odds@1 on btc-hourly: 36 days, 1716 trades, 52.56 made, account 100.00 to 6681.26, K 100/88, f764a1b77743

@@ -17,6 +17,7 @@
  * confirm a predicted ticker with the API before relying on it.
  */
 import { fromNewYork, newYork } from "@ktrader/core"
+import type { StrikeEdges } from "@ktrader/core/records/position-marks"
 import { nextTradingTs, tradesThrough } from "@ktrader/core/trading-hours"
 
 import { BITCOIN_15M, UPDOWN_SERIES, upDownOf } from "./coins"
@@ -128,6 +129,18 @@ export function parseMarket(ticker: string): MarketName | null {
   if (!event) return null
   const strike = parseStrike(event, ticker.slice(cut + 1))
   return strike && { ...event, ticker, strike }
+}
+
+/**
+ * The strike that a ticker says by itself: the level of an hourly contract, which pays
+ * only above it. Null for every other one. An up-or-down contract has its price to beat
+ * from Kalshi alone, and a bucket is named after its middle, which is no edge.
+ */
+export function strikeInTicker(ticker: string): StrikeEdges | null {
+  const strike = parseMarket(ticker)?.strike
+  return strike?.kind === "above"
+    ? { floor: strike.floor, cap: null, floorInclusive: false }
+    : null
 }
 
 function parseStrike(event: EventName, text: string): StrikeName | null {

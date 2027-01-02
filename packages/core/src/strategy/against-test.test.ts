@@ -64,6 +64,7 @@ const trade = (
     odds: null,
     edge: null,
     gain3m: null,
+    ...{ spot: null, strike: null, gap: null },
     ...more,
   }
 }

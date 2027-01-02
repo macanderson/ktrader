@@ -12,6 +12,12 @@ export interface Published extends Partial<Why> {
   at: string
 }
 
+/** The two questions of the side-by-side test of the pace (`packages/core/src/rules/pace-test.ts`). */
+const [ENTRIES, EXITS] = [
+  "pace-entries-by-change",
+  "pace-exits-by-change",
+] as const
+
 /** From before a reason was asked for (1 January 2027). Add none here. */
 const WITHOUT_REASON = {
   "learned-odds@1": "2026-12-29T22:41:54Z",
@@ -49,7 +55,44 @@ const WITHOUT_REASON = {
  * Every version since, with why it was made and what it should bring. This file is public:
  * no result of a test on Kalshi's data belongs here, the experiment has it.
  */
-const WITH_REASON: Readonly<Record<string, Published & Why>> = {}
+const WITH_REASON: Readonly<Record<string, Published & Why>> = {
+  "pace-test@1": {
+    at: "2027-01-02T04:00:00Z",
+    reason:
+      "The slow half of the test of when to buy: the same rule as pace-test@2, which decides once a minute as every version before it.",
+    expected:
+      "Nothing to earn by itself. It is what pace-test@2 is held against on the same windows.",
+    expectedPercentADay: null,
+    experiment: ENTRIES,
+  },
+  "pace-test@2": {
+    at: "2027-01-02T04:00:00Z",
+    reason:
+      "Every bot can react to each change of the market now. Whether it should buy that way is not known, so this one does and nothing else about it differs from pace-test@1.",
+    expected:
+      "More trades than pace-test@1, and an answer whether they pay. Faster is not taken for better: it can as well buy more of what goes wrong.",
+    expectedPercentADay: null,
+    experiment: ENTRIES,
+  },
+  "pace-test@3": {
+    at: "2027-01-02T04:00:00Z",
+    reason:
+      "The slow half of the test of when to get out: the same rule as pace-test@4, which buys, sells and takes back once a minute.",
+    expected:
+      "Nothing to earn by itself. It is what pace-test@4 is held against on the same windows.",
+    expectedPercentADay: null,
+    experiment: EXITS,
+  },
+  "pace-test@4": {
+    at: "2027-01-02T04:00:00Z",
+    reason:
+      "It buys in the same turns as pace-test@3, and sells and takes back a bid at every change, so that the test is about getting out alone.",
+    expected:
+      "Smaller losses at its line than pace-test@3, and some windows sold that would have won. The test says which weighs more.",
+    expectedPercentADay: null,
+    experiment: EXITS,
+  },
+}
 
 export const PUBLISHED: Readonly<Record<string, Published>> = {
   ...Object.fromEntries(

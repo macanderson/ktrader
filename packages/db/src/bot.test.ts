@@ -736,6 +736,32 @@ describe("the bot's status", () => {
     }
   })
 
+  it("keeps how fast the bot followed the market, and does without it when it is damaged", async () => {
+    const store = memoryStore()
+    const engineSpeed = {
+      ...{ sinceTs: 1_000, forMs: 60_003, events: 5_000, looks: 900 },
+      ...{ joined: 4_100, capped: 2, threadBusy: 0.12, cpu: 1.3, memory: 9 },
+      eventToDecision: { count: 900, middleMs: 1.25, slowMs: 20.5 },
+      decisionToOrder: null,
+    }
+    await writeBotStatus(store, owner, { ...status, engineSpeed })
+    expect(await readBotStatus(store, owner)).toEqual({
+      ...status,
+      engineSpeed,
+    })
+    for (const wrong of [
+      { looks: -1 },
+      { cpu: null },
+      { eventToDecision: 3 },
+    ]) {
+      const damaged = { ...engineSpeed, ...wrong }
+      await writeBotStatus(store, owner, {
+        ...{ ...status, engineSpeed: damaged },
+      } as never)
+      expect(await readBotStatus(store, owner)).toEqual(status)
+    }
+  })
+
   it("keeps when memory ran out for the process that learns, and does without it when it is no time", async () => {
     const store = memoryStore()
     const learnerOutOfMemoryTs = Date.UTC(2026, 11, 30)

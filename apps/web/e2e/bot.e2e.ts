@@ -150,16 +150,37 @@ test.describe("Bot", () => {
     // What is open stands right below, in the words of the contract.
     const trades = panel(main, "Open trades")
     await expect(trades).toContainText("1 open, 1 order waiting")
-    const [holding, waiting] = [0, 1].map((at) =>
-      trades.getByRole("listitem").nth(at)
-    ) as [Locator, Locator]
+    // The first row of the table is its headings.
+    const holding = trades.getByRole("row").nth(1)
+    const waiting = trades
+      .getByRole("list", { name: "Orders that wait" })
+      .getByRole("listitem")
     await expect(holding).toContainText("10 DOWNBitcoin, 2:15 – 2:30 PM")
     expect(await explained(holding, "this trade")).toContain(
       "Pays $1 a contract if Bitcoin ends below the target."
     )
-    await expect(holding).toContainText("Paid37¢ each, $3.70 in all")
-    await expect(holding).toContainText("DOWN wins+$6.13")
-    await expect(holding).toContainText("UP wins−$3.87")
+    await expect(holding).toContainText("Paid37¢ each$3.70 in all")
+    await expect(holding).toContainText("DOWN wins +$6.13")
+    await expect(holding).toContainText("UP wins −$3.87")
+    // Both sides of the market, each with what waits in the order book. The server reads them,
+    // here from made-up markets, and this browser has no price of its own for the contract.
+    await expect(holding).toContainText(
+      "UPBid 61¢ · 2,000 at 3 pricesAsk 63¢ · 600 at 2 prices"
+    )
+    await expect(holding).toContainText(
+      "DOWN, heldBid 37¢ · 600 at 2 pricesAsk 39¢ · 2,000 at 3 prices"
+    )
+    await expect(holding).toContainText("If sold now−$0.33Sells for 37¢")
+    // What the coin costs now and what it cost at the buy, and how far each is from the strike.
+    await expect(holding).toContainText(
+      "BitcoinNow $88,420.00At the buy $88,455.90"
+    )
+    await expect(holding).toContainText(
+      "$88,208.30Now +$211.70, +0.24% UPAt the buy +$247.60, +0.28% UP"
+    )
+    expect(await explained(trades, "Open trades")).toContain(
+      "The distance is the coin’s price minus the strike"
+    )
     await expect(waiting).toContainText("Sell 10 DOWN at 45¢, waiting")
     await looksRight(page, "bot-running")
 
@@ -231,6 +252,15 @@ test.describe("Bot", () => {
     await expect(commands).toContainText("Start for 1 day")
     await expect(commands).toContainText("Written to the bot's commands.")
     await looksRight(page, "bot-running-history")
+
+    // Every trade of the run says where the coin stood when the bot bought.
+    await show(main, "Profit and loss")
+    const bought = panel(main, "Trades").getByRole("row")
+    await expect(bought.nth(1)).toContainText("10 at 37¢")
+    await expect(bought.nth(1)).toContainText("$88,455.90")
+    await expect(bought.nth(2)).toContainText(
+      "$88,412.50+$12.50, +0.01% from $88,400.00"
+    )
   })
 
   test("says what the bot called on this contract, and what it decided each minute", async ({
@@ -365,8 +395,7 @@ test.describe("Bot", () => {
     await expect(cells.nth(3)).toContainText("Bought")
     await expect(cells.nth(8)).toContainText("To come")
     const trades = panel(main, "Open trades")
-    await expect(trades).toContainText("Sells for53¢")
-    await expect(trades).toContainText("−$0.55if sold now")
+    await expect(trades).toContainText("If sold now−$0.55Sells for 53¢")
   })
 
   test("keeps the room of its lists, so that a new line moves nothing", async ({
@@ -1408,9 +1437,11 @@ test.describe("Bot", () => {
     await expect(panel(main, "Bot status")).toContainText(
       "Trades 2 strategies with paper money"
     )
-    await expect(panel(main, "Open trades")).toContainText(
-      "25 YESBitcoin, 3 PM above $88,100"
-    )
+    const held = panel(main, "Open trades")
+    await expect(held).toContainText("25 YESBitcoin, 3 PM above $88,100")
+    // An hourly contract says YES and NO, and its strike is the level.
+    await expect(held).toContainText("YES wins +$0.23NO wins −$24.77")
+    await expect(held).toContainText("$88,100Now +$320.01, +0.36% YES")
     await expect(traded(main, BITCOIN)).toContainText("No buy at 2:48 PM")
     const call = traded(main, "Bitcoin Hourly levels")
     await expect(call).toContainText("YESbought at 2:47 PM for 99¢")
