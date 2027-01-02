@@ -501,7 +501,7 @@ func (l *loader) unit(ctx context.Context, worker int, s *source, files []rawFil
 		marks, near, err := l.breaksOf(ctx, workDB(worker), files, plan.node, mine)
 		switch {
 		case err == nil:
-			fill = fillers(files, plan.node, holesOf(files[0].stream, marks), near, plan.want, mine)
+			fill = fillers(files, plan.node, holesOf(files[0].stream, marks), spansOf(marks), near, plan.want, mine)
 		case killed(ctx, err):
 			return false, err
 		default:

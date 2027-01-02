@@ -244,3 +244,32 @@ func TestALostDiskLeavesOldHoursFilled(t *testing.T) {
 	w.load()
 	sameLake(t, "an old hour after the disk was lost", w.picture(), before)
 }
+
+// Coinbase packs the changes of its book for each connection by itself: no frame of node b is one of node a. So node b's are taken for
+// the time between node a's last message and its next one alone, and the trades, which both have alike, by their content.
+func TestABookThatIsPackedForEachConnectionFillsTheGapAlone(t *testing.T) {
+	w := newWorld(t)
+	w.only = nil
+	frames := func(node string, sizeOf, lagMs, from, to int) (lines []string) {
+		for second := from; second <= to; second++ {
+			at := testdataStart + uint64(second)*uint64(time.Second)
+			when := time.Unix(0, int64(at)).UTC().Format("2006-01-02T15:04:05.000000Z")
+			lines = append(lines,
+				fmt.Sprintf(`%d	{"type":"l2update","product_id":"BTC-USD","changes":[["buy","90.01","%d.%d"]],"time":%q}`, at+uint64(lagMs)*1_000_000, second, sizeOf, when),
+				fmt.Sprintf(`%d	{"type":"match","trade_id":%d,"maker_order_id":"m","taker_order_id":"t","side":"buy","size":"1","price":"90.01","product_id":"BTC-USD","sequence":%d,"time":%q}`, at+uint64(lagMs)*1_000_000+1, second, second, when))
+		}
+		return lines
+	}
+	put := func(node string, lines []string) {
+		w.putMarket(fmt.Sprintf("live/v1/node=%s/date=2030-01-01/hour=00/stream=coinbase-BTC/%d.tsv.zst", node, testdataStart+7), lines)
+	}
+	put("a", append(append(frames("a", 1, 2, 0, 40), noteAt(60, "disconnected"), noteAt(79, "connected")), frames("a", 1, 2, 80, 290)...))
+	put("b", append(frames("b", 2, 5, 0, 290), noteAt(291, "gap"), noteAt(292, "gap"), noteAt(293, "gap")))
+	w.load()
+	// Node a's last price before the gap is there as node b packed it too. It names a size and not a change, so a book stays right.
+	for _, c := range []struct{ table, want string }{{"under_book", "292\t291\t40"}, {"under_trades", "291\t291\t39"}} {
+		if got := w.ask("SELECT count(), uniqExact(intDiv(recv_ns, 1000000000)), countIf(node = 'b') FROM lake." + c.table); got != c.want {
+			t.Errorf("%s: %q rows, seconds and rows of node b, wanted %q", c.table, got, c.want)
+		}
+	}
+}

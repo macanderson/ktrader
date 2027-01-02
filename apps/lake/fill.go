@@ -6,6 +6,8 @@
 //     and made wider (`holesOf`): too wide costs nothing, because of the next point;
 //   - of the other node's files in a hole only those lines are loaded whose content the picked node does not
 //     have (`source.content`). `sid`, `seq` and the time of receipt belong to one connection and do not count;
+//   - Coinbase packs the changes of its book for each connection by itself, so there is nothing to compare. Of those
+//     (`source.packed`) every line between the picked node's two messages is taken, and none beside them;
 //   - a line keeps its `node`, `src_key` and `src_line`: that is the mark of a filled row. In `loaded` the
 //     file's `version` ends in `.fill-<hash>`, and `lines` is how many lines were missing, often 0. The hash
 //     names the holes and the files that were compared, so a file that comes late is taken into account;
@@ -205,13 +207,15 @@ func (l *loader) breaksOf(ctx context.Context, work string, files []rawFile, nod
 type filler struct {
 	file  rawFile
 	holes []span
+	// When the picked node was away, for what cannot be compared (`source.packed`).
+	away []span
 	// Ends the file's version: another hole, or another file to compare with, gives another one.
 	name string
 }
 
 // fillers gives the files that reach into a hole, one node for each five minutes: the one with the fewest breaks.
 // `whole`: the keys of the files that are loaded whole.
-func fillers(files []rawFile, node string, holes []span, near []rawFile, whole map[string]bool, state unitState) (all []filler) {
+func fillers(files []rawFile, node string, holes, away []span, near []rawFile, whole map[string]bool, state unitState) (all []filler) {
 	if len(holes) == 0 {
 		return nil
 	}
@@ -259,6 +263,7 @@ func fillers(files []rawFile, node string, holes []span, near []rawFile, whole m
 		if len(one.holes) == 0 {
 			continue
 		}
+		one.away = shared(away, one.holes)
 		var said []string
 		for _, n := range near {
 			if n.slot()+1 >= slot && n.slot() <= slot+1 {
@@ -266,7 +271,7 @@ func fillers(files []rawFile, node string, holes []span, near []rawFile, whole m
 			}
 		}
 		slices.Sort(said)
-		sum := sha256.Sum256([]byte(fmt.Sprintf("%v %s", one.holes, strings.Join(said, "\n"))))
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%v %v %s", one.holes, one.away, strings.Join(said, "\n"))))
 		one.name = hex.EncodeToString(sum[:6])
 		all = append(all, one)
 	}
@@ -291,6 +296,14 @@ func (s *source) contentOf() string {
 		content = strings.ReplaceAll(s.content, "{body}", lineBody)
 	}
 	return "reinterpretAsUInt128(sipHash128(" + content + "))"
+}
+
+// packedOf is SQL over `line`: 1 for a frame that no other node has in the same form.
+func (s *source) packedOf() string {
+	if s.packed == "" {
+		return "0"
+	}
+	return strings.ReplaceAll(s.packed, "{body}", lineBody)
 }
 
 // talk is SQL over `line`: 1 for a line that is no message of the source, or its answer to a command.
@@ -343,9 +356,14 @@ func (l *loader) onlyMissing(ctx context.Context, work string, f filler) (fileCo
 	for _, hole := range f.holes {
 		inHole = append(inHole, fmt.Sprintf("%s BETWEEN %d AND %d", lineAt, hole.from, hole.to))
 	}
+	// Without the moment of the last message before and of the first one after it.
+	between := []string{"0"}
+	for _, away := range f.away {
+		between = append(between, fmt.Sprintf("(%[1]s > %[2]d AND %[1]s < %[3]d)", lineAt, away.from, away.to))
+	}
 	for _, statement := range []string{
-		fmt.Sprintf("CREATE OR REPLACE TABLE %[1]s.missing ENGINE = Memory AS SELECT * FROM %[1]s.raw_lines WHERE (%[2]s) AND NOT (%[3]s) AND %[4]s NOT IN (SELECT content FROM %[1]s.near WHERE event = '')",
-			work, strings.Join(inHole, " OR "), f.file.source.talkOf(), f.file.source.contentOf()),
+		fmt.Sprintf("CREATE OR REPLACE TABLE %[1]s.missing ENGINE = Memory AS SELECT * FROM %[1]s.raw_lines WHERE (%[2]s) AND NOT (%[3]s) AND if(%[5]s, %[6]s, %[4]s NOT IN (SELECT content FROM %[1]s.near WHERE event = ''))",
+			work, strings.Join(inHole, " OR "), f.file.source.talkOf(), f.file.source.contentOf(), f.file.source.packedOf(), strings.Join(between, " OR ")),
 		"TRUNCATE TABLE " + work + ".raw_lines",
 		fmt.Sprintf("INSERT INTO %[1]s.raw_lines SELECT * FROM %[1]s.missing", work),
 		"DROP TABLE " + work + ".missing",
