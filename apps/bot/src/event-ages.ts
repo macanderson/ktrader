@@ -9,15 +9,23 @@
 import { createAgeCounter } from "@ktrader/core/records/event-ages"
 import type { AgeCounter, AgeRecord } from "@ktrader/core/records/event-ages"
 import type { MarketEvent } from "@ktrader/core/variables/events"
+import { closeOf } from "@ktrader/kalshi/tickers"
 
 export class EventAges {
   private readonly counter: AgeCounter
   /** The followed markets and their series. */
   private readonly series = new Map<string, string>()
 
-  /** @param watcher No two that run at the same time may have the same one. */
-  constructor(watcher: string, tell: (record: AgeRecord) => void) {
-    this.counter = createAgeCounter(watcher, tell)
+  /**
+   * @param watcher No two that run at the same time may have the same one.
+   * @param indexSilenceMs A longer stretch without a reading of an index is a gap.
+   */
+  constructor(
+    watcher: string,
+    indexSilenceMs: number,
+    tell: (record: AgeRecord) => void
+  ) {
+    this.counter = createAgeCounter(watcher, indexSilenceMs, tell)
   }
 
   private seriesOf(ticker: string, seenTs: number): string {
@@ -25,7 +33,8 @@ export class EventAges {
     if (series === undefined) {
       series = ticker.split("-", 1)[0] ?? ticker
       this.series.set(ticker, series)
-      this.counter.follow(series, ticker, seenTs)
+      // A closed market is not followed: a word about it can come after its `end`.
+      this.counter.follow(series, ticker, seenTs, closeOf(ticker))
     }
     return series
   }
@@ -40,10 +49,10 @@ export class EventAges {
         return
       }
       case "print": {
-        const { ticker, ts, block } = event.print
-        const series = this.seriesOf(ticker, seenTs)
-        // Agreed off the book, and `seconds.ts` does not count it as an arrival either.
-        if (!block) counter.hear(series, "trades", ts, seenTs)
+        const { ticker, ts } = event.print
+        // Block trades too: a late one makes the block variables wrong, although `seconds.ts`
+        // leaves it out of its own `arrivals`.
+        counter.hear(this.seriesOf(ticker, seenTs), "trades", ts, seenTs)
         return
       }
       case "index":

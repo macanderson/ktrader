@@ -7,6 +7,7 @@ import { EventAges } from "./event-ages"
 
 const HOUR = 3_600_000
 const T = Date.UTC(2030, 0, 2)
+/** Closes at 01:00 in New York, six hours after `T`. */
 const TICKER = "KXS-30JAN020100-00"
 
 const change = (seenMs: number, ageMs: number): MarketEvent => ({
@@ -35,7 +36,7 @@ const print = (seenMs: number, block: boolean): MarketEvent => ({
 
 function heard(events: MarketEvent[], stopMs: number): AgeRecord[] {
   const records: AgeRecord[] = []
-  const ages = new EventAges("w", (record) => records.push(record))
+  const ages = new EventAges("w", 60 * 60_000, (record) => records.push(record))
   for (const event of events) ages.hear(event)
   ages.stop(T + stopMs)
   return records
@@ -73,7 +74,7 @@ describe("the ages of the events that the bot hears", () => {
     expect(records).toHaveLength(1)
     expect(rows(records[0])).toEqual([
       { series: "KXS", stream: "book", events: 2, gap: false, spoiled: 1 },
-      { series: "KXS", stream: "trades", events: 1, gap: false, spoiled: 2 },
+      { series: "KXS", stream: "trades", events: 2, gap: false, spoiled: 4 },
       { series: "IDX", stream: "index", events: 2, gap: false, spoiled: 1 },
     ])
   })
@@ -122,6 +123,39 @@ describe("the ages of the events that the bot hears", () => {
       [true, true],
       [false, false],
     ])
+  })
+
+  const end = (seenMs: number): MarketEvent => ({
+    type: "end",
+    ticker: TICKER,
+    seenTs: T + seenMs,
+  })
+
+  it("counts a late block trade", () => {
+    const records = heard([change(10, 0), print(20_100, true)], HOUR)
+    expect(rows(records[0])?.[1]).toMatchObject({ events: 1, spoiled: 2 })
+  })
+
+  it("does not follow a market again that has closed", () => {
+    const records = heard(
+      [
+        change(10, 0),
+        end(20),
+        { type: "complete", tickers: [TICKER], seenTs: T + 6 * HOUR + 1 },
+      ],
+      10 * HOUR
+    )
+    expect(records.map(({ hourTs }) => hourTs)).toEqual([T])
+  })
+
+  it("follows until the close a market of which something is said after its end", () => {
+    const records = heard(
+      [change(10, 0), end(20), change(30, 0), change(40, 0)],
+      10 * HOUR
+    )
+    expect(records.map(({ hourTs }) => hourTs)).toEqual(
+      [0, 1, 2, 3, 4, 5].map((hour) => T + hour * HOUR)
+    )
   })
 
   it("forgets a market that ended", () => {
