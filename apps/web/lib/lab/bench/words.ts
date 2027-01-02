@@ -1,5 +1,6 @@
 /** The words of the bench of strategies (`/lab/bench`). */
-import type { BenchNeed, BenchState } from "@ktrader/core/bench/leg-state"
+import type { BenchNeed } from "@ktrader/core/bench/leg-state"
+import type { BenchState } from "@ktrader/core/bench/states"
 import { CENT } from "@ktrader/core/units"
 import { cents, decimal, signedCents } from "@ktrader/ui/lib/format"
 
@@ -28,6 +29,22 @@ export const BENCH_STATE_WORDS: Readonly<
   paper: { name: "On paper", means: "A paper bot has it." },
   retired: { name: "Retired", means: "It was given up, and no bot trades it." },
   idle: { name: "On no bot", means: "None of the others." },
+}
+
+/** A count above the list. Null: something that it rests on could not be read. */
+export const countWords = (count: number | null): string =>
+  count === null ? "Not known yet" : count.toLocaleString("en-US")
+
+/** "Luck alone: about 1": how many would stand above zero if none had an edge. */
+export const luckWords = (byLuck: number): string => {
+  const about = Number(byLuck.toFixed(1))
+  return `Luck alone: ${
+    byLuck === 0
+      ? "none"
+      : about === 0
+        ? "fewer than 0.1"
+        : `about ${about.toLocaleString("en-US")}`
+  }`
 }
 
 const count = (value: number, one: string, many: string): string =>
@@ -73,11 +90,14 @@ export const botWords = ({
   money,
   isOn,
   stakePercent,
+  note,
 }: BenchBotTold): string => {
   const isSaid = name.toLowerCase() === MONEY_WORDS[money]
+  const on =
+    isOn === null ? "not known whether it is on, " : isOn ? "" : "off, "
   const stake =
     stakePercent === null
       ? "stake not known"
       : `${stakePercent.toString()}% of a whole stake`
-  return `${name}${isSaid ? "" : `, ${MONEY_WORDS[money]}`}: ${isOn ? "" : "off, "}${stake}`
+  return `${name}${isSaid ? "" : `, ${MONEY_WORDS[money]}`}: ${on}${stake}${note === null ? "" : `. ${note}`}`
 }

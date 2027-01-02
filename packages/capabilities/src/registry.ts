@@ -6,7 +6,7 @@
  * type checker insists), and say in `apps/web/server/capabilities/parity.test.ts` which
  * route or reader it covers. Nothing else has to change.
  */
-import { BENCH_STATES } from "@ktrader/core/bench/leg-state"
+import { BENCH_STATES } from "@ktrader/core/bench/states"
 import {
   EXPERIMENT_FOLLOWED,
   EXPERIMENT_STATUSES,
@@ -837,7 +837,7 @@ export const CAPABILITIES = {
   candidates_list: capability({
     title: "List candidate rules",
     description:
-      'Every rule written down to be judged on the markets that open after its entry, newest first: its place, when it was written, what it claims, its rule, its series and what it has to make. An entry never changes and is never taken out. "test" says how each one stands: its rounds, what a stake of 1 on its claim has become, what it needs for its place, how far it is on the way, when it earned one or why its test ended, and the days without a round. "dropsAt" is when a rule without a place is dropped for good. An earned place says that the markets since the entry spoke for the claim more than chance easily does. It proves and promises nothing. While a rule on sealed markets is on the list, what tells how it stands is left out, and judged.sealed says so: how many were found, and for each other rule what it needs for its place ("needs", "wayToItsPlace", and "needed", "foundBefore" and "isNewIdea" under "earned" are null). A rule whose state alone would tell it has no test at all, and whyNoTest says why. "judged" says up to which day the tests are counted, why none is shown when the stored list or tests cannot be used, and in earnedPlaces the place of every rule that holds an earned one, on whatever page it is. Also says which series a candidate can name, which of them count only from a later day, and which have no saved day. system_health says whether the judge still runs.',
+      'Every rule written down to be judged on the markets that open after its entry, newest first: its place, when it was written, its claim, its rule, its series and what it has to make. An entry never changes. "test" says how each stands: its rounds, what a stake of 1 on its claim has become and has to become, when it earned a place or why it ended, and the days without a round. "dropsAt": when a rule without a place is dropped for good. An earned place says that the markets since spoke for the claim more than chance easily does. It proves and promises nothing. While a rule on sealed markets is listed, what would tell how it stands is left out, and judged.sealed and whyNoTest say why. "judged": up to which day the tests are counted, why none is shown when list or tests cannot be used, and in earnedPlaces every rule with a place. Also which series a candidate can name, which of them count only from a later day, and which have no saved day. system_health says whether the judge runs.',
     needs: "system",
     effect: "read",
     input: z.strictObject({
@@ -906,9 +906,10 @@ export const CAPABILITIES = {
   bench_read: capability({
     title: "Read the bench of strategies",
     description:
-      "Every leg, a strategy version on one series of contracts, with its state, why it has it and what it needs for the next one, the furthest first. live: a bot with real money that is on has it. resting: the same, and its results took its stake below a tenth of a whole one. ready: the judge of the candidates said yes. candidate: it is on the list of the judge. paper: a paper bot has it. retired: given up, and no bot trades it. idle: on no bot. because names the condition with its numbers, and also tells what else is true. needs has what is missing: a have of null was never worked out, and is not zero. expected is what its test makes one expect, arrived what bots made with it, paper and real money apart: never add them up. totals counts every leg, whatever you ask for, and aboveZero those whose average stays above zero at the low end of its margin. It only reads and changes nothing. A state is worked out as you ask, so it has no date. strategy_read has every number of one version, under ref.",
+      "Every leg, a strategy version on one series, with its state, why, and what the next one needs, the furthest first. live: a bot with real money that is on has it. resting: the same, and its results took its stake below a tenth. ready: the judge of the candidates said yes. candidate: on the list of the judge. paper: a paper bot has it. retired: given up. idle: on no bot. also tells what else is true. null is not known, and never zero. unread names what could not be read: counts that rest on it are null, and a leg that it could move says so. isOn null: the bot could not be asked. note: when one that is on was last heard, or that no run trades the leg. expected is what its test made, arrived what bots made, paper and real money apart: never add them up. totals counts every leg, whatever you ask for, aboveZero those that stay above zero at the low end of their margin, byLuck how many luck alone would put there. States are worked out as you ask, so they have no date. strategy_read takes ref.",
     needs: "system",
     effect: "read",
+    // No filter by family, which issue 419 of ktrader-data asks for: nothing stores the family of a version yet.
     input: z.strictObject({
       state: z
         .enum(BENCH_STATES)

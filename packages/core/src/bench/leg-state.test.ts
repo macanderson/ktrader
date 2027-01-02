@@ -1,18 +1,19 @@
 /** Each condition of the bench has a case that gives its state and one that just misses it. Every name and number is made up. */
 import { describe, expect, it } from "vitest"
 
+import type { BenchBot } from "./bots"
 import {
-  BENCH_STATES,
-  type BenchBot,
   type BenchCandidate,
   type BenchEvidence,
   benchLegState,
 } from "./leg-state"
 import { REST_BELOW } from "./settings"
+import { BENCH_STATES, type BenchSource } from "./states"
 
 const bot = (more: Partial<BenchBot> = {}): BenchBot => ({
   ...{ id: "b1", name: "Heron", side: "real", isOn: true, isRunning: true },
   stake: { now: 0.4, began: 0.25, why: null },
+  report: { how: "reports", last: "noon" },
   ...more,
 })
 const onPaper = (more: Partial<BenchBot> = {}): BenchBot =>
@@ -23,8 +24,14 @@ const candidate = (more: Partial<BenchCandidate> = {}): BenchCandidate => ({
   ...{ place: 3, standing: "running", wealth: 2.5, needs: 40, why: null },
   ...more,
 })
-const standing = (evidence: Partial<BenchEvidence>) =>
-  benchLegState({ bots: [], candidate: null, givenUp: null, ...evidence })
+const standing = (
+  evidence: Partial<BenchEvidence>,
+  unread: readonly BenchSource[] = []
+) =>
+  benchLegState(
+    { bots: [], candidate: null, givenUp: null, ...evidence },
+    unread
+  )
 const conditionsOf = ({ also }: ReturnType<typeof benchLegState>): string[] =>
   also.map(({ condition }) => condition)
 
@@ -51,6 +58,42 @@ describe("live", () => {
     ])
   })
 
+  it.each([
+    ["reports", "No run under way trades it."],
+    ["silent", "It has not reported since noon."],
+    ["none", "It has given no report yet that can be read."],
+    ["unread", "What it reports could not be read."],
+  ] as const)("says so where no run is known to go on (%s)", (how, text) => {
+    const idle = { isRunning: false, report: { how, last: "noon" } }
+    const { state, because } = standing({ bots: [bot(idle)] })
+    expect(state).toBe("live")
+    expect(because.text).toContain(text)
+    // By name when another one has it too.
+    const both = standing({
+      bots: [bot(idle), bot({ id: "b2", name: "Egret" })],
+    }).because.text
+    expect(both).toMatch(/"Heron"[^.]*\.$/)
+    expect(standing({ bots: [bot()] }).because.text).not.toContain(text)
+  })
+
+  it("is not one of which nobody knows whether it is on, and that is not off either", () => {
+    const silent = { how: "silent", last: "noon" } as const
+    const read = standing(
+      { bots: [bot({ isOn: null, isRunning: false, report: silent })] },
+      ["real_bots"]
+    )
+    expect(read.state).toBe("idle")
+    expect(read.because.text).toBe(
+      "Whether a bot trades it now is not known. Not every bot with real money could be read, so it may be live."
+    )
+    expect(read.also).toEqual([
+      {
+        condition: "real_bot_is_not_known",
+        text: '"Heron" has it with real money. Whether it is on is not known. It has not reported since noon.',
+      },
+    ])
+  })
+
   it("holds while the stake is not known, and says so", () => {
     const { state, because } = standing({ bots: [staked(null)] })
     expect(state).toBe("live")
@@ -68,6 +111,27 @@ describe("resting", () => {
     expect(needs).toEqual([
       { text: "Stake in percent of a whole one", have: 9.9, want: 10 },
     ])
+  })
+
+  it("never reads as the line while it is below it", () => {
+    const { because, needs } = standing({ bots: [staked(0.0998)] })
+    expect(because.text).toContain("Its stake is 9.9% of a whole one")
+    expect(needs[0]).toMatchObject({ have: 9.9, want: 10 })
+  })
+
+  it("holds for a bot that fell silent, by the stake that it last reported", () => {
+    const { state, because } = standing({
+      bots: [
+        bot({
+          ...{ isRunning: false, report: { how: "silent", last: "noon" } },
+          stake: { now: 0.04, began: 1, why: null },
+        }),
+      ],
+    })
+    expect(state).toBe("resting")
+    expect(because.text).toBe(
+      '"Heron" has it with real money. Its stake was 4% of a whole one when it last reported, and began at 100%. It has not reported since noon. Below 10% it rests.'
+    )
   })
 
   it("is not a stake at the line", () => {
@@ -138,6 +202,10 @@ describe("ready and candidate", () => {
       }),
     })
     expect(read.state).toBe("paper")
+    // It was on the list once, and that place is taken.
+    expect(read.needs).toEqual([
+      { text: "A new place on the list of the judge", have: 0, want: 1 },
+    ])
     expect(read.also).toEqual([
       {
         condition: "judge_ended_it",
@@ -220,13 +288,69 @@ describe("retired and idle", () => {
   })
 })
 
+describe("what could not be read", () => {
+  const evidence: Record<string, Partial<BenchEvidence>> = {
+    ready: { candidate: candidate({ standing: "earned" }) },
+    paper: { bots: [onPaper()] },
+    retired: { givenUp: { how: "retired", why: null } },
+    idle: {},
+  }
+  const whole = Object.fromEntries(
+    Object.entries(evidence).map(([state, one]) => [state, standing(one)])
+  )
+
+  it.each([
+    ["real_bots", { ready: null, paper: 0, retired: undefined, idle: 0 }],
+    ["paper_bots", { ready: 0, paper: 0, retired: undefined, idle: null }],
+    ["judge", { ready: 0, paper: null, retired: undefined, idle: 0 }],
+    ["versions", { ready: 0, paper: 0, retired: undefined, idle: 0 }],
+    ["trades", { ready: 0, paper: 0, retired: undefined, idle: 0 }],
+  ] as const)(
+    "leaves no zero in a need that rests on it (%s)",
+    (source, have) => {
+      for (const [state, one] of Object.entries(evidence)) {
+        const read = standing(one, [source])
+        expect(read.state).toBe(state)
+        expect(read.needs[0]?.have).toBe(have[state as keyof typeof have])
+      }
+    }
+  )
+
+  it.each([
+    ["real_bots", "it may be live", ["ready", "paper", "retired", "idle"]],
+    ["paper_bots", "one may have it", ["retired", "idle"]],
+    ["judge", "a candidate or ready", ["paper", "retired", "idle"]],
+    ["versions", "may be one of them", ["idle"]],
+    ["trades", "could not", []],
+  ] as const)(
+    "is said of each state that it could change (%s)",
+    (source, text, states) => {
+      const said = Object.entries(evidence).flatMap(([state, one]) =>
+        standing(one, [source]).because.text.includes(text) ? [state] : []
+      )
+      expect(said).toEqual(states)
+      // The others say what they say when all is read.
+      for (const [state, one] of Object.entries(evidence))
+        if (!said.includes(state))
+          expect(standing(one, [source]).because).toEqual(whole[state]?.because)
+    }
+  )
+
+  it("never reads as a leg on no bot while a bot is missing", () => {
+    for (const source of ["real_bots", "paper_bots"] as const)
+      expect(standing({}, [source]).because.text).toMatch(
+        /^Whether a bot has it is not known\./
+      )
+  })
+})
+
 it("takes the furthest state of several, and tells the others as facts", () => {
   const all: Required<BenchEvidence> = {
     bots: [bot(), onPaper()],
     candidate: candidate({ standing: "earned" }),
     givenUp: { how: "retired", why: null },
   }
-  const live = benchLegState(all)
+  const live = benchLegState(all, [])
   expect(live.state).toBe("live")
   expect(conditionsOf(live)).toEqual([
     "judge_said_yes",
@@ -243,7 +367,7 @@ it("takes the furthest state of several, and tells the others as facts", () => {
     [{ bots: [], candidate: null, givenUp: null }, "idle"],
   ]
   const states = steps.map(
-    ([change]) => benchLegState({ ...all, ...change }).state
+    ([change]) => benchLegState({ ...all, ...change }, []).state
   )
   expect(states).toEqual(steps.map(([, state]) => state))
   expect(["live", ...states]).toEqual([...BENCH_STATES])

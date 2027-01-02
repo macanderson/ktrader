@@ -1,5 +1,5 @@
 /** The bench: how many strategies are in each state and how many made money beyond chance, then each of them (`list.tsx`). */
-import { BENCH_STATES } from "@ktrader/core/bench/leg-state"
+import { BENCH_STATES } from "@ktrader/core/bench/states"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
@@ -8,7 +8,7 @@ import { isStrategyRef } from "@/app/strategies/names"
 import { strategyPath } from "@/app/strategies/version-path"
 import { Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
-import { BENCH_STATE_WORDS } from "@/lib/lab/bench/words"
+import { BENCH_STATE_WORDS, countWords, luckWords } from "@/lib/lab/bench/words"
 import { experimentsPath } from "@/lib/lab/experiments/address"
 import type { StrategyBench } from "@/server/capabilities/bench"
 
@@ -23,7 +23,7 @@ export function StrategyBenchView({
   bench: StrategyBench
   isPractice?: boolean
 }) {
-  const { problems, totals, experiments, legs, found } = bench
+  const { problems, unread, totals, experiments, legs, found } = bench
   return (
     <div className="grid gap-10">
       <Problems problems={problems} />
@@ -58,14 +58,14 @@ export function StrategyBenchView({
             <StatTile
               key={state}
               label={BENCH_STATE_WORDS[state].name}
-              value={whole(totals.states[state])}
+              value={countWords(totals.states[state])}
             />
           ))}
         </StatRow>
       </Panel>
       <Panel
         title="Made money beyond chance"
-        explain="Those whose average after fees stays above zero even at the low end of what chance explains, 95 times out of 100. Paper and real money are never added up."
+        explain="Those whose average after fees stays above zero even at the low end of what chance explains, 95 times out of 100. Luck alone is how many would stand there if none of them had an edge. Paper and real money are never added up."
       >
         <StatRow>
           {(
@@ -73,12 +73,16 @@ export function StrategyBenchView({
               ["On paper", totals.arrived.paper],
               ["With real money", totals.arrived.real],
             ] as const
-          ).map(([label, { traded, aboveZero }]) => (
+          ).map(([label, proof]) => (
             <StatTile
               key={label}
               label={label}
-              value={whole(aboveZero)}
-              note={`of ${whole(traded)} that traded`}
+              value={countWords(proof && proof.aboveZero)}
+              note={
+                proof
+                  ? `of ${whole(proof.traded)} that traded. ${luckWords(proof.byLuck)}`
+                  : undefined
+              }
             />
           ))}
         </StatRow>
@@ -104,7 +108,7 @@ export function StrategyBenchView({
               leg,
               href: isStrategyRef(leg.ref) ? strategyPath(leg.ref) : null,
             }))}
-            isWhole={problems.length === 0}
+            hasTrades={!unread.includes("trades")}
           />
         )}
       </Panel>

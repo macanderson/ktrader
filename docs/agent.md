@@ -554,7 +554,9 @@ forms too: how an experiment on the sealed weeks ends cannot be written down the
 `/lab/bench` shows every leg, a strategy version on one series, with its state, its evidence and what it needs for the next
 state. `packages/core/src/bench/leg-state.ts` has the rule and `apps/web/server/capabilities/bench-legs.ts` says where each fact
 comes from. The state is worked out as somebody asks: nothing stores it and no bot goes by it. What nobody works out is null and
-"not known", never 0. An agent hears nothing of how a trial on sealed markets stands, and nothing of another trial that would
+"not known", never 0. So is every count and need that rests on a source in `unread` (`packages/core/src/bench/states.ts` says
+which), and a leg that the source could move says so. A bot is on, off or, while its commands cannot be read, neither: `isOn` is
+null. A silent bot keeps the stake of its last report, with the time of it. An agent hears nothing of how a trial on sealed markets stands, and nothing of another trial that would
 tell it (`packages/live/src/candidate-sealed.ts`).
 
 `/lab/gaps` shows the gap scanner, which trades on paper alone, and `gap_scan_switch` switches it on and off

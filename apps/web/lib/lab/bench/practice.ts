@@ -1,9 +1,10 @@
 /** Stand-in data of the bench, for `?practice`. Every strategy, bot and number here is made up, and the real rule gives each its state. */
+import { type BenchBot, benchBotNote } from "@ktrader/core/bench/bots"
 import {
-  type BenchBot,
   type BenchEvidence,
   benchLegState,
 } from "@ktrader/core/bench/leg-state"
+import { sharePercent, stakePercent } from "@ktrader/core/bench/stake"
 import { benchTotals, furthestFirst } from "@ktrader/core/bench/totals"
 
 import type {
@@ -40,6 +41,7 @@ const bot = (
     ...{ now, began: 1 },
     why: now === null ? null : "Made up: the stake follows its results.",
   },
+  report: { how: "reports", last: "Dec 30, 9:05 AM New York time" },
   ...more,
 })
 
@@ -55,15 +57,15 @@ const leg = (
   const [series, contracts] = on === null ? [null, null] : SERIES[on]
   return {
     ...{ ref: null, version: null, name, series, contracts },
-    ...benchLegState(whole),
-    bots: whole.bots.map(
-      ({ id, name: called, side, isOn, isRunning, stake }) => ({
-        ...{ id, name: called, money: side, isOn, isRunning },
-        stakePercent: stake.now === null ? null : stake.now * 100,
-        stakeBeganAtPercent: stake.began * 100,
-        whyTheStake: stake.why,
-      })
-    ),
+    ...benchLegState(whole, []),
+    bots: whole.bots.map((one) => ({
+      ...{ id: one.id, name: one.name, money: one.side },
+      ...{ isOn: one.isOn, isRunning: one.isRunning },
+      stakePercent: stakePercent(one.stake),
+      stakeBeganAtPercent: sharePercent(one.stake.began),
+      whyTheStake: one.stake.why,
+      note: benchBotNote(one),
+    })),
     expected: null,
     arrived: { paper: null, real: null },
     ...shown,
@@ -154,12 +156,14 @@ export const practiceBench = (): StrategyBench => {
     }
   return {
     problems: [],
+    unread: [],
     experiments: { planned: 4, running: 1 },
     totals: benchTotals(
       legs.map(({ state, arrived: { paper, real } }) => ({
         state,
         arrived: { paper: counted(paper), real: counted(real) },
-      }))
+      })),
+      []
     ),
     series: SERIES.map(([series]) => series),
     found: legs.length,

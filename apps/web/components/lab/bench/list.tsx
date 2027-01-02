@@ -1,6 +1,6 @@
 "use client"
 
-import { BENCH_STATES, type BenchState } from "@ktrader/core/bench/leg-state"
+import { BENCH_STATES, type BenchState } from "@ktrader/core/bench/states"
 import { Badge } from "@ktrader/ui/components/badge"
 import { Button } from "@ktrader/ui/components/button"
 import { DIRECTION_TEXT, directionOf } from "@ktrader/ui/kit/direction"
@@ -41,12 +41,12 @@ export interface BenchListRow {
 /** Every strategy of the bench, by ten, and only those in one state or on one kind of contract when asked. */
 export function BenchList({
   rows,
-  isWhole,
+  hasTrades,
 }: {
   /** The furthest first. */
   rows: readonly BenchListRow[]
-  /** False when something could not be read: what is missing may then be there. */
-  isWhole: boolean
+  /** False when the trades could not be read: those that are missing may then be there. */
+  hasTrades: boolean
 }) {
   const [state, setState] = React.useState<BenchState | typeof ALL>(ALL)
   const [series, setSeries] = React.useState<string>(ALL)
@@ -102,7 +102,7 @@ export function BenchList({
         <ul aria-label="Strategies on the bench" className="grid gap-3">
           {fitting.slice(0, shown).map(({ key, ...row }) => (
             <li key={key}>
-              <BenchRow {...row} isWhole={isWhole} />
+              <BenchRow {...row} hasTrades={hasTrades} />
             </li>
           ))}
         </ul>
@@ -127,11 +127,11 @@ export function BenchList({
 function BenchRow({
   leg,
   href,
-  isWhole,
-}: Omit<BenchListRow, "key"> & { isWhole: boolean }) {
+  hasTrades,
+}: Omit<BenchListRow, "key"> & { hasTrades: boolean }) {
   const { name, contracts, state, because, also, needs, bots } = leg
   const { expected, arrived } = leg
-  const none = isWhole ? "No trades" : NOT_KNOWN
+  const none = hasTrades ? "No trades" : NOT_KNOWN
   const title = contracts === null ? name : `${name}, ${contracts}`
   const known = needs.filter(({ have }) => have !== null)
   // The same ones stand under many strategies, so they take one line.

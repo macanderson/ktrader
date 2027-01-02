@@ -1,6 +1,7 @@
-/** Where the stake of one leg stands now, from what the bot that trades it says of its run. */
+/** Where the stake of one leg stands now, from what the bot that trades it says of its run, and whether it rests. */
 import type { EdgeStatus } from "../bot"
 import { growsFrom, type PlanMarket, stakeShares } from "../plan-legs"
+import { REST_BELOW } from "./settings"
 
 export interface BenchStake {
   /** The share of a whole stake that one trade gets now. Null while the bot does not say. */
@@ -46,3 +47,27 @@ export function benchStakeOf(
   const shares = stakeShares(market, edge.share)
   return { now: shares.edge * shares.share, began, why: edge.sentence }
 }
+
+/** A stake below this rests. One that the owner set lower rests only below that: it is as it should be. */
+export const restLine = ({ began }: Pick<BenchStake, "began">): number =>
+  Math.min(REST_BELOW, began)
+
+/** Whether the results took the stake away. */
+export const isResting = (stake: BenchStake): boolean =>
+  stake.now !== null && stake.now < restLine(stake)
+
+const inTenths = (share: number): number => Math.round(share * 1_000)
+
+/** To a tenth of a percent. `stakePercent` has the same for a stake beside its line. */
+export const sharePercent = (share: number): number => inTenths(share) / 10
+
+/** `now` to a tenth of a percent. One that rests never reads as the line itself: 9.98% is 9.9%. */
+export const stakePercent = (stake: BenchStake): number | null =>
+  stake.now === null
+    ? null
+    : isResting(stake)
+      ? Math.max(
+          0,
+          Math.min(inTenths(stake.now), inTenths(restLine(stake)) - 1)
+        ) / 10
+      : sharePercent(stake.now)

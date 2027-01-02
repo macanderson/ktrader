@@ -3,7 +3,12 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { practiceBench } from "@/lib/lab/bench/practice"
-import { botWords, marginWords, needWords } from "@/lib/lab/bench/words"
+import {
+  botWords,
+  luckWords,
+  marginWords,
+  needWords,
+} from "@/lib/lab/bench/words"
 import type {
   BenchBotTold,
   BenchLegTold,
@@ -95,16 +100,48 @@ describe("what nobody knows", () => {
   const bare = bench.legs.find(
     ({ expected, arrived }) => expected === null && arrived.paper === null
   ) as BenchLegTold
-  const only = (problems: string[]) =>
-    rowsOf(shown({ ...bench, problems, legs: [bare] }))
+  const only = (more: Partial<StrategyBench>) =>
+    rowsOf(shown({ ...bench, ...more, legs: [bare] }))
 
   it("is never a zero, and trades that could not be read are not none", () => {
-    expect(only([])).toContain("|Test expects|Not known|")
-    expect(only([])).toContain("|On paper|No trades|")
-    expect(only([])).not.toContain("0.00¢")
-    const text = only(["The trades could not be read."])
+    expect(only({})).toContain("|Test expects|Not known|")
+    expect(only({})).not.toContain("0.00¢")
+    // What else could not be read says nothing of the trades.
+    const problems = ["The experiments could not be counted."]
+    for (const more of [{}, { problems }, { unread: ["judge" as const] }])
+      expect(only(more)).toContain("|On paper|No trades|")
+    const text = only({ unread: ["trades"] })
     expect(text).toContain("|On paper|Not known|")
     expect(text).not.toContain("No trades")
+  })
+
+  it("is no zero among the counts either", () => {
+    const { states } = bench.totals
+    const text = shown({
+      ...bench,
+      totals: {
+        legs: null,
+        states: { ...states, ready: null },
+        arrived: { ...bench.totals.arrived, real: null },
+      },
+    })
+    expect(text).toContain("|Ready|Not known yet|")
+    expect(text).toContain("|Live|1|")
+    expect(text).toMatch(/\|With real money\|Not known yet\|(?!of )/)
+  })
+
+  it("says how many luck alone would put above zero", () => {
+    // Three of the four traded on two days or more, and one day cannot stand above zero.
+    expect(shown(bench)).toContain(
+      "|On paper|2|of 4 that traded. Luck alone: about 0.1|"
+    )
+    expect([0, 0.025, 1, 1.25, 1234].map(luckWords)).toEqual([
+      "Luck alone: none",
+      "Luck alone: fewer than 0.1",
+      "Luck alone: about 1",
+      "Luck alone: about 1.3",
+      "Luck alone: about 1,234",
+    ])
   })
 
   it("takes one line of a row, however many needs nobody knows", () => {
@@ -136,10 +173,15 @@ describe("what nobody knows", () => {
     const bot: BenchBotTold = {
       ...{ id: "b", name: "B", money: "real", isOn: false, isRunning: false },
       ...{ stakePercent: null, stakeBeganAtPercent: 100, whyTheStake: null },
+      note: null,
     }
     expect(botWords(bot)).toBe("B, real money: off, stake not known")
     expect(
       botWords({ ...bot, name: "Real money", isOn: true, stakePercent: 0 })
     ).toBe("Real money: 0% of a whole stake")
+    const note = "It has not reported since Dec 30, 9:05 AM New York time."
+    expect(botWords({ ...bot, isOn: null, note })).toBe(
+      `B, real money: not known whether it is on, stake not known. ${note}`
+    )
   })
 })

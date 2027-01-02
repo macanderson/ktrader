@@ -9,13 +9,14 @@
  * "since when" yet.
  */
 import type { BacktestStats } from "@ktrader/core"
+import { type BenchBot, benchBotNote } from "@ktrader/core/bench/bots"
 import {
-  type BenchBot,
   type BenchFact,
   benchLegState,
   type BenchNeed,
-  type BenchState,
 } from "@ktrader/core/bench/leg-state"
+import { sharePercent, stakePercent } from "@ktrader/core/bench/stake"
+import type { BenchSource, BenchState } from "@ktrader/core/bench/states"
 import {
   type BenchArrived,
   type BenchTotals,
@@ -31,7 +32,7 @@ import { marketName } from "../../app/strategies/markets"
 import { logError } from "../log"
 import { benchLegsOf, type BenchExpected, type FoundLeg } from "./bench-legs"
 import { type Reader, yes } from "./handler"
-import { inCents, inPercent } from "./plain"
+import { inCents } from "./plain"
 
 /** What one contract made on average. Cents have two decimals. */
 export interface BenchMade {
@@ -47,10 +48,12 @@ export interface BenchBotTold extends Pick<
   "id" | "name" | "isOn" | "isRunning"
 > {
   money: BotSide
-  /** Of a whole stake. Null while the bot does not say. */
+  /** Of a whole stake, as the bot last said. Null while it does not say. */
   stakePercent: number | null
   stakeBeganAtPercent: number
   whyTheStake: string | null
+  /** Why nobody can count on it trading now, such as no report for long. Null when it does, and when it is off. */
+  note: string | null
 }
 
 export interface BenchLegTold {
@@ -72,7 +75,7 @@ export interface BenchLegTold {
   expected:
     | (BenchMade & { from: BenchExpected["from"]; tradesADay: number | null })
     | null
-  /** What bots made with it. Null where no trade of theirs is on record. */
+  /** What bots made with it. Null where no trade of theirs is on record, and while `unread` names the trades. */
   arrived: Record<BotSide, BenchMade | null>
 }
 
@@ -80,13 +83,15 @@ export interface StrategyBench {
   /** What an agent may not see, in words. Left out when nothing is kept. */
   sealed?: string
   problems: string[]
+  /** What could not be read, or not all of it. Every count and need that rests on it is null, and the state of a leg says what it leaves open. */
+  unread: BenchSource[]
   /** Experiments have no version and no series, so they are no leg. Null when they could not be counted. */
   experiments: { planned: number; running: number } | null
   /** Of every leg, whatever was asked for. */
   totals: BenchTotals
   /** Every series with a leg. */
   series: string[]
-  /** How many legs fit what was asked for. `legs` has the first of them. */
+  /** How many of the legs that were read fit what was asked for. `legs` has the first of them. */
   found: number
   legs: BenchLegTold[]
 }
@@ -112,12 +117,16 @@ const arrivedOf = (each: BacktestStats | null): BenchArrived | null =>
       }
     : null
 
-const botTold = ({ id, name, side, isOn, isRunning, stake }: BenchBot) => ({
-  ...{ id, name, money: side, isOn, isRunning },
-  stakePercent: inPercent(stake.now),
-  stakeBeganAtPercent: inPercent(stake.began),
-  whyTheStake: stake.why,
-})
+const botTold = (bot: BenchBot): BenchBotTold => {
+  const { id, name, side, isOn, isRunning, stake } = bot
+  return {
+    ...{ id, name, money: side, isOn, isRunning },
+    stakePercent: stakePercent(stake),
+    stakeBeganAtPercent: sharePercent(stake.began),
+    whyTheStake: stake.why,
+    note: benchBotNote(bot),
+  }
+}
 
 const legTold = (leg: Judged): BenchLegTold => {
   const { ref, version, name, rule, series, evidence, expected, standing } = leg
@@ -180,7 +189,7 @@ export async function strategyBenchOf(
   ])
   const all = found.legs.map((leg): Judged => ({
     ...leg,
-    standing: benchLegState(leg.evidence),
+    standing: benchLegState(leg.evidence, found.unread),
   }))
   const asked = all.filter(
     (leg) =>
@@ -190,6 +199,7 @@ export async function strategyBenchOf(
   return {
     ...(bots.paper.caller === "agent" ? sealedNote() : {}),
     problems: [...found.problems, ...uncounted],
+    unread: found.unread,
     experiments,
     totals: benchTotals(
       all.map(({ standing, arrived }) => ({
@@ -198,7 +208,8 @@ export async function strategyBenchOf(
           paper: arrivedOf(arrived.paper),
           real: arrivedOf(arrived.real),
         },
-      }))
+      })),
+      found.unread
     ),
     series: [...new Set(all.flatMap((leg) => leg.series ?? []))].sort(),
     found: asked.length,

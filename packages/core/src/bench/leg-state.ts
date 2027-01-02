@@ -7,43 +7,14 @@
  * what else is true of the leg is told in `also`. Source of the states: issue 419 of
  * ktrader-data, part 2. Experiments have no series yet, so they are no leg.
  */
+import { type BenchBot, benchBotNames, benchBotNote } from "./bots"
 import {
   FILLED_ON_PAPER,
   PROGRAMS_AGREE_WITHIN_CENTS,
   REST_BELOW,
 } from "./settings"
-import type { BenchStake } from "./stake"
-
-/** The furthest first: of several that hold, the first is the state. */
-export const BENCH_STATES = [
-  /** Trades real money. */
-  "live",
-  /** Trades real money with no stake worth naming, because its results took it away. */
-  "resting",
-  /** The judge of the candidates said yes. */
-  "ready",
-  /** Written down for the judge. Only markets that open later count. */
-  "candidate",
-  /** A paper bot trades it. */
-  "paper",
-  /** Given up, and no bot trades it. */
-  "retired",
-  /** None of these. */
-  "idle",
-] as const
-export type BenchState = (typeof BENCH_STATES)[number]
-
-/** A bot that trades the leg, or will from its next start on. */
-export interface BenchBot {
-  id: string
-  name: string
-  side: "paper" | "real"
-  /** Whether it may trade now: started, and not stopped since. */
-  isOn: boolean
-  /** Whether the run under way trades the leg. */
-  isRunning: boolean
-  stake: BenchStake
-}
+import { isResting, restLine, sharePercent, stakePercent } from "./stake"
+import type { BenchSource, BenchState } from "./states"
 
 /** How the judge of the candidates stands with the leg: `candidate-standing.ts` of `@ktrader/live`. */
 export interface BenchCandidate {
@@ -80,6 +51,7 @@ export interface BenchFact {
     | "given_up"
     | "no_bot_trades_it"
     | "real_bot_is_off"
+    | "real_bot_is_not_known"
     | "judge_ended_it"
   text: string
 }
@@ -99,25 +71,33 @@ export interface BenchStanding {
   needs: BenchNeed[]
 }
 
-/** To a tenth of a percent. */
-const inPercent = (share: number): number => Math.round(share * 1_000) / 10
-const percent = (share: number): string => `${inPercent(share).toString()}%`
+const percent = (share: number): string => `${sharePercent(share).toString()}%`
 
-const named = (bots: readonly BenchBot[]): string => {
-  const names = bots.map(({ name }) => `"${name}"`)
-  return names.length < 3
-    ? names.join(" and ")
-    : `${names.slice(0, -1).join(", ")}, and ${names.at(-1) ?? ""}`
+const has = (bots: readonly BenchBot[]): string =>
+  `${benchBotNames(bots)} ${bots.length === 1 ? "has" : "have"} it`
+
+function stakeText({ stake, report }: BenchBot): string {
+  const now = stakePercent(stake)
+  const began = stake.now === stake.began ? "" : percent(stake.began)
+  // What a silent bot said last is the newest that there is, and may be over.
+  const [is, when] =
+    report.how === "silent" ? ["was", " when it last reported"] : ["is", ""]
+  return now === null
+    ? "Its stake now is not known."
+    : `Its stake ${is} ${now.toString()}% of a whole one${when}${began === "" ? "" : `, and began at ${began}`}.`
 }
 
-/** Whether the results took the stake away. One that the owner set this low is as it should be. */
-const rests = ({ stake: { now, began } }: BenchBot): boolean =>
-  now !== null && now < REST_BELOW && now < began
-
-const stakeText = ({ stake: { now, began } }: BenchBot): string =>
-  now === null
-    ? "Its stake now is not known."
-    : `Its stake is ${percent(now)} of a whole one${now === began ? "" : `, and began at ${percent(began)}`}.`
+/** `benchBotNote` of each, and whether it is on where nobody knows. By name when there are several. */
+const notesOn = (bots: readonly BenchBot[]): string[] =>
+  bots.flatMap((bot) => {
+    const name = bots.length === 1 ? undefined : bot.name
+    return [
+      bot.isOn === null
+        ? `Whether ${name === undefined ? "it" : `"${name}"`} is on is not known.`
+        : null,
+      benchBotNote(bot, name),
+    ].filter((one) => one !== null)
+  })
 
 /** The bot whose stake stands highest. One that does not say is no lower than the others. */
 const highest = (bots: readonly BenchBot[]): BenchBot | undefined =>
@@ -129,6 +109,29 @@ const highest = (bots: readonly BenchBot[]): BenchBot | undefined =>
         : best,
     undefined
   )
+
+/** What a source that could not be read leaves open about a leg, by the state that the others give it. */
+const LEFT_OPEN: Readonly<
+  Partial<Record<BenchSource, { text: string; states: readonly BenchState[] }>>
+> = {
+  real_bots: {
+    text: "Not every bot with real money could be read, so it may be live.",
+    states: ["resting", "ready", "candidate", "paper", "retired", "idle"],
+  },
+  // A candidate without a standing says it of itself (`judgeFact`).
+  judge: {
+    text: "What the judge keeps could not be read, so it may be a candidate or ready.",
+    states: ["paper", "retired", "idle"],
+  },
+  paper_bots: {
+    text: "Not every paper bot could be read, so one may have it.",
+    states: ["retired", "idle"],
+  },
+  versions: {
+    text: "Which versions were given up could not be read, so it may be one of them.",
+    states: ["idle"],
+  },
+}
 
 const GIVEN_UP: Readonly<Record<BenchGivenUp["how"], string>> = {
   withdrawn: "This version was withdrawn",
@@ -166,8 +169,14 @@ function judgeFact(candidate: BenchCandidate): BenchFact | null {
         why
       )
     case "withheld":
-    case "unknown":
       return fact("judge_has_it", "How its trial stands is not told.", at, why)
+    case "unknown":
+      return fact(
+        "judge_has_it",
+        "How its trial stands could not be read.",
+        at,
+        why
+      )
   }
 }
 
@@ -183,7 +192,7 @@ const NOT_WORKED_OUT: readonly BenchNeed[] = [
   {
     text: "Orders filled on paper, in percent of what the test assumed",
     have: null,
-    want: inPercent(FILLED_ON_PAPER),
+    want: sharePercent(FILLED_ON_PAPER),
   },
   {
     text: `Programs that agree on it within ${PROGRAMS_AGREE_WITHIN_CENTS.toString()} cents a contract`,
@@ -206,30 +215,47 @@ function judgeNeed({ standing, wealth, needs }: BenchCandidate): BenchNeed {
 
 function needsOf(
   state: BenchState,
-  { candidate }: BenchEvidence,
-  onMoney: readonly BenchBot[]
+  { bots, candidate }: BenchEvidence,
+  unread: readonly BenchSource[]
 ): BenchNeed[] {
+  /** None, as far as this source can say it. */
+  const none = (source: BenchSource): number | null =>
+    unread.includes(source) ? null : 0
   switch (state) {
     case "idle":
-      return [{ text: "A paper bot that has it", have: 0, want: 1 }]
+      return [
+        { text: "A paper bot that has it", have: none("paper_bots"), want: 1 },
+      ]
     case "paper":
-      return [{ text: "A place on the list of the judge", have: 0, want: 1 }]
+      return [
+        {
+          text: `A ${candidate?.standing === "ended" ? "new " : ""}place on the list of the judge`,
+          have: none("judge"),
+          want: 1,
+        },
+      ]
     case "candidate":
       return [...(candidate ? [judgeNeed(candidate)] : []), ...NOT_WORKED_OUT]
     case "ready":
       return [
-        { text: "A bot with real money that is on", have: 0, want: 1 },
+        {
+          text: "A bot with real money that is on",
+          have: bots.some(({ side, isOn }) => side === "real" && isOn === null)
+            ? null
+            : none("real_bots"),
+          want: 1,
+        },
         ...NOT_WORKED_OUT,
       ]
     case "resting": {
-      const stake = highest(onMoney)?.stake
+      const stake = highest(onMoneyOf(bots))?.stake
       return stake === undefined
         ? []
         : [
             {
               text: "Stake in percent of a whole one",
-              have: stake.now === null ? null : inPercent(stake.now),
-              want: inPercent(Math.min(REST_BELOW, stake.began)),
+              have: stakePercent(stake),
+              want: sharePercent(restLine(stake)),
             },
           ]
     }
@@ -239,50 +265,72 @@ function needsOf(
   }
 }
 
-export function benchLegState(evidence: BenchEvidence): BenchStanding {
+const onMoneyOf = (bots: readonly BenchBot[]): BenchBot[] =>
+  bots.filter(({ side, isOn }) => side === "real" && isOn === true)
+
+/** Why the leg is in none of the states, as far as the bots can say it. */
+function idleText(
+  bots: readonly BenchBot[],
+  unread: readonly BenchSource[]
+): string {
+  const isOpen =
+    unread.includes("real_bots") ||
+    unread.includes("paper_bots") ||
+    bots.some(({ isOn }) => isOn === null)
+  if (bots.length === 0)
+    return isOpen ? "Whether a bot has it is not known." : "It is on no bot."
+  return isOpen
+    ? "Whether a bot trades it now is not known."
+    : "No bot trades it now."
+}
+
+/** @param unread What could not be read. A leg may then stand further than the rest says, and its text says so. */
+export function benchLegState(
+  evidence: BenchEvidence,
+  unread: readonly BenchSource[]
+): BenchStanding {
   const { bots, candidate, givenUp } = evidence
   const real = bots.filter(({ side }) => side === "real")
-  const onMoney = real.filter(({ isOn }) => isOn)
-  const off = real.filter(({ isOn }) => !isOn)
+  const onMoney = onMoneyOf(bots)
+  const off = real.filter(({ isOn }) => isOn === false)
+  const notKnown = real.filter(({ isOn }) => isOn === null)
   const paper = bots.filter(({ side }) => side === "paper")
   const top = highest(onMoney)
-  const isResting = onMoney.length > 0 && onMoney.every(rests)
   const judged = candidate && judgeFact(candidate)
 
   const holds: [BenchState, BenchFact][] = []
-  if (top !== undefined)
+  if (top !== undefined) {
+    const texts = [
+      `${has(onMoney)} with real money.`,
+      stakeText(top),
+      ...notesOn(onMoney),
+    ]
     holds.push(
-      isResting
+      onMoney.every(({ stake }) => isResting(stake))
         ? [
             "resting",
             fact(
               "stake_below_rest",
-              `${named(onMoney)} ${onMoney.length === 1 ? "has" : "have"} it with real money.`,
-              stakeText(top),
+              ...texts,
               `Below ${percent(REST_BELOW)} it rests.`
             ),
           ]
-        : [
-            "live",
-            fact(
-              "real_bot_trades_it",
-              `${named(onMoney)} ${onMoney.length === 1 ? "has" : "have"} it with real money.`,
-              stakeText(top)
-            ),
-          ]
+        : ["live", fact("real_bot_trades_it", ...texts)]
     )
+  }
   if (judged && judged.condition !== "judge_ended_it")
     holds.push([
       judged.condition === "judge_said_yes" ? "ready" : "candidate",
       judged,
     ])
   if (paper.length > 0) {
-    const isAllOff = paper.every(({ isOn }) => !isOn)
+    const isAllOff = paper.every(({ isOn }) => isOn === false)
     holds.push([
       "paper",
       fact(
         "paper_bot_has_it",
-        `${named(paper)} ${paper.length === 1 ? "has" : "have"} it on paper${isAllOff ? `, and ${paper.length === 1 ? "is" : "are"} off` : ""}.`
+        `${has(paper)} on paper${isAllOff ? `, and ${paper.length === 1 ? "is" : "are"} off` : ""}.`,
+        ...notesOn(paper)
       ),
     ])
   }
@@ -293,11 +341,20 @@ export function benchLegState(evidence: BenchEvidence): BenchStanding {
     ])
 
   const facts: BenchFact[] = [
+    ...(notKnown.length > 0
+      ? [
+          fact(
+            "real_bot_is_not_known",
+            `${has(notKnown)} with real money.`,
+            ...notesOn(notKnown)
+          ),
+        ]
+      : []),
     ...(off.length > 0
       ? [
           fact(
             "real_bot_is_off",
-            `${named(off)} ${off.length === 1 ? "has" : "have"} it in the plan for real money, and ${off.length === 1 ? "is" : "are"} off.`
+            `${has(off)} in the plan for real money, and ${off.length === 1 ? "is" : "are"} off.`
           ),
         ]
       : []),
@@ -306,15 +363,16 @@ export function benchLegState(evidence: BenchEvidence): BenchStanding {
   const [first, ...rest] = holds
   const [state, because] = first ?? [
     "idle" as const,
-    fact(
-      "no_bot_trades_it",
-      bots.length === 0 ? "It is on no bot." : "No bot trades it now."
-    ),
+    fact("no_bot_trades_it", idleText(bots, unread)),
   ]
+  const leftOpen = unread.flatMap((source) => {
+    const open = LEFT_OPEN[source]
+    return open?.states.includes(state) ? [open.text] : []
+  })
   return {
     state,
-    because,
+    because: fact(because.condition, because.text, ...leftOpen),
     also: [...rest.map(([, one]) => one), ...facts],
-    needs: needsOf(state, evidence, onMoney),
+    needs: needsOf(state, evidence, unread),
   }
 }
