@@ -1,0 +1,28 @@
+1893603550000000004	{"type":"tape","event":"connected"}
+
+1893603550300000008	{"type":"subscribed","id":1,"msg":{"channel":"life","sid":1}}
+
+1893603551000000009	{"type":"market_lifecycle_v2","sid":1,"seq":1,"sending_ts_ms":1893603550995,"msg":{"event_type":"created","market_ticker":"KXETH15M-30JAN021200-00","open_ts":1893602700,"close_ts":1893603600,"price_level_structure":"linear_cent","additional_metadata":{"event_ticker":"KXETH15M-30JAN021200","yes_sub_title":"Target Price: TBD","strike_type":"greater_or_equal"}}}
+
+1893603552000000010	{"type":"market_lifecycle_v2","sid":1,"seq":2,"sending_ts_ms":1893603551995,"msg":{"event_type":"created","market_ticker":"KXETH15M-30JAN021215-15","open_ts":1893603600,"close_ts":1893604500,"price_level_structure":"linear_cent","additional_metadata":{"event_ticker":"KXETH15M-30JAN021215","yes_sub_title":"Target Price: TBD","strike_type":"greater_or_equal"}}}
+
+1893603601000000011	{"type":"market_lifecycle_v2","sid":1,"seq":3,"sending_ts_ms":1893603600995,"msg":{"event_type":"metadata_updated","market_ticker":"KXETH15M-30JAN021215-15","floor_strike":50010.5}}
+
+1893603620000000012	{"type":"market_lifecycle_v2","sid":1,"seq":4,"sending_ts_ms":1893603619995,"msg":{"event_type":"determined","market_ticker":"KXETH15M-30JAN021200-00","result":"yes"}}
+
+1893603690000000013	{"type":"market_lifecycle_v2","sid":1,"seq":6,"sending_ts_ms":1893603689995,"msg":{"event_type":"created","market_ticker":"KXETH15M-30JAN021215-15","open_ts":1893603600,"close_ts":1893604500,"price_level_structure":"linear_cent","additional_metadata":{"event_ticker":"KXETH15M-30JAN021215","yes_sub_title":"Target Price: TBD","strike_type":"greater_or_equal"}}}
+
+1893603690000000014	{"type":"tape","event":"gap","sid":1,"seq":6}
+
+1893603691000000015	{"type":"event_fee_update","sid":1,"seq":7,"sending_ts_ms":1893603690995,"msg":{"event_ticker":"KXETH15M-30JAN021215","fee_type_override":"quadratic","fee_multiplier_override":0.5}}
+
+1893603720000000019	{"type":"tape","event":"disconnected"}
+
+1893603725000000023	{"type":"tape","event":"connected"}
+
+1893603725300000027	{"type":"subscribed","id":1,"msg":{"channel":"life","sid":1}}
+
+1893603740000000028	{"type":"market_lifecycle_v2","sid":1,"seq":1,"sending_ts_ms":1893603739995,"msg":{"event_type":"created","market_ticker":"KXETH15M-30JAN021215-15","open_ts":1893603600,"close_ts":1893604500,"price_level_structure":"linear_cent","additional_metadata":{"event_ticker":"KXETH15M-30JAN021215","yes_sub_title":"Target Price: TBD","strike_type":"greater_or_equal"}}}
+
+1893603741000000029	{"type":"market_lifecycle_v2","sid":1,"seq":2,"sending_ts_ms":1893603740995,"msg":{"event_type":"created","market_ticker":"KXSOL15M-30JAN021215-15","open_ts":1893603600,"close_ts":1893604500,"price_level_structure":"linear_cent","additional_metadata":{"event_ticker":"KXSOL15M-30JAN021215","yes_sub_title":"Target Price: TBD","strike_type":"greater_or_equal"}}}
+

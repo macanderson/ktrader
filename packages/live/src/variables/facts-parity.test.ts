@@ -269,3 +269,71 @@ describe("the rows of a contract that was listed long before", () => {
     expect(at(filled, OPEN + 30_000, column)).toEqual(expect.any(Number))
   })
 })
+
+/**
+ * As in `parity.test.ts`: `lake/made-up-facts` holds the raw lines of a contract's life and of its first minutes, and
+ * `apps/lake/sql/variables.test.mjs` turns them into `rows.txt` there, with the loader's SQL and with `life-rows.sql` and
+ * `minute-rows.sql`. Both are made again when something here changes, with the two commands that stand there.
+ */
+describe("the rows of a contract's life and minutes as the lake writes them", () => {
+  const made = join(import.meta.dirname, "lake", "made-up-facts")
+  const from = OPEN - 50_000
+  const steps = linesOf(
+    [
+      listed(BEFORE, from + 1_000),
+      listed(OWN, from + 2_000),
+      strikeSaid(OWN, 50_010.5, OPEN + 1_000),
+      ended(BEFORE, "yes", OPEN + 20_000),
+      // Lost, and the next one shows it.
+      feesSaid(OWN, 1, OPEN + 30_000),
+      listed(OWN, OPEN + 90_000),
+      feesSaid(OWN, 0.5, OPEN + 91_000),
+      // Said while the line is down, and after it.
+      listed(NEXT, OPEN + 121_000),
+      listed(OWN, OPEN + 140_000),
+      listed("KXSOL15M-30JAN021215-15", OPEN + 141_000),
+    ],
+    from,
+    {
+      lost: [{ channel: "market_lifecycle_v2", at: OPEN + 30_000 }],
+      down: [OPEN + 120_000, OPEN + 125_000],
+    }
+  )
+  const candles = [
+    ...candlesOf(OWN, OPEN, 3),
+    ...candlesOf("KXSOL15M-30JAN021215-15", OPEN, 1),
+  ]
+  const raw = [
+    ...[...tapeOf(steps)].filter(([name]) => name.includes("stream=life")),
+    walkOf(candles),
+  ]
+  const rows = readFileSync(join(made, "rows.txt"), "utf8")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map(parseLakeRow)
+  const eventsOf = (some: readonly LakeRow[]): MarketEvent[] => {
+    const read = createLakeReader()
+    return inTime(some).flatMap((row) => read(row))
+  }
+
+  it("come from these raw lines", async () => {
+    for (const [name, text] of raw)
+      await expect(text).toMatchFileSnapshot(join(made, name))
+  })
+
+  it("say what the test's own rows say", () => {
+    const ours = rowsOf(steps).filter(
+      ({ src_key, ticker }) =>
+        String(src_key).includes("stream=life") &&
+        !String(ticker ?? "").startsWith("KXSOL")
+    )
+    const own = candles.filter(({ ticker }) => ticker === OWN)
+    const events = eventsOf(rows)
+    expect(events).toEqual(eventsOf([...ours, ...candleRowsOf(own)]))
+    const count = (type: string) =>
+      events.filter((event) => event.type === type).length
+    expect(count("minute")).toBe(3)
+    expect(count("gap")).toBe(2)
+    expect(count("facts")).toBeGreaterThan(5)
+  })
+})
