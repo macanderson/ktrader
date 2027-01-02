@@ -415,9 +415,16 @@ export function createSeconds({
         return []
       }
       case "gap": {
+        if (event.stream === "facts" && !readsFacts) return []
         const about = markets(event.tickers, seenTs)
         if (event.stream === "book")
           return about.filter(({ book }) => book.lose())
+        if (event.stream === "facts") {
+          // Like the facts themselves, no sign that somebody trades the market now.
+          for (const subject of about)
+            if (subject.facts?.lose()) subject.freshTs = seenTs
+          return []
+        }
         if (event.tickers === null) allSince = Infinity
         const changed = about.filter(({ since }) => since !== Infinity)
         for (const subject of changed) subject.since = Infinity

@@ -97,11 +97,11 @@ export type MarketEvent = Seen &
     | { type: "index"; index: string; ts: number; value: number }
     /**
      * From here on the stream may lack something. A book is known again with its next whole
-     * one, trades with the next `complete`. Null: every market.
+     * one, trades with the next `complete`, the facts of a market with its next `facts`. Null: every market.
      */
     | {
         type: "gap"
-        stream: "book" | "trades"
+        stream: "book" | "trades" | "facts"
         tickers: readonly string[] | null
       }
     /** Every trade after `seenTs` arrives. Null: of every market. */

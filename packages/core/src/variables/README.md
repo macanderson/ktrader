@@ -131,6 +131,7 @@ that they gave:
 - What moves with the clock or the index is null outside the contract's own time (`whileOpen`). In that time the market has
   a row every second, also when nobody trades it. None of those seconds counts for "usual" by that.
 - After a gap a book counts only from its next whole one, and trades only from the next `complete`.
+  The facts of a market count only from its next `facts`. Nobody sends a gap of them yet: whoever sends `facts` has to.
   Everything that looks back across the gap is null.
 
 ## Decisions
