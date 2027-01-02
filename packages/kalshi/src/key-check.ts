@@ -18,10 +18,13 @@ export type KeyCheck =
 
 const WAIT_MS = 10_000
 
+// Nobody knows yet whether the key is good, so none of these says that it is.
 const NO_ANSWER =
-  "Kalshi could not be reached just now, so the key was not checked. Nothing is wrong with your key. Try again in a few minutes."
+  "Kalshi could not be reached just now, so the key was not checked. That does not mean that your key is wrong. Try again in a few minutes."
+const NO_SENSE =
+  "Kalshi answered, but its answer does not say whether this key works. That does not mean that your key is wrong. Try again in a few minutes."
 const CLOCK =
-  "The clock of ktrader's server is off, so Kalshi did not look at the key. Nothing is wrong with your key. Try again later."
+  "The clock of ktrader's server is off, so Kalshi did not look at the key. That does not mean that your key is wrong. Try again later."
 const NO_READ =
   "Kalshi knows this key, but it may not read your account, and ktrader needs that. Make a new key at Kalshi that can read."
 
@@ -84,13 +87,14 @@ export async function checkKey(
     code.startsWith("insufficient_scope")
   )
     return { outcome: "refused", why: NO_READ }
-  const keys = status === 200 ? part(body, "api_keys") : null
+  // A limit, or a fault of Kalshi's.
+  if (status !== 200) return { outcome: "unsure", why: NO_ANSWER }
+  const keys = part(body, "api_keys")
   const mine = (Array.isArray(keys) ? (keys as unknown[]) : []).find(
     (key) => part(key, "api_key_id") === credentials.keyId
   )
   const scopes = part(mine, "scopes")
-  // A limit, a fault of Kalshi's, or an answer that does not say what the key may do.
-  if (!Array.isArray(scopes)) return { outcome: "unsure", why: NO_ANSWER }
+  if (!Array.isArray(scopes)) return { outcome: "unsure", why: NO_SENSE }
   const subaccount = part(mine, "subaccount")
   return {
     outcome: "works",

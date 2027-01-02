@@ -104,7 +104,8 @@ describe("the check of a key", () => {
     })
   })
 
-  it.each<[string, typeof fetch]>([
+  const AWAY = "Kalshi could not be reached"
+  it.each<[string, typeof fetch, string?]>([
     ["cannot be reached", () => Promise.reject(new TypeError("fetch failed"))],
     [
       "does not answer in time",
@@ -119,14 +120,31 @@ describe("the check of a key", () => {
       "cannot look a key up",
       answers(503, refusal("authentication_error", "INTERNAL")),
     ],
-    ["leaves the key out of its list", answers(200, { api_keys: [] })],
-    ["says something else", answers(200, { hello: "there" })],
+    [
+      "leaves the key out of its list",
+      answers(200, { api_keys: [] }),
+      "its answer",
+    ],
+    ["says something else", answers(200, { hello: "there" }), "its answer"],
     ["bars the whole server", answers(403, refusal("forbidden"))],
-    ["finds our clock off", answers(401, refusal("header_timestamp_expired"))],
-  ])("never calls a key wrong when Kalshi %s", async (_, ask) => {
-    expect(await checkKey(key, ask)).toEqual({
-      outcome: "unsure",
-      why: expect.stringContaining("Nothing is wrong with your key.") as string,
-    })
-  })
+    [
+      "finds our clock off",
+      answers(401, refusal("header_timestamp_expired")),
+      "clock",
+    ],
+  ])(
+    "calls a key neither wrong nor good when Kalshi %s",
+    async (_, ask, words = AWAY) => {
+      const said = await checkKey(key, ask)
+      expect(said).toEqual({
+        outcome: "unsure",
+        why: expect.stringContaining(words) as string,
+      })
+      expect(said).toMatchObject({
+        why: expect.stringContaining(
+          "That does not mean that your key is wrong."
+        ) as string,
+      })
+    }
+  )
 })

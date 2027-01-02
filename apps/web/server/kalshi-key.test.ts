@@ -257,7 +257,7 @@ describe("a key that is not saved", () => {
       ),
       {
         ...{ status: 503, reason: "not_checked" },
-        words: "Nothing is wrong with your key.",
+        words: "could not be reached just now",
       }
     ))
 
