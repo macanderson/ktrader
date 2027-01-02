@@ -1053,7 +1053,6 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `DATABASE_POOL_SIZE`, `KTRADER_*`                     | web      | Our own server in place of Vercel (`docs/web-on-aws.md`)            |
 | `BOT_SHIFT_MINUTES`                                   | bot      | A process that hands over after this long (`docs/bot.md`)           |
 | `BOT_JOURNAL_DIR`                                     | bot      | The journal on the server's own disk (`docs/bot-on-aws.md`)         |
-| `BOT_PAPER_BID_*`                                     | bot      | The paper bids, a program of its own (`docs/paper-bid.md`)          |
 | `BOT_PLACE`                                           | bot      | Set by the server's unit only, never by hand (`docs/bot-on-aws.md`) |
 
 Every one is optional but `OWNER_ACCESS_KEY` on a production build: without it
