@@ -12,6 +12,8 @@
  * Safe to run at any time and twice: the same records give the same file under the same name. An
  * hour is written once it is over, and again while it is younger than `SETTLED_MS` and has changed.
  * A line of a log that comes later still goes into the first hour that is not settled, so none is lost.
+ * A bot can have several signal logs, one after the other, each from line 1 on: `bot-records-logs.ts`.
+ * An hour that is written again keeps the lines of a log that is gone.
  * A run that was deleted is left out, and taken out of files that hold it already.
  *
  * It only reads what the bots wrote, and no bot reads what it writes.
@@ -19,7 +21,6 @@
 import { createHash } from "node:crypto"
 import { zstdCompressSync, zstdDecompressSync } from "node:zlib"
 
-import type { SignalEntry } from "@ktrader/core"
 import { OLD_BOTS } from "@ktrader/core/bots/list"
 import {
   botFolder,
@@ -29,18 +30,25 @@ import {
   type DeletedRun,
   type DocumentStore,
   isOrderOf,
-  isSignalEntry,
   jsonDocument,
   listDeletedRuns,
   ownerOfBot,
   readBotList,
-  readSignalLines,
   turnHourOf,
   turnsKeptSince,
   type Viewer,
-  withoutRuns,
 } from "@ktrader/db"
 
+import {
+  type BotLines,
+  firstLineTs,
+  hourOf,
+  type Kept,
+  markOf,
+  type NewLog,
+  type Place,
+  readLogs,
+} from "./bot-records-logs"
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
 import { reportOf } from "./report"
@@ -48,8 +56,6 @@ import { reportOf } from "./report"
 const HOUR = 3_600_000
 /** The bot saves a turn within a minute. While the store does not answer it holds lines back for longer. */
 const SETTLED_MS = 2 * HOUR
-/** Lines before the first new one. A price is noted up to five minutes after its signal, and an order rests for longer. */
-const BEFORE = 1_000
 /** How long after its end a run can still have lines. */
 const LATE_MS = 24 * HOUR
 /** To save the hour that is being written. */
@@ -71,6 +77,8 @@ export interface BotRecordsDid {
   lines: number
   /** Lines of a signal log that are no lines. They are copied as they are. */
   damaged: number
+  /** Where a new signal log began since the last run, and where the old one is. Each is named once. */
+  newLogs: NewLog[]
   /** Older files that a deleted run was taken out of. */
   cleared: number
   problem: string | null
@@ -82,6 +90,8 @@ interface Copied {
   from: number
   /** By bot: the number of its first line that lies in no settled hour. */
   next: Record<string, number>
+  /** By bot: which of its logs `next` counts in. Missing in a document from before 2 January 2027. */
+  logs?: Record<string, Place>
   /** By hour that is not settled: the hash of its text. */
   written: Record<string, string>
   /** The deleted runs that are in no file any more. */
@@ -91,19 +101,30 @@ interface Copied {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
+const isPlace = (value: unknown): value is Place =>
+  isRecord(value) &&
+  Number.isSafeInteger(value.after) &&
+  Number.isSafeInteger(value.named) &&
+  (value.first === null || typeof value.first === "string") &&
+  (value.last === null ||
+    (isRecord(value.last) &&
+      Number.isSafeInteger(value.last.seq) &&
+      typeof value.last.hash === "string"))
+
 /** Null for a damaged one. The job then begins at the first record again, which gives the same files. */
 const copiedDocument = jsonDocument<Copied>("lake/bots.json", (saved) =>
   isRecord(saved) &&
   saved.version === 1 &&
   Number.isSafeInteger(saved.from) &&
   isRecord(saved.next) &&
+  (saved.logs === undefined ||
+    (isRecord(saved.logs) && Object.values(saved.logs).every(isPlace))) &&
   isRecord(saved.written) &&
   Array.isArray(saved.cleared)
     ? (saved as unknown as Copied)
     : null
 )
 
-const hourOf = (ts: number): number => Math.floor(ts / HOUR) * HOUR
 const nameOfHour = (hour: number): string =>
   new Date(hour).toISOString().slice(0, 13)
 
@@ -111,19 +132,6 @@ const nameOfHour = (hour: number): string =>
 export const botRecordsFile = (hour: number): string => {
   const [day, of] = nameOfHour(hour).split("T")
   return `lake/v1/date=${day}/hour=${of}/stream=bots/${hour}000000.tsv.zst`
-}
-
-/** One record, with what its line says of it before `msg`. */
-interface Kept {
-  ts: number
-  type: "signal_log" | "turn" | "frame" | "study"
-  bot: string
-  /** Empty when nobody can tell. */
-  run: string
-  ticker: string
-  /** Its number in the signal log. */
-  seq?: number
-  msg: unknown
 }
 
 const lineOf = ({ ts, type, bot, run, ticker, seq, msg }: Kept): string =>
@@ -137,6 +145,24 @@ const textOf = (hour: number, lines: readonly string[]): string =>
     "",
   ].join("\n")
 
+const hashOf = (text: string): string =>
+  createHash("sha256").update(text).digest("hex").slice(0, 16)
+
+/** The records in a file, without the note at its end. */
+const recordsIn = (body: Uint8Array): string[] =>
+  zstdDecompressSync(body)
+    .toString()
+    .split("\n")
+    // The last two are the note and the nothing after it.
+    .slice(0, -2)
+
+/** What the line of a record says, without its time. */
+const fieldsOf = (line: string) =>
+  JSON.parse(line.slice(line.indexOf("\t") + 1)) as Pick<
+    Kept,
+    "type" | "run" | "msg"
+  >
+
 const writeText = (store: DocumentStore, hour: number, text: string) =>
   store.write(botRecordsFile(hour), zstdCompressSync(text))
 
@@ -147,7 +173,7 @@ export async function runBotRecords(
   const startedTs = clock.now()
   const did: BotRecordsDid = {
     ...{ state: "up_to_date", written: [], lines: 0 },
-    ...{ damaged: 0, cleared: 0, problem: null },
+    ...{ damaged: 0, newLogs: [], cleared: 0, problem: null },
   }
   const done = (left: string | null = null) =>
     reportOf("bot-records", request, startedTs, {
@@ -182,9 +208,11 @@ export async function runBotRecords(
     const before = saved ?? (await atTheStart(store, bots, startedTs))
     did.cleared = await clear(store, before, deleted)
     const gone = deleted.map(({ runId }) => runId)
-    const logs = await inTurns(bots, (bot) =>
-      readLog(store, bot, before.next[botIdOf(bot)] ?? 1, before.from, gone)
-    )
+    const logs = await inTurns(bots, (bot) => {
+      const id = botIdOf(bot)
+      const at = { next: before.next[id] ?? 1, place: before.logs?.[id] }
+      return readLogs(store, bot, at, before.from, gone)
+    })
     did.damaged = logs.reduce((sum, log) => sum + log.damaged, 0)
 
     const now = hourOf(startedTs)
@@ -198,9 +226,11 @@ export async function runBotRecords(
       const others = await inTurns(bots, (bot) =>
         readHour(store, bot, hour, gone)
       )
-      const lines = [...kept, ...others.flat()].map(lineOf)
+      let lines = [...kept, ...others.flat()].map(lineOf)
+      if (hashes[hour] === hashOf(textOf(hour, lines))) continue
+      lines = [...(await linesOfGoneLogs(store, hour, logs, gone)), ...lines]
       const text = textOf(hour, lines)
-      const hash = createHash("sha256").update(text).digest("hex").slice(0, 16)
+      const hash = hashOf(text)
       if (hashes[hour] === hash) continue
       await writeText(store, hour, text)
       hashes[hour] = hash
@@ -208,17 +238,14 @@ export async function runBotRecords(
       did.lines += lines.length
     }
     const from = Math.max(before.from, Math.min(hour, now - SETTLED_MS))
+    const places = logs.map(({ bot, goesOnAt }) => ({ bot, ...goesOnAt(from) }))
     await copiedDocument.replace(
       store,
       {
         version: 1,
         from,
-        next: Object.fromEntries(
-          logs.map(({ bot, next, lines }) => [
-            bot,
-            lines.find((line) => line.hour >= from)?.kept.seq ?? next,
-          ])
-        ),
+        next: Object.fromEntries(places.map(({ bot, next }) => [bot, next])),
+        logs: Object.fromEntries(places.map(({ bot, place }) => [bot, place])),
         written: Object.fromEntries(
           Object.entries(hashes).filter(([at]) => Number(at) >= from)
         ),
@@ -226,6 +253,7 @@ export async function runBotRecords(
       },
       etag
     )
+    did.newLogs = logs.flatMap(({ newLogs }) => newLogs)
     if (hour >= now) return done()
     did.state = "behind"
     return done(
@@ -236,6 +264,26 @@ export async function runBotRecords(
     did.problem = sentenceOf(error)
     return done()
   }
+}
+
+/**
+ * The lines in an hour's file that are in no signal log any more, because somebody removed the log or
+ * changed it. The file is the only place that still has them, so it keeps them when it is written again.
+ */
+async function linesOfGoneLogs(
+  store: DocumentStore,
+  hour: number,
+  logs: readonly BotLines[],
+  gone: readonly string[]
+): Promise<string[]> {
+  const found = await store.read(botRecordsFile(hour))
+  if (!found) return []
+  return recordsIn(found.body).filter((line) => {
+    const { type, run, msg } = fieldsOf(line)
+    if (type !== "signal_log" || gone.includes(run)) return false
+    const mark = markOf(msg)
+    return !logs.some(({ read }) => read.has(mark))
+  })
 }
 
 /** `AT_ONCE` of them at a time, and the answers in order. */
@@ -256,80 +304,16 @@ async function atTheStart(
   now: number
 ): Promise<Copied> {
   const firsts = await inTurns(bots, async (bot) => {
-    const [line] = await readSignalLines(store, bot, 1, 1)
+    const line = await firstLineTs(store, bot)
     const turns = await turnsKeptSince(store, bot)
     return [
-      ...(isSignalEntry(line) ? [hourOf(line.line.ts)] : []),
+      ...(line === null ? [] : [hourOf(line)]),
       // It gives the end of the first hour.
       ...(turns === null ? [] : [turns - HOUR]),
     ]
   })
   const from = Math.min(hourOf(now), ...firsts.flat())
   return { version: 1, from, next: {}, written: {}, cleared: [] }
-}
-
-interface Log {
-  bot: string
-  /**
-   * `hour` is whose file it goes into: that of its time, and never one before that of the line before
-   * it. So a line that was written late is in one file, and the log is in its own order.
-   */
-  lines: { hour: number; kept: Kept & { seq: number } }[]
-  /** The number of the line that comes after them. */
-  next: number
-  damaged: number
-}
-
-/** The lines of a signal log from number `first` on, without those of the runs in `gone`. None goes into an hour before `from`. */
-async function readLog(
-  store: DocumentStore,
-  owner: BotOwner,
-  first: number,
-  from: number,
-  gone: readonly string[]
-): Promise<Log> {
-  const bot = botIdOf(owner)
-  const begin = Math.max(1, first - BEFORE)
-  const read = await readSignalLines(store, owner, begin)
-  const sound = read.filter(isSignalEntry)
-  const signals = new Map<number, { run: string; ticker: string }>()
-  const note = ({ seq, line }: SignalEntry): void => {
-    if (line.kind === "signal")
-      signals.set(seq, { run: line.runId, ticker: line.ticker })
-  }
-  sound.forEach(note)
-  /** What a line belongs to. An order can rest for longer than the lines before it reach back. */
-  const aboutOf = async ({ line }: SignalEntry) => {
-    if ("runId" in line)
-      return { run: line.runId, ticker: "ticker" in line ? line.ticker : "" }
-    if (!signals.has(line.signal))
-      (await readSignalLines(store, owner, line.signal, line.signal))
-        .filter(isSignalEntry)
-        .forEach(note)
-    return signals.get(line.signal) ?? { run: "", ticker: "" }
-  }
-  const stays = new Set(withoutRuns(sound, gone))
-  const lines: Log["lines"] = []
-  let damaged = 0
-  let last = { seq: begin - 1, ts: 0 }
-  let hour = from
-  for (const entry of read) {
-    const isSound = isSignalEntry(entry)
-    last = isSound
-      ? { seq: entry.seq, ts: entry.line.ts }
-      : { ...last, seq: last.seq + 1 }
-    if (last.seq < first) continue
-    hour = Math.max(hour, hourOf(last.ts))
-    if (!isSound) damaged++
-    else if (!stays.has(entry)) continue
-    const about = isSound ? await aboutOf(entry) : { run: "", ticker: "" }
-    if (gone.includes(about.run)) continue
-    lines.push({
-      hour,
-      kept: { ...last, type: "signal_log", bot, ...about, msg: entry },
-    })
-  }
-  return { bot, lines, next: Math.max(first, last.seq + 1), damaged }
 }
 
 /** The turns, the samples of the reaction time and the notes for studies that a bot saved in an hour. */
@@ -445,16 +429,9 @@ async function clear(
   const cleared = await inTurns([...hours], async ([hour, runs]) => {
     const found = await store.read(botRecordsFile(hour))
     if (!found) return false
-    const lines = zstdDecompressSync(found.body)
-      .toString()
-      .split("\n")
-      // The last two are the note and the nothing after it.
-      .slice(0, -2)
+    const lines = recordsIn(found.body)
     const left = lines.filter((line) => {
-      const { run, msg } = JSON.parse(line.slice(line.indexOf("\t") + 1)) as {
-        run: string
-        msg?: unknown
-      }
+      const { run, msg } = fieldsOf(line)
       return !(runs.has(run) || isOfAny(msg, runs))
     })
     if (left.length === lines.length) return false
