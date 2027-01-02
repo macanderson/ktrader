@@ -42,6 +42,9 @@ export const PROGRAM_BATCH = {
   canaryBar: 3.82,
 } as const
 
+/** How `bookOf` and `readingsDue` read the ledger for the judge of today. */
+export const BOOK = { form: PROGRAM_JUDGE_FORM, ...PROGRAM_BATCH } as const
+
 /**
  * How many live days a candidate gets for 28 that were read, and how many errors they have to lie above nothing.
  * Decided 1 January 2027 by the agent that built it (no ADR number: cloud session), by a test on made-up days whose

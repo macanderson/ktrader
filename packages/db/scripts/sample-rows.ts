@@ -154,6 +154,25 @@ export const ROWS = {
 } satisfies Record<string, Row>
 /** One row for each table that came with accounts and has a rule. */
 export const PLATFORM_ROWS = {
+  factory_ledger: {
+    place: "1",
+    id: "'idea'",
+    rev: "1",
+    ts: TS,
+    kind: "'idea'",
+    state: "'new'",
+    body: "'{}'",
+    by: "'a'",
+    cost: "0",
+    usage: "0",
+    prev_hash: "repeat('0', 64)",
+    hash: "repeat('1', 64)",
+  },
+  factory_link: {
+    from_id: "'idea'",
+    to_id: "'run:a:b'",
+    how: "'came_from'",
+  },
   accounts: { id: "'b'", name: "'B'", state: "'active'", created_ts: TS },
   members: { account_id: "'owner'", user_id: "'a'", role: "'member'" },
   user_profiles: {

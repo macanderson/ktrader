@@ -30,6 +30,11 @@ const PICK: Row = {
   pick_confidence: "'unproven'",
 }
 
+/** The row that follows on the one of the samples. Anything else the ledger refuses before it looks at a word. */
+const ROW_TWO: Row = {
+  ...{ place: "2", id: "'other'", prev_hash: "repeat('1', 64)" },
+}
+
 /** One change for every rule that breaks it and nothing else. */
 const REFUSED: Record<string, [table: Table | PlatformTable, change: Row]> = {
   users_role: ["users", { role: "'admin'" }],
@@ -119,6 +124,9 @@ const REFUSED: Record<string, [table: Table | PlatformTable, change: Row]> = {
   ],
   trading_connections_state: ["trading_connections", { state: "'gone'" }],
   trading_connections_key: ["trading_connections", { encrypted_key: "null" }],
+  factory_ledger_kind: ["factory_ledger", { ...ROW_TWO, kind: "'guess'" }],
+  factory_ledger_spent: ["factory_ledger", { ...ROW_TWO, cost: "-1" }],
+  factory_link_how: ["factory_link", { how: "'is_like'" }],
   experiments_id: ["experiments", { id: "'Sample exit'" }],
   experiments_subject: ["experiments", { subject: "'sample-'" }],
   experiments_status: ["experiments", { status: "'finished'" }],

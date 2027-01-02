@@ -5,9 +5,8 @@ import type { Draft, LedgerRow, Link } from "../ledger"
 import { reportTicket, stepOf, takeTicket } from "../loop"
 import type { LoopView, LoopWish, Report, Spent } from "../loop"
 import { pickTicket } from "../loop-pick"
-import { PROGRAM_BATCH, PROGRAM_JUDGE_FORM } from "../settings"
+import { BOOK } from "../settings"
 
-export const JUDGE = { form: PROGRAM_JUDGE_FORM, ...PROGRAM_BATCH }
 export const ON: LoopWish = {
   ...{ isOn: true, workers: 2 },
   budget: { dayCost: null, monthCost: null, dayUsage: null, monthUsage: null },
@@ -64,7 +63,7 @@ export function madeUpLoop(start: number) {
     wait: (ms: number): void => void (now += ms),
     /** One run of the loop. Answers the ids of what it wrote. */
     step(): string[] {
-      const steps = stepOf(view(), JUDGE, now)
+      const steps = stepOf(view(), BOOK, now)
       write(...steps.map(({ draft }) => draft))
       links.push(...steps.flatMap((one) => one.links))
       return steps.map(({ draft }) => `${draft.id} ${draft.state}`)
@@ -81,7 +80,7 @@ export function madeUpLoop(start: number) {
     },
     /** Answers why it was not taken, or null. */
     report(id: string, report: Report, holder = "worker-1"): string | null {
-      const draft = reportTicket(view(), { id, holder }, report, JUDGE, now)
+      const draft = reportTicket(view(), { id, holder }, report, BOOK, now)
       if (typeof draft === "string") return draft
       write(draft)
       return null

@@ -38,6 +38,8 @@ const BEFORE = MIGRATIONS.slice(
   MIGRATIONS.findIndex(({ tag }) => tag.endsWith("_tenants"))
 )
 const MADE = ["strategy_shares", "user_profiles"]
+/** Tables that later migrations added. They are empty too. */
+const MADE_LATER = ["factory_ledger", "factory_link"]
 
 let test: TestDatabase
 let owner: Viewer
@@ -73,7 +75,7 @@ const writes = (n: number): Promise<void> =>
     equity: [{ ts: NOW + n, pnl: n }],
   })
 
-it("leaves every row as it was, adds two empty tables, and can run again", async () => {
+it("leaves every row as it was, adds nothing but empty tables, and can run again", async () => {
   await writes(1)
   await saveRule(test.db, owner, { id: "rule", name: "Mine", rule: RULE }, NOW)
   await saveSetting(test.db, owner, "theme", "dark", NOW)
@@ -88,7 +90,7 @@ it("leaves every row as it was, adds two empty tables, and can run again", async
   const after = await everything()
   expect(after).toEqual({
     ...before,
-    ...Object.fromEntries(MADE.map((name) => [name, []])),
+    ...Object.fromEntries([...MADE, ...MADE_LATER].map((name) => [name, []])),
   })
   await ensureSchema(test.db)
   expect(await everything()).toEqual(after)
