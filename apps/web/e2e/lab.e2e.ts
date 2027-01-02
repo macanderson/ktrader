@@ -428,6 +428,38 @@ test("a new experiment is registered after a look at the others on its subject",
   })
 })
 
+test("a new subject can begin with the name of one that exists, and made-up data sends nothing", async ({
+  page,
+}) => {
+  let asked = 0
+  await page.route("**/api/capabilities/*", (route) => {
+    asked += 1
+    return route.abort()
+  })
+  const main = await open(page, "/lab/experiments?practice")
+  await main.getByRole("link", { name: "New experiment" }).click()
+  await expect(page).toHaveURL(/\/lab\/experiments\/new\?practice=$/)
+  const typed = main.getByLabel("New subject", { exact: true })
+  // Key by key: on its way the text is a subject of the list.
+  await typed.pressSequentially("sample-rule-evening")
+  await expect(typed).toHaveValue("sample-rule-evening")
+  const subject = main.getByLabel("Subject", { exact: true })
+  await subject.selectOption("sample-rule")
+  await expect(typed).toHaveCount(0)
+  await subject.selectOption({ label: "A new one" })
+  await expect(typed).toHaveValue("")
+  await typed.pressSequentially("sample-rule-evening")
+  await main.getByLabel("Title", { exact: true }).fill("In the evening")
+  await main.getByLabel("Question", { exact: true }).fill("Does it earn more?")
+  await main.getByLabel("Hypothesis", { exact: true }).fill("It earns 1¢.")
+  await main.getByLabel("Data", { exact: true }).fill("Made-up books")
+  await main.getByRole("button", { name: "Register", exact: true }).click()
+  await expect(
+    main.getByRole("form", { name: "New experiment" }).getByRole("alert")
+  ).toHaveText("This page shows made-up data, so nothing was changed.")
+  expect(asked).toBe(0)
+})
+
 test("the page of an experiment has what can be done with it, and made-up data sends nothing", async ({
   page,
 }) => {

@@ -153,10 +153,15 @@ export const draftAfter = (one: WholeExperiment): Draft => ({
   waitsFor: "",
 })
 
+/** The short name that a form registers, and so the address of its experiment. Empty without a title and a name. */
+export const registeredId = (draft: Draft): string =>
+  idOf(said(draft, "id")) || idOf(said(draft, "title"))
+
 /** @param seen The experiments on the same subject that the person has looked at. */
 export function registerInput(draft: Draft, seen: readonly string[]): Made {
   if (said(draft, "title") === "") return wrong('Fill in "Title".')
-  const id = said(draft, "id") || idOf(said(draft, "title"))
+  const id = registeredId(draft)
+  if (id === "") return wrong('Fill in "Short name".')
   const subject = idOf(said(draft, "subject"))
   if (subject === "") return wrong('Fill in "Subject".')
   const problem =
@@ -205,7 +210,23 @@ export function reviseInput(one: WholeExperiment, draft: Draft): Made {
     : made({ id: one.id, ...Object.fromEntries(changes) })
 }
 
-export function readingInput(id: string, draft: Draft): Made {
+const kindOf = (draft: Draft): ReadingKind =>
+  (said(draft, "kind") || "learn") as ReadingKind
+
+/** The readings that the one in the form can take the place of: of its kind, and not replaced yet. */
+export const replaceable = (
+  { readings = [] }: Pick<WholeExperiment, "readings">,
+  draft: Draft
+) =>
+  readings.filter(
+    ({ n, kind }) =>
+      kind === kindOf(draft) && !readings.some(({ corrects }) => corrects === n)
+  )
+
+export function readingInput(
+  one: Pick<WholeExperiment, "id" | "readings">,
+  draft: Draft
+): Made {
   const problem = problemIn(READING, draft)
   if (problem) return wrong(problem)
   const numbers = Object.fromEntries(
@@ -214,39 +235,32 @@ export function readingInput(id: string, draft: Draft): Made {
       numberIn(draft, name),
     ])
   )
+  // One that was picked before the kind was changed is not meant any more.
+  const wrongOne = replaceable(one, draft).find(
+    ({ n }) => String(n) === said(draft, "corrects")
+  )
   return made({
-    id,
-    kind: (said(draft, "kind") || "learn") as ReadingKind,
+    id: one.id,
+    kind: kindOf(draft),
     metric: said(draft, "metric"),
     unit: said(draft, "unit"),
     value: numberIn(draft, "value"),
     ...numbers,
     runUrl: said(draft, "runUrl"),
     note: orNull(draft, "note"),
+    ...(wrongOne && { corrects: wrongOne.n }),
   })
 }
 
-/** Adds the lines of `text` to the steps that are there. The command takes the whole list. */
-export function stepsInput(
-  { id, steps = [] }: Pick<WholeExperiment, "id" | "steps">,
-  text: string
-): Made {
+/** Adds a step for each line of `text`, and never sends the ones of the page: others may have come since it was read. */
+export function stepsInput(id: string, text: string): Made {
   const added = text
     .split("\n")
     .map((line) => line.trim())
     .filter((line) => line !== "")
   return added.length === 0
     ? wrong("Write down a step.")
-    : made({
-        id,
-        steps: [
-          ...steps.map(({ text: old, notBefore }) => ({
-            text: old,
-            notBefore,
-          })),
-          ...added.map((line) => ({ text: line })),
-        ],
-      })
+    : made({ id, add: added.map((line) => ({ text: line })) })
 }
 
 export interface Ending {

@@ -8,6 +8,7 @@ import { experimentPath } from "@/lib/lab/experiments/address"
 import {
   draftAfter,
   idOf,
+  registeredId,
   registerInput,
 } from "@/lib/lab/experiments/edit/commands"
 import {
@@ -56,12 +57,14 @@ const NEW_SUBJECT = ""
 export function NewExperiment({
   subjects,
   follows,
+  isPractice = false,
 }: {
   subjects: readonly string[]
   /** The one that this continues on new days. */
   follows: WholeExperiment | null
+  isPractice?: boolean
 }) {
-  const { change, setProblem, ...state } = useChange(false)
+  const { change, setProblem, ...state } = useChange(isPractice)
   const [draft, setDraft] = React.useState<Draft>(() =>
     follows ? draftAfter(follows) : {}
   )
@@ -73,10 +76,12 @@ export function NewExperiment({
     if (name === "subject") setBeside(null)
   }
   const title = draft.title ?? ""
-  const id = draft.id || idOf(title)
   const subject = draft.subject ?? ""
   const isShown = beside !== null && beside.length > 0
-  const isListed = subjects.includes(subject)
+  // By what was chosen and not by the text: on the way to "coins-evening" it says "coins" for a moment.
+  const [isNewSubject, setNewSubject] = React.useState(
+    () => !subjects.includes(subject)
+  )
 
   /** The others on the subject, for a look at them. Null, and a problem, when the server does not say. */
   async function lookFirst(): Promise<Beside[] | null> {
@@ -94,11 +99,15 @@ export function NewExperiment({
 
   async function register() {
     const wish = registerInput(draft, beside?.map((one) => one.id) ?? [])
-    if (wish.ok && beside === null) {
+    if (wish.ok && beside === null && !isPractice) {
       const others = await lookFirst()
       if (others === null || others.length > 0) return
     }
-    const ended = await change("experiment_register", wish, experimentPath(id))
+    const ended = await change(
+      "experiment_register",
+      wish,
+      experimentPath(registeredId(draft))
+    )
     // Somebody registered one on the same subject in the meantime.
     if (!ended.ok && ended.reason === "unseen_experiments") await lookFirst()
   }
@@ -130,14 +139,17 @@ export function NewExperiment({
         <SelectField
           label="Subject"
           hint="The thing under test. Experiments of one kind share it."
-          value={isListed ? subject : NEW_SUBJECT}
-          onChange={set("subject")}
+          value={isNewSubject ? NEW_SUBJECT : subject}
+          onChange={(value) => {
+            setNewSubject(value === NEW_SUBJECT)
+            set("subject")(value)
+          }}
           choices={[
             { value: NEW_SUBJECT, label: "A new one" },
             ...subjects.map((value) => ({ value, label: value })),
           ]}
         />
-        {!isListed && (
+        {isNewSubject && (
           <TextField
             label="New subject"
             value={subject}

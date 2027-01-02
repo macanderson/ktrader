@@ -18,6 +18,7 @@ import {
   type Ending,
   endInput,
   readingInput,
+  replaceable,
   reviseInput,
   stepsInput,
   studyInput,
@@ -32,6 +33,7 @@ import {
   WORDS,
 } from "@/lib/lab/experiments/edit/fields"
 import { VERDICT_WORDS } from "@/lib/lab/experiments/words"
+import { valueWords } from "@/lib/lab/results/words"
 import type { WholeExperiment } from "@/server/capabilities/experiments-read"
 
 import { LabFields, LabForm } from "./form"
@@ -95,7 +97,7 @@ export function ExperimentControls({ experiment: one, isPractice }: Part) {
           <LinkVersion {...part} />
         </Folded>
         <Link
-          href={newExperimentPath(one.id)}
+          href={newExperimentPath(one.id, isPractice)}
           className={`${buttonVariants({ variant: "outline" })} w-fit! touch-target`}
         >
           Test it on new days
@@ -224,7 +226,7 @@ function Steps({ experiment: one, isPractice }: Part) {
         onSubmit={() =>
           void change(
             "experiment_steps_set",
-            stepsInput(one, draft.steps ?? "")
+            stepsInput(one.id, draft.steps ?? "")
           ).then(({ ok }) => {
             if (ok) setDraft({})
           })
@@ -236,6 +238,20 @@ function Steps({ experiment: one, isPractice }: Part) {
   )
 }
 
+const takesThePlaceOf = (
+  readings: NonNullable<WholeExperiment["readings"]>
+): FieldSpec => ({
+  ...{ name: "corrects", label: "Takes the place of", kind: "choice" },
+  hint: "For a reading that was wrong. It stays in the list, and this one counts instead.",
+  choices: [
+    { value: "", label: "None, it is a new one" },
+    ...readings.map((old) => ({
+      value: String(old.n),
+      label: `${old.n}. ${old.metric}: ${valueWords(old)}`,
+    })),
+  ],
+})
+
 function AddReading({ experiment: one, isPractice }: Part) {
   const { change, ...state } = useChange(isPractice)
   const empty: Draft = {
@@ -243,13 +259,14 @@ function AddReading({ experiment: one, isPractice }: Part) {
     unit: one.decides?.unit ?? "",
   }
   const [draft, setDraft] = React.useState(empty)
+  const wrong = replaceable(one, draft)
   return (
     <LabForm
       {...state}
       label="Add a reading"
       button="Add the reading"
       onSubmit={() =>
-        void change("experiment_reading_add", readingInput(one.id, draft)).then(
+        void change("experiment_reading_add", readingInput(one, draft)).then(
           ({ ok }) => {
             if (ok) setDraft(empty)
           }
@@ -259,7 +276,13 @@ function AddReading({ experiment: one, isPractice }: Part) {
       <p className="text-ui">
         A reading is never changed or removed, and the first one fixes the plan.
       </p>
-      <LabFields fields={READING} draft={draft} onChange={setDraft} />
+      <LabFields
+        fields={
+          wrong.length === 0 ? READING : [...READING, takesThePlaceOf(wrong)]
+        }
+        draft={draft}
+        onChange={setDraft}
+      />
     </LabForm>
   )
 }

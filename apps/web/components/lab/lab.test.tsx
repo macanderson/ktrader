@@ -363,6 +363,24 @@ describe("the form of a new experiment", () => {
     )
   })
 
+  it("shows made-up data when the page before it did", async () => {
+    told({ ok: false, problem: "It sleeps." })
+    const before = practiceExperiment("sample-early-exit")
+    const page = await form({ follows: "sample-early-exit", practice: "" })
+    expect(page).toContain("These records are made up for a test.")
+    expect(page).toContain(before?.hypothesis ?? "There is none.")
+    expect(page).not.toContain("It sleeps.")
+    const params = { practice: "" }
+    for (const [from, to] of [
+      [LabExperiments(asking(params)), "/lab/experiments/new?practice="],
+      [
+        LabExperiment(one("sample-early-exit", params)),
+        "/lab/experiments/new?follows=sample-early-exit&amp;practice=",
+      ],
+    ] as const)
+      expect(hrefs(await html(from))).toContain(to)
+  })
+
   it("is there when the registry does not answer, and for the account holder only", async () => {
     told({ ok: false, problem: "It sleeps." })
     const page = await form()

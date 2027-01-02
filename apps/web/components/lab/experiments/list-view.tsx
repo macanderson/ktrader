@@ -107,7 +107,7 @@ export function ExperimentsView({
             </MoreLink>
           )}
           <Link
-            href={newExperimentPath()}
+            href={newExperimentPath(null, isPractice)}
             className={cn(buttonVariants({ size: "sm" }), "touch-target")}
           >
             New experiment

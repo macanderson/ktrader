@@ -332,7 +332,7 @@ experiment holds a question, and many trials can belong to one.
 | `experiment_read`          | One experiment, whole, with its readings, steps and strategies                                  |
 | `experiment_register`      | Writes one down with its plan as `planned`, and names the nearest ones to it                    |
 | `experiment_plan_revise`   | Changes the plan, until the first reading                                                       |
-| `experiment_steps_set`     | Writes the steps and marks them as done                                                         |
+| `experiment_steps_set`     | Writes the steps, adds some at the end, and marks them as done                                  |
 | `experiment_run_start`     | Runs its study on GitHub, and links the run                                                     |
 | `experiment_reading_add`   | Adds one measured number                                                                        |
 | `experiment_record_result` | Changes how one stands: status, verdict, result, growth, luck, what followed, links, strategies |
@@ -493,7 +493,8 @@ the sealed weeks:
 
 The forms of the Lab ask for the same capabilities as an agent, by `/api/capabilities/<name>`, and the log of changes has them
 with the agent `lab-page`: `/lab/experiments/new` registers, and the page of an experiment starts a coding session or its study,
-changes the plan, adds steps and readings, writes down how it ends and links a version. `lib/lab/experiments/edit/fields.ts`
+changes the plan, adds steps and readings, writes down how it ends and links a version. In place of a refusal for agents a
+person reads the line of `refusals.ts` with its reason. `lib/lab/experiments/edit/fields.ts`
 has the fields, `commands.ts` beside it makes the input, and its test sends it to the real capabilities. So the seal binds the
 forms too: how an experiment on the sealed weeks ends cannot be written down there before the January test.
 

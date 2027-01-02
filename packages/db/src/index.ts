@@ -237,10 +237,12 @@ export {
   type ReadingWish,
 } from "./experiment-readings"
 export {
+  addSteps,
   finishStep,
   listSteps,
   setSteps,
   type StepFinished,
+  type StepsAdded,
   type StepsSet,
   type StepWish,
 } from "./experiment-steps"

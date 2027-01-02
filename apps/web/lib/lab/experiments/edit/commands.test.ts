@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest"
 
 import { experimentWith } from "@/server/capabilities/experiments-read"
-import { labBench } from "@/server/testing/lab"
+import { labBench, UNSEEN } from "@/server/testing/lab"
 import { OWNER } from "@/server/testing/tools"
 
 import {
@@ -12,7 +12,9 @@ import {
   idOf,
   type Made,
   readingInput,
+  registeredId,
   registerInput,
+  replaceable,
   reviseInput,
   stepsInput,
   studyInput,
@@ -81,12 +83,12 @@ describe("the forms", () => {
 
     await bench.done(
       "experiment_steps_set",
-      inputOf(stepsInput(revised, "Load the books\n\nRun it"))
+      inputOf(stepsInput(planned.id, "Load the books\n\nRun it"))
     )
     await bench.done("experiment_steps_set", { id: planned.id, done: [1] })
     await bench.done(
       "experiment_steps_set",
-      inputOf(stepsInput(await read(planned.id), "Write it down"))
+      inputOf(stepsInput(planned.id, "Write it down"))
     )
     expect((await read(planned.id)).steps).toMatchObject([
       { text: "Load the books", done: expect.any(String) as unknown },
@@ -98,7 +100,7 @@ describe("the forms", () => {
     await bench.done(
       "experiment_reading_add",
       inputOf(
-        readingInput(planned.id, {
+        readingInput(planned, {
           ...reading,
           ...{ kind: "judge", value: "1.5", sampleDays: "30" },
           runUrl: "https://example.com/run/1",
@@ -164,7 +166,7 @@ describe("the forms", () => {
     expect(registered({ bar: "" })).toMatch(/needs its unit and its bar/)
     expect(registered({ variation: "late" })).toMatch(/on each line/)
     expect(problemOf(studyInput("a", {}))).toBe('Fill in "Program".')
-    expect(problemOf(stepsInput({ id: "a" }, " \n"))).toBe("Write down a step.")
+    expect(problemOf(stepsInput("a", " \n"))).toBe("Write down a step.")
     expect(
       problemOf(
         endInput(
@@ -174,6 +176,88 @@ describe("the forms", () => {
         )
       )
     ).toMatch(/verdict and a result/)
+  })
+
+  it("add steps behind those that came since the page was read, and on sealed weeks too", async () => {
+    await bench.done("experiment_register", UNSEEN)
+    for (const { id } of [await register({ ...DRAFT, subject: "b" }), UNSEEN]) {
+      const fromThePage = inputOf(stepsInput(id, "Mine"))
+      await bench.done("experiment_steps_set", {
+        ...{ id, done: [1] },
+        steps: [{ text: "Agent one" }, { text: "Agent two" }],
+      })
+      await bench.done("experiment_steps_set", fromThePage)
+      expect((await read(id)).steps).toMatchObject([
+        { text: "Agent one", done: expect.any(String) as unknown },
+        { text: "Agent two", done: null },
+        { text: "Mine", done: null },
+      ])
+    }
+  })
+
+  it("can mend a wrong reading that decides, before and after the verdict", async () => {
+    const planned = await register()
+    const draft = {
+      ...{ metric: "net per contract", unit: "cents", kind: "judge" },
+      runUrl: "https://example.com/run/1",
+    }
+    const add = (more: Draft) => async () =>
+      readingInput(await read(planned.id), { ...draft, ...more })
+    const send = async (made: () => Promise<Made>) =>
+      bench.done("experiment_reading_add", inputOf(await made()))
+    const refusal = async (made: () => Promise<Made>) =>
+      bench.refused("experiment_reading_add", inputOf(await made()))
+    const end = (status: "done" | "running", verdict: "fails" | null) =>
+      endInput(planned.id, { status, verdict, result: "Less.", luck: "" }, true)
+
+    await send(add({ value: "2" }))
+    expect(
+      await bench.refused(
+        "experiment_record_result",
+        inputOf(end("done", "fails"))
+      )
+    ).toMatchObject({ reason: "contradicts_judge" })
+    expect(await refusal(add({ value: "0.5" }))).toMatchObject({
+      reason: "differs",
+    })
+    const other = { runUrl: "https://example.com/run/2" }
+    expect(await refusal(add({ ...other, value: "0.5" }))).toMatchObject({
+      reason: "judged_already",
+    })
+    await send(add({ value: "0.5", corrects: "1" }))
+    await bench.done("experiment_record_result", inputOf(end("done", "fails")))
+    expect(await read(planned.id)).toMatchObject({
+      ...{ judgedBy: 2, verdict: "fails" },
+    })
+
+    const again = add({ value: "3", corrects: "2" })
+    expect(await refusal(again)).toMatchObject({
+      reason: "contradicts_verdict",
+    })
+    await bench.done("experiment_record_result", inputOf(end("running", null)))
+    await send(again)
+    expect(await read(planned.id)).toMatchObject({ judgedBy: 3 })
+  })
+
+  it("replace only a reading of the same kind that nothing replaced yet", async () => {
+    const one = {
+      id: "a",
+      readings: [
+        { n: 1, kind: "judge", corrects: null },
+        { n: 2, kind: "judge", corrects: 1 },
+        { n: 3, kind: "learn", corrects: null },
+      ],
+    } as unknown as Parameters<typeof readingInput>[0]
+    const numbers = (draft: Draft) => replaceable(one, draft).map(({ n }) => n)
+    expect(numbers({ kind: "judge" })).toEqual([2])
+    expect(numbers({})).toEqual([3])
+    expect(replaceable({}, {})).toEqual([])
+    // Picked for the judge, and then the kind was changed.
+    const draft = {
+      ...{ metric: "net", unit: "cents", value: "1", runUrl: "notes/a.md" },
+      ...{ kind: "learn", corrects: "2" },
+    }
+    expect(inputOf(readingInput(one, draft))).not.toHaveProperty("corrects")
   })
 
   it("send only what changed in a plan, and nothing when nothing did", async () => {
@@ -189,6 +273,21 @@ describe("the forms", () => {
       worth: "Much.",
     })
   })
+})
+
+it("registers under the name whose address is opened, also with a space that a phone adds", () => {
+  for (const [id, name] of [
+    ["late-exit ", "late-exit"],
+    ["Late exit", "late-exit"],
+    [" ", "sell-at-65-late"],
+  ] as const) {
+    const draft = { ...DRAFT, id }
+    expect(registeredId(draft)).toBe(name)
+    expect(inputOf(registerInput(draft, [])).id).toBe(name)
+  }
+  expect(problemOf(registerInput({ ...DRAFT, title: "¢" }, []))).toBe(
+    'Fill in "Short name".'
+  )
 })
 
 it("makes a name for an address out of a title", () => {

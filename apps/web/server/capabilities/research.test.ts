@@ -306,6 +306,24 @@ describe("experiment_steps_set", () => {
     })
   })
 
+  it("adds steps behind those that are there, up to 100, and never with a whole list", async () => {
+    await done("experiment_register", SAMPLE)
+    await done(STEPS, { id: ID, steps, done: [1] })
+    const add = [{ text: "Write it down" }]
+    expect((await told(STEPS, { id: ID, add })).done).toBe(
+      `"${ID}" has 3 steps, 1 of them done. Step 2 is next.`
+    )
+    const many = Array.from({ length: 98 }, () => ({ text: "Look" }))
+    expect(await refused(STEPS, { id: ID, add: many })).toMatchObject({
+      ...{ status: 409, reason: "too_many_steps" },
+    })
+    expect(await refused(STEPS, { id: ID, add, steps })).toMatchObject({
+      reason: "bad_input",
+      error: expect.stringContaining("not both") as unknown,
+    })
+    expect((await told("experiment_read", { id: ID })).steps).toHaveLength(3)
+  })
+
   it("refuses to drop a step that is done and to finish one that is not there", async () => {
     await done("experiment_register", SAMPLE)
     await done(STEPS, { id: ID, steps, done: [1] })

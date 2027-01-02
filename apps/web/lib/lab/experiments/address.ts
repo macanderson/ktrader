@@ -113,8 +113,10 @@ export const experimentPath = (id: string, practice = false): Route =>
   addressOf(`/lab/experiments/${id}`, {}, practice)
 
 /** The form of a new experiment, filled in from one that it continues. */
-export const newExperimentPath = (followsId: string | null = null): Route =>
-  addressOf("/lab/experiments/new", { follows: followsId }, false)
+export const newExperimentPath = (
+  followsId: string | null = null,
+  practice = false
+): Route => addressOf("/lab/experiments/new", { follows: followsId }, practice)
 
 export const followsIn = (params: Params): string | null => {
   const id = one(params, "follows")
