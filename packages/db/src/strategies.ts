@@ -3,7 +3,7 @@
  * a version (ADR 0014). `@ktrader/core/strategy/record` says what the rows hold.
  *
  * Nothing here reaches a bot: a version that is published trades nowhere until a person or
- * an agent assigns it. The bots and the pages still read `strategy/catalog.ts`.
+ * an agent assigns it. The bots read `strategy/catalog.ts`, and `strategy-catalog.ts` takes it in here.
  *
  * Strategies belong to the account of the viewer, and a link belongs to the person whose
  * experiment it is. The tables arrive with migration 0017, which the app runs without.

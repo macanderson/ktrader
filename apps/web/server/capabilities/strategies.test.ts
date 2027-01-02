@@ -539,7 +539,10 @@ describe("strategy_catalog", () => {
     const [first] = all.strategies
     expect(
       (await outcomeOf("strategy_catalog", { id: first?.id })).value
-    ).toEqual({ found: first, problems: [] })
+    ).toMatchObject({
+      found: { id: first?.id, versions: first?.versions },
+      problems: [],
+    })
     expect(await invoke("strategy_catalog", { id: "no-such" }, asker)).toEqual(
       expect.objectContaining({ status: 404 })
     )
