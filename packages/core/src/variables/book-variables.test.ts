@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import { FINE_TAILS } from "../ticks"
+import { bookStateOf } from "./book-state-variables"
 import { moreBookOf } from "./book-variables"
 import type { MarketEvent, MarketFacts } from "./events"
 import { BookHistory } from "./history"
@@ -269,9 +270,13 @@ it("stands behind all variables from before, so that none of them changed", () =
   const all = createRegistry(ALL_SETTINGS).variables.map(columnOf)
   const own = registry.variables.map(columnOf)
   expect(own).toHaveLength(21)
-  expect(all.slice(-own.length)).toEqual(own)
+  // Those of the shape of the book came after them.
+  const shape = bookStateOf(ALL_SETTINGS).map(columnOf)
+  expect(all.slice(-own.length - shape.length)).toEqual([...own, ...shape])
   // Without the age of a contract's facts nobody knows its steps of price.
   expect(
-    createRegistry(TEST_SETTINGS).variables.slice(-20).map(columnOf)
-  ).toEqual(own.slice(0, 20))
+    createRegistry(TEST_SETTINGS)
+      .variables.slice(-20 - shape.length)
+      .map(columnOf)
+  ).toEqual([...own.slice(0, 20), ...shape])
 })

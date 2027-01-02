@@ -119,12 +119,22 @@ export class BookHistory {
     return true
   }
 
+  /** Null while the book is crossed, too. */
   top(at: number): Top | null {
     const one = this.find(at)
-    if (!one) return null
-    // Crossed for a moment: one side is gone already and its change is on the way.
-    const isCrossed = one.bid && one.ask && one.bid.price >= one.ask.price
-    return isCrossed ? null : one
+    return one && !isCrossed(one) ? one : null
+  }
+
+  /** Whether the best bid was at or above the best ask. Null when the book was not known. */
+  isCrossed(at: number): boolean | null {
+    const one = this.find(at)
+    return one ? isCrossed(one) : null
+  }
+
+  /** When the newest change after `from`, up to and including `to`, was. Null without one since the book came whole. */
+  lastChange(from: number, to: number): number | null {
+    const at = this.changes[lastWhere(this.changes, (one) => one.at <= to)]?.at
+    return at !== undefined && at > from ? at : null
   }
 
   /**
@@ -204,6 +214,10 @@ export class BookHistory {
     }
   }
 }
+
+/** For a moment: one side is gone already and its change is on the way. */
+const isCrossed = ({ bid, ask }: Top): boolean =>
+  bid !== null && ask !== null && bid.price >= ask.price
 
 function isSame(a: LiveBook, b: LiveBook): boolean {
   const [one, two] = [a.read(0), b.read(0)]

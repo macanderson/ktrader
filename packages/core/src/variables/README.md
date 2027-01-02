@@ -11,6 +11,7 @@ nothing trades on one until a new strategy version reads it and somebody chooses
 | `contract-variables.ts`, `clock-variables.ts` | And: of the contract's own facts and its strike against the index, of the clock       |
 | `minute-variables.ts`                         | And: of Kalshi's minute bars, for markets whose book nobody kept                      |
 | `book-variables.ts`                           | And: of the book: its own price, imbalance, depth, order flow imbalance               |
+| `book-state-variables.ts`                     | And: of its shape: deeper levels, gaps, slope, what many contracts cost, its age      |
 | `look-back.ts`                                | How far back each of them reads, and from when on a reader that began late is right   |
 | `settings.ts`                                 | The numbers behind them: ages, spans, bars, what is big. A file gives them            |
 | `view.ts`                                     | All that an entry may look at. Throws `TooFreshError` for what it did not state       |
@@ -146,6 +147,8 @@ that they gave:
 `ageSeconds.index` is 1 second in the tests of the strategies (`TESTED_INDEX_AGE`). The rest is `SOURCED_SETTINGS`.
 
 `DEPTH_CENTS` in `book-variables.ts`, how far behind the best price depth is counted, is a choice and was not measured either.
+So are all numbers of `BOOK_CHOICES` in `settings.ts`: which deeper levels have a column, how near to the best price a level
+counts for the shape of the book, and how many contracts are bought at once.
 
 ## Traps
 
@@ -164,6 +167,8 @@ that they gave:
 - `book_middle` and `book_log_odds` are Kalshi's own price at the second. The bid and ask that a bot sees at its look are of
   another moment, so a study and a bot that are to have the same number both read these columns.
 - `spread_steps` needs the prices that a contract can have, so it is null until somebody sends `facts`.
+- `is_book_whole` is the one variable of the book that is not null without a book: it is 0 then. So a market has a row from the
+  first thing on that is heard of it, its listing too. A crossed book is whole, and its fault has a flag of its own (`is_book_crossed`).
 - After a gap a book counts only from its next whole one, and trades only from the next `complete`.
   The facts of a market count only from its next `facts`. The reader of the lake sends their gap at each hole of the
   recording and when the other machine goes on, and then **every market that was listed before has no facts in the table until

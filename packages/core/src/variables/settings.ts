@@ -65,6 +65,19 @@ export const INDEX_SPANS_SECONDS = [
 ] as const
 
 /**
+ * Numbers of the variables of the book that nobody measured and no source names: choices. Each one is a part of the name of
+ * its column, so another number is another column and changes none that is there. Put new ones behind the others.
+ */
+export const BOOK_CHOICES = {
+  /** Which levels behind the best price have a column of their own. The best is 1. */
+  deeperLevels: [2, 3, 4, 5],
+  /** How far behind the best price a level still counts for the slope, the widest gap and the largest level, in cents. */
+  nearCents: 10,
+  /** How many contracts are bought or sold at once: an order of the account as it is, and of one ten and a hundred times as big. */
+  orderContracts: [10, 100, 1_000],
+} as const
+
+/**
  * The age of the index at which the strategies were tested. No source gives one for books or
  * trades, nor how late the past days are, nor a reach for bars: whoever makes a registry has to say them.
  */

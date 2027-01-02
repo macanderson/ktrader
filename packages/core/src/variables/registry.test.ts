@@ -120,6 +120,9 @@ describe("no variable reads what a bot does not have yet", () => {
       (view) => view.top(5)?.bid?.qty ?? null,
       (view) => view.topFlow(9, 5)?.came.bid ?? null,
       (view) => view.depth(5, 100)?.bid ?? null,
+      (view) => view.ladder(5)?.bid.length ?? null,
+      (view) => (view.isCrossed(5) ? 1 : 0),
+      (view) => view.bookChangeAge(5, 60),
       (view) => view.orders(9, 5)?.buy.qty ?? null,
       (view) => view.lastTrades(100, 5, 60)?.seconds ?? null,
       (view) => view.orderList(9, 5)?.length ?? null,
@@ -189,6 +192,12 @@ it("makes a registry again from the columns that it had, whatever was added sinc
     createRegistry(ALL_SETTINGS, columns.slice(0, 248)).id
   ).toMatchInlineSnapshot(
     `"ages 0.5/0.5/1; spans 1,5,15,60; big 0.95; small 0.5; past 7 days 600 s late; counts from the first change or trade to the last before the close; bars 15x1,3,10; reach 600; index spans 30,60; leading TESTI; facts 1; minutes 2; minute spans 1,2; stock hours 964ef232; variables 248 ff23fc7b"`
+  )
+  // The 269 from before those of the shape of the book.
+  expect(
+    createRegistry(ALL_SETTINGS, columns.slice(0, 269)).id
+  ).toMatchInlineSnapshot(
+    `"ages 0.5/0.5/1; spans 1,5,15,60; big 0.95; small 0.5; past 7 days 600 s late; counts from the first change or trade to the last before the close; bars 15x1,3,10; reach 600; index spans 30,60; leading TESTI; facts 1; minutes 2; minute spans 1,2; stock hours 964ef232; variables 269 dec6a93a"`
   )
   const older = first.filter((column) => !column.startsWith("index_"))
   const again = createRegistry(TEST_SETTINGS, older)
