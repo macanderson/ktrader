@@ -593,6 +593,12 @@ describe("a command", () => {
       ...{ kind: "move", commit: "c".repeat(40), onPlan: { real: 7 } },
       strategies: { paper: null, real: "learned-odds@4" },
     },
+    ...[7, "", "x".repeat(1_001)].map((version) => ({
+      kind: "move",
+      commit: "c".repeat(40),
+      package: version,
+      strategies: { paper: null, real: null },
+    })),
   ])("%j is no command", async (body) => {
     const tools = bench()
     expect(await sendCommand(tools, body)).toMatchObject({

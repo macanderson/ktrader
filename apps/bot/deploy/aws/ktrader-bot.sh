@@ -10,6 +10,10 @@ HERE=$CODE/apps/bot/deploy/aws
 PARAMETERS=/ktrader/bot
 # CI puts an image here for every commit of main that has passed all checks, and for no other.
 IMAGES=ghcr.io/macanderson/ktrader-bot
+# With the parameter BOT_IMAGES the server takes them from a private registry instead, where
+# they have ktrader's private package in them: docs/bot-private-package.md. The login to it is
+# written here, into memory, and removed after each fetch.
+LOGIN=/run/ktrader/registry-login
 # What the bot is made of. A commit that changes nothing here is no new version.
 PARTS=(apps/bot packages/contracts packages/core packages/db packages/feeds
   packages/kalshi packages/live packages/vault pnpm-lock.yaml)
@@ -45,6 +49,31 @@ optional_parameter() {
     fail "$1 could not be read from Parameter Store."
 }
 
+# For a parameter of the private images, which most servers never had. Sets ANSWER, empty
+# when it is not there. A file of the second name in $MESSAGES remembers that it was there:
+# when Parameter Store does not answer, this ends with 1 where the file is, and else goes on
+# with an empty answer, as on a server that never had it. Asked once and not for long,
+# because a start or a move waits for the answer.
+read_if_there() {
+  local mark=$MESSAGES/$2 said
+  ANSWER=""
+  said=$(mktemp)
+  if ANSWER=$(AWS_MAX_ATTEMPTS=1 aws ssm get-parameter --region "$REGION" \
+    --cli-connect-timeout 5 --cli-read-timeout 10 --with-decryption \
+    --name "$PARAMETERS/$1" --query Parameter.Value --output text 2>"$said"); then
+    rm -f "$said"
+    if ! { mkdir -p "$MESSAGES" && touch "$mark"; }; then say "$1 could not be remembered." >&2; fi
+    return 0
+  fi
+  ANSWER=""
+  if grep -q ParameterNotFound "$said"; then
+    rm -f "$said" "$mark"
+    return 0
+  fi
+  rm -f "$said"
+  [[ ! -e $mark ]]
+}
+
 # An environment file has one line for each setting, and a PEM file has many.
 one_line() {
   if [[ $1 == -----BEGIN* ]]; then base64 -w0 <<<"$1"; else echo "$1"; fi
@@ -52,7 +81,7 @@ one_line() {
 
 # Called by systemd before every start.
 secrets() {
-  local file=/run/ktrader/bot-$1.env id key trade_id trade_key trade_subaccount bucket token="" database authority
+  local file=/run/ktrader/bot-$1.env id key trade_id trade_key trade_subaccount bucket token="" database authority packages
   id=$(parameter KALSHI_API_KEY_ID)
   key=$(parameter KALSHI_PRIVATE_KEY)
   # The S3 bucket of the web app's documents, in the region of this server. With it the
@@ -70,6 +99,11 @@ secrets() {
   trade_key=$(one_line "$trade_key")
   # The subaccount that real money trades in. Empty: the main account.
   trade_subaccount=$(optional_parameter KALSHI_TRADE_SUBACCOUNT)
+  # The packages of contract types. An image without them is not changed by it. A server
+  # that had the setting does not start without an answer, and systemd tries again.
+  read_if_there CONTRACT_PACKAGES contract-packages ||
+    fail "CONTRACT_PACKAGES could not be read from Parameter Store."
+  packages=$ANSWER
   umask 077
   mkdir -p "$(dirname "$file")"
   rm -f "$file"
@@ -88,6 +122,7 @@ secrets() {
     # In quotes, because a "#" would start a comment.
     echo "DATABASE_URL='$database'"
     if [[ -n $authority ]]; then echo "DATABASE_CA=$authority"; fi
+    if [[ -n $packages ]]; then echo "CONTRACT_PACKAGES=$packages"; fi
   } >"$file"
   # 1000 is the user "node" in the container, which reads it. Nobody can change it.
   chown 1000:1000 "$file"
@@ -111,6 +146,20 @@ other_place() {
 # is on this server. This says from which commit one of them was made.
 commit_in() {
   docker image inspect --format '{{index .Config.Labels "commit"}}' "ktrader-bot:$1" 2>/dev/null || true
+}
+
+# The version of the private package in one of them, empty for a public image. Without the
+# mark no private image was ever fetched here, and Docker is not asked.
+package_in() {
+  [[ -e $MESSAGES/private-images ]] || return 0
+  docker image inspect --format '{{index .Config.Labels "package"}}' "ktrader-bot:$1" 2>/dev/null || true
+}
+
+# What follows the commit in a line for the owner.
+package_words() {
+  local package
+  package=$(package_in "$1")
+  [[ -z $package ]] || echo ", package $package"
 }
 
 build() {
@@ -145,8 +194,9 @@ take_turn() {
   install -d -m 700 /run/ktrader
   exec 9>/run/ktrader/release.lock
   if [[ ${1:-} == now ]]; then flock --nonblock 9 || return 1; else flock 9; fi
-  # One that was cut off can have left this behind. Nobody else uses it now.
+  # One that was cut off can have left these behind. Nobody else uses them now.
   docker rm -f ktrader-bot-release >/dev/null 2>&1 || true
+  rm -rf "$LOGIN"
 }
 
 # Called by systemd once a minute. It tells AWS that both bots are alive, and stays
@@ -437,19 +487,30 @@ clear_other() {
 # True when both commits make the same bot.
 same() { git -C "$CODE" diff --quiet "$1" "$2" -- "${PARTS[@]}"; }
 
-# True when the first is a later version than the second.
-is_newer() {
-  [[ -n $1 && -n $2 && $1 != "$2" ]] &&
-    git -C "$CODE" merge-base --is-ancestor "$2" "$1" && ! same "$1" "$2"
+# True when the first version of the package is later than the second. A public image has
+# none, which is the earliest. "~" puts 1.0.0-rc before 1.0.0.
+later_package() {
+  [[ $1 != "$2" && $(printf '%s\n%s\n' "${2/-/\~}" "${1/-/\~}" | sort -V | tail -1) == "${1/-/\~}" ]]
 }
 
-# True when both bots trade what this commit makes, so an update to it would only stop
-# them for some seconds. When anybody has doubts, the answer is no: a needless move does
-# less harm than a missing one.
+# True when the first is a later version than the second: other code of the bot on a later
+# commit, or the same code with a later package. The packages may be left out for public images.
+is_newer() {
+  [[ -n $1 && -n $2 ]] || return 1
+  if [[ $1 == "$2" ]] || same "$1" "$2"; then
+    later_package "${3:-}" "${4:-}"
+  else
+    git -C "$CODE" merge-base --is-ancestor "$2" "$1"
+  fi
+}
+
+# True when both bots trade what this commit makes, with the package that an update to it
+# would bring (the second argument), so the update would only stop them for some seconds.
+# When anybody has doubts, the answer is no: a needless move does less harm than a missing one.
 already_trades() {
   local current
   current=$(commit_in "$(place)")
-  [[ -n $current ]] && same "$1" "$current" &&
+  [[ -n $current ]] && same "$1" "$current" && [[ $(package_in "$(place)") == "${2:-}" ]] &&
     # One that was stopped by hand would only be waited for.
     [[ $(state_of "$(place)") == active ]] && trades 0
 }
@@ -479,13 +540,208 @@ fetch_image() {
   docker image prune -f >/dev/null
 }
 
+# Sets PRIVATE to the address of the private registry's repository, or to nothing when the
+# server takes the public images. Ends with 1 when Parameter Store does not say and an
+# address was there before, and then nothing is fetched. Asks once in a process.
+PRIVATE="" PRIVATE_ASKED=""
+bot_images() {
+  # shellcheck source=/dev/null
+  [[ -n ${REGION:-} || ! -r /etc/ktrader/aws.conf ]] || . /etc/ktrader/aws.conf
+  if [[ -z $PRIVATE_ASKED ]]; then
+    PRIVATE_ASKED=0
+    if [[ -n ${REGION:-} ]]; then
+      read_if_there BOT_IMAGES bot-images || PRIVATE_ASKED=1
+      PRIVATE=$ANSWER
+    fi
+  fi
+  return "$PRIVATE_ASKED"
+}
+
+# The images in the private repository, one a line, the highest version of the package first
+# and of one version the newest push first: the first 12 characters of the commit, the version
+# of the package and the digest. The release names each one
+# <version>-<commit>-<run>-<attempt> (.github/workflows/release.yml of ktrader-contracts).
+# 2 when the registry says no, 3 when it does not answer, 4 for an address that is none.
+private_list() {
+  local host=${1%%/*} name=${1#*/} region answer why=/run/ktrader/registry-error
+  [[ $1 == */* && $host =~ ^[a-z0-9.-]+\.dkr\.ecr\.([a-z0-9-]+)\.amazonaws\.com$ ]] || {
+    say "BOT_IMAGES in Parameter Store is not the address of a repository on AWS." >&2
+    return 4
+  }
+  region=${BASH_REMATCH[1]}
+  if ! answer=$(aws ecr describe-images --region "$region" --repository-name "$name" --output json 2>"$why"); then
+    say "$(<"$why")" >&2
+    grep -qE 'Denied|NotFound|Unrecognized|ExpiredToken' "$why" && return 2
+    return 3
+  fi
+  jq -r '.imageDetails | sort_by(.imagePushedAt) | reverse[] | .imageDigest as $digest
+    | (.imageTags // [])[]
+    | capture("^(?<version>[0-9]+\\.[0-9]+\\.[0-9]+(-[0-9A-Za-z.-]+)?)-(?<commit>[0-9a-f]{12})[0-9a-f]*-[0-9]+-[0-9]+$")
+    | "\(.commit) \(.version) \($digest)"' <<<"$answer" |
+    awk '{ version = $2; sub(/-/, "~", version); print version, $0 }' |
+    sort -s -k1,1Vr | cut -d' ' -f2- || return 3
+}
+
+# The list of private_list without the images that had the wrong labels once.
+usable() {
+  if [[ -s $MESSAGES/bad-images ]]; then
+    grep -vFf "$MESSAGES/bad-images" <<<"$1" || true
+  else
+    echo "$1"
+  fi
+}
+
+# The first of the list that is of a commit on main which makes the same bot as $1: its
+# full hash, the version of the package and the digest. So the highest version there is.
+release_of_code() {
+  local commit version digest
+  while read -r commit version digest; do
+    # Also passes over the empty line of an empty list.
+    if ! git -C "$CODE" cat-file -e "$commit^{commit}" 2>/dev/null; then continue; fi
+    if same "$commit" "$1" && git -C "$CODE" merge-base --is-ancestor "$commit" origin/main; then
+      echo "$(git -C "$CODE" rev-parse "$commit") $version $digest"
+      return
+    fi
+  done <<<"$2"
+  return 1
+}
+
+sign_out() {
+  [[ -d $LOGIN ]] || return 0
+  docker --config "$LOGIN" logout "$1" >/dev/null 2>&1 || true
+  rm -rf "$LOGIN"
+}
+
+# Fetches one image of the private registry by its digest, as "next", when both of its labels
+# say what its name says. 1 when it is not there or not that, 2 when the registry says no,
+# 3 when it does not answer. Called where "set -e" does not hold, so each step is checked.
+fetch_private() {
+  local repository=$1 commit=$2 version=$3 image=$1@$4 host=${1%%/*} region why code=0
+  region=${host#*.dkr.ecr.}
+  region=${region%.amazonaws.com}
+  # The mark comes first: from here on a private image can be on this server.
+  mkdir -p "$MESSAGES" && touch "$MESSAGES/private-images" || return 3
+  rm -rf "$LOGIN" && install -d -m 700 "$LOGIN" || return 3
+  trap 'rm -rf "$LOGIN"' EXIT
+  if ! aws ecr get-login-password --region "$region" |
+    docker --config "$LOGIN" login --username AWS --password-stdin "$host" >/dev/null; then
+    code=2
+  elif ! why=$(docker --config "$LOGIN" pull --quiet "$image" 2>&1); then
+    say "$why" >&2
+    case $why in
+    *denied* | *unauthorized* | *"no basic auth"*) code=2 ;;
+    *"manifest unknown"* | *"not found"*) code=1 ;;
+    *) code=3 ;;
+    esac
+  fi
+  sign_out "$host"
+  ((code == 0)) || return "$code"
+  local has_commit has_version
+  has_commit=$(docker image inspect --format '{{index .Config.Labels "commit"}}' "$image") || return 3
+  has_version=$(docker image inspect --format '{{index .Config.Labels "package"}}' "$image") || return 3
+  if [[ $has_commit != "$commit" || $has_version != "$version" ]]; then
+    say "the private image of $commit with package $version does not have both labels as its name says, so it is not used." >&2
+    # Its digest says what it holds, so it is not fetched again.
+    echo "${image##*@}" >>"$MESSAGES/bad-images"
+    docker rmi "$image" >/dev/null || true
+    return 1
+  fi
+  docker tag "$image" ktrader-bot:next || return 3
+  # Tidying. A failure here must not read as "this image cannot be used".
+  docker rmi "$image" >/dev/null || true
+  docker image prune -f >/dev/null || true
+}
+
+# Fetches the highest private image of one commit. 1 when there is none, else as fetch_private.
+fetch_private_of() {
+  local images version digest
+  images=$(private_list "$1") || return
+  read -r _ version digest < <(usable "$images" | grep -m1 "^${2:0:12} ") || return 1
+  fetch_private "$1" "$2" "$version" "$digest"
+}
+
+# As the loop of fetch_newest, for the private registry: what is on main, from the newest
+# commit down, as far as the code of the bot that trades. A release comes long after its
+# commit, and can be of a commit that changed nothing about the bot, so this looks further
+# than the public one and goes on below the newest commit that makes the same bot. Of the
+# releases of one code the highest version counts, on whichever commit it is.
+# Ends as private_list and fetch_private do, and with 5 when an image that would be newer
+# than all that is here had the wrong labels.
+newest_private() {
+  local repository=$1 current=$2 next=$3 all images mine theirs commit best version digest
+  local reached="" offered="" here code=0
+  all=$(private_list "$repository") || return
+  images=$(usable "$all")
+  mine=$(package_in "$(place)")
+  theirs=$(package_in next)
+  for commit in $(git -C "$CODE" rev-list --first-parent --max-count=500 origin/main); do
+    here=""
+    if [[ -n $next ]] && same "$commit" "$next"; then offered=yes; fi
+    if same "$commit" "$current"; then
+      # Where main comes to the code that trades, all releases of that code are looked at:
+      # one can be on a commit that the walk does not get to, behind a change and its undoing.
+      [[ -n $reached ]] || here=yes
+      # main has come back to the code that trades, without the code that is ready on the
+      # way: that was taken back.
+      if [[ -z $reached$offered && -n $next ]] && is_newer "$next" "$current"; then
+        docker tag "ktrader-bot:$(place)" ktrader-bot:next
+        next=$current
+        theirs=$mine
+      fi
+      reached=yes
+    elif [[ -n $reached ]]; then
+      break
+    fi
+    while [[ -n $here ]] || grep -q "^${commit:0:12} " <<<"$images"; do
+      read -r best version digest < <(release_of_code "$commit" "$images") || break
+      # "next" has this code already, and no lower version.
+      if [[ -n $next ]] && same "$best" "$next" && ! later_package "$version" "$theirs"; then break 2; fi
+      if is_newer "$best" "$current" "$version" "$mine"; then
+        code=0
+        fetch_private "$repository" "$best" "$version" "$digest" || code=$?
+        ((code == 1)) || break 2
+      fi
+      # This one cannot be used, or its commit is older than what trades. Another one of
+      # the same code may be on a later commit.
+      images=$(grep -vF "$digest" <<<"$images" || true)
+    done
+  done
+  ((code <= 1)) || return "$code"
+  next=$(commit_in next)
+  theirs=$(package_in next)
+  while read -r commit version digest; do
+    if grep -qsxF "$digest" "$MESSAGES/bad-images" &&
+      git -C "$CODE" cat-file -e "$commit^{commit}" 2>/dev/null &&
+      is_newer "$commit" "$current" "$version" "$mine" &&
+      ! is_newer "$next" "$commit" "$theirs" "$version" &&
+      # Released again with its labels, it is here.
+      ! { [[ $theirs == "$version" ]] && same "$next" "$commit"; }; then
+      return 5
+    fi
+  done <<<"$all"
+}
+
 # The newest version that has passed all checks. CI needs some minutes for each
 # commit, so the newest commit often has no image yet, and an older one has.
 fetch_newest() {
   local current next commit code why=""
   current=$(commit_in "$(place)")
   next=$(commit_in next)
-  if git -C "$CODE" fetch --quiet origin main; then
+  if ! git -C "$CODE" fetch --quiet origin main; then
+    why="The server does not reach GitHub, so there may be a newer version. It tries again every minute."
+  elif ! bot_images; then
+    why="Parameter Store does not say where new versions are, so none is fetched. The server tries again every minute."
+  elif [[ -n $PRIVATE ]]; then
+    code=0
+    newest_private "$PRIVATE" "$current" "$next" || code=$?
+    case $code in
+    0 | 1) ;;
+    2) why="The private registry does not let the server in, so no new version is fetched. docs/bot-private-package.md says what to check." ;;
+    5) why="A new version in the private registry does not carry the labels that its name says, so it is not used. Release it again: docs/bot-private-package.md." ;;
+    4) why="BOT_IMAGES in Parameter Store is not the address of a registry, so no new version is fetched. docs/bot-private-package.md has the command that sets it." ;;
+    *) why="A new version could not be fetched from the private registry. The server tries again every minute. docs/bot-on-aws.md says how to find out why." ;;
+    esac
+  else
     for commit in $(git -C "$CODE" rev-list --first-parent --max-count=20 "$current..origin/main"); do
       if same "$commit" "$current"; then
         # Nothing is newer than what trades. What was fetched before that has been taken back.
@@ -510,27 +766,29 @@ fetch_newest() {
         ;;
       esac
     done
-  else
-    why="The server does not reach GitHub, so there may be a newer version. It tries again every minute."
   fi
   if [[ -n $why ]]; then echo "$why" >"$PROBLEM"; else rm -f "$PROBLEM"; fi
 }
 
+# A version for the Bot page: the commit, and the package when the image has one.
 version() {
-  jq -n --arg commit "$1" --argjson ts "$(git -C "$CODE" show -s --format=%ct "$1")000" \
-    '{commit: $commit, ts: $ts}'
+  jq -n --arg commit "$1" --arg package "${2:-}" --argjson ts "$(git -C "$CODE" show -s --format=%ct "$1")000" \
+    '{commit: $commit, ts: $ts} + (if $package == "" then {} else {package: $package} end)'
 }
 
 # What this server has, for the Bot page.
 facts() {
-  local current next other ready=null previous=null
+  local current next other ready=null previous=null mine theirs old
   current=$(commit_in "$(place)")
   next=$(commit_in next)
   other=$(commit_in "$(other_place)")
-  if is_newer "$next" "$current"; then
+  mine=$(package_in "$(place)")
+  theirs=$(package_in next)
+  old=$(package_in "$(other_place)")
+  if is_newer "$next" "$current" "$theirs" "$mine"; then
     ready=$(
       {
-        version "$next"
+        version "$next" "$theirs"
         git -C "$CODE" log --first-parent --max-count=20 --format=%s "$current..$next" -- "${PARTS[@]}" |
           jq -R . | jq -s '{changes: .}'
         git -C "$CODE" rev-list --first-parent --count "$current..$next" -- "${PARTS[@]}" |
@@ -538,8 +796,8 @@ facts() {
       } | jq -s add
     )
   fi
-  if is_newer "$current" "$other"; then previous=$(version "$other"); fi
-  jq -n --argjson current "$(version "$current")" --argjson ready "$ready" \
+  if is_newer "$current" "$other" "$mine" "$old"; then previous=$(version "$other" "$old"); fi
+  jq -n --argjson current "$(version "$current" "$mine")" --argjson ready "$ready" \
     --argjson previous "$previous" --arg own "$next" \
     --arg problem "$(cat "$PROBLEM" 2>/dev/null || true)" \
     '{current: $current, ready: $ready, previous: $previous, own: $own,
@@ -585,7 +843,7 @@ end_move() {
 # Called by systemd once a minute. It fetches new versions and moves the bot to one of
 # them only when the owner has asked for it on the Bot page.
 releases() {
-  local step kind commit id before code
+  local step kind commit id package before code
   # A move ends with another look, and so does a new version.
   for _ in 1 2 3; do
     clear_other
@@ -594,10 +852,15 @@ releases() {
       fetch_newest
       fail "the page could not be told what is here."
     fi
-    read -r kind commit id <<<"$step" || true
+    # The package stands on a line of its own, which an older script does not read.
+    package=""
+    { read -r kind commit id && read -r package; } <<<"$step" || true
     case $kind in
     move)
-      if [[ $commit == "$(commit_in "$(other_place)")" ]]; then
+      # An older version of the page program names no package: then it is the other place,
+      # unless the commit is also what "next" holds.
+      if [[ $commit == "$(commit_in "$(other_place)")" ]] &&
+        [[ $package == "$(package_in "$(other_place)")" || (-z $package && $commit != "$(commit_in next)") ]]; then
         # Its image is still there. This script stays: it is the newer one.
         end_move "$id"
       else
@@ -612,10 +875,10 @@ releases() {
       conclude "$id" "$code"
       ;;
     *)
-      before=$(commit_in next)
+      before="$(commit_in next) $(package_in next)"
       fetch_newest
       # Something new is told at once, everything else a minute later.
-      [[ $(commit_in next) != "$before" ]] || return 0
+      [[ "$(commit_in next) $(package_in next)" != "$before" ]] || return 0
       ;;
     esac
   done
@@ -650,7 +913,7 @@ check() {
   elif [[ $left != inactive && $left != failed ]]; then
     say "WRONG: a second bot runs in place $other." && code=1
   else
-    say "one bot runs, in place $now, commit $(commit_in "$now")."
+    say "one bot runs, in place $now, commit $(commit_in "$now")$(package_words "$now")."
   fi
   if trades 0; then
     say "the bot on paper and the one with real money hold their leases."
@@ -716,8 +979,24 @@ update)
   git -C "$CODE" merge-base --is-ancestor "$commit" origin/main ||
     fail "$commit is not on main."
   take_turn
+  bot_images || fail "Parameter Store did not answer. Nothing was changed."
+  package=""
+  if [[ -n $PRIVATE ]]; then
+    images=$(private_list "$PRIVATE") || fail "the private registry could not be asked. Nothing was changed."
+    images=$(usable "$images")
+    if ! read -r _ package _ < <(grep -m1 "^${commit:0:12} " <<<"$images"); then
+      # The Bot page names the commit of the web app, which mostly has no release of its own.
+      read -r released package _ < <(release_of_code "$commit" "$images") ||
+        fail "there is no private image of $commit, and a server with BOT_IMAGES builds none. Nothing was changed. docs/bot-private-package.md says how one is released."
+      say "$commit has no private image. $released makes the same bot, so that one is taken."
+      commit=$released
+    fi
+    # The script of the commit takes over, and one from before would install the public image.
+    [[ $(git -C "$CODE" show "$commit:apps/bot/deploy/aws/ktrader-bot.sh" 2>/dev/null) == *BOT_IMAGES* ]] ||
+      fail "$commit is from before the private images, and its script would install the public one. Nothing was changed."
+  fi
   # Somebody else may have made the same update while this one waited for its turn.
-  if already_trades "$commit"; then
+  if already_trades "$commit" "$package"; then
     say "nothing to do. Both bots already trade this version."
     exit 0
   fi
@@ -731,9 +1010,16 @@ finish-update)
   setup
   new=$(other_place)
   systemctl stop "ktrader-bot@$new"
-  # What CI has tested, when it has. This server is slow at building.
-  fetch_image "$(git -C "$CODE" rev-parse HEAD)" || build ||
-    fail "this version could not be fetched or built. The one that trades never stopped."
+  bot_images || fail "Parameter Store did not answer. The one that trades never stopped."
+  if [[ -n $PRIVATE ]]; then
+    # An image that the server builds has no package.
+    fetch_private_of "$PRIVATE" "$(git -C "$CODE" rev-parse HEAD)" ||
+      fail "the private image of this version could not be fetched, and a server with BOT_IMAGES builds none. The one that trades never stopped."
+  else
+    # What CI has tested, when it has. This server is slow at building.
+    fetch_image "$(git -C "$CODE" rev-parse HEAD)" || build ||
+      fail "this version could not be fetched or built. The one that trades never stopped."
+  fi
   fill "$new"
   code=0
   change_over || code=$?
@@ -790,8 +1076,8 @@ check)
   ;;
 status)
   now=$(place)
-  say "commit $(commit_in "$now")"
-  say "commit $(commit_in next) is the newest one here. The Bot page has the button."
+  say "commit $(commit_in "$now")$(package_words "$now")"
+  say "commit $(commit_in next)$(package_words next) is the newest one here. The Bot page has the button."
   say "$(systemctl is-active "ktrader-bot@$now" || true) in place $now"
   journalctl --unit "ktrader-bot@$now" --lines 20 --output cat --no-pager
   ;;

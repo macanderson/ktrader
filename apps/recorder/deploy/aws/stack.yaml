@@ -257,6 +257,31 @@ Resources:
       OKActions:
         - !Ref Alarms
 
+  # The server may fetch the images with ktrader's private package, from the one repository that
+  # holds them, and push nothing. `ktrader-bot` asks only with the parameter BOT_IMAGES:
+  # docs/bot-private-package.md.
+  PrivateImage:
+    Type: AWS::IAM::Policy
+    # Only a server with a bot has addresses for its alarm.
+    Condition: HasAlarm
+    Properties:
+      PolicyName: private-image
+      Roles:
+        - !Ref Role
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          # A login has no narrower resource. What it may read is in the statement below.
+          - Effect: Allow
+            Action: ecr:GetAuthorizationToken
+            Resource: "*"
+          - Effect: Allow
+            Action:
+              - ecr:BatchGetImage
+              - ecr:DescribeImages
+              - ecr:GetDownloadUrlForLayer
+            Resource: !Sub "arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/ktrader/bot"
+
   # The server sends the owner messages through the topic of the alarm. It asks first
   # whether anybody has confirmed the address, because AWS throws away what comes before.
   Messages:
