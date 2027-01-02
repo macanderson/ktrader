@@ -8,8 +8,11 @@
  *   DOCUMENTS_BUCKET=... AWS_REGION=... pnpm --silent --filter @ktrader/live variables nightly --days 3
  *
  *   DOCUMENTS_BUCKET=... AWS_REGION=... pnpm --silent --filter @ktrader/live variables configure --settings kept.json
+ *   DOCUMENTS_BUCKET=... AWS_REGION=... pnpm --silent --filter @ktrader/live variables forget --registry 0123456789abcdef
  *
- * `configure` says what `nightly` keeps: `TallySettings` of `tallies.ts` without `changedTs`. No asset means nothing.
+ * `configure` says what `nightly` keeps: `{"variables": VariableSettings, "assets": TalliedAsset[]}`. The assets take the
+ * place of those before. The variables come beside the registries that are there, because a bot may read one of them.
+ * `forget` ends the tallies of one that no bot reads any more. Both print the registries that are kept then.
  * `nightly` keeps the tallies of finished days in the document store (`nightly.ts`), and asks the lake by itself with the
  * role of the judge. It ends with 1 when something is wrong. `describe` and `fill` reach no store.
  * Rows come in and go out as one JSON object a line (`JSONEachRow`).
@@ -31,8 +34,7 @@ import { parseLakeRow } from "./lake-events"
 import type { LakeRow } from "./lake-events"
 import { keepTallies } from "./nightly"
 import { describe, fillSecondTable } from "./second-table"
-import { tallySettings } from "./tallies"
-import type { TallySettings } from "./tallies"
+import { folderOf, forgetRegistry, keepRegistry } from "./tallies"
 import { withoutSealed } from "./without-sealed"
 
 const { positionals, values } = parseArgs({
@@ -44,6 +46,7 @@ const { positionals, values } = parseArgs({
     tallies: { type: "string" },
     "save-tallies": { type: "string" },
     days: { type: "string" },
+    registry: { type: "string" },
   },
 })
 
@@ -88,13 +91,21 @@ async function nightly(): Promise<void> {
 async function main(): Promise<void> {
   const [command] = positionals
   if (command === "nightly") return nightly()
-  if (command === "configure") {
-    const { variables, assets } = readJson(need("settings")) as TallySettings
-    // It says in words what is wrong with the numbers. The document's own check refuses the rest.
-    createRegistry(variables)
-    await tallySettings.save(openStore(), {
-      ...{ variables, assets, changedTs: Date.now() },
-    })
+  if (command === "configure" || command === "forget") {
+    const store = openStore()
+    const now = Date.now()
+    const { registries } =
+      command === "forget"
+        ? await forgetRegistry(store, need("registry"), now)
+        : await keepRegistry(
+            store,
+            readJson(need("settings")) as Parameters<typeof keepRegistry>[1],
+            now
+          )
+    for (const one of registries)
+      process.stdout.write(
+        `${JSON.stringify({ registry: folderOf(one), id: one.id })}\n`
+      )
     return
   }
   // `createRegistry` checks what the file holds.
@@ -107,7 +118,9 @@ async function main(): Promise<void> {
     return
   }
   if (command !== "fill")
-    throw new Error("Say `describe`, `fill`, `configure` or `nightly`.")
+    throw new Error(
+      "Say `describe`, `fill`, `configure`, `forget` or `nightly`."
+    )
   const out = need("save-tallies")
   let sealedRowsLeftOut = 0
   const rows = withoutSealed(rowsOf(process.stdin), "agent", () => {

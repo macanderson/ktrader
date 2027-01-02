@@ -20,9 +20,11 @@ import { keepTallies } from "./nightly"
 import type { Kept, Lake } from "./nightly"
 import { fillSecondTable } from "./second-table"
 import {
+  folderOf,
+  forgetRegistry,
+  keepRegistry,
   nameOfDay,
   readTallies,
-  tallyDocument,
   tallyProblems,
   tallySettings,
   tallyStatus,
@@ -41,11 +43,12 @@ const rows = rowsOf(
   ].flatMap((from, i) =>
     linesOf(madeUpMarket({ seed: 50 + i, from, seconds: 120 }), from)
   )
-  // A series whose name leaves open what it is about counts as sealed, so the made-up one is given another name.
+  // A short length and no word on whose price counts as sealed, so the made-up series is given another name.
 ).map((row): LakeRow => ({
   ...row,
+  // As `lake/market-rows.sql` gives them: a note names no market.
   ...(row.table !== "index_1s" && {
-    ticker: String(row.ticker).replace("KXTEST15M", "KXETH15M"),
+    ticker: String(row.ticker ?? "").replace("KXTEST15M", "KXETH15M"),
   }),
 }))
 const market: TalliedAsset = {
@@ -89,11 +92,7 @@ async function setUp({
   counted?: Record<string, string>
 } = {}): Promise<DocumentStore> {
   const store = memoryStore()
-  await tallySettings.save(store, {
-    variables: TEST_SETTINGS,
-    assets,
-    changedTs: 1,
-  })
+  await keepRegistry(store, { variables: TEST_SETTINGS, assets }, 1)
   await store.write(
     "lake/health.json",
     JSON.stringify({
@@ -215,11 +214,14 @@ describe("the nightly job", () => {
     ).toEqual([])
   })
 
-  it("never asks for markets that are sealed for agents", async () => {
-    // Nobody has looked up what this one is about.
-    const sealed = { ...market, asset: "KXTEST15M" }
+  it.each([
+    ["KXTEST15M", "a short length, and not whose price"],
+    ["KXMADEUP", "neither a length nor whose price"],
+  ])("never asks for %s: its name says %s", async (asset) => {
     const { lake, asked } = madeUpLake()
-    const { problems } = await keep(await setUp({ assets: [sealed] }), lake)
+    const assets = [{ ...market, asset }]
+    const { made, problems } = await keep(await setUp({ assets }), lake)
+    expect(made).toEqual([])
     expect(problems).toEqual([expect.stringContaining("are sealed")])
     expect(asked).toEqual([])
   })
@@ -243,19 +245,76 @@ describe("the nightly job", () => {
     ])
   })
 
-  it("keeps the past of a bot whose variables are older", async () => {
-    const store = await setUp({ assets: [index] })
-    const { lake } = madeUpLake()
-    await keep(store, lake)
-    const other = { ...TEST_SETTINGS, pastDays: 5 }
-    await tallySettings.save(store, {
-      ...{ variables: other, assets: [index], changedTs: 1 },
+  describe("when the variables change", () => {
+    const other = { ...TEST_SETTINGS, barReachSeconds: 601 }
+    const four = [0, 1, 2, 3].map((n) => nameOfDay(FIRST + n))
+    /** Two days are kept, then somebody adds other variables, and two more days end. The index has a row on each. */
+    async function change() {
+      const store = await setUp({
+        assets: [index],
+        counted: Object.fromEntries(four.map((day) => [day, "verified"])),
+      })
+      const { lake } = madeUpLake()
+      const everyDay: Lake = {
+        ...lake,
+        async *rows(asset, from) {
+          for await (const row of lake.rows(asset, 0, Infinity))
+            yield { ...row, recv_ns: `${from + 2 * 3_600_000}000000` }
+        },
+      }
+      await keep(store, everyDay)
+      await keepRegistry(store, { variables: other, assets: [index] }, 2)
+      const later = MORNING + 2 * DAY_MS
+      return { store, later, kept: await keep(store, everyDay, later) }
+    }
+    const missing = async (store: DocumentStore, some = registry) =>
+      (await readTallies(store, some, index, (FIRST + 4) * DAY_MS + DAY_MS / 2))
+        .missing
+
+    it("goes on with the new days of a bot whose variables are older", async () => {
+      const { store, later, kept } = await change()
+      const old = ` of the registry ${folderOf(registry)}`
+      expect(kept).toEqual({
+        made: [
+          ...[`TESTI ${four[2]}${old}`, `TESTI ${four[3]}${old}`],
+          ...four.map((day) => `TESTI ${day}`),
+        ],
+        problems: [],
+      })
+      expect(await missing(store)).toEqual([])
+      expect(await missing(store, createRegistry(other))).toEqual([])
+      expect(await tallyProblems(store, later)).toEqual([])
     })
-    expect((await keep(store, lake)).made).toHaveLength(2)
-    for (const some of [registry, createRegistry(other)])
-      expect(
-        (await tallyDocument(some, "TESTI", FIRST).load(store)).value?.registry
-      ).toBe(some.id)
+
+    it("says so when the code can no longer make them, until nobody reads them", async () => {
+      const { store, later } = await change()
+      const settings = (await tallySettings.load(store)).value
+      const [first, last] = settings?.registries ?? []
+      if (!settings || !first || !last) throw new Error("Two are kept.")
+      const gone = { ...first, id: first.id.replace("counts ", "counts not ") }
+      await tallySettings.save(store, { ...settings, registries: [gone, last] })
+      const { lake } = madeUpLake()
+      const { problems } = await keep(store, lake, later)
+      expect(problems).toEqual([
+        expect.stringContaining(`as the registry ${folderOf(gone)} did`),
+      ])
+      expect(await tallyProblems(store, later)).toEqual(problems)
+      await expect(forgetRegistry(store, "none", 3)).rejects.toThrow("is kept")
+      const left = await forgetRegistry(store, folderOf(gone), 3)
+      expect(left.registries).toEqual([last])
+      expect((await keep(store, lake, later)).problems).toEqual([])
+    })
+
+    it("adds the same variables once, and changes the assets in place", async () => {
+      const { store } = await change()
+      const again = { variables: TEST_SETTINGS, assets: [market] }
+      const { registries, assets } = await keepRegistry(store, again, 3)
+      expect(registries.map(({ id }) => id)).toEqual([
+        createRegistry(other).id,
+        registry.id,
+      ])
+      expect(assets).toEqual([market])
+    })
   })
 })
 

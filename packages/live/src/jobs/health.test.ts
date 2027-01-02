@@ -40,7 +40,7 @@ import { dayOf, saveDays, signAfter, steady } from "../testing/gap-days"
 import { advanceTrust } from "../trust"
 import { saveUnderlyingsKept } from "../underlyings-kept"
 import type { KeptUnderlying } from "../underlyings-kept"
-import { tallySettings, tallyStatus } from "../variables/tallies"
+import { keepRegistry, tallyStatus } from "../variables/tallies"
 import { watchStateDocument } from "../watch-state"
 import { ARCHIVE_SERIES } from "./archive"
 import { jobsHealth, LATE_AFTER_MS } from "./health"
@@ -196,9 +196,11 @@ describe("jobsHealth", () => {
   })
 
   it("says what keeps the nightly workflow from the tallies of the variables, and names no job", async () => {
-    await tallySettings.save(store, {
-      ...{ variables: TEST_SETTINGS, assets: [], changedTs: NOW - DAY },
-    })
+    await keepRegistry(
+      store,
+      { variables: TEST_SETTINGS, assets: [] },
+      NOW - DAY
+    )
     await tallyStatus.save(store, { ts: NOW - DAY, problems: ["No tally."] })
     expect(await look()).toMatchObject({
       ...{ ok: false, late: [], problems: ["No tally."] },

@@ -168,7 +168,11 @@ test("another series and another hour are not in them", async () => {
     []
   )
   assert.equal(
-    await lake.ask("index-rows", { asset: "TESTI", ...day, until_ns: day.from_ns }),
+    await lake.ask("index-rows", {
+      asset: "TESTI",
+      ...day,
+      until_ns: day.from_ns,
+    }),
     ""
   )
 })

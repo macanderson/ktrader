@@ -118,6 +118,21 @@ describe("no variable reads what a bot does not have yet", () => {
   })
 })
 
+/**
+ * A bot reads the tallies of the registry that it began with, and the nightly job makes each new day of it with the code
+ * of today. So an id that a bot has must come out again. When this fails: keep the old entry beside the new one, add
+ * entries without changing the order of the others, and count seconds in a new way beside the old one and not in its
+ * place. Only while no bot reads a tally may another id be written here.
+ */
+it("makes a registry again from the columns that it had, whatever was added since", () => {
+  const columns = registry.variables.map(columnOf)
+  expect(createRegistry(TEST_SETTINGS, columns).id).toBe(registry.id)
+  const older = columns.filter((column) => !column.startsWith("index_"))
+  const again = createRegistry(TEST_SETTINGS, older)
+  expect(again.variables.map(columnOf)).toEqual(older)
+  expect(again.id).toMatchInlineSnapshot(`"ages 0.5/0.5/1; spans 1,5,15,60; big 0.95; small 0.5; past 7 days 600 s late; counts from the first change or trade to the last before the close; bars 15x1,3,10; reach 600; variables 108 d7043724"`)
+})
+
 /** What the variables say at `NOON` plus `at` seconds, by column. */
 function valuesAt(some: readonly MarketEvent[], at: number, given = registry) {
   const seconds = createSeconds({

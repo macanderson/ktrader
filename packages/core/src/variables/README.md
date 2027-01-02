@@ -25,6 +25,9 @@ nothing trades on one until a new strategy version reads it and somebody chooses
    A change of the way seconds are counted for "usual" changes every entry at once. It gets no version but
    other words in `COUNTING` (`past.ts`), which are a part of that `id`: tallies made before are refused. Rows of
    `second` keep the `id` in `extra`. Never put two of them into one table: fill every day again.
+   Once a bot reads tallies, the nightly job has to go on making those of its `id` with the code of today: no old entry
+   goes, the order of the entries stays, and a new way of counting comes beside `COUNTING` and not in its place.
+   `registry.test.ts`, "makes a registry again from the columns that it had", fails otherwise.
 3. Run the proof. The first test takes every entry of the registry by itself, the second compares the two paths:
 
 ```bash
@@ -60,6 +63,15 @@ DOCUMENTS_BUCKET=... AWS_REGION=... pnpm --silent --filter @ktrader/live variabl
 
 A bot gets them with `readTallies`, which also names the days that are missing: it does not trade on a variable then.
 
+**When the variables or their numbers change,** run `configure` again. It adds the new registry beside those that are kept,
+and each of them gets its new days, so a bot that runs misses none. Each costs one more reading of the lake a day. Run
+`variables forget --registry <folder>` once no bot reads one: `configure` prints the folders. What was saved stays. When the code can no
+longer make a registry that is kept, the job and `/api/jobs/health` say so every day.
+
+A question to the lake opens the files of its own ten minutes and no other, so a day costs the same however many days the
+lake has (`market-rows.sql`, proven by `apps/lake/variables_test.go`). With 32 streams of books that is about a hundred
+files for each table and question, and 150 questions for a day of a series. What that takes against the real bucket is not measured.
+
 ## Numbers without a source
 
 `checkSettings` refuses a file without them, and the code has no default, because nobody has measured them:
@@ -79,7 +91,9 @@ A bot gets them with `readTallies`, which also names the days that are missing: 
 - What arrives later than its age is missing from that second for good, in the table too: `recv_ns` decides.
 - A market is forgotten when it closes, which its ticker says (`closeOf` of `createSeconds`). One whose ticker says
   nothing stays until the job ends, with a row an hour. Give the job one series at a time, not all of Kalshi.
-- No tally is made for series that are sealed for agents, nor for one whose name leaves open whether it is.
+- No tally is made for series that are sealed for agents, nor for one whose name leaves open whether it is (`mayBeSealed`
+  in `packages/live/src/jobs/seal.ts`). `fill` leaves out the rows of both, too. A series with a row in
+  `packages/kalshi/src/series-rows.ts` says what it is.
 - After a gap a book counts only from its next whole one, and trades only from the next `complete`.
   Everything that looks back across the gap is null.
 
@@ -105,6 +119,19 @@ Made on 31 December 2026 by the agent that built this. No ADR number: cloud sess
   thing to be wrong. Decide again when a candidate's rule can read variables: a fake then has to say at least that
   the judge does not pass one by luck.
 - The tallies are documents and no table: one writer, one reader, and a bot needs no database for them. The folder
-  has the registry in its name, so a bot keeps its past when the variables change (2 January 2027).
+  has the registry in its name, and the job makes the new days of every registry that its settings name, so a bot keeps
+  its past when the variables change (2 January 2027).
+- **The tallies of books are not held back** (2 January 2027; no ADR number: cloud session). The lake gives `author` no row of
+  a book until its day ended `HOLD_DAYS` ago (`apps/lake/door/README.md`), and a table made from books is held like them. The
+  tallies are made from them as `judge` and lie open in the documents the next morning. A bot needs the last seven days
+  of them today, and days of a month ago would make another "usual" than the one it trades against. What gets out is,
+  for each series and UTC hour, the sum without signs and the count of each variable, and for a day how many orders
+  there were of each size: how wide, deep and busy an hour was. No market, second, price, direction or result is in it.
+  So they are an input of bots and never one of a study. Whoever writes, searches or freezes a rule reads none of a day that
+  is still held. A run whose candidate is to have a first reading must have no right to read `variables/tallies/`, and a
+  candidate made by anybody who read a held day there counts as one that saw the held days. Nothing stops a session that may
+  read the whole bucket: that is why it is said here. The index is open, so its tallies are no matter of this.
+  Decide again when a first reading admits anything by itself: then either the bucket gets a policy for this folder, or
+  the tallies of held days a place that only bots can read.
 - Volume bars are counted back from the last trade and not on from the open, so a bot that began to
   listen in the middle of a market has the same bars as the table.

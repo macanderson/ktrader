@@ -1,18 +1,21 @@
 /**
  * The tallies of finished days, where a bot can read them: in the document store, made by `nightly.ts`.
  *
- *   variables/settings.json                            which series and indexes, and the numbers behind the variables
+ *   variables/settings.json                            which series and indexes, and for which registries
  *   variables/tallies/<registry>/<asset>/<day>.json    one finished UTC day. Never changed afterwards
  *   variables/status.json                              what the last run found wrong
  *
- * Tallies of another registry lie in a folder of their own, so a bot that runs keeps its past when the variables change.
- * They are sums and counts of whole hours, also of days that the lake still holds back from studies (`HOLD_DAYS`).
+ * Tallies of another registry lie in a folder of their own. The job goes on making the days of each registry that the
+ * settings name, so a bot that runs keeps its past and gets its new days when the variables change (`KeptRegistry`).
+ *
+ * They are sums and counts of whole hours, also of days that the lake still holds back from `author` (`HOLD_DAYS`). That
+ * is decided: `packages/core/src/variables/README.md`, "Decisions". No study reads them for such a day.
  */
 import { createHash } from "node:crypto"
 
 import { DAY_MS, dayOf } from "@ktrader/core/variables/past"
 import type { DayTally } from "@ktrader/core/variables/past"
-import { createRegistry } from "@ktrader/core/variables/registry"
+import { columnOf, createRegistry } from "@ktrader/core/variables/registry"
 import type { Registry } from "@ktrader/core/variables/registry"
 import type { VariableSettings } from "@ktrader/core/variables/settings"
 import { jsonDocument } from "@ktrader/db"
@@ -52,22 +55,54 @@ export interface TalliedAsset {
   skip: string[]
 }
 
+/** Which variables the days are counted for. A bot that runs has one of them for as long as it runs. */
+export interface KeptRegistry {
+  /** `Registry.id` at the moment it was added. When today's code gives another one, it cannot make these tallies. */
+  id: string
+  variables: VariableSettings
+  /** The columns that there were. Later variables change nothing for it. */
+  columns: string[]
+}
+
 /** Nothing is made while this document is not there. */
 export interface TallySettings {
-  variables: VariableSettings
+  /** The oldest first. `variables configure` adds one, and `variables forget` takes one away that no bot reads. */
+  registries: KeptRegistry[]
   assets: TalliedAsset[]
   changedTs: number
 }
 
+export const keptRegistry = ({
+  id,
+  settings,
+  variables,
+}: Registry): KeptRegistry => ({
+  id,
+  variables: settings,
+  columns: variables.map(columnOf),
+})
+
+/** Null when today's code would count something else under this id. */
+export function registryAgain(kept: KeptRegistry): Registry | null {
+  const registry = createRegistry(kept.variables, kept.columns)
+  return registry.id === kept.id ? registry : null
+}
+
 const isSettings = shape<TallySettings>({
-  // `createRegistry` says in words what is wrong with them.
-  variables: (value): value is VariableSettings => {
-    try {
-      return createRegistry(value as VariableSettings).id !== ""
-    } catch {
-      return false
-    }
-  },
+  registries: listOf(
+    shape<KeptRegistry>({
+      id: isText,
+      // `createRegistry` says in words what is wrong with them.
+      variables: (value): value is VariableSettings => {
+        try {
+          return createRegistry(value as VariableSettings).id !== ""
+        } catch {
+          return false
+        }
+      },
+      columns: listOf(isText),
+    })
+  ),
   assets: listOf(
     shape<TalliedAsset>({
       // It is a part of a name in the store.
@@ -94,6 +129,42 @@ export async function readTallySettings(
   if (value === null && etag !== null) throw new Error(DAMAGED)
   return value
 }
+
+/** Adds the registry of these variables beside those that are kept, and says for which assets. */
+export async function keepRegistry(
+  store: DocumentStore,
+  {
+    variables,
+    assets,
+  }: Pick<TallySettings, "assets"> & { variables: VariableSettings },
+  now: number
+): Promise<TallySettings> {
+  // It says in words what is wrong with the numbers. The document's own check refuses the rest.
+  const added = keptRegistry(createRegistry(variables))
+  const before = (await readTallySettings(store))?.registries ?? []
+  const settings: TallySettings = {
+    registries: [...before.filter(({ id }) => id !== added.id), added],
+    ...{ assets, changedTs: now },
+  }
+  await tallySettings.save(store, settings)
+  return settings
+}
+
+/** No further day is made for it. What is saved of it stays. */
+export async function forgetRegistry(
+  store: DocumentStore,
+  folder: string,
+  now: number
+): Promise<TallySettings> {
+  const settings = await readTallySettings(store)
+  const left = settings?.registries.filter((one) => folderOf(one) !== folder)
+  if (!settings || left?.length !== settings.registries.length - 1)
+    throw new Error(`No registry ${folder} is kept.`)
+  const changed = { ...settings, registries: left, changedTs: now }
+  await tallySettings.save(store, changed)
+  return changed
+}
+
 const DAMAGED =
   "variables/settings.json cannot be read. packages/live/src/variables/tallies.ts says what has to be in it."
 
@@ -105,9 +176,9 @@ const isTally = shape<DayTally>({
   sizes: recordOf(isInteger),
 })
 
-/** The id itself is too long for a name. */
-const folderOf = (registry: Registry): string =>
-  createHash("sha256").update(registry.id).digest("hex").slice(0, 16)
+/** The folder of a registry: its id is too long for a name. */
+export const folderOf = ({ id }: Pick<Registry, "id">): string =>
+  createHash("sha256").update(id).digest("hex").slice(0, 16)
 
 export const tallyDocument = (
   registry: Registry,
