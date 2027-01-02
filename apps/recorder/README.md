@@ -255,6 +255,7 @@ file by the recorder, shown in a log or sent in the nightly line.
 | `RECORDER_HEALTH_PORT`            | no         | `8787`                      | Port of the health endpoint on 127.0.0.1. `0` turns it off                                                      |
 | `RECORDER_FLUSH_MS`               | no         | `200`                       | How often the write-ahead files are synced to disk. A crash loses at most this much                             |
 | `RECORDER_MIN_FREE_MB`            | no         | `1024`                      | Below this much free disk, recording stops. It starts again at a quarter more                                   |
+| `RECORDER_LOW_FREE_MB`            | no         | `20480`                     | Below this much free disk, health warns. Recording goes on                                                      |
 | `RECORDER_VERIFY_SECONDS`         | no         | `300`                       | How often every book is compared with a fresh one from Kalshi. `0` for never                                    |
 | `RECORDER_NIGHTLY_UTC_HOUR`       | no         | `6`                         | The hour (UTC) at which the day before is checked                                                               |
 | `RECORDER_FAMILIES`               | no         | the sixteen of `FAMILIES`   | Contract families to record, with commas between them. It replaces the list: see "More families"                |
@@ -372,7 +373,7 @@ What is different from a server:
   normally has them.
 - The settings for a disk (`RECORDER_PRIMARY`, `RECORDER_SECOND_COPY`,
   `RECORDER_DATA_DIR`, `RECORDER_FLUSH_MS`, `RECORDER_MIN_FREE_MB`,
-  `RECORDER_HEALTH_PORT`) do nothing there. The second copy is a second Blob
+  `RECORDER_LOW_FREE_MB`, `RECORDER_HEALTH_PORT`) do nothing there. The second copy is a second Blob
   store, `RECORDER_SECOND_BLOB_TOKEN`.
 - Health is `GET /api/recorder/health` in the web app, for the owner.
 - It uses more connections to Kalshi: two for each shift.
@@ -430,6 +431,12 @@ counts as a server that is down.
 
 A problem that lasts is also written to the log, once, and so is the moment
 everything is fine again.
+
+`warnings` names what will be a problem soon and is none yet: a disk that gets full
+(`RECORDER_LOW_FREE_MB`, or full within a week at the pace of the last day). `ok` stays true, so
+an update is not taken back for it. "The disk" in `docs/recorder-on-aws.md` says how to
+make it larger. `hours` in the stored report names the hours of today and yesterday that lie in the
+store, for each stream: `system_health` looks there for hours that are missing.
 
 When the disk is nearly full (`RECORDER_MIN_FREE_MB`), the recorder stops
 recording and says so in the log and in health. It does not write half a line.
@@ -706,6 +713,7 @@ that could not be checked. Look at each one on the first day.
 | `src/reader.ts`, `src/replay.ts`              | Reading with the seal. Rebuilding order books                               |
 | `src/nightly.ts`, `src/notify.ts`             | The nightly check and its one line                                          |
 | `src/lock.ts`, `src/health.ts`, `src/disk.ts` | One recorder at a time, health, free disk space                             |
+| `src/room.ts`, `src/stored-hours.ts`          | The warning before the disk is full. Which hours the store has              |
 | `src/cli/`                                    | The `read` and `nightly` commands                                           |
 | `deploy/`                                     | The Dockerfile and the systemd unit                                         |
 

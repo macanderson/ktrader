@@ -6,7 +6,7 @@ Vercel (`docs/recorder-on-vercel.md`).
 
 | What                                      | Where                                        |
 | ----------------------------------------- | -------------------------------------------- |
-| The server, `c8g.xlarge`, 30 GB disk      | us-east-2 (Ohio), close to Kalshi            |
+| The server, `c8g.xlarge`, 230 GB disk     | us-east-2 (Ohio), close to Kalshi            |
 | Every finished hour                       | The S3 bucket `ktrader-recordings-<account>` |
 | The Kalshi key and the Blob store's token | Parameter Store, encrypted                   |
 | Health                                    | `GET /api/recorder/health`, as before        |
@@ -39,7 +39,7 @@ Public prices for us-east-2. Check them on the day you start.
 | -------------------- | ------------------------------- |
 | Server, `c8g.xlarge` | About $116. The bots share it   |
 | Public IPv4 address  | About $3.65                     |
-| Disk, 30 GB `gp3`    | About $2.40                     |
+| Disk, 230 GB `gp3`   | About $18.40                    |
 | Bucket, first month  | About $0.023 for each GB stored |
 | Bucket, after that   | About $0.004 for each GB stored |
 
@@ -49,9 +49,9 @@ bills at least 90 days in that class. Download old files once and read them from
 instead of from the bucket again and again. Files under 1 MB and the trial do not
 move.
 
-At about 160 MB an hour, a month adds about 115 GB. That is about $2.65 for its
-first month and $0.46 for each month after. That was with six families, and
-`FAMILIES` in `apps/recorder/src/families.ts` has more now.
+With the sixteen families of `FAMILIES` in `apps/recorder/src/families.ts` a day is 6 to 7 GB,
+about 200 GB a month. That is about $4.60 for its first month and $0.80 for each month after.
+`docs/recorded-data.md` has the sizes and the costs of everything that ktrader stores.
 
 The health report is about 43,000 small writes to the Blob store a month. At
 Vercel's price of $5 a million that is about $0.22.
@@ -89,6 +89,43 @@ goes to `MORE_FAMILIES`.
 While the line is there, an update that changes a name in `src/families.ts` does not
 reach the list: run steps 3 and 4 again. `ktrader-recorder trial` and
 `ktrader-recorder live` write the file anew, without the line.
+
+## The disk
+
+The running hour lies on the disk uncompressed, in `live/wal`: 90 to 100 MB a minute on a
+busy evening, 5 to 6 GB an hour. About 12 minutes after the hour it is packed into about
+400 MB, copied to the bucket and removed. So free space falls for an hour and comes back, and
+that is no leak. What counts is the least of each hour. Recording stops below
+`RECORDER_MIN_FREE_MB`, and the bots on the server use the same disk.
+
+Health warns before that, in `warnings`, which `system_health` shows as a problem: when less
+than `RECORDER_LOW_FREE_MB` (20 GB) is left, or when the least free space of the last hour is so
+much below that of a day before that the disk is full within seven days. `src/room.ts` in
+`apps/recorder` has the rule. A warning does not stop an update.
+
+**Make it larger** while everything runs, without a restart. A disk can grow once in six hours,
+and never shrink. Each 100 GB costs about $8 a month.
+
+```bash
+volume=$(aws ec2 describe-instances --region us-east-2 \
+  --filters Name=tag:Name,Values=ktrader-recorder Name=instance-state-name,Values=running \
+  --query 'Reservations[].Instances[].BlockDeviceMappings[].Ebs.VolumeId' --output text)
+aws ec2 modify-volume --region us-east-2 --volume-id "$volume" --size 430
+```
+
+Then on the server, once the change is at least `optimizing`:
+
+```bash
+lsblk                          # which disk and which part hold /
+sudo growpart /dev/nvme0n1 1
+sudo xfs_growfs /
+df -h /
+```
+
+**Never make it larger through `stack.yaml`.** The disk was grown in the way above, and the template
+still says 30 GB. CloudFormation cannot grow the first disk of a server: a change of
+`BlockDeviceMappings` replaces the server, with an empty disk, and the bots on it stop. So
+leave `VolumeSize` alone, and when a change set lists `Server` with `Replacement: True`, do not run it.
 
 ## The limit
 
