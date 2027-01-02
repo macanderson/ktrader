@@ -34,8 +34,12 @@ const OPEN = [
   "JOURNAL_KEEP_DAYS",
   "JOURNAL_LIMIT_MB",
   "KTRADER_ADDRESS",
+  // The name that an agent signs with.
+  "KTRADER_AGENT",
   "KTRADER_BALANCER",
   "KTRADER_BRANCH",
+  // Where the file of the command lies.
+  "KTRADER_CLI",
   "KTRADER_COMMIT",
   "KTRADER_JOBS",
   "KTRADER_MCP_HOST",

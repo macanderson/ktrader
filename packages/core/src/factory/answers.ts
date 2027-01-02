@@ -1,7 +1,7 @@
 /**
  * What a worker gives back for a ticket: one form for each job (`ANSWERS`), and the rows that code makes of it
  * (`rowsOfAnswer`). A worker never writes those rows itself, so text from papers, the web or a model gets no further than
- * into the fields of a form. An answer that does not fit counts as a failure of its ticket (`answerTicket` in `loop.ts`).
+ * into the fields of a form. An answer that does not fit counts as a failure of its ticket (`answerTicket` in `loop-answer.ts`).
  *
  * The judge has no form: its lines are its answer.
  */
