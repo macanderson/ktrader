@@ -214,6 +214,28 @@ describe("from a finished hour to two copies", () => {
     await archive.stop()
   })
 
+  it("takes a file that was damaged on this machine from the store that has it whole", async () => {
+    const { open, hour, primary, second, dir, clock } = setup()
+    second.down = true
+    const archive = await open()
+    archive.add(hour())
+    await archive.settled()
+    const whole = await primary.read(NAME)
+    expect(whole).not.toBeNull()
+    writeFileSync(join(dir, NAME), "")
+    second.down = false
+    clock.advance(300_000)
+    await archive.settled()
+    expect(await second.read(NAME)).toEqual(whole)
+    expect((await manifestIn(primary))?.files[0]?.copies).toEqual({
+      primary: true,
+      second: true,
+    })
+    expect(archive.status().problems).toEqual([])
+    expect(existsSync(join(dir, NAME))).toBe(false)
+    await archive.stop()
+  })
+
   it("copies later hours and their lists while one file cannot be copied", async () => {
     const { open, hour, primary, second, dir, clock } = setup()
     primary.down = second.down = true

@@ -57,10 +57,12 @@ export const test = watched.extend<{ problems: string[] }>({
       page.on("pageerror", (error) => problems.push(`script: ${error.message}`))
       page.on("requestfailed", (request) => {
         const error = request.failure()?.errorText ?? ""
-        // Next.js cancels the rest of a page answer that it no longer needs.
+        // Ended by the page itself. Next.js cancels the rest of a page answer that it no longer needs,
+        // and the chat ends its connection when it is closed (`close` in `lib/agent/link.ts`).
+        const { pathname, searchParams } = new URL(request.url())
         if (
           error === "net::ERR_ABORTED" &&
-          new URL(request.url()).searchParams.has("_rsc")
+          (searchParams.has("_rsc") || pathname === "/api/agent/chat")
         )
           return
         problems.push(`request failed: ${request.url()} ${error}`)
@@ -179,6 +181,23 @@ export const wordsOf = (page: Page): Promise<string> =>
     for (const clock of copy.querySelectorAll("[role=timer]")) clock.remove()
     return copy.innerText ?? copy.textContent ?? ""
   })
+
+/**
+ * Waits until nothing moves on the page any more. Call it before you measure or photograph
+ * what is in a drawer: it is visible from the first frame on, and slides in for 450 ms more.
+ */
+export const atRest = (page: Page): Promise<unknown> =>
+  page.evaluate(() =>
+    // One that is taken away while it runs rejects, and one that repeats for ever never ends.
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter((one) =>
+          Number.isFinite(one.effect?.getComputedTiming().endTime)
+        )
+        .map(({ finished }) => finished)
+    )
+  )
 
 /**
  * What the accessibility checker finds wrong, one line each. Empty when all is well.

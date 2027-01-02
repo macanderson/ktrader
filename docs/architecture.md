@@ -613,7 +613,8 @@ nothing else. A version that is new in the list gets the last 45 days too.
 
 The saved prices are one a minute. A version that they cannot answer (`savedDaysProblem`
 in `packages/core/src/sim/backtest.ts`) is not followed: the replay would trade it on
-another signal than the bot's. The page then says why it has no test.
+another signal than the bot's. The page then says why it has no test. `isVersionFollowed` in
+`packages/live/src/strategies.ts` answers for the job and the pages whether a version is followed on a series.
 
 All price levels of an hour settle on one number, so an hour counts as one result however
 many levels a rule traded. The hour that ends at 5 PM in New York is left out, because its
@@ -849,21 +850,21 @@ The app is laid out by asset class (crypto, stock indexes), then by contract typ
 contract type its place in every list and a page of its own. No page
 names a series, except for the live odds that only Bitcoin's contracts have (`hasLiveOdds`).
 
-| Page                    | Answers                                                                                    |
-| ----------------------- | ------------------------------------------------------------------------------------------ |
-| `/`                     | How each account does, whether that gets better or worse, and every market being traded    |
-| `/markets`              | Which contract types there are, and who trades each                                        |
-| `/markets/<contract>`   | One contract type: both bots, the live odds, each strategy against its test, newest trades |
-| `/bots`                 | Every bot: its share of the capital, its trades and its profit against the tests           |
-| `/bot`                  | One bot: the profit and loss of its run against the tests, what it does now, its settings  |
-| `/strategies`           | What can be traded, best first in each asset class, and the record of paper and real money |
-| `/strategies/<version>` | One version: every run it took part in, its tests, and its rule                            |
-| `/lab`                  | What the research found: unused results, what runs or waits, the newest, each subject      |
-| `/lab/experiments`      | Every experiment of the registry, newest first, and each on `/lab/experiments/<id>`        |
-| `/lab/changes`          | Every change to the trading, with its reason and what came of it                           |
-| `/lab/strategies`       | The strategies of the code catalog, and the versions of each on `/lab/strategies/<id>`     |
-| `/lab/gaps`             | What the gap scanner finds on paper, and its switch (`docs/gap-scan.md`)                   |
-| `/lab/odds`             | How ktrader makes up its mind, and how good its odds have been                             |
+| Page                    | Answers                                                                                                                   |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `/`                     | How each account does, whether that gets better or worse, and every market being traded                                   |
+| `/markets`              | Which contract types there are, and who trades each                                                                       |
+| `/markets/<contract>`   | One contract type: both bots, the live odds, each strategy against its test, newest trades                                |
+| `/bots`                 | Every bot: its share of the capital, its trades and its profit against the tests                                          |
+| `/bot`                  | One bot: the profit and loss of its run against the tests, what it does now, its settings                                 |
+| `/strategies`           | What can be traded, best first in each asset class, and the record of paper and real money                                |
+| `/strategies/<version>` | One version: every run it took part in, its tests, and its rule                                                           |
+| `/lab`                  | What the research found: unused results, what runs or waits, the newest, each subject                                     |
+| `/lab/experiments`      | Every experiment of the registry, newest first, and each on `/lab/experiments/<id>`. `/lab/experiments/new` registers one |
+| `/lab/changes`          | Every change to the trading, with its reason and what came of it                                                          |
+| `/lab/strategies`       | The strategies, and on `/lab/strategies/<id>` each version, what is new in it, and its tests                              |
+| `/lab/gaps`             | What the gap scanner finds on paper, and its switch (`docs/gap-scan.md`)                                                  |
+| `/lab/odds`             | How ktrader makes up its mind, and how good its odds have been                                                            |
 
 `contractPath` in `apps/web/app/trading/contracts.ts` makes the address, such as
 `/markets/btc-updown-15`. `/levels` leads to the page that took its place.

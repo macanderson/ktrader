@@ -14,6 +14,7 @@
  * 10. /api/cron/shepherd
  * 11. /api/cron/history, /api/cron/archive and /api/cron/nights
  * 12. /api/cron/underlying-values
+ * 13. /api/cron/search
  *
  * A new route gets a line in `ROUTES` and a part of its own. When each route starts:
  * `vercel.test.ts`. What a job does: the test beside it in `packages/live/src/jobs`.
@@ -43,6 +44,7 @@ import type { WatchDid } from "@ktrader/live/jobs/watch"
 import { readCandidateTests } from "@ktrader/live/candidate-tests"
 import { readGapSigns } from "@ktrader/live/gap-signs"
 import type { Hub } from "@ktrader/live/hub"
+import type { SearchDid } from "@ktrader/live/search/loop"
 import { rememberNights } from "@ktrader/live/nights"
 import type * as OpenHubModule from "@ktrader/live/open-hub"
 import { addSignals, windowTicker } from "@ktrader/live/testing/bot-log"
@@ -86,6 +88,7 @@ const ROUTES: Record<string, () => Promise<{ GET: Handler }>> = {
   candidates: () => import("./candidates/route"),
   shepherd: () => import("./shepherd/route"),
   "underlying-values": () => import("./underlying-values/route"),
+  search: () => import("./search/route"),
 }
 
 /** Knows nothing but how to say hello. */
@@ -555,5 +558,17 @@ describe("GET /api/cron/underlying-values", () => {
     expect(JSON.parse(new TextDecoder().decode(lease?.body))).toMatchObject({
       until: 0,
     })
+  })
+})
+
+describe("GET /api/cron/search", () => {
+  it("leaves the search alone until somebody turns it on", async () => {
+    const store = blobLike()
+    connect(store)
+    const { status, report } = await call<SearchDid>("search")
+    expect(status).toBe(200)
+    expect(report.did).toMatchObject({ state: "off", scored: 0 })
+    expect(report.left).toBeNull()
+    expect(await store.read("search/state.json")).toBeNull()
   })
 })

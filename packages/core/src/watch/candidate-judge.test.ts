@@ -9,8 +9,9 @@
  *  7. "one idea in other words": `isSameIdea`, `repeatsAmong`, `ideasFoundBefore`, and
  *     what a rule that is entered many times does to the bars.
  *  8. "how far a candidate is on its way to its place": `wayToItsPlace`.
- *  9. "the tests as the second witness of the list": `judgedListProblem`.
- * 10. "a search among rules that share every result, judged moment by moment": who
+ *  9. "the day on which a candidate is dropped": `candidateDropsAt`, `dropOverdue`.
+ * 10. "the tests as the second witness of the list": `judgedListProblem`.
+ * 11. "a search among rules that share every result, judged moment by moment": who
  *     earns a place when most rules of a search have no edge.
  */
 import { describe, expect, it } from "vitest"
@@ -30,7 +31,10 @@ import {
   startCandidateTest,
 } from "./candidate"
 import {
+  CANDIDATE_DAYS,
+  candidateDropsAt,
   countsInRound,
+  dropOverdue,
   evidenceOfRound,
   FEE_ROOM,
   findsAmong,
@@ -106,8 +110,8 @@ const testWith = (wealth: number) =>
 const testAt = (wealth: number) => ({ parts: [wealth], seen: 1, refused: 0 })
 
 describe("the name of this judge", () => {
-  it("is j2", () => {
-    expect(JUDGE_FORM).toBe("j2")
+  it("is j3, for a judge that drops a candidate after 365 days", () => {
+    expect([JUDGE_FORM, CANDIDATE_DAYS]).toEqual(["j3", 365])
   })
 })
 
@@ -895,6 +899,57 @@ describe("how far a candidate is on its way to its place", () => {
     expect(wayToItsPlace({ ...rich, place: 1 }, 0, 0)).toBe(0)
     expect(wayToItsPlace({ ...rich, place: 1 }, 0, Number.NaN)).toBe(0)
     expect(wayToItsPlace({ ...rich, place: 1 }, -1, ACCEPTED)).toBe(0)
+  })
+})
+
+describe("the day on which a candidate is dropped", () => {
+  const DROPS = candidateDropsAt(ENTRY)
+
+  it("is the first midnight UTC that leaves it its whole time", () => {
+    // Its markets count from noon on 4 January 2027.
+    expect(DROPS).toBe(Date.UTC(2028, 0, 5))
+    const midnight = Date.UTC(2027, 0, 18)
+    expect(candidateDropsAt(midnight)).toBe(Date.UTC(2028, 0, 18))
+    expect(candidateDropsAt(midnight + 1)).toBe(Date.UTC(2028, 0, 19))
+  })
+
+  it("ends the test of one without a place on that day and not before, and keeps its numbers", () => {
+    const one = candidate(1, { last: CLOSE, test: testWith(6) })
+    expect(dropOverdue([one], DROPS - 1, () => DROPS)).toEqual([one])
+    expect(dropOverdue([one], DROPS, () => DROPS)).toEqual([
+      { ...one, stopped: { ts: DROPS, why: "time_over" } },
+    ])
+  })
+
+  it("leaves alone who has earned a place, who was ended before and who still has time", () => {
+    const earned = candidate(1, {
+      earned: { ts: CLOSE, found: 0, isNew: true, wealth: 31, bar: 27 },
+    })
+    const ended = candidate(2, { stopped: { ts: CLOSE, why: "below_least" } })
+    const all = [earned, ended, candidate(3)]
+    const dropsAt = (place: number): number => (place === 3 ? DROPS + 1 : DROPS)
+    expect(dropOverdue(all, DROPS, dropsAt)).toEqual(all)
+  })
+
+  it("lets the dropped one take no round and earn no place, and moves no other's bar", () => {
+    const others = [candidate(2), candidate(3)]
+    const [dropped, ...rest] = dropOverdue(
+      [candidate(1, { test: testWith(1e6) }), ...others],
+      DROPS,
+      (place) => (place === 1 ? DROPS : Infinity)
+    )
+    if (!dropped) throw new Error("The candidate is gone.")
+    expect(rest).toEqual(others)
+    expect(countsInRound(dropped, DROPS)).toBe(false)
+    const after = judgeMoment(
+      [dropped, ...rest],
+      even(1, 2, 3),
+      DROPS + 15 * MINUTE,
+      ACCEPTED,
+      NO_REPEATS
+    )
+    expect(after[0]).toEqual(dropped)
+    expect(findsAmong(after)).toEqual([])
   })
 })
 

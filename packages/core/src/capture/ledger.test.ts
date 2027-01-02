@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest"
 
 import { SIGNAL_GENESIS } from "../bot"
 import type { SignalEntry, SignalLine } from "../bot"
+import { SHORT_OF_CASH } from "../engine"
 import type { Ending } from "../market"
 import type { LedgerFill, LedgerTrade } from "../records/run-ledger"
 import { TURN_OUTCOMES } from "../records/turn-counts"
@@ -374,6 +375,108 @@ describe("captureLedger", () => {
   })
 })
 
+describe("how long the orders took", () => {
+  type OrderLine = Extract<SignalLine, { kind: "order" }>
+  /** How the order of `line(n)` ended, `ms` after it was sent. Its times are made up. */
+  const end = (
+    n: number,
+    ms: number,
+    over: Partial<OrderLine> = {}
+  ): SignalLine => {
+    const sentTs = minute(n) + 2_010
+    return {
+      ...{ kind: "order", ts: sentTs + ms, signal: n, filledQty: 0 },
+      ...{ clientId: `${RUN}-${TICKER}-${n}`, status: "canceled", error: null },
+      times: {
+        ...{ indexTs: sentTs - 700, indexHeardTs: sentTs - 400 },
+        ...{ sentTs, answeredTs: sentTs + ms },
+      },
+      ...over,
+    }
+  }
+  const delay = (orderToAnswerMs: number) => ({
+    ...{ tickToOrderMs: 700, heardToOrderMs: 400, orderToAnswerMs },
+  })
+
+  it("stands on each signal, and beside each other for what was taken and what was too slow", () => {
+    const made = ledger([
+      run({
+        signals: chained([
+          ...[line(1), end(1, 20, { status: "filled" })],
+          ...[line(2), end(2, 300)],
+          // An older bot wrote no times.
+          ...[line(3), end(3, 50, { times: undefined })],
+        ]),
+        fills: [fillOf(1)],
+      }),
+    ])
+    expectWhole(made)
+    expect(made.list.slice(0, 4)).toMatchObject([
+      { cause: null, delays: [delay(20)] },
+      { cause: "too_slow", delays: [delay(300)] },
+      { cause: "too_slow", delays: [] },
+      { cause: "not_watched", delays: [] },
+    ])
+    expect(made.delays).toMatchObject({
+      taken: { timed: 1, orderToAnswer: { orders: 1, middleMs: 20 } },
+      tooSlow: { timed: 1, orderToAnswer: { orders: 1, middleMs: 300 } },
+    })
+  })
+
+  /** A bid of `line(1)` and, five seconds later, the order for the rest. */
+  const bidThenRest = (
+    ...[ofBid, ofRest]: [Partial<OrderLine>, Partial<OrderLine>]
+  ): SignalEntry[] => {
+    const [bid, rest] = [line(1), line(1)]
+    if (bid.kind !== "signal" || rest.kind !== "signal") throw new Error("Two.")
+    if (!bid.order || !rest.order) throw new Error("Both left.")
+    return chained([
+      { ...bid, order: { ...bid.order, price: 48 * CENT } },
+      end(1, 20, ofBid),
+      {
+        ...{ ...rest, ts: rest.ts + 5_000 },
+        order: { ...rest.order, clientId: "rest" },
+      },
+      end(1, 100, { ...ofRest, clientId: "rest" }),
+    ])
+  }
+
+  it("is that of the order for the rest, which also says why nothing was bought after a bid", () => {
+    const made = ledger([run({ signals: bidThenRest({}, {}) })])
+    expect(made.list[0]).toMatchObject({
+      ...{ ts: minute(1), cause: "too_slow", delays: [delay(100)] },
+    })
+  })
+
+  it("has every order that bought, and none that did not", () => {
+    const filled = { status: "filled" } as const
+    const rest = { ...fillOf(1), clientId: "rest" }
+    const both = ledger([
+      run({
+        signals: bidThenRest({}, filled),
+        fills: [fillOf(1, 48), rest],
+      }),
+    ])
+    expect(both.list[0]).toMatchObject({
+      ...{ cause: null, delays: [delay(20), delay(100)] },
+    })
+    expect(both.delays).toMatchObject({
+      taken: { timed: 2, orderToAnswer: { orders: 2, slowMs: 100 } },
+      tooSlow: { timed: 0 },
+    })
+    const bidOnly = ledger([
+      run({ signals: bidThenRest({}, {}), fills: [fillOf(1, 48)] }),
+    ])
+    expect(bidOnly.list[0]).toMatchObject({ cause: null, delays: [delay(20)] })
+    const restOnly = ledger([
+      run({ signals: bidThenRest({}, filled), fills: [rest] }),
+    ])
+    expect(restOnly.list[0]).toMatchObject({
+      ...{ cause: null, delays: [delay(100)] },
+    })
+  })
+})
+
 describe("the cause", () => {
   it("is one of six for every reason that the bot has", () => {
     for (const outcome of TURN_OUTCOMES)
@@ -401,5 +504,33 @@ describe("the cause", () => {
     expect(
       causeOfLine({ ...told, order: { ...order, price: 49 * CENT } })
     ).toBe("not_filled")
+  })
+
+  it("is read off how an order was turned down, whatever was on offer", () => {
+    const told = line(1)
+    if (told.kind !== "signal" || !told.order) throw new Error("A signal.")
+    const overTs = told.order.expiresTs ?? 0
+    const turnedDown = (error: string, ts: number, answeredTs?: number) =>
+      causeOfLine(told, undefined, {
+        ...{ ts, status: "rejected", error },
+        ...(answeredTs !== undefined && {
+          times: { sentTs: told.ts, answeredTs },
+        }),
+      })
+    expect(turnedDown("Trading is paused.", told.ts + 30)).toBe("not_filled")
+    expect(turnedDown(`${SHORT_OF_CASH} 400`, told.ts + 30)).toBe("no_cash")
+    expect(turnedDown("It expired.", overTs)).toBe("too_slow")
+    // The bot gives it up a second before its time is over, because it could not get it out.
+    const neverSent = (why: string) =>
+      turnedDown(`It was never sent: ${why}.`, overTs - 1_000)
+    expect(neverSent("the log could not be written in time")).toBe("too_slow")
+    expect(neverSent("its run had ended")).toBe("not_filled")
+    // The line can be written later than the answer came.
+    expect(turnedDown("Paused.", overTs, overTs - 1)).toBe("not_filled")
+    expect(
+      causeOfLine(told, undefined, {
+        ...{ ts: overTs, status: "canceled", error: null },
+      })
+    ).toBe("too_slow")
   })
 })

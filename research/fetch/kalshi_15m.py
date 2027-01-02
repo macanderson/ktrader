@@ -435,23 +435,31 @@ class Paths:
 # --------------------------------------------------------------------------------------
 
 
+def whole_lines(path: Path) -> list[str]:
+    """The lines of a file that only grows.  A last line that a kill cut off is taken out, or the next one would be glued to it."""
+    if not path.exists():
+        return []
+    raw = path.read_bytes()
+    end = raw.rfind(b"\n") + 1
+    if end < len(raw):
+        os.truncate(path, end)
+    return raw[:end].decode().splitlines()
+
+
 class MarketStore:
     """Append-only JSONL checkpoint of slimmed market rows, de-duplicated by ticker."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
         self.rows: dict[str, dict[str, Any]] = {}
-        if path.exists():
-            with path.open() as handle:
-                for line in handle:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        row = json.loads(line)
-                    except json.JSONDecodeError:  # torn last line after a crash
-                        continue
-                    self._merge(row)
+        for line in whole_lines(path):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:  # glued to a torn line by a version before `whole_lines`
+                continue
+            self._merge(row)
 
     def _merge(self, row: dict[str, Any]) -> bool:
         """Keep ``row`` unless a live-tier row for the same ticker is already stored."""

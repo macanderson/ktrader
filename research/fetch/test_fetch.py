@@ -28,6 +28,7 @@ import kalshi_trades  # noqa: E402
 import ladders  # noqa: E402
 import near_ladder  # noqa: E402
 import official_index  # noqa: E402
+import quotes  # noqa: E402
 import spot  # noqa: E402
 import trade_sample  # noqa: E402
 import window_tapes  # noqa: E402
@@ -202,6 +203,8 @@ def test_the_repeated_hour_of_the_clock_change_has_a_name_of_its_own() -> None:
     assert official_index.ticker("ZEC", second) == "KXZEC15M-26NOV010100EST"
     assert kalshi_hourly.hourly_event_ticker("KXBTCD", int(first.timestamp())) == "KXBTCD-26NOV0101"
     assert kalshi_hourly.hourly_event_ticker("KXBTCD", int(second.timestamp())) == "KXBTCD-26NOV0101EST"
+    assert kalshi_hourly.ticker_close_time("BTCD-26NOV0101") == first
+    assert kalshi_hourly.ticker_close_time("BTCD-26NOV0101EST") == second
 
 
 class Listing:
@@ -275,6 +278,49 @@ def test_a_broken_off_refresh_of_a_window_list_leaves_no_hole(tmp_path: Path) ->
         run()
     api.grow(10)
     assert run() == 10
+
+
+@pytest.mark.parametrize("keep", range(0, 7))
+def test_a_kill_while_a_list_is_written_leaves_no_hole(tmp_path: Path, keep: int) -> None:
+    """The refresh adds 6 markets in one write. The kill comes after ``keep`` of their lines and a half."""
+    api, raw = Listing(4), tmp_path / "_S_raw.jsonl"
+
+    def run() -> int:
+        window_quotes.list_markets(api, "S", tmp_path)
+        return len(pd.read_parquet(tmp_path / "S_markets.parquet"))
+
+    assert run() == 4
+    api.grow(10)
+    assert run() == 10
+    lines = raw.read_text().splitlines(keepends=True)
+    raw.write_text("".join(lines[: 4 + keep]) + (lines[4 + keep][:20] if keep < 6 else ""))
+    for _ in range(2):  # the second run reads what the first one wrote behind the cut
+        api.grow(10)
+        assert run() == 10
+
+
+def test_a_line_behind_a_torn_one_is_kept(tmp_path: Path) -> None:
+    path = tmp_path / "raw.jsonl"
+    path.write_text('{"ticker": "S-1", "source": "live"}\n{"ticker": "S-')
+    kalshi_15m.MarketStore(path).add([{"ticker": "S-2"}], "live")
+    assert set(kalshi_15m.MarketStore(path).rows) == {"S-1", "S-2"}
+
+
+def test_windows_whose_part_was_written_without_the_ledger_are_not_fetched_again(tmp_path: Path) -> None:
+    def part(number: int, *tickers: str) -> None:
+        rows = [quotes.candle_row(t, {"end_period_ts": 60 * i}) for t in tickers for i in (1, 2)]
+        quotes.atomic_write_parquet(quotes.rows_to_frame(rows), tmp_path / f"part-{number:05d}.parquet")
+
+    assert quotes.fetched(tmp_path) == set()
+    part(1, "A", "B")
+    (tmp_path / "ledger.jsonl").write_text('{"ticker": "A", "n": 2}\n{"ticker": "B", "n": 2}\n{"ticker": "EMPTY", "n": 0}\n')
+    part(2, "C", "D")
+    with (tmp_path / "ledger.jsonl").open("a") as ledger:
+        ledger.write('{"ticker": "C", "n": 2}\n{"tick')
+    for _ in range(2):
+        assert quotes.fetched(tmp_path) == {"A", "B", "EMPTY", "C", "D"}
+    lines = [json.loads(line) for line in (tmp_path / "ledger.jsonl").read_text().splitlines()]
+    assert lines[-1] == {"ticker": "D", "n": 2} and len(lines) == 5
 
 
 def ladder_options(tmp_path: Path, **more: object) -> argparse.Namespace:

@@ -332,7 +332,7 @@ experiment holds a question, and many trials can belong to one.
 | `experiment_read`          | One experiment, whole, with its readings, steps and strategies                                  |
 | `experiment_register`      | Writes one down with its plan as `planned`, and names the nearest ones to it                    |
 | `experiment_plan_revise`   | Changes the plan, until the first reading                                                       |
-| `experiment_steps_set`     | Writes the steps and marks them as done                                                         |
+| `experiment_steps_set`     | Writes the steps, adds some at the end, and marks them as done                                  |
 | `experiment_run_start`     | Runs its study on GitHub, and links the run                                                     |
 | `experiment_reading_add`   | Adds one measured number                                                                        |
 | `experiment_record_result` | Changes how one stands: status, verdict, result, growth, luck, what followed, links, strategies |
@@ -457,18 +457,23 @@ beside `handlers.ts` do the work, with `experiments-import.ts` for the old recor
 
 A strategy is a bet, and its versions are the rules that make it (`packages/core/src/strategy/record.ts`).
 
-| Capability                 | What it does                                                                                       |
-| -------------------------- | -------------------------------------------------------------------------------------------------- |
-| `strategy_history_read`    | Every strategy in a line, or one with its versions, the experiments beside each and what each made |
-| `strategy_register`        | Adds a strategy                                                                                    |
-| `strategy_version_add`     | Adds a version. A body that cannot trade is refused with each bad field by name                    |
-| `strategy_version_publish` | Lets a version be chosen. It changes no bot                                                        |
-| `strategy_retire`          | Withdraws a version (`above-98@2`), or retires the strategy (`above-98`)                           |
+| Capability                 | What it does                                                                                              |
+| -------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `strategy_history_read`    | Every strategy in a line, or one with its versions, what is new in each, its experiments and what it made |
+| `strategy_register`        | Adds a strategy                                                                                           |
+| `strategy_version_add`     | Adds a version. A body that cannot trade is refused with each bad field by name                           |
+| `strategy_version_publish` | Lets a version be chosen. It changes no bot                                                               |
+| `strategy_retire`          | Withdraws a version (`above-98@2`), or retires the strategy (`above-98`)                                  |
 
 Only `bot_assign_strategy` and its kin change what a bot trades, and they go by the refs of `strategies_list`. Results are not
 stored with a version: they are found by the hash of its body, so a version and a rule of the code catalog that
 trade the same show the same. `experiment_record_result` links an experiment to versions with `strategies`, and
 `strategy_version_add` with `experimentId`. `strategy-records.ts` and `strategy-history.ts` do the work.
+
+The strategies of the code catalog come into the store by themselves, an hour after they are live, with the same ids, numbers
+and hashes (`takeStrategyCatalog` in `packages/db/src/strategy-catalog.ts`, called by the track job). Bots trade the catalog.
+So a version that an agent adds to a strategy of the catalog takes a number that the code then has to skip: where the two
+hold another rule under one id, the job's report and the page `/lab/strategies/<id>` say so, and bots trade the one of the code.
 
 ## The Lab
 
@@ -476,18 +481,28 @@ The Lab is the one home of the research (`docs/adr/0015-experiments-live-in-the-
 Each page reads through the function of a capability, so an agent sees the same, except what rests on
 the sealed weeks:
 
-| Page                    | Capability         | Function          |
-| ----------------------- | ------------------ | ----------------- |
-| `/lab`                  | `lab_overview`     | `overviewOf`      |
-| `/lab/experiments`      | `experiments_list` | `experimentsPage` |
-| `/lab/experiments/<id>` | `experiment_read`  | `experimentWith`  |
-| `/lab/changes`          | `changes_list`     | `readChangeLog`   |
-| `/lab/gaps`             | `gap_scan_read`    | `gapScanOf`       |
+| Page                    | Capability         | Function            |
+| ----------------------- | ------------------ | ------------------- |
+| `/lab`                  | `lab_overview`     | `overviewOf`        |
+| `/lab/experiments`      | `experiments_list` | `experimentsPage`   |
+| `/lab/experiments/<id>` | `experiment_read`  | `experimentWith`    |
+| `/lab/search`           | `search_read`      | `readSearch`        |
+| `/lab/changes`          | `changes_list`     | `readChangeLog`     |
+| `/lab/strategies`       | `strategy_catalog` | `readLabStrategies` |
+| `/lab/strategies/<id>`  | `strategy_catalog` | `readLabStrategy`   |
+| `/lab/gaps`             | `gap_scan_read`    | `gapScanOf`         |
+
+The forms of the Lab ask for the same capabilities as an agent, by `/api/capabilities/<name>`, and the log of changes has them
+with the agent `lab-page`: `/lab/experiments/new` registers, and the page of an experiment starts a coding session or its study,
+changes the plan, adds steps and readings, writes down how it ends and links a version. In place of a refusal for agents a
+person reads the line of `refusals.ts` with its reason. `lib/lab/experiments/edit/fields.ts`
+has the fields, `commands.ts` beside it makes the input, and its test sends it to the real capabilities. So the seal binds the
+forms too: how an experiment on the sealed weeks ends cannot be written down there before the January test.
 
 `/lab/gaps` shows the gap scanner, which trades on paper alone, and `gap_scan_switch` switches it on and off
 (docs/gap-scan.md). `system_health` tells under `jobs.gapScan` whether it does what its switch says.
 
-`lib/lab/experiments/load.ts` calls them for the pages, and `lib/lab/gaps/load.ts` for the last one. `?practice` shows made-up data
+`lib/lab/experiments/load.ts`, `lib/lab/search/load.ts` and `lib/lab/gaps/load.ts` call them for the pages. `?practice` shows made-up data
 (`lib/lab/experiments/practice.ts`). The addresses below `/research` lead here for good (`next.config.ts`).
 
 **Why, and what was expected.** An agent gives `reason` and `expected` with every change to a bot, a

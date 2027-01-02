@@ -22,6 +22,7 @@ import { marketReaders } from "./market"
 import { positionReaders } from "./positions"
 import { readRecord } from "./record-read"
 import { recordReaders } from "./records"
+import { searchChanges, searchReaders } from "./search"
 import { readShepherd } from "./shepherd"
 import { sessionChanges, sessionReaders } from "./sessions"
 import { statementReaders } from "./statement"
@@ -42,6 +43,7 @@ export const READERS: Readers = {
   ...candidateReaders,
   ...experimentReaders,
   lab_overview: readOverview,
+  ...searchReaders,
   gap_scan_read: readGapScan,
   ...changeReaders,
   ...codingReaders,
@@ -65,6 +67,7 @@ export const CHANGES: Changes = {
   ...readingChanges,
   ...runChanges,
   ...strategyRecordChanges,
+  ...searchChanges,
   ...codingChanges,
   ...sessionChanges,
   ...issueChanges,
