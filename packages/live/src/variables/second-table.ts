@@ -71,6 +71,12 @@ export interface SecondTableOptions {
    */
   from: number
   until: number
+  /**
+   * When the rows begin of all but the contracts' own facts and their minutes, in ms: the start of the warm-up. Those two
+   * begin long before it, and what they say is only taken in until then (`startTs` of `createSeconds`). Left out, every
+   * second from the first row on is worked out: the same table, after a month of seconds that nobody wants.
+   */
+  startTs?: number
   /** The tallies of earlier days. Without them the numbers have no past to be read against. */
   tallies: readonly DayTally[]
   /**
@@ -92,7 +98,7 @@ export interface SecondTableResult {
 
 export async function fillSecondTable(
   rows: Iterable<LakeRow> | AsyncIterable<LakeRow>,
-  { registry, from, until, tallies, late, write }: SecondTableOptions
+  { registry, from, until, startTs, tallies, late, write }: SecondTableOptions
 ): Promise<SecondTableResult> {
   // Half a day would pass for a quiet one in everything that is measured against it.
   if (from % DAY_MS !== 0 || until % DAY_MS !== 0 || until <= from)
@@ -113,6 +119,7 @@ export async function fillSecondTable(
   const seconds: Seconds = createSeconds({
     registry,
     closeOf,
+    startTs,
     makesTallies: late === undefined,
     tallies(asset) {
       if (late) return saved.get(asset) ?? []
@@ -146,7 +153,7 @@ export async function fillSecondTable(
     for (const event of read(row)) {
       if (event.seenTs < last)
         throw new Error(
-          `The rows are not sorted by recv_ns: ${event.seenTs} ms comes after ${last} ms.`
+          `The rows are not sorted by recv_ns, and bars by when they were known (arrivedNs): ${event.seenTs} ms comes after ${last} ms.`
         )
       last = event.seenTs
       if (last > until) continue
