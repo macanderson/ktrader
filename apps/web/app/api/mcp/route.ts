@@ -2,7 +2,7 @@ import { agentOfRequest } from "../../../server/capabilities/agent-name"
 import { answerMcp, logMcpStop } from "../../../server/capabilities/mcp"
 import { mcpOften } from "../../../server/capabilities/often"
 import { openTools } from "../../../server/capabilities/tools"
-import { route } from "../../../server/http"
+import { MOST_CAPABILITY_BYTES, route } from "../../../server/http"
 
 /** A backtest over many days takes the longest, also as a job: that goes on in the function that answered. */
 export const maxDuration = 800
@@ -12,6 +12,7 @@ export const POST = route(
   {
     feature: "signed_in",
     changes: true,
+    mostBytes: MOST_CAPABILITY_BYTES,
     programs: "mcp",
     limit: { by: mcpOften },
     onStop: logMcpStop,
