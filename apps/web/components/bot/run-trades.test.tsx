@@ -41,3 +41,12 @@ it("says that it is not known where the log does not tell", () => {
   expect(text.match(/Coin at the buy/g)).toHaveLength(1)
   expect(text).toContain("Not known")
 })
+
+it("shows the trades of a backend that is older than this page", () => {
+  // It sends neither the coin's price nor the strike: `docs/web-on-aws.md`, "New versions".
+  const { spot, strike, gap, ...older } = trade({})
+  expect([spot, strike, gap]).toEqual([null, null, null])
+  const text = shown([older as LedgerTrade])
+  expect(text).toContain("10 at 54¢")
+  expect(text).toContain("Not known")
+})
