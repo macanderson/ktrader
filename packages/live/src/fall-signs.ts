@@ -1,8 +1,8 @@
 /**
  * The sign of the watch that goes by how far the gap to the price fell
  * (`@ktrader/core/watch/fall-sign`): which series have one, how each is set, and the
- * document that keeps it. It reads the days that the gap sign of the same series has taken, so it reads no
- * market of its own, and begins where that one does.
+ * document that keeps it. It reads the days that the gap sign of the same series has taken,
+ * so it reads no market of its own, and begins where that one does.
  *
  * **It is on trial.** It is shown, and sends no message and wakes nobody, for as long as the gap
  * sign stands in its test. On the day on which that one fails, this one takes its
@@ -69,7 +69,8 @@ export interface FallSignPlan {
 /**
  * The fall signs beside these gap signs.
  *
- * @param years Once in so many years each of them may ring by mistake. Between two columns the line of the higher one holds, and above the last nobody has counted.
+ * @param years Once in so many years each of them may ring by mistake. Between two columns
+ *   the line of the higher one holds, and above the last nobody has counted: none then.
  */
 export const fallSignsOf = (
   gaps: readonly GapSignPlan[],
@@ -201,7 +202,10 @@ export function takeFallDays(
   }, before)
 }
 
-/** Gives each sign the days that the gap signs have taken since. The same days give the same document, so two runs at once do no harm. */
+/**
+ * Gives each sign the days that the gap signs have taken since. The same days give the same
+ * document, so two runs at once do no harm.
+ */
 export async function feedFallSigns(
   store: DocumentStore,
   plans: readonly FallSignPlan[]
