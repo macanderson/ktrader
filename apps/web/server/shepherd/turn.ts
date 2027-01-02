@@ -76,6 +76,12 @@ const NOT_FOR_IT: readonly string[] = [
   "issue_create",
   "issue_update",
   "issue_comment",
+  // `askedProblem` refuses it these anyway: nobody has asked.
+  "user_add",
+  "user_invite_again",
+  "user_rename",
+  "user_switch_off",
+  "user_switch_on",
 ]
 
 const TOOLS: readonly Tool[] = listAll()

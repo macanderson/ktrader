@@ -29,6 +29,7 @@ import { strategyReaders } from "./strategies"
 import { strategyHistoryReaders } from "./strategy-history"
 import { strategyRecordChanges } from "./strategy-records"
 import { underlyingReaders } from "./underlyings"
+import { userChanges, userReaders } from "./users"
 import { webReaders } from "./web"
 
 export const READERS: Readers = {
@@ -50,6 +51,7 @@ export const READERS: Readers = {
   ...botListReaders,
   arxiv_search: searchArxiv,
   ...webReaders,
+  ...userReaders,
   ...underlyingReaders,
   chart_draw: buildChart,
   shepherd_read: readShepherd,
@@ -70,4 +72,5 @@ export const CHANGES: Changes = {
   ...issueChanges,
   ...botListChanges,
   ...gapScanChanges,
+  ...userChanges,
 }

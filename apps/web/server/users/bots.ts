@@ -3,13 +3,14 @@ import { inUse } from "@ktrader/core/bots/list"
 import {
   type BotOwner,
   type DocumentStore,
-  noteCommands,
   ownerOfBot,
   readBotControl,
   readBotList,
   stopBot,
   type Viewer,
 } from "@ktrader/db"
+
+import { noteCommands } from "@ktrader/db/bot-list"
 
 import { recordCommand, recordOutcome } from "../../app/api/bot/audit"
 import type { CommandEntry } from "../../app/bot/api"

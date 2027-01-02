@@ -277,25 +277,60 @@ const tenantOfUser = ({ accountId, userId }: Row): Viewer => ({
   role: "member",
 })
 
-async function switchOff(
+/** Bots of theirs trade, or nobody can tell, and the super user has not chosen what happens with them. */
+function askAboutBots(
+  name: string,
+  bots: readonly { name: string }[] | null
+): Answer<never> {
+  if (bots === null)
+    return no(
+      409,
+      "bots_trade",
+      `Whether bots of ${name} trade right now could not be read. Choose whether they stop.`
+    )
+  const names = bots.map((bot) => bot.name).join(", ")
+  return no(
+    409,
+    "bots_trade",
+    bots.length === 1
+      ? `${name} has a bot that trades right now: ${names}. Choose whether it stops.`
+      : `${name} has ${bots.length} bots that trade right now: ${names}. Choose whether they stop.`
+  )
+}
+
+/** What keeps somebody from being switched off, without doing it. Null when nothing does. */
+export async function botsProblem(
   tools: UserTools,
-  { id, bots: then }: { id: string; bots?: BotsThen }
-): Promise<Answer<Said>> {
+  id: string,
+  then: BotsThen | undefined
+): Promise<Answer<never> | null> {
+  const read = await readSwitchOff(tools, id)
+  if (!read.ok) return read
+  const { bots, user } = read.value
+  return then === undefined && bots?.length !== 0
+    ? askAboutBots(fullName(user), bots)
+    : null
+}
+
+async function readSwitchOff(tools: UserTools, id: string) {
   const user = await findUser(tools, id)
   if (!user) return NO_SUCH_USER
   if (user.state !== "active")
     return no(409, "switched_off", "This user is switched off already.")
-  const name = fullName(user)
   const store = tools.storeOf(tenantOfUser(user))
   const bots = await tradingBotsOf(store, tenantOfUser(user))
-  if (then === undefined && (bots === null || bots.length > 0))
-    return no(
-      409,
-      "bots_trade",
-      bots === null
-        ? `Whether bots of ${name} trade right now could not be read. Choose whether they stop.`
-        : `${name} has ${bots.length === 1 ? "a bot that trades" : `${bots.length} bots that trade`} right now: ${bots.map((bot) => bot.name).join(", ")}. Choose whether ${bots.length === 1 ? "it stops" : "they stop"}.`
-    )
+  return { ok: true as const, value: { user, store, bots } }
+}
+
+async function switchOff(
+  tools: UserTools,
+  { id, bots: then }: { id: string; bots?: BotsThen }
+): Promise<Answer<Said>> {
+  const read = await readSwitchOff(tools, id)
+  if (!read.ok) return read
+  const { user, store, bots } = read.value
+  const name = fullName(user)
+  if (then === undefined && bots?.length !== 0) return askAboutBots(name, bots)
   await tools.asOperator("switch a user off", async (scope) => {
     await setAccountState(scope, user.accountId, "suspended")
     await endSessions(scope, user, tools.now())
