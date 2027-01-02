@@ -179,7 +179,7 @@ it("counts nothing that rests on the bots while their list cannot be read", asyn
     const { read, states, trades } = await counted()
     expect(read.unread).toEqual(unread("real_bots", "paper_bots"))
     expect(read.problems).toEqual([
-      "The list of bots could not be read, so only the two bots from before the list are shown by name here. What the other bots traded is still in the results. Load the page again in a minute.",
+      "The list of bots could not be read, so only the two bots from before the list are shown by name here. What the other bots traded stands without their names. Load the page again in a minute.",
     ])
     // As it says: what this one traded is there, and its name is not.
     expect(legOf(read, ON_PAPER, SOLANA)).toMatchObject({

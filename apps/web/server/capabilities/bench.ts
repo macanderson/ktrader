@@ -75,7 +75,7 @@ export interface BenchLegTold {
   expected:
     | (BenchMade & { from: BenchExpected["from"]; tradesADay: number | null })
     | null
-  /** What bots made with it. Null where no trade of theirs is on record, and while `unread` names the trades. */
+  /** What bots made with it. Null where none of their trades was read. While `unread` names the trades, some may be missing from it. */
   arrived: Record<BotSide, BenchMade | null>
 }
 

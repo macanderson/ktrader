@@ -36,7 +36,7 @@ export const TELLS_OF_SEALED = `This rule took a round after markets began to co
 
 /** Said beside the tests from the first day on that could tell how a sealed candidate stands. */
 export const BARS_TELL_OF_SEALED =
-  "What a rule needs for its place falls with every idea that was found, so it could tell how a rule on sealed markets stands. Since markets began to count for such a rule, these are left out: how many were found, what a place needs, and the test of every rule that took a round since and had no place before."
+  "What a rule needs for its place falls with every idea that was found, so it could tell how a rule on sealed markets stands. Since markets began to count for such a rule, these are left out: how many were found, what a place needs, and the test of every rule that took a round since and had no place before. So earnedPlaces names only the places from before."
 
 export interface CandidateTestsShown extends Omit<
   CandidateTestsStanding,

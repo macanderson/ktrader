@@ -77,6 +77,15 @@ export const notedPayouts = async (
   store: DocumentStore
 ): Promise<ReadonlyMap<string, Price>> => pricesOf(await notedMarkets(store))
 
+/** The same for who says what is missing: null when the note is there and cannot be used. The other readers take a damaged note for an empty one. */
+export async function readNotedPayouts(
+  store: DocumentStore
+): Promise<ReadonlyMap<string, Price> | null> {
+  const { value, etag } = await document.load(store)
+  if (value === null && etag !== null) return null
+  return pricesOf(new Map((value ?? []).map((one) => [one.ticker, one])))
+}
+
 const pricesOf = (
   markets: ReadonlyMap<string, PaidMarket>
 ): ReadonlyMap<string, Price> =>

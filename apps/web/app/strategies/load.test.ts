@@ -545,6 +545,13 @@ describe("the Strategies page", () => {
     })
     // Nothing is shared with others on the strength of it either.
     expect(lacksResults(after.page)).toBe(true)
+
+    // A note that is there and cannot be used is no note without payouts.
+    store.read = readDocument
+    await store.write("journal-payouts.json", new TextEncoder().encode("[{"))
+    const damaged = await read()
+    expect(damaged).toMatchObject({ trades: 0, lacks: true })
+    expect(damaged.problems).toEqual(after.problems)
   })
 
   it("tells the bot that trades a strategy from one that is only assigned to it", async () => {

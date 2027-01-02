@@ -51,7 +51,7 @@ import {
   listRuns,
   listTrials,
   loadDataset,
-  notedPayouts,
+  readNotedPayouts,
 } from "@ktrader/db"
 import type { BotRun, Viewer } from "@ktrader/db"
 import { seriesOf } from "@ktrader/kalshi/coins"
@@ -269,7 +269,7 @@ interface FromDatabase {
   oldBots: Record<BotSide, Runs[]>
   /** Every fill of those two, also those of a run whose strategy nobody can name. */
   fills: Record<BotSide, LegTally[]>
-  /** Whether the payouts that the database does not have yet could not be read (`notedPayouts`). A trade on such a market then counts nowhere. */
+  /** Whether the payouts that the database does not have yet could not be read, or not be used (`readNotedPayouts`). A trade on such a market then counts nowhere. */
   lacksPayouts: boolean
 }
 
@@ -327,9 +327,9 @@ async function readDatabase(
 ): Promise<FromDatabase> {
   const db = await openDb()
   if (!db) return NOTHING
-  const noted = await notedPayouts(store).catch((error: unknown) => {
+  const noted = await readNotedPayouts(store).catch((error: unknown) => {
     logError("reading what markets paid", error)
-    return undefined
+    return null
   })
   const runsOf = async (
     side: BotSide
@@ -346,7 +346,11 @@ async function readDatabase(
       listEveryRun(db, viewer, { modes, botId: side }),
       Promise.all(
         modes.map(async (mode) =>
-          (await listLegTallies(db, viewer, mode, { noted })).map((tally) => ({
+          (
+            await listLegTallies(db, viewer, mode, {
+              noted: noted ?? undefined,
+            })
+          ).map((tally) => ({
             tally,
             isOld: botOfRun({ id: tally.runId, mode }) === side,
           }))
@@ -400,7 +404,7 @@ async function readDatabase(
     runs: { paper: paper.all, real: real.all },
     oldBots: { paper: paper.old, real: real.old },
     fills: { paper: paper.fills, real: real.fills },
-    lacksPayouts: noted === undefined,
+    lacksPayouts: noted === null,
   }
 }
 

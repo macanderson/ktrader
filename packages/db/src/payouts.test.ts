@@ -10,6 +10,7 @@ import {
   notedPayouts,
   notePayouts,
   payoutsOf,
+  readNotedPayouts,
 } from "./payouts"
 import { listLegTallies, saveBotHistory } from "./personal"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
@@ -130,4 +131,15 @@ describe("the notes", () => {
     ).rejects.toThrow("refused to save a broken journal-payouts.json")
     expect(await notedPayouts(store)).toEqual(new Map())
   })
+})
+
+it("tells a note that cannot be used from one that is missing or empty", async () => {
+  expect(await readNotedPayouts(store)).toEqual(new Map())
+  await notePayouts(store, [paid()])
+  expect(await readNotedPayouts(store)).toEqual(new Map([["ODD", 4_000]]))
+  for (const body of ["[{", '[{"ticker":"ODD"}]']) {
+    await store.write("journal-payouts.json", new TextEncoder().encode(body))
+    expect(await readNotedPayouts(store)).toBeNull()
+    expect(await notedPayouts(store)).toEqual(new Map())
+  }
 })
