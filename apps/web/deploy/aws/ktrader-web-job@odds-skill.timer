@@ -1,0 +1,11 @@
+# 36 * * * * in apps/web/jobs.json. deploy/deploy.test.ts compares the two.
+
+[Unit]
+Description=ktrader scheduled job odds-skill, on time
+
+[Timer]
+OnCalendar=*:36:00
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

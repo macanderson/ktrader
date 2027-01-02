@@ -18,7 +18,7 @@ import type {
   Settling,
   WindowView,
 } from "../desk"
-import type { MarketView } from "../engine"
+import type { MarketView, OddsBasis } from "../engine"
 import { SIZE_TIERS } from "../flow"
 import type { ParentOrder } from "../flow"
 import { buildFeatures } from "../learning/features"
@@ -135,6 +135,7 @@ interface Assessment {
   lastWindowSd: number | null
   /** False when our own odds rest on an old price of the coin, or on that of a single exchange. */
   isSound: boolean
+  basis: OddsBasis | null
 }
 
 export function createEngine(inputs: EngineInputs): Engine {
@@ -383,6 +384,9 @@ export function createEngine(inputs: EngineInputs): Engine {
     const sizes = sizesOf(settings)
     /** One exchange alone can be wrong without anyone noticing. */
     const isConfirmed = price.latest(indexNow)?.venues !== 1
+    const ordinary = modelOf(coin)?.ordinaryMove
+    const liveliness =
+      index?.sd15m && ordinary ? index.sd15m / index.value / ordinary : null
     const lessons = (nights && nightly?.learned) ?? learned
     const trusts = new Map(
       Object.entries(lessons).map(([series, known]) => [
@@ -441,6 +445,12 @@ export function createEngine(inputs: EngineInputs): Engine {
         lastWindowSd:
           kind === "updown" ? price.windowBefore(openTs, nights) : null,
         isSound,
+        basis: fair && {
+          ...{ mean: fair.expected, sd: fair.sd, market },
+          share: combined?.share ?? 0,
+          error: combined?.error ?? null,
+          liveliness,
+        },
       }
     }
 
@@ -629,7 +639,7 @@ export function createEngine(inputs: EngineInputs): Engine {
       if (!spec) return null
       const nights = numbers && nightsFor(spec, now, tails)
       const { newsWindow, assess } = assessor(now, nights, tails)
-      const { view, lastWindowSd, isSound } = assess(spec)
+      const { view, lastWindowSd, isSound, basis } = assess(spec)
       const { score } = view
       const quote = quotes.get(ticker)
       return {
@@ -643,6 +653,7 @@ export function createEngine(inputs: EngineInputs): Engine {
         ...lateness(ticker, view.fair, now),
         model: isSound ? score.model : null,
         blended: isSound ? score.blended : null,
+        basis,
         minuteTs: price.volatility(now + indexAheadMs, nights)?.last.ts ?? null,
         nightTs: nightAt(nights ?? [], now + indexAheadMs)?.ts ?? null,
         lastWindowSd,

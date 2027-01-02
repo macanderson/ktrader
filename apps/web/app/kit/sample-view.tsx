@@ -55,6 +55,7 @@ import {
   JournalView,
 } from "@/components/views/journal"
 import { LabSkeleton, LabView } from "@/components/views/lab"
+import { sampleSkill } from "./sample-skill"
 import { MarketList, MarketsSkeleton } from "@/components/views/markets"
 import { NewsHeader, NewsSkeleton, NewsView } from "@/components/views/news"
 import {
@@ -155,7 +156,7 @@ const VIEWS: Record<SampleName, React.ReactNode> = {
   lab: (
     <>
       <LabHeader tab="odds" />
-      <LabView scores={sampleScoreLines} />
+      <LabView scores={sampleScoreLines} skill={sampleSkill()} />
     </>
   ),
   shepherd: (

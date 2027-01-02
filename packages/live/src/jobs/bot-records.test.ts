@@ -149,6 +149,32 @@ describe("the copy of the bots' records for the lake", () => {
     ])
   })
 
+  it("has the predictions of every bot, and none of a run that was deleted", async () => {
+    const store = blobLike()
+    await bought(store)
+    await saveBotHistory(test.db, OWNER, {
+      run: run({
+        ...{ id: "gone-3", mode: "paper" },
+        ...{ startedTs: FIRST, endedTs: FIRST + MINUTE },
+      }),
+      ...{ orders: [], fills: [], equity: [] },
+    })
+    expect(await deleteWholeRun(test.db, OWNER, "gone-3")).toBe(true)
+    const row = { kind: "prediction", runId: "run-1", ticker: TICKER }
+    await store.write(
+      "bot/owner/predictions/2027-01-01/10-08-00.000.jsonl",
+      `${JSON.stringify(row)}\n${JSON.stringify({ ...row, runId: "gone-3" })}\n`
+    )
+    await copy(store, FIRST + 80 * MINUTE)
+    const lines = (await hourIn(store, FIRST)) ?? []
+    expect(lines.filter(({ type }) => type === "study")).toMatchObject([
+      {
+        ns: `${FIRST + 8 * MINUTE}000000`,
+        ...{ type: "study", run: "run-1", ticker: TICKER, msg: row },
+      },
+    ])
+  })
+
   it("does not write the hour that goes on, and writes one without any record too", async () => {
     const store = blobLike()
     await bought(store)
