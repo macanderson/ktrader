@@ -9,23 +9,15 @@
  * The parts, in this order:
  * - `SecondRow`, `Arrivals`, `Seconds`, `SecondsOptions`: what comes out and what it needs. `Subject`: one market or index.
  * - `createSeconds`: first how far back is remembered, then
- *   - `pastFor`, `tallyFor`: the asset's past days, and what today adds to them
+ *   - `pastFor`: the asset's past days. What today adds to them is counted in `day-tallies.ts`
  *   - `subjectOf`: makes a market or an index when it is first heard of
- *   - `counterOf`, `countWaiting`: which seconds count for "usual"
  *   - `freshOf`, `finish`, `advance`: the row of a second, and every second that has ended
  *   - `arrived`, `markets`, `take`: one event in
  */
 import { FactsHistory, MinuteHistory } from "./contract-history"
+import { DayTallies, SubjectCounter } from "./day-tallies"
 import { BookHistory, IndexHistory, TradeHistory } from "./history"
-import {
-  addValues,
-  countSize,
-  countValue,
-  dayOf,
-  hourOf,
-  newTally,
-  pastOf,
-} from "./past"
+import { countValue, dayOf, hourOf, pastOf } from "./past"
 import type { DayTally, Past } from "./past"
 import { columnOf } from "./registry"
 import type { Registry, Variable } from "./registry"
@@ -104,8 +96,8 @@ interface Subject {
   heardTs: number
   /** The same with what does not count for "usual", such as a block trade. Long after it no number can change. */
   freshTs: number
-  /** A market's seconds since its last change or trade. They count with the next one (`COUNTING`). Null before the first. */
-  waiting: DayTally | null
+  /** What its seconds add to the day. */
+  counter: SubjectCounter
   /** The hour and the past of the last second that was worked out. With another one the numbers change. */
   hour: number
   past: Past | null
@@ -157,7 +149,7 @@ export function createSeconds({
 
   const subjects = new Map<string, Subject>()
   const pasts = new Map<string, { day: number; past: Past }>()
-  const tallies = new Map<string, Map<number, DayTally>>()
+  const days = new DayTallies(registry.id, pastDays)
   const arrivals: Record<Stream, Arrivals> = {
     book: { all: 0, late: 0 },
     trades: { all: 0, late: 0 },
@@ -189,19 +181,6 @@ export function createSeconds({
     return past
   }
 
-  function tallyFor(asset: string, day: number): DayTally {
-    let days = tallies.get(asset)
-    if (!days) tallies.set(asset, (days = new Map<number, DayTally>()))
-    let tally = days.get(day)
-    if (!tally) {
-      days.set(day, (tally = newTally(asset, day, registry.id)))
-      // Those that nobody looks at any more. One day more, because the past is late.
-      for (const old of days.keys())
-        if (old < day - pastDays - 1) days.delete(old)
-    }
-    return tally
-  }
-
   /** Null for a market that had closed when the event arrived. */
   function subjectOf(
     of: string,
@@ -214,11 +193,12 @@ export function createSeconds({
     const closeTs = (kind === "market" ? closeOf(of) : null) ?? Infinity
     if (seenTs > closeTs) return null
     const none = columns[kind].map(() => null)
+    const asset = kind === "market" ? seriesOf(of) : of
     const added: Subject = {
       of,
       closeTs,
       kind,
-      asset: kind === "market" ? seriesOf(of) : of,
+      asset,
       book: new BookHistory(reachMs),
       trades: new TradeHistory(of, reachMs),
       index: new IndexHistory(indexReachMs),
@@ -227,31 +207,13 @@ export function createSeconds({
       since: allSince,
       heardTs: -Infinity,
       freshTs: -Infinity,
-      waiting: null,
+      counter: new SubjectCounter(days, asset, kind),
       hour: -1,
       past: null,
       row: { kind, of, ts: 0, raw: none, value: none },
     }
     subjects.set(of, added)
     return added
-  }
-
-  /** Where the seconds of this day are counted for now. Null: they do not count. */
-  function counterOf(subject: Subject, day: number): DayTally | null {
-    const { asset, kind, waiting } = subject
-    if (kind === "index") return tallyFor(asset, day)
-    // What waited at midnight is dropped: the day before is finished and may be saved already.
-    if (waiting && waiting.day !== day)
-      subject.waiting = newTally(asset, day, registry.id)
-    return subject.waiting
-  }
-
-  /** The market had a change or a trade: what waited for it counts. */
-  function countWaiting(subject: Subject, seenTs: number): void {
-    const { asset, waiting } = subject
-    const day = dayOf(seenTs - 1)
-    if (waiting?.day === day) addValues(tallyFor(asset, day), waiting)
-    subject.waiting = newTally(asset, day, registry.id)
   }
 
   /**
@@ -299,7 +261,7 @@ export function createSeconds({
         return other?.kind === "index" ? other.index : null
       },
     })
-    const counter = t - subject.heardTs > reach ? null : counterOf(subject, day)
+    const counter = t - subject.heardTs > reach ? null : subject.counter.at(day)
     const row: SecondRow = {
       kind,
       of: subject.of,
@@ -383,11 +345,7 @@ export function createSeconds({
         const change = subject?.trades.add(print, seenTs)
         if (!subject || !change) return []
         arrived("trades", print.ts, seenTs)
-        const { now, before } = change
-        // By arrival: a trade that comes after midnight must not change a day that is saved.
-        const tally = tallyFor(subject.asset, dayOf(seenTs - 1))
-        if (before) countSize(tally, before.effective, -1)
-        countSize(tally, now.effective, 1)
+        subject.counter.order(change, seenTs)
         return [subject]
       }
       case "index": {
@@ -445,7 +403,7 @@ export function createSeconds({
       const { type, seenTs } = event
       for (const subject of take(event)) {
         subject.heardTs = seenTs
-        if (type === "change" || type === "print") countWaiting(subject, seenTs)
+        if (type === "change" || type === "print") subject.counter.moved(seenTs)
       }
       return rows
     },
@@ -458,10 +416,6 @@ export function createSeconds({
       facts: { ...arrivals.facts },
       minutes: { ...arrivals.minutes },
     }),
-    tallies: (asset) =>
-      (asset === undefined
-        ? [...tallies.values()]
-        : [tallies.get(asset) ?? new Map<number, DayTally>()]
-      ).flatMap((days) => [...days.values()]),
+    tallies: (asset) => days.list(asset),
   }
 }

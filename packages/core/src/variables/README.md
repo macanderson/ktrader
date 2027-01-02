@@ -14,6 +14,7 @@ nothing trades on one until a new strategy version reads it and somebody chooses
 | `view.ts`                                     | All that an entry may look at. Throws `TooFreshError` for what it did not state       |
 | `history.ts`, `contract-history.ts`           | One market's and one index's last minutes, and a contract's own facts and minute bars |
 | `past.ts`                                     | The tallies of the asset's past days                                                  |
+| `day-tallies.ts`                              | What each day adds to them: which seconds and orders count                            |
 | `seconds.ts`                                  | The runner: events in, one row out for each second in which a number changed          |
 | `events.ts`                                   | What it hears                                                                         |
 | `packages/kalshi/src/socket.ts`               | `onMarketEvent`: the bot's messages as these events. `openHub` passes it on           |
