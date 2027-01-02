@@ -372,6 +372,25 @@ describe("why nothing is proposed for a place", () => {
     expect(kinds.size).toBeGreaterThan(1)
   })
 
+  it("names of two short tests on one place the shorter, in whichever order they stand", () => {
+    const shortest = [{ kind: "too_few_days", held: 9, series: AT }]
+    for (const series of [
+      [AT, "KXSOL15M"],
+      ["KXSOL15M", AT],
+    ])
+      expect(
+        judgePlaces({
+          places: [{ legId: "both", ...ON_DUTY, series }],
+          catalog: CATALOG,
+          canTrade: () => true,
+          evidence: (_from, _to, one) => ({
+            ...better,
+            held: one === AT ? 9 : 20,
+          }),
+        }).map(({ why }) => why)
+      ).toEqual(shortest)
+  })
+
   it("says how many of the days the nearest version shares", () => {
     expect(PROPOSAL_DAYS.bar).toBe(28)
     expect(why({})).toEqual([{ kind: "too_few_days", held: 0, series: AT }])

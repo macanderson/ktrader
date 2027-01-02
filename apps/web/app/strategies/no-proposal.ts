@@ -110,7 +110,9 @@ function wordsOf(
     case "tests_sealed":
       return `The newest tests${on(why.series)} are kept unseen for agents until the January test has its result, so nothing can be compared.`
     case "never_tested":
-      return `The daily tests cannot compare its versions${on(why.series)}. What they make on paper can show which is better.`
+      // No advice to watch them on paper: on most such contracts a bot can buy nothing (`hubOf` in
+      // packages/live/src/live-desk.ts follows no index and no metal, and `onNight` takes Zcash's odds).
+      return `The daily tests cannot compare its versions${on(why.series)}.`
   }
 }
 

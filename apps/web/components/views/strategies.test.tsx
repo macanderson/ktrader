@@ -291,8 +291,7 @@ describe("why nothing is proposed for a bot", () => {
       )
       await onDuty(["one", versionOf(id).rule, series])
       const { line, told: found } = await told()
-      const words =
-        "The daily tests cannot compare its versions. What they make on paper can show which is better."
+      const words = "The daily tests cannot compare its versions."
       expect(line).toContain(`No suggestion for the paper bot. ${words}`)
       expect(found).toMatchObject([{ reason: "never_tested", why: words }])
       expect(found[0]?.versions).toBeUndefined()

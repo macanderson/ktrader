@@ -113,9 +113,7 @@ describe("the words of a reason", () => {
         (_from, _to, series) => (series === "KXSOL15M" ? "never" : null),
         both
       )
-    ).toEqual([
-      "The daily tests cannot compare its versions on Solana. What they make on paper can show which is better.",
-    ])
+    ).toEqual(["The daily tests cannot compare its versions on Solana."])
   })
 
   it("do not say 0 of 28 days for tests that stopped days ago, also when a version has none", () => {

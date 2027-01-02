@@ -548,8 +548,9 @@ still tested on the past, or after the nightly job has failed for days.
   bar, and it always says how many could not be compared yet, and how many the daily tests
   cannot compare. That is so for a version or a contract type that nothing follows (`isVersionFollowed` in
   `packages/live/src/strategies.ts`), and no waiting helps there. Where it holds for every other
-  version or for the one on duty, it is the reason by itself (`never_tested`), and paper bots are
-  what can still tell them apart. "Too few shared days" and tests
+  version or for the one on duty, it is the reason by itself (`never_tested`). Paper bots can
+  still tell such versions apart, but only on contracts that a bot can buy: one with no live
+  price (an index, a metal) or no odds (Zcash, Near) shows nothing on paper either. "Too few shared days" and tests
   that end "more than 3 days back" mean that nobody can tell yet. The second one wins where
   both are true, because waiting does not mend a nightly job that has stopped. An agent can also
   read that the newest tests are "kept unseen": it gets no sealed day of Bitcoin's 15-minute
