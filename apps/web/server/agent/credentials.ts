@@ -20,6 +20,8 @@ import {
   readEndpoint,
 } from "@ktrader/agent/provider"
 import type { Viewer } from "@ktrader/db"
+import { tenantOf } from "@ktrader/db/tenant"
+import { tenantFolder } from "@ktrader/db/tenant-documents"
 import {
   type Check,
   isMoment,
@@ -106,12 +108,12 @@ const isOlder = shape<{ version: 1; used: ProviderId; providers: SavedBefore }>(
   }
 )
 
-const listOfViewer = ({ userId }: Viewer) =>
-  jsonDocument(`agent/${userId}/credentials.json`, (saved) =>
+const listOfViewer = (viewer: Viewer) =>
+  jsonDocument(`${tenantFolder("agent", viewer)}credentials.json`, (saved) =>
     isList(saved) ? saved : null
   )
-const olderOf = ({ userId }: Viewer) =>
-  jsonDocument(`agent/${userId}/provider.json`, (saved) =>
+const olderOf = (viewer: Viewer) =>
+  jsonDocument(`${tenantFolder("agent", viewer)}provider.json`, (saved) =>
     isOlder(saved) ? saved : null
   )
 
@@ -159,8 +161,8 @@ const ofServer = (
 })
 
 /** Whose key it is, and for which server. The path behind the server's name may be corrected without a new key. */
-const ownerOf = ({ userId }: Viewer, endpoint: string): string =>
-  `${userId} ${new URL(endpoint).origin}`
+const ownerOf = (viewer: Viewer, endpoint: string): string =>
+  `${tenantOf(viewer)} ${new URL(endpoint).origin}`
 
 /** What the older document held, as a list. */
 async function readOlder({

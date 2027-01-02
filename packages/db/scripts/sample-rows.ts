@@ -156,6 +156,19 @@ export const ROWS = {
 export const PLATFORM_ROWS = {
   accounts: { id: "'b'", name: "'B'", state: "'active'", created_ts: TS },
   members: { account_id: "'owner'", user_id: "'a'", role: "'member'" },
+  user_profiles: {
+    account_id: "'owner'",
+    user_id: "'a'",
+    email: "'a@example.com'",
+    first_name: "'F'",
+    last_name: "'L'",
+  },
+  strategy_shares: {
+    account_id: "'owner'",
+    user_id: "'a'",
+    version_id: "'above-98@1'",
+    shared_ts: TS,
+  },
   access_grants: {
     account_id: "'owner'",
     id: "'grant'",
