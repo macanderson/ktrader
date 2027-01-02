@@ -21,7 +21,7 @@ import {
 import { DEFAULT_MONEY, followsEdge, PAPER_LIMITS } from "@ktrader/core/money"
 import { paperRunStart } from "@ktrader/core/go-live/paper-run"
 import { isForAnother } from "@ktrader/core/plan-key"
-import { moveProblem } from "@ktrader/core/release"
+import { isMoveTo, moveProblem } from "@ktrader/core/release"
 import { findVersion, versionName } from "@ktrader/core/strategy/catalog"
 import { dollars } from "@ktrader/ui/lib/format"
 import { LIMIT_FIELDS } from "../../app/bot/limits"
@@ -109,6 +109,14 @@ const paperRunEnds = (reading: BotReading): Detail[] => {
   const words = endsPaperRunWords(reading)
   return words === null ? [] : [detail("Paper run", words)]
 }
+
+/** A version of the bot in a line: the start of its commit, and the private package when it has one. */
+const versionWords7 = (version: {
+  commit: string
+  package?: string | null
+}): string =>
+  version.commit.slice(0, 7) +
+  (version.package ? `, package ${version.package}` : "")
 
 const planName = (of: BotPlan): string =>
   of.kind === "set" ? setName(of.legs) : nameOf(of.rule)
@@ -353,7 +361,10 @@ export const botRuns: Pick<
   },
 
   bot_move: {
-    async prepare({ commit: to, paper, real, onPlan }, context) {
+    async prepare(
+      { commit: to, package: withPackage, paper, real, onPlan },
+      context
+    ) {
       const read = await readingOf("paper", context)
       if (!read.ok) return read
       const { release, now } = read.value
@@ -362,7 +373,7 @@ export const botRuns: Pick<
       if (!readReal.ok) return readReal
       const problem = moveProblem(
         release,
-        { commit: to, strategies: { paper, real } },
+        { commit: to, package: withPackage, strategies: { paper, real } },
         now,
         await lateSettings(await context.tools.bot("real"))
       )
@@ -383,19 +394,28 @@ export const botRuns: Pick<
       }
       return plan(
         "Move both bots to another version. Both restart, the one with real money too.",
-        detail("Version now", release.current.commit.slice(0, 7)),
-        detail("Version from then on", to.slice(0, 7)),
+        detail("Version now", versionWords7(release.current)),
+        detail(
+          "Version from then on",
+          versionWords7(
+            [release.ready, release.previous].find(
+              (one) =>
+                one && isMoveTo({ commit: to, package: withPackage }, one)
+            ) ?? { commit: to }
+          )
+        ),
         detail("Strategy on paper", strategy(paper)),
         detail("Strategy with real money", strategy(real)),
         ...(paper === null ? [] : paperRunEnds(read.value))
       )
     },
-    run: ({ commit: to, paper, real, onPlan }, context) =>
+    run: ({ commit: to, package: withPackage, paper, real, onPlan }, context) =>
       send(
         "paper",
         {
           kind: "move",
           commit: to,
+          ...(withPackage !== undefined && { package: withPackage }),
           strategies: { paper, real },
           ...(onPlan !== undefined && { onPlan }),
         },

@@ -1381,7 +1381,7 @@ export function commandWords({ command, outcome }: CommandEntry): LogWords {
       case "clear":
         return "Clear a lost order"
       case "move":
-        return `Move both bots to version ${shortCommit(command.commit)}`
+        return `Move both bots to version ${shortCommit(command.commit)}${command.package ? `, package ${command.package}` : ""}`
     }
   })()
   const detail = ((): string => {

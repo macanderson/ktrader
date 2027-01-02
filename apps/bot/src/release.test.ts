@@ -22,7 +22,14 @@ import {
 } from "@ktrader/db"
 import { describe, expect, it } from "vitest"
 
-import { fail, finish, look, type ServerFacts, trades } from "./release"
+import {
+  fail,
+  finish,
+  look,
+  type ServerFacts,
+  stepLines,
+  trades,
+} from "./release"
 import { bench } from "./testing/bench"
 
 const NOW = Date.UTC(2026, 11, 29, 15)
@@ -300,5 +307,27 @@ describe("whether both bots trade after a move", () => {
       return Promise.resolve()
     }
     expect(await trades(desk.store, NOW, { now: () => now, wait })).toBe("no")
+  })
+})
+
+describe("what the server's script reads", () => {
+  const move: BotMove = {
+    id: "m1",
+    commit: NEW.commit,
+    strategies: { paper: null, real: null },
+    askedTs: NOW,
+    state: "moving",
+    ts: NOW,
+    problem: null,
+  }
+
+  it("is one line, and a second one for the private package, which an older script leaves unread", () => {
+    expect(stepLines({ kind: "move", move })).toBe(`move ${NEW.commit} m1\n`)
+    expect(stepLines({ kind: "move", move: { ...move, package: null } })).toBe(
+      `move ${NEW.commit} m1\n`
+    )
+    expect(
+      stepLines({ kind: "move", move: { ...move, package: "0.1.0" } })
+    ).toBe(`move ${NEW.commit} m1\n0.1.0\n`)
   })
 })

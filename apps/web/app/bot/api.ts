@@ -176,6 +176,8 @@ export type BotCommand =
   | {
       kind: "move"
       commit: string
+      /** `AskedVersion.package`: which of the versions of that commit. */
+      package?: string | null
       strategies: StrategyPicks
       onPlan?: PicksOn
     }

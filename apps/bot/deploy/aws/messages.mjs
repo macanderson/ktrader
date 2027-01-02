@@ -869,18 +869,25 @@ export function newsFor(
 
   if (release) {
     const { ready, move } = release
-    if (ready && memory.ready !== ready.commit) {
-      next.ready = ready.commit
+    // Without a package this is the commit alone, as an older version remembered it.
+    const version = [ready?.commit, ready?.package].filter(Boolean).join(" ")
+    if (ready && memory.ready !== version) {
+      next.ready = version
       const count =
         ready.count === 1 ? "1 change" : `${ready.count.toString()} changes`
       messages.push({
-        id: `ready-${ready.commit}`,
+        id: `ready-${version}`.replaceAll(/[^\w.-]/g, "-"),
         subject: "ktrader: a new version of the bot is ready",
         text: [
-          `Version ${ready.commit.slice(0, 7)} is on the server. It has ${count} since the version that trades:`,
-          ready.changes.map((change) => `- ${change}`).join("\n"),
-          'Both bots trade on with the old one until you press "Move both bots" on the Bot page.',
-        ].join("\n\n"),
+          `Version ${ready.commit.slice(0, 7)} is on the server.`,
+          ready.package &&
+            `It has version ${ready.package} of the private package.`,
+          ready.count > 0 &&
+            `It has ${count} since the version that trades:\n\n${ready.changes.map((change) => `- ${change}`).join("\n")}`,
+          '\nBoth bots trade on with the old one until you press "Move both bots" on the Bot page.',
+        ]
+          .filter(Boolean)
+          .join(" "),
       })
     }
     if (

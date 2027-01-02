@@ -24,8 +24,10 @@ COPY . .
 # Only what the bot needs to run: itself and the packages it uses, without the
 # tools for testing. The download cache is removed in the same step, so it does
 # not stay in the image.
+# Then pnpm and npm go too: nothing runs them any more, and each brings a hundred packages.
 RUN pnpm install --frozen-lockfile --prod --filter "bot..." \
-  && rm -rf "$(pnpm store path)" /root/.cache
+  && rm -rf "$(pnpm store path)" /root/.cache \
+  && npm uninstall --global pnpm npm && rm -rf /root/.npm
 # The program as one file, so that each of its threads needs a third of the memory: src/main.ts.
 RUN node apps/bot/deploy/bundle.mjs
 
