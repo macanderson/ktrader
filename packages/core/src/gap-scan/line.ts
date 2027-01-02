@@ -81,6 +81,8 @@ export type CostOf = (at: number, side: Side) => number | null
 const ONE = 10_000
 /** The legs of a group whose answer is kept. */
 const MOST_KEPT = 3
+/** How many answers a line keeps. A ladder of 500 levels has more pairs than memory should hold. */
+const MOST_JUDGED = 10_000
 
 export class Line {
   private readonly ranges: Range[]
@@ -168,6 +170,7 @@ export class Line {
     const key = picks.map(({ at, side }) => `${String(at)}${side}`).join()
     const known = this.judged.get(key)
     if (known !== undefined) return known
+    if (this.judged.size >= MOST_JUDGED) this.judged.clear()
     const group = this.assessed(picks)
     this.judged.set(key, group)
     return group

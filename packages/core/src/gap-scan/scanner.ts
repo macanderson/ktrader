@@ -49,7 +49,8 @@ interface OpenGap {
 
 export class GapScanner {
   private lines: readonly Line[] = []
-  private places = new Map<string, Place>()
+  /** A contract can be on more than one line: who wins a game is a number of points too. */
+  private places = new Map<string, Place[]>()
   private readonly books = new Map<string, LiveBook>()
   private readonly paused = new Set<string>()
   private readonly open = new Map<Line, OpenGap[]>()
@@ -58,6 +59,7 @@ export class GapScanner {
   private readonly paper: Paper
   private provenTs = 0
   private isStopped = false
+  private isHalted = false
   private opened = 0
 
   constructor(
@@ -97,14 +99,13 @@ export class GapScanner {
         this.told.delete(line)
       }
     this.lines = lines
-    this.places = new Map(
-      lines.flatMap((line) =>
-        line.contracts.map(({ ticker }, at): [string, Place] => [
-          ticker,
+    this.places = new Map()
+    for (const line of lines)
+      for (const [at, { ticker }] of line.contracts.entries())
+        this.places.set(ticker, [
+          ...(this.places.get(ticker) ?? []),
           { line, at },
         ])
-      )
-    )
     for (const ticker of this.books.keys())
       if (!this.places.has(ticker)) this.books.delete(ticker)
   }
@@ -120,8 +121,8 @@ export class GapScanner {
 
   /** A whole book. One that differs from what we had says that ours was wrong. */
   snapshot(ticker: string, bids: Levels, asks: Levels, ts: number): void {
-    const place = this.places.get(ticker)
-    if (!place) return
+    const places = this.places.get(ticker)
+    if (!places) return
     const before = this.books.get(ticker)
     const book = new LiveBook(ticker, bids, asks, before?.ts ?? ts)
     const isSame = before === undefined || isSameBook(before, book)
@@ -131,12 +132,13 @@ export class GapScanner {
     }
     this.settle(ticker, ts)
     this.books.set(ticker, book)
-    for (const open of this.open.get(place.line) ?? [])
+    for (const open of places.flatMap(({ line }) => this.open.get(line) ?? []))
       if (open.unchecked.delete(ticker)) {
         if (!isSame) open.gap.isConfirmed = false
         else if (open.unchecked.size === 0) open.gap.isConfirmed ??= true
       }
-    this.look(place, ts, isSame ? "price_moved" : "book_wrong")
+    for (const place of places)
+      this.look(place, ts, isSame ? "price_moved" : "book_wrong")
   }
 
   /** False when the book did not hold that much: only a whole new one helps. */
@@ -148,9 +150,9 @@ export class GapScanner {
     ts: number,
     now: number
   ): boolean {
-    const place = this.places.get(ticker)
+    const places = this.places.get(ticker)
     const book = this.books.get(ticker)
-    if (!place || !book) return true
+    if (!places || !book) return true
     // What arrived before this change met the book as it was until now.
     this.settle(ticker, ts - 1)
     const before = book.top(side)
@@ -162,14 +164,12 @@ export class GapScanner {
     const after = book.top(side)
     const isSameTop =
       before?.price === after?.price && before?.qty === after?.qty
-    if (!isSameTop || this.open.has(place.line))
-      this.look(
-        place,
-        now,
-        after === null || (before !== null && after.price !== before.price)
-          ? "offer_gone"
-          : "price_moved"
-      )
+    const why =
+      after === null || (before !== null && after.price !== before.price)
+        ? "offer_gone"
+        : "price_moved"
+    for (const place of places)
+      if (!isSameTop || this.open.has(place.line)) this.look(place, now, why)
     return true
   }
 
@@ -188,6 +188,14 @@ export class GapScanner {
         this.paused.add(ticker)
         this.closeWith(ticker, "paused", now)
       } else this.paused.delete(ticker)
+  }
+
+  /** The whole exchange stopped or resumed trading. */
+  halt(isHalted: boolean, now: number): void {
+    this.isHalted = isHalted
+    if (isHalted)
+      for (const line of [...this.open.keys()])
+        this.closeAll(line, "paused", now)
   }
 
   /** What YES of a contract paid. */
@@ -225,7 +233,10 @@ export class GapScanner {
   private settle(ticker: string, ts: number): void {
     const book = this.books.get(ticker)
     this.paper.stood(ticker, ts, (side) =>
-      book === undefined || book.isCrossed || this.paused.has(ticker)
+      book === undefined ||
+      book.isCrossed ||
+      this.isHalted ||
+      this.paused.has(ticker)
         ? null
         : { offers: offersOf(book, side), bids: bidsOf(book, side) }
     )
@@ -236,7 +247,7 @@ export class GapScanner {
   }
 
   private contract(ticker: string): ScanContract | undefined {
-    const place = this.places.get(ticker)
+    const place = this.places.get(ticker)?.[0]
     return place?.line.contracts[place.at]
   }
 
@@ -290,6 +301,7 @@ export class GapScanner {
     now: number
   ): Ignored | null {
     if (!this.isFresh(now)) return "stale"
+    if (this.isHalted) return "paused"
     for (const { at } of picks) {
       const contract = line.contracts[at]
       const ticker = contract?.ticker ?? ""
@@ -398,11 +410,10 @@ export class GapScanner {
   }
 
   private closeWith(ticker: string, why: Ending, now: number): void {
-    const place = this.places.get(ticker)
-    if (!place) return
-    for (const { gap } of [...(this.open.get(place.line) ?? [])])
-      if (gap.legs.some((leg) => leg.ticker === ticker))
-        this.close(place.line, gap, why, ticker, now)
+    for (const { line } of this.places.get(ticker) ?? [])
+      for (const { gap } of [...(this.open.get(line) ?? [])])
+        if (gap.legs.some((leg) => leg.ticker === ticker))
+          this.close(line, gap, why, ticker, now)
   }
 
   private closeAll(line: Line, why: Ending, now: number): void {

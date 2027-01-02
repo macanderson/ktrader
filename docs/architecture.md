@@ -37,6 +37,7 @@ flowchart LR
 | `apps/web`              | Pages, route handlers, the worker, scheduled jobs                                     | everything above, billing, vault                |
 | `apps/bot`              | The trading process                                                                   | core, kalshi, feeds, live, db, contracts, vault |
 | `apps/recorder`         | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db                   |
+| `apps/gap-scan`         | Groups of contracts that pay more than they cost, watched and tried on paper          | core, kalshi, live, db                          |
 | `apps/cli`              | The `ktrader` command. Knows only the web app's address                               | nothing                                         |
 | `apps/stella`           | Stella's server: coding sessions, and the door to the engine of the in-app agent      | agent                                           |
 
