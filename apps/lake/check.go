@@ -94,8 +94,8 @@ func (l *loader) check(ctx context.Context, day time.Time, out io.Writer) error 
 				took[row.Key] = row.Lines
 			}
 			// The rest of the version is the list of what is kept shut: `misplaced` looks at the rows themselves.
-			if conversion, _, _ := strings.Cut(row.Version, "."); conversion != strconv.Itoa(s.conversion) {
-				unitOf(f).wrong = append(unitOf(f).wrong, fmt.Sprintf("%s is of conversion %q, and today's is %d", row.Key, conversion, s.conversion))
+			if conversion, _, _ := strings.Cut(row.Version, "."); conversion != strconv.Itoa(f.conversion()) {
+				unitOf(f).wrong = append(unitOf(f).wrong, fmt.Sprintf("%s is of conversion %q, and today's is %d", row.Key, conversion, f.conversion()))
 			}
 			now, found := listed[row.Key]
 			switch {

@@ -398,6 +398,15 @@ for (const [table, how] of Object.entries(BACK)) {
   }
 }
 
+// A perpetual that nobody sells. Its `bid` of that number would be news.
+const NO_SELLER = "922337203685477.5807"
+for (const name of ["ask", "bid"])
+  add(
+    FULL.perp_quotes.stream,
+    withField(FULL.perp_quotes.frame, name, NO_SELLER),
+    { noSeller: name }
+  )
+
 // The tables with `body`: which field breaks what. A `name` is the field that the alarm names.
 const bodied = (table, name, values) => {
   const { stream, frame } = FULL[table]
@@ -415,8 +424,15 @@ for (const [table, { frame }] of Object.entries(FULL)) {
       bodied(table, name, wrong(value))
 }
 bodied("life", "additional_metadata", [null, "x", { event_ticker: 5 }])
-bodied("index_5hz", "value_usd", [null, 123.45, "1.123456789", "1e2", "", "x"])
-const wrongValue = [null, 123.45, "1.123456789", "1e2", ""]
+bodied("index_5hz", "value_usd", [
+  null,
+  123.45,
+  "1.1234567890123456789",
+  "1e2",
+  "",
+  "x",
+])
+const wrongValue = [null, 123.45, "1.1234567890123456789", "1e2", ""]
 bodied("index_1s", "data", [
   null,
   "",
@@ -607,6 +623,19 @@ for (const table of Object.keys(BACK))
         )
     }
   })
+
+test("a perpetual that nobody sells has no ask, and no alarm", () => {
+  const made = cases.filter(({ noSeller }) => noSeller)
+  assert.deepEqual(
+    made.map(({ noSeller, row }) => [noSeller, row[noSeller], row.unknown]),
+    [
+      ["ask", null, []],
+      ["bid", null, ["bid"]],
+    ]
+  )
+  for (const { row, text } of made)
+    assert.deepEqual(frameOf("perp_quotes", row), JSON.parse(text))
+})
 
 test("a msg that is no object with fields stays whole around the frame", () => {
   for (const { row, table, text, noMsg } of cases) {
