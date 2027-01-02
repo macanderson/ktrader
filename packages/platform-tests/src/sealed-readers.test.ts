@@ -269,6 +269,7 @@ describe("what a capability can read", () => {
         )
     ).toEqual(PERSONS)
     expect(files).not.toContain("apps/web/app/flow/kept.ts")
+    expect(files).not.toContain("apps/web/app/reports/for-person.ts")
   })
 })
 
@@ -285,6 +286,8 @@ const PERSONS = [
   // The Flow page alone. `flow_history` reads `app/flow/history.ts`.
   "apps/web/app/flow/kept.ts",
   "apps/web/app/journal/sources.ts",
+  // The Reports page alone. `account_statement` takes `app/reports/tools.ts` as an agent.
+  "apps/web/app/reports/for-person.ts",
   "apps/web/app/shepherd/candidates.ts",
   "apps/web/lib/lab/experiments/load.ts",
 ]

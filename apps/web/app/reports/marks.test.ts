@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { type MarkSource, readMarks } from "./marks"
+import { keptMarks, type MarkSource, readMarks } from "./marks"
 
 const HOUR = 3_600_000
 const NOW = Date.UTC(2027, 0, 2, 20)
@@ -76,5 +76,23 @@ describe("what open contracts could be sold for", () => {
         await readMarks(rest, [SEALED], { atTs, now: NOW, caller: "agent" })
       ).toEqual({})
     expect(asked).toEqual([])
+  })
+
+  it("is asked once a minute, and not for an agent what a person was told", async () => {
+    const { rest, asked } = source()
+    const at = { atTs: THEN, now: NOW, caller: "person" as const }
+    const first = await keptMarks(rest, [ETHER], at)
+    expect(await keptMarks(rest, [ETHER], { ...at, now: NOW + 1_000 })).toBe(
+      first
+    )
+    expect(asked).toHaveLength(2)
+    await keptMarks(rest, [ETHER], { ...at, now: NOW + 60_000 })
+    expect(asked).toHaveLength(4)
+    await keptMarks(rest, [SEALED], at)
+    expect(asked).toHaveLength(6)
+    expect(await keptMarks(rest, [SEALED], { ...at, caller: "agent" })).toEqual(
+      {}
+    )
+    expect(asked).toHaveLength(6)
   })
 })

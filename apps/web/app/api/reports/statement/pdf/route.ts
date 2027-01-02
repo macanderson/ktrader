@@ -3,7 +3,7 @@ import { storageOf } from "../../../../../server/storage"
 import { askedStatement } from "../../../../reports/api"
 import { readStatement } from "../../../../reports/load"
 import { fileName, statementPdf } from "../../../../reports/pdf"
-import { statementTools } from "../../../../reports/tools"
+import { statementToolsOfPerson } from "../../../../reports/for-person"
 
 export const maxDuration = 60
 
@@ -17,7 +17,7 @@ export const GET = route(
     const ask = askedStatement(query)
     if ("problem" in ask)
       return refuse(400, { reason: "bad_request", error: ask.problem })
-    const tools = await statementTools(storageOf(viewer))
+    const tools = await statementToolsOfPerson(storageOf(viewer))
     const answer = await readStatement(tools, ask)
     if (answer.state !== "ready")
       return refuse(503, { reason: answer.state, error: answer.problem })

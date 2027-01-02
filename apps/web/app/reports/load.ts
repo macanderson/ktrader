@@ -42,7 +42,7 @@ import type {
   StatementMoney,
 } from "./api"
 import { ledgerOf, NOTHING_KEPT, readHistory } from "./ledger"
-import { readMarks } from "./marks"
+import { keptMarks } from "./marks"
 import { botNamer, placedOrders, runInOrder, strategyNames } from "./names"
 import { paperLedger, readPaperAccounts, readPaperFills } from "./paper"
 
@@ -76,6 +76,9 @@ const kept = new Map<string, { ts: number; read: Promise<Read> }>()
 
 /** For tests: the next reading asks Kalshi again. */
 export const forgetLedger = (): void => kept.clear()
+
+/** The prices of open contracts are beside the point of a statement, so it does not wait long for them. */
+const MARKS_MS = 3_000
 
 const NOT_CONNECTED =
   "Your account at Kalshi is not connected to ktrader, so there is no statement of it."
@@ -299,16 +302,19 @@ export async function readStatement(
   const { ledger, problems } = read
   const nameOf = botNamer(list)
   let statement = statementOf(ledger, options)
+  let unpriced: string[] = []
   if (statement.open.length > 0 && !tools.sample) {
-    const marks = await readMarks(
+    const marks = await keptMarks(
       publicRest,
       statement.open.map(({ ticker }) => ticker),
       {
         ...{ now, caller: tools.caller },
         atTs: Math.min(endOfDay(statement.period.to), now),
+        signal: AbortSignal.timeout(MARKS_MS),
       }
     ).catch((error: unknown) => {
       logError("reading what open contracts are worth", error)
+      unpriced = ["What open contracts were worth could not be read."]
       return {}
     })
     statement = statementOf(ledger, { ...options, marks })
@@ -343,6 +349,7 @@ export async function readStatement(
         ({ list: missing, problem }) =>
           `${missing} could not be read: ${problem}.`
       ),
+      ...unpriced,
     ],
     today,
     readTs: read.readTs,

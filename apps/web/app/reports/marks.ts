@@ -62,3 +62,30 @@ export async function readMarks(
   }
   return marks
 }
+
+/** How long an answer is good enough, also the answer that Kalshi said no: another choice on the page asks it again. */
+const KEEP = MINUTE
+const MOST_KEPT = 50
+const kept = new Map<
+  string,
+  { ts: number; marks: ReturnType<typeof readMarks> }
+>()
+
+/** The same, asked at most once a minute: a few such reads use up what the quick reads may ask of Kalshi. */
+export function keptMarks(
+  rest: MarkSource,
+  tickers: readonly string[],
+  asked: Parameters<typeof readMarks>[2]
+): ReturnType<typeof readMarks> {
+  const { atTs, now, caller } = asked
+  const minute = Math.floor(atTs / MINUTE)
+  const name = [caller, minute, ...[...new Set(tickers)].sort()].join(" ")
+  const before = kept.get(name)
+  if (before && Math.abs(now - before.ts) < KEEP) return before.marks
+  const marks = readMarks(rest, tickers, asked)
+  kept.delete(name)
+  kept.set(name, { ts: now, marks })
+  for (const oldest of [...kept.keys()].slice(0, -MOST_KEPT))
+    kept.delete(oldest)
+  return marks
+}

@@ -4,7 +4,7 @@ import { askedStatement } from "../../../../reports/api"
 import { cashCsv, tradesCsv } from "../../../../reports/csv"
 import { readStatement } from "../../../../reports/load"
 import { fileName } from "../../../../reports/pdf"
-import { statementTools } from "../../../../reports/tools"
+import { statementToolsOfPerson } from "../../../../reports/for-person"
 
 export const maxDuration = 60
 
@@ -20,7 +20,7 @@ export const GET = route(
       return refuse(400, { reason: "bad_request", error: ask.problem })
     const list = query.get("list") === "cash" ? "cash" : "trades"
     const answer = await readStatement(
-      await statementTools(storageOf(viewer)),
+      await statementToolsOfPerson(storageOf(viewer)),
       ask
     )
     if (answer.state !== "ready")

@@ -5,7 +5,7 @@ import { keepStatement } from "../../../../../server/statements"
 import { storageOf } from "../../../../../server/storage"
 import { askedStatement } from "../../../../reports/api"
 import { readStatement } from "../../../../reports/load"
-import { statementTools } from "../../../../reports/tools"
+import { statementToolsOfPerson } from "../../../../reports/for-person"
 
 export const maxDuration = 60
 
@@ -21,7 +21,7 @@ export const POST = route(
         refusal: { reason: "bad_request", error: ask.problem },
       }
     const storage = storageOf(viewer)
-    const tools = await statementTools(storage)
+    const tools = await statementToolsOfPerson(storage)
     const answer = await readStatement(tools, ask)
     if (answer.state !== "ready")
       return {

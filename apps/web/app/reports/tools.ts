@@ -18,7 +18,8 @@ const SAMPLE_PREFIX = "reports-"
 /** @param storage What `storageOf` gave for whoever asks. */
 export async function statementTools(
   { viewer, store, openDb }: TenantStorage,
-  caller: Caller = "person"
+  /** Who reads: an agent gets no price of a market that is kept for a test. */
+  caller: Caller
 ): Promise<StatementTools> {
   const tools = {
     ...{ viewer, store, openDb, caller },

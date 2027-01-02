@@ -29,6 +29,8 @@ import {
 } from "@ktrader/db/testing/database"
 import { environmentVault } from "@ktrader/db/viewer"
 import type * as ViewerModule from "@ktrader/db/viewer"
+import { createBudget } from "@ktrader/kalshi/budget"
+import { KalshiRest } from "@ktrader/kalshi/rest"
 import { type SQL, sql } from "drizzle-orm"
 import {
   afterAll,
@@ -103,6 +105,13 @@ vi.mock("@ktrader/db/viewer", async (original) => ({
   ...(await original<typeof ViewerModule>()),
   can: ({ role }: Db.Viewer, feature: string) =>
     role === "owner" || feature !== "system",
+}))
+
+// The world outside says no at once (below), so nothing has to wait for what Kalshi gives back a second.
+vi.mock("@ktrader/live/jobs/kalshi", async (original) => ({
+  ...(await original<object>()),
+  quickRest: () =>
+    new KalshiRest({ budget: createBudget({ capacity: 1e9, perSecond: 1e9 }) }),
 }))
 
 // No socket is opened here. What the stream sends is the market's, the same to everybody.
@@ -889,7 +898,7 @@ const INPUTS: Partial<Record<CapabilityName, (ids: Ids) => object[]>> = {
   settings_read: nothing,
   signals_now: nothing,
   statement_entries_add: () => [{ entries: [ENTRY] }],
-  statement_entry_remove: () => [{ id: ENTRY_ID }],
+  statement_entry_remove: (ids) => [{ id: `entered:${ids.run}` }],
   statement_save: () => [{ money: "paper", balances: true }],
   strategy_delete: (ids) => [{ strategies: [`saved:${ids.rule}`] }],
   strategy_restore: (ids) => [{ strategies: [`saved:${ids.rule}`] }],

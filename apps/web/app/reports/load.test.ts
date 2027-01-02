@@ -10,7 +10,7 @@ import { storageOf } from "../../server/storage"
 
 import { askedStatement, type StatementAsk, statementQuery } from "./api"
 import { forgetLedger, readStatement, type StatementTools } from "./load"
-import { statementTools } from "./tools"
+import { statementToolsOfPerson } from "./for-person"
 
 /** 1 January 2027, 9 PM in New York. */
 const NOW = Date.UTC(2027, 0, 2, 2)
@@ -141,7 +141,7 @@ describe("the statement of a member", () => {
     expect((await readKeyOf(viewer)).credentials).not.toBeNull()
     expect((await readKeyOf(anna)).credentials).toBeNull()
     const answer = await readStatement(
-      await statementTools(storageOf(anna)),
+      await statementToolsOfPerson(storageOf(anna)),
       DEFAULT
     )
     expect(answer).toEqual({
