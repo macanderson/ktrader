@@ -15,7 +15,13 @@ beforeEach(async () => {
 })
 afterEach(async () => {
   await stopAll()
-  await rm(folder, { recursive: true, force: true })
+  // A save that still runs can put a file into the folder while it goes: ENOTEMPTY. Node then tries again.
+  await rm(folder, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 20,
+  })
 })
 
 it.each([
