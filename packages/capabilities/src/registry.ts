@@ -577,7 +577,7 @@ export const CAPABILITIES = {
   strategy_catalog: capability({
     title: "List the catalog's strategies",
     description:
-      "What the Strategies tab of the Lab shows: the strategies of the code catalog, with every version, its rule in words and whether the owner deleted it, and no result. strategies_list ranks them by results, and strategy_read has those of one version.",
+      "What the Strategies tab of the Lab shows: the strategies of the code catalog and those of the store alone, with every version, its rule in words and whether the owner deleted it, and no result. A bot can trade only a version with isInCode. With an id each version also says when it was published or withdrawn, what is new since the version before and which experiments stand beside it. strategies_list ranks them by results, and strategy_read has those of one version.",
     needs: "system",
     effect: "read",
     input: z.strictObject({

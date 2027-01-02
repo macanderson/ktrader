@@ -27,7 +27,11 @@ const SAMPLE_STRATEGY = {
 }
 const version = (cooldown: number, more: object = {}) => ({
   ...{ strategyId: "sample", name: `Waits ${cooldown.toString()}` },
-  body: toBody({ ...RULE, cooldown }, "btc-15m"),
+  // A pause says something only of a rule that buys more than once.
+  body: toBody(
+    { ...RULE, cooldown, maxEntries: cooldown === 0 ? 1 : 2 },
+    "btc-15m"
+  ),
   ...more,
 })
 
@@ -57,6 +61,8 @@ describe("a strategy", () => {
           ...{ id: "sample@2", name: "Waits 5", madeFrom: "sample@1" },
           by: "tester",
           inWords: expect.stringMatching(/\w/) as unknown,
+          changedFrom: "sample@1",
+          changes: [{ part: "How often" }],
           experiments: [
             {
               ...{ id: SAMPLE.id, role: "produced", verdict: "passes" },
@@ -68,6 +74,8 @@ describe("a strategy", () => {
       ],
     })
     expect(JSON.stringify(history)).not.toContain('"body"')
+    // The first version is another than none.
+    expect(JSON.stringify(history).match(/"changes"/g)).toHaveLength(1)
     expect(await told(HISTORY, { id: "sample", bodies: true })).toMatchObject({
       versions: [{ body: version(0).body }, { body: version(5).body }],
     })
