@@ -4,6 +4,7 @@
  * alone. Second t is worked out once an event arrives after t, from what had arrived by t.
  *
  * A row comes only when a number changed. A second without one is the same as the row before it.
+ * The second in which a market closes is its last: then it is forgotten, and what still arrives of it says nothing.
  */
 import { BookHistory, IndexHistory, TradeHistory } from "./history"
 import {
@@ -68,10 +69,17 @@ export interface SecondsOptions {
    * its own (`Seconds.tallies`), too. The bot never may: it has seen a part of the day.
    */
   tallies: (asset: string) => readonly DayTally[]
+  /**
+   * When a market closes, in ms: `closeOf` of `@ktrader/kalshi/tickers`, for the bot and the job alike. Null when its
+   * ticker does not say. Such a market is kept until `end`, and has a row an hour after its close, too.
+   */
+  closeOf: (ticker: string) => number | null
 }
 
 interface Subject {
   of: string
+  /** Its last second. Infinity for an index, and for a market whose close nobody knows. */
+  closeTs: number
   kind: Variable["of"]
   /** Whose past it is read against: the series, or the index itself. */
   asset: string
@@ -96,6 +104,7 @@ const seriesOf = (ticker: string): string => ticker.split("-", 1)[0] ?? ticker
 export function createSeconds({
   registry,
   tallies: saved,
+  closeOf,
 }: SecondsOptions): Seconds {
   const { settings, variables } = registry
   const {
@@ -162,12 +171,21 @@ export function createSeconds({
     return tally
   }
 
-  function subjectOf(of: string, kind: Variable["of"]): Subject {
+  /** Null for a market that had closed when the event arrived. */
+  function subjectOf(
+    of: string,
+    kind: Variable["of"],
+    seenTs: number
+  ): Subject | null {
     const known = subjects.get(of)
-    if (known) return known
+    // It can be there for a moment after its close: until the next second ends.
+    if (known) return seenTs > known.closeTs ? null : known
+    const closeTs = (kind === "market" ? closeOf(of) : null) ?? Infinity
+    if (seenTs > closeTs) return null
     const none = columns[kind].map(() => null)
     const added: Subject = {
       of,
+      closeTs,
       kind,
       asset: kind === "market" ? seriesOf(of) : of,
       book: new BookHistory(reachMs),
@@ -256,8 +274,12 @@ export function createSeconds({
     next ??= Math.ceil(now / SECOND) * SECOND
     for (; next < now; next += SECOND)
       for (const subject of subjects.values()) {
-        const row = finish(subject, next)
-        if (row) rows.push(row)
+        // A map may lose an entry while it is walked through.
+        if (next > subject.closeTs) subjects.delete(subject.of)
+        else {
+          const row = finish(subject, next)
+          if (row) rows.push(row)
+        }
       }
     return rows
   }
@@ -267,10 +289,13 @@ export function createSeconds({
     if (seenTs - ts > ageSeconds[stream] * SECOND) arrivals[stream].late += 1
   }
 
-  /** The markets a message is about. */
-  const markets = (tickers: readonly string[] | null): Subject[] =>
+  /** The markets a message is about, without those that have closed. */
+  const markets = (
+    tickers: readonly string[] | null,
+    seenTs: number
+  ): Subject[] =>
     tickers
-      ? tickers.map((ticker) => subjectOf(ticker, "market"))
+      ? tickers.flatMap((ticker) => subjectOf(ticker, "market", seenTs) ?? [])
       : [...subjects.values()].filter(({ kind }) => kind === "market")
 
   /** Takes the event and returns those that it says something new about. */
@@ -278,19 +303,20 @@ export function createSeconds({
     const { seenTs } = event
     switch (event.type) {
       case "book": {
-        const subject = subjectOf(event.ticker, "market")
-        return subject.book.whole(event) ? [subject] : []
+        const subject = subjectOf(event.ticker, "market", seenTs)
+        return subject?.book.whole(event) ? [subject] : []
       }
       case "change": {
-        const subject = subjectOf(event.ticker, "market")
+        const subject = subjectOf(event.ticker, "market", seenTs)
+        if (!subject) return []
         arrived("book", event.ts, seenTs)
         return subject.book.change(event) ? [subject] : []
       }
       case "print": {
         const { print } = event
-        const subject = subjectOf(print.ticker, "market")
-        const change = subject.trades.add(print, seenTs)
-        if (!change) return []
+        const subject = subjectOf(print.ticker, "market", seenTs)
+        const change = subject?.trades.add(print, seenTs)
+        if (!subject || !change) return []
         arrived("trades", print.ts, seenTs)
         const { now, before } = change
         // By arrival: a trade that comes after midnight must not change a day that is saved.
@@ -300,13 +326,13 @@ export function createSeconds({
         return [subject]
       }
       case "index": {
-        const subject = subjectOf(event.index, "index")
-        if (!subject.index.add(event.ts, event.value, seenTs)) return []
+        const subject = subjectOf(event.index, "index", seenTs)
+        if (!subject?.index.add(event.ts, event.value, seenTs)) return []
         arrived("index", event.ts, seenTs)
         return [subject]
       }
       case "gap": {
-        const about = markets(event.tickers)
+        const about = markets(event.tickers, seenTs)
         if (event.stream === "book")
           return about.filter(({ book }) => book.lose())
         if (event.tickers === null) allSince = Infinity
@@ -316,7 +342,7 @@ export function createSeconds({
       }
       case "complete": {
         if (event.tickers === null) allSince = Math.min(allSince, seenTs)
-        const changed = markets(event.tickers).filter(
+        const changed = markets(event.tickers, seenTs).filter(
           ({ since }) => since === Infinity
         )
         for (const subject of changed) subject.since = seenTs

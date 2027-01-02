@@ -6,9 +6,10 @@ import {
   TEST_SETTINGS,
   TICKER,
 } from "@ktrader/core/variables/testing"
+import { closeOf } from "@ktrader/kalshi/tickers"
 import { describe, expect, it } from "vitest"
 
-import { createLakeReader } from "./lake-events"
+import { createLakeReader, parseLakeRow } from "./lake-events"
 import type { LakeRow } from "./lake-events"
 import { linesOf, rowsOf } from "./made-up-hour"
 import { describe as describeColumns, fillSecondTable } from "./second-table"
@@ -46,6 +47,30 @@ describe("a row of the lake", () => {
         seenTs,
       },
     ])
+  })
+
+  it("has the same numbers, whether the lake sends them as numbers or as text", () => {
+    const line = (quote: string): string =>
+      `{"table":"book_full","recv_ns":${quote}1893585600999999999${quote},"node":"a","src_key":"stream=books-07","sent_ms":${quote}0${quote},` +
+      `"ticker":"${TICKER}","yes":[{"price":${quote}0.0199${quote},"qty":${quote}9007199254740.99${quote}}],"no":[]}`
+    const [numbers, text] = [line(""), line('"')].map(parseLakeRow)
+    expect(numbers).toEqual(text)
+    // As a number of JavaScript it would be 1893585601000000000, a millisecond later.
+    expect(createLakeReader()(numbers as LakeRow)).toEqual([
+      {
+        ...{ type: "book", ticker: TICKER, ts: null, asks: [] },
+        bids: [[199, 900_719_925_474_099]],
+        seenTs: 1_893_585_600_999,
+      },
+    ])
+  })
+
+  it("keeps a message as it was sent, with the numbers in it", () => {
+    const body = '{"msg":{"ts_ms":12,"value":"1.50","n":-3e5}}'
+    const [read] = [`{"n":7,"is":true,"body":${JSON.stringify(body)}}`].map(
+      parseLakeRow
+    )
+    expect(read).toEqual({ n: "7", is: true, body })
   })
 
   it("of another node ends the books of its stream, and of no other stream", () => {
@@ -127,6 +152,20 @@ describe("the table second", () => {
     expect(inOrder([...one.tallies, ...other.tallies])).toEqual(
       inOrder(both.tallies)
     )
+  })
+
+  it("has no row of a market after its close, also when the hour or the day goes on", async () => {
+    const close = closeOf(TICKER) ?? 0
+    const from = close - 60_000
+    const rows = rowsOf(
+      linesOf(madeUpMarket({ seed: 5, from, seconds: 120 }), from)
+    )
+    const { table } = await fill(rows)
+    const last = (name: string) =>
+      table.findLast(({ ticker }) => ticker === name)?.ts_ms
+    expect(last(TICKER)).toBe(String(close))
+    // The index goes on, and its numbers age.
+    expect(Number(last("TESTI"))).toBeGreaterThan(close + 60_000)
   })
 
   it("comes from whole days and sorted rows only", async () => {

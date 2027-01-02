@@ -60,7 +60,7 @@ export type Order = (typeof ORDERS)[number]["value"]
 function lineOf(
   series: string,
   line: NightlyTest["line"],
-  { coins }: Pick<StrategyRow, "coins">
+  { coins, neverTested }: Pick<StrategyRow, "coins" | "neverTested">
 ): ShelfLine {
   const account = line !== null && "account" in line ? line.account : null
   const followed = coins.find((one) => one.series === series)?.followed ?? null
@@ -69,7 +69,7 @@ function lineOf(
   return {
     facts: factsOf(series),
     scores: account?.kScores ?? null,
-    unscored: nightLacks(line),
+    unscored: nightLacks(line, neverTested),
     each: stats !== null && stats.trades > 0 ? stats : null,
     trend: followed,
   }

@@ -1,0 +1,140 @@
+1893604470000000002	{"type":"tape","event":"connected"}
+
+1893604470300000005	{"type":"subscribed","id":1,"msg":{"channel":"trades","sid":1}}
+
+1893604471593000015	{"type":"trade","sid":1,"seq":1,"sending_ts_ms":1893604471588,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000001","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4700","count_fp":"7.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604471552}}
+
+1893604471698000017	{"type":"trade","sid":1,"seq":2,"sending_ts_ms":1893604471693,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000002","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4700","count_fp":"9.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604471664}}
+
+1893604471715000018	{"type":"trade","sid":1,"seq":3,"sending_ts_ms":1893604471710,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000003","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4600","count_fp":"2.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604471664}}
+
+1893604471715000019	{"type":"trade","sid":1,"seq":4,"sending_ts_ms":1893604471710,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000004","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4500","count_fp":"96.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604471664}}
+
+1893604471937000024	{"type":"trade","sid":1,"seq":5,"sending_ts_ms":1893604471932,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000005","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4700","count_fp":"8.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604471897}}
+
+1893604472242000028	{"type":"trade","sid":1,"seq":6,"sending_ts_ms":1893604472237,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-block-6","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.5000","count_fp":"10000.00","taker_outcome_side":"yes","is_block_trade":true,"ts_ms":1893604472201}}
+
+1893604472269000029	{"type":"trade","sid":1,"seq":7,"sending_ts_ms":1893604472264,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000006","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4700","count_fp":"6.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604472201}}
+
+1893604473014000034	{"type":"trade","sid":1,"seq":8,"sending_ts_ms":1893604473009,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000007","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4700","count_fp":"17.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604472918}}
+
+1893604474580000046	{"type":"trade","sid":1,"seq":9,"sending_ts_ms":1893604474575,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000008","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4700","count_fp":"8.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604474545}}
+
+1893604474715000049	{"type":"trade","sid":1,"seq":10,"sending_ts_ms":1893604474710,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000009","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4700","count_fp":"16.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604474627}}
+
+1893604476248000058	{"type":"trade","sid":1,"seq":11,"sending_ts_ms":1893604476243,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000011","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4800","count_fp":"7.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604476216}}
+
+1893604476249000059	{"type":"trade","sid":1,"seq":12,"sending_ts_ms":1893604476244,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000010","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4700","count_fp":"1.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604476216}}
+
+1893604477849000069	{"type":"trade","sid":1,"seq":13,"sending_ts_ms":1893604477844,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000012","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4700","count_fp":"6.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604477781}}
+
+1893604478225000072	{"type":"trade","sid":1,"seq":14,"sending_ts_ms":1893604478220,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000013","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4700","count_fp":"22.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604478165}}
+
+1893604478600000075	{"type":"trade","sid":1,"seq":15,"sending_ts_ms":1893604478595,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000016","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4400","count_fp":"66.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604478575}}
+
+1893604478607000076	{"type":"trade","sid":1,"seq":16,"sending_ts_ms":1893604478602,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-block-16","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.5000","count_fp":"10000.00","taker_outcome_side":"yes","is_block_trade":true,"ts_ms":1893604478575}}
+
+1893604478630000077	{"type":"trade","sid":1,"seq":17,"sending_ts_ms":1893604478625,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000015","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4500","count_fp":"67.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604478575}}
+
+1893604478660000078	{"type":"trade","sid":1,"seq":18,"sending_ts_ms":1893604478655,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000014","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4600","count_fp":"4.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604478575}}
+
+1893604480501000090	{"type":"trade","sid":1,"seq":19,"sending_ts_ms":1893604480496,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000017","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4700","count_fp":"8.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604480452}}
+
+1893604481812000099	{"type":"trade","sid":1,"seq":20,"sending_ts_ms":1893604481807,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000018","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4700","count_fp":"8.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604481734}}
+
+1893604481937000101	{"type":"trade","sid":1,"seq":21,"sending_ts_ms":1893604481932,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000019","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4400","count_fp":"7.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604481886}}
+
+1893604482278000104	{"type":"trade","sid":1,"seq":22,"sending_ts_ms":1893604482273,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000021","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4300","count_fp":"5.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604482194}}
+
+1893604482293000106	{"type":"trade","sid":1,"seq":23,"sending_ts_ms":1893604482288,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000020","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4400","count_fp":"1.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604482194}}
+
+1893604482877000109	{"type":"trade","sid":1,"seq":24,"sending_ts_ms":1893604482872,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000022","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4300","count_fp":"10.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604482824}}
+
+1893604482929000110	{"type":"trade","sid":1,"seq":25,"sending_ts_ms":1893604482924,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000023","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4700","count_fp":"6.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604482871}}
+
+1893604483571000114	{"type":"trade","sid":1,"seq":26,"sending_ts_ms":1893604483566,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000024","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4700","count_fp":"6.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604483547}}
+
+1893604483622000115	{"type":"trade","sid":1,"seq":27,"sending_ts_ms":1893604483617,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000025","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4800","count_fp":"3.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604483547}}
+
+1893604484964000125	{"type":"trade","sid":1,"seq":29,"sending_ts_ms":1893604484959,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000027","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4300","count_fp":"6.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604484942}}
+
+1893604484964000126	{"type":"tape","event":"gap","sid":1,"seq":29}
+
+1893604485141000129	{"type":"trade","sid":1,"seq":30,"sending_ts_ms":1893604485136,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000028","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4300","count_fp":"12.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604485110}}
+
+1893604485421000132	{"type":"trade","sid":1,"seq":31,"sending_ts_ms":1893604485416,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000030","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4800","count_fp":"46.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604485388}}
+
+1893604485431000133	{"type":"trade","sid":1,"seq":32,"sending_ts_ms":1893604485426,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000029","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4700","count_fp":"22.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604485388}}
+
+1893604486257000139	{"type":"trade","sid":1,"seq":33,"sending_ts_ms":1893604486252,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000031","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4800","count_fp":"6.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604486165}}
+
+1893604487429000146	{"type":"trade","sid":1,"seq":34,"sending_ts_ms":1893604487424,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000032","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4700","count_fp":"6.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604487331}}
+
+1893604488573000151	{"type":"trade","sid":1,"seq":35,"sending_ts_ms":1893604488568,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000033","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4700","count_fp":"6.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604488521}}
+
+1893604489390000157	{"type":"trade","sid":1,"seq":36,"sending_ts_ms":1893604489385,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000034","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4700","count_fp":"7.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604489302}}
+
+1893604489450000159	{"type":"trade","sid":1,"seq":37,"sending_ts_ms":1893604489445,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000036","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4200","count_fp":"19.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604489405}}
+
+1893604489492000162	{"type":"trade","sid":1,"seq":38,"sending_ts_ms":1893604489487,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000035","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4300","count_fp":"1.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604489405}}
+
+1893604490000000165	{"type":"tape","event":"disconnected"}
+
+1893604491000000168	{"type":"tape","event":"connected"}
+
+1893604491300000171	{"type":"subscribed","id":1,"msg":{"channel":"trades","sid":1}}
+
+1893604491585000176	{"type":"trade","sid":1,"seq":1,"sending_ts_ms":1893604491580,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000039","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4800","count_fp":"19.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604491515}}
+
+1893604491612000178	{"type":"trade","sid":1,"seq":2,"sending_ts_ms":1893604491607,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000038","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4700","count_fp":"10.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604491515}}
+
+1893604493138000187	{"type":"trade","sid":1,"seq":3,"sending_ts_ms":1893604493133,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000041","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4200","count_fp":"8.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604493081}}
+
+1893604493159000190	{"type":"trade","sid":1,"seq":4,"sending_ts_ms":1893604493154,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000040","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4300","count_fp":"2.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604493081}}
+
+1893604494276000195	{"type":"trade","sid":1,"seq":5,"sending_ts_ms":1893604494271,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000042","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4800","count_fp":"7.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604494204}}
+
+1893604496019000203	{"type":"trade","sid":1,"seq":6,"sending_ts_ms":1893604496014,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000043","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4800","count_fp":"10.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604495998}}
+
+1893604496036000204	{"type":"trade","sid":1,"seq":7,"sending_ts_ms":1893604496031,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-block-43","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.5000","count_fp":"10000.00","taker_outcome_side":"yes","is_block_trade":true,"ts_ms":1893604495998}}
+
+1893604496471000208	{"type":"trade","sid":1,"seq":8,"sending_ts_ms":1893604496466,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000044","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4400","count_fp":"7.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604496397}}
+
+1893604496926000211	{"type":"trade","sid":1,"seq":9,"sending_ts_ms":1893604496921,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000045","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4800","count_fp":"11.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604496892}}
+
+1893604497190000214	{"type":"trade","sid":1,"seq":10,"sending_ts_ms":1893604497185,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000046","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4800","count_fp":"1.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604497156}}
+
+1893604497245000217	{"type":"trade","sid":1,"seq":11,"sending_ts_ms":1893604497240,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000047","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4900","count_fp":"5.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604497156}}
+
+1893604497472000219	{"type":"trade","sid":1,"seq":12,"sending_ts_ms":1893604497467,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000048","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4900","count_fp":"6.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604497386}}
+
+1893604497826000222	{"type":"trade","sid":1,"seq":13,"sending_ts_ms":1893604497821,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000049","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4300","count_fp":"6.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604497727}}
+
+1893604498095000224	{"type":"trade","sid":1,"seq":14,"sending_ts_ms":1893604498090,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000050","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4900","count_fp":"9.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604498054}}
+
+1893604498135000226	{"type":"trade","sid":1,"seq":15,"sending_ts_ms":1893604498130,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-block-50","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.5000","count_fp":"10000.00","taker_outcome_side":"yes","is_block_trade":true,"ts_ms":1893604498054}}
+
+1893604498470000227	{"type":"trade","sid":1,"seq":16,"sending_ts_ms":1893604498465,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000051","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4300","count_fp":"7.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604498407}}
+
+1893604499005000231	{"type":"trade","sid":1,"seq":17,"sending_ts_ms":1893604499000,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000052","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4800","count_fp":"13.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604498977}}
+
+1893604499530000236	{"type":"trade","sid":1,"seq":18,"sending_ts_ms":1893604499525,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000053","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4300","count_fp":"16.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604499487}}
+
+1893604500570000243	{"type":"trade","sid":1,"seq":19,"sending_ts_ms":1893604500565,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000054","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4300","count_fp":"7.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604500486}}
+
+1893604500790000245	{"type":"trade","sid":1,"seq":20,"sending_ts_ms":1893604500785,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000056","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4200","count_fp":"5.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604500749}}
+
+1893604500832000246	{"type":"trade","sid":1,"seq":21,"sending_ts_ms":1893604500827,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000055","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4300","count_fp":"1.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604500749}}
+
+1893604500903000249	{"type":"trade","sid":1,"seq":22,"sending_ts_ms":1893604500898,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000057","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4200","count_fp":"14.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604500810}}
+
+1893604501071000251	{"type":"trade","sid":1,"seq":23,"sending_ts_ms":1893604501066,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000058","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4200","count_fp":"10.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604501020}}
+
+1893604501594000254	{"type":"trade","sid":1,"seq":24,"sending_ts_ms":1893604501589,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000059","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4200","count_fp":"11.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604501538}}
+
+1893604503946000267	{"type":"trade","sid":1,"seq":25,"sending_ts_ms":1893604503941,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000060","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4100","count_fp":"6.00","taker_outcome_side":"no","is_block_trade":false,"ts_ms":1893604503917}}
+
+1893604504493000273	{"type":"trade","sid":1,"seq":26,"sending_ts_ms":1893604504488,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000061","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4600","count_fp":"6.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604504460}}
+
+1893604504785000275	{"type":"trade","sid":1,"seq":27,"sending_ts_ms":1893604504780,"msg":{"trade_id":"KXTEST15M-30JAN021215-15-41-000062","market_ticker":"KXTEST15M-30JAN021215-15","yes_price_dollars":"0.4600","count_fp":"13.00","taker_outcome_side":"yes","is_block_trade":false,"ts_ms":1893604504737}}
+

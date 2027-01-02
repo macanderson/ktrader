@@ -1,7 +1,7 @@
 #!/bin/bash
 # ktrader-lake-state: tells the app how the lake is, every ten minutes. It writes one JSON object to
 # lake/health.json in the app's documents, which `system_health` reads: LakeState in
-# apps/web/server/capabilities/lake.ts. Counts, days and problems: never a row, a market or a price.
+# packages/live/src/lake-state.ts. Counts, days and problems: never a row, a market or a price.
 set -euo pipefail
 # shellcheck source=/dev/null
 . /etc/ktrader/lake.conf

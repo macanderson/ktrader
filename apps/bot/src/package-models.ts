@@ -47,7 +47,12 @@ interface Kept {
   gapTs: number | null
   /** A memory was asked for and has not come. */
   isWaiting: boolean
-  /** The model has said a state of its own while it waited, so what it is brought for that is older. */
+  /**
+   * The model has said a state of its own while it waited, so what it is brought for that is
+   * older. When nobody ever answers, this costs it the next memory, and only that one. Do not
+   * let it compare which state a memory was made from and say a lost one again: the keeper
+   * would write that old state over a memory that it has just made.
+   */
   hasNewer: boolean
 }
 
@@ -198,13 +203,14 @@ export function packageModels(
     },
     answer(ask) {
       const { spec } = ask
-      hear(ask.index, ask.now)
       const type = registry.contractTypeOf(spec.ticker)
-      if (type === null)
+      // Before it hears: the first readings of all can have a gap too.
+      const one = type && keptOf(type)
+      hear(ask.index, ask.now)
+      if (!type || !one)
         return {
           problem: `No package on this server has the contracts of ${spec.seriesTicker}, so there are no odds for this strategy. Name the package that has them in CONTRACT_PACKAGES, or trade the strategy elsewhere.`,
         }
-      const one = keptOf(type)
       // A model takes nothing from after the moment that it is asked about, and another thread may have brought that.
       const now =
         one.now - ask.now < SAME_TIME_MS ? Math.max(one.now, ask.now) : ask.now

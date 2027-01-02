@@ -117,14 +117,18 @@ const newerOf = (
   b: DatedTest | null | undefined
 ): DatedTest | null => (a && b ? (a.ts > b.ts ? a : b) : (a ?? b ?? null))
 
-/** Why the night could not test it, on the first coin where it could not. Null when it could. */
+/**
+ * Why the night could not test it, on the first coin where it could not. Without such a line, why no
+ * test ever comes. Null when it could, and while a test is still to come.
+ */
 export function nightProblem({
   nightly,
-}: Pick<StrategyRow, "nightly">): string | null {
+  neverTested,
+}: Pick<StrategyRow, "nightly" | "neverTested">): string | null {
   const [problem] = nightly.flatMap(({ line }) =>
     line !== null && "problem" in line ? [line.problem] : []
   )
-  return problem ?? null
+  return problem ?? neverTested ?? null
 }
 
 /**
@@ -295,7 +299,11 @@ export function testWords({
   coins,
   backtested,
   nightly,
-}: Pick<StrategyRow, "ref" | "coins" | "backtested" | "nightly">): string {
+  neverTested,
+}: Pick<
+  StrategyRow,
+  "ref" | "coins" | "backtested" | "nightly" | "neverTested"
+>): string {
   const tested = (stats: BacktestStats): string =>
     `${madeWords(stats.net)} after fees, going by ${counted(stats.days, "day")} with a trade. ${rangeWords(stats)}`
   for (const { name, followed } of coins)
@@ -318,7 +326,7 @@ export function testWords({
     return `No trade in its test since ${dayOfYear(Math.min(...since))}.`
   if (newest !== null)
     return `Its newest ${newest.kind === "nightly" ? "nightly test" : "backtest"} ended without a trade.`
-  const problem = nightProblem({ nightly })
+  const problem = nightProblem({ nightly, neverTested })
   if (problem !== null) return `No test. ${problem}`
   return ref.startsWith("version:")
     ? "No test of the last weeks yet. The scheduled jobs work them out, a day at a time."
@@ -382,6 +390,7 @@ export function comparedSide(row: Tests, coin: OnCoin): BotSide {
 /**
  * Whether the bots make what the test says: one sentence for every coin that a bot
  * traded, each against the test on that coin, and one in all while no bot traded.
+ * Whether a test is still to come is said by `testWords` above it, and not here.
  */
 export function comparisons(
   row: Pick<StrategyRow, "coins" | "backtested" | "nightly">
@@ -397,7 +406,7 @@ export function comparisons(
     return [
       hasTest
         ? "No trade of a bot has a result yet, so there is nothing to compare with the test."
-        : "There is no test to hold the bots against yet.",
+        : "There is no test to hold the bots against.",
     ]
   }
   return traded.map((coin) => {
@@ -421,7 +430,7 @@ export function compareWords(
   const on = `on ${nameInSentence(coin)}`
   switch (comparison.kind) {
     case "no_test":
-      return `There is no test ${on} to hold the bots against yet.`
+      return `There is no test ${on} to hold the bots against.`
     case "no_trades":
       return `No ${kind} ${on} has a result yet, so there is nothing to compare with the test.`
     case "too_few": {
@@ -470,8 +479,11 @@ export const lacks = (
 }
 
 /** Why a nightly test has no scores. */
-export function nightLacks(line: NightlyLine | null): string {
-  if (line === null) return "No scores yet"
+export function nightLacks(
+  line: NightlyLine | null,
+  neverTested: StrategyRow["neverTested"] = null
+): string {
+  if (line === null) return neverTested ?? "No scores yet"
   if ("problem" in line) return line.problem
   return line.account === null
     ? "This data cannot size its bets"
@@ -495,7 +507,9 @@ export const unscoredWords = (
     : `K scores: ${lacks(account, stats).toLowerCase()}.`
 
 /** The same for a strategy, by its newest test. */
-export function noScoresWords(row: Tests): string {
+export function noScoresWords(
+  row: Tests & Pick<StrategyRow, "neverTested">
+): string {
   const test = newestTest(row)
   return unscoredWords(test?.account ?? null, nightProblem(row), test?.stats)
 }
