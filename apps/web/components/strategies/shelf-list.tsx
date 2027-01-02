@@ -103,6 +103,7 @@ function Row({
 /**
  * What a row says. Where there is room for less, what one contract
  * made takes the place of the K scores while the list is sorted by it.
+ * 15rem is the bars with the longest word of a trend, "No clear change".
  */
 function Line({
   each: { row, lines, bots },
@@ -115,7 +116,7 @@ function Line({
   const each = best?.each ?? null
   const isByEach = order === "each" && each !== null
   return (
-    <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2.5 md:grid-cols-[minmax(0,1fr)_13.5rem_11.25rem] lg:grid-cols-[minmax(0,1fr)_13.5rem_11.25rem_5rem]">
+    <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-2.5 md:grid-cols-[minmax(0,1fr)_15rem_11.25rem] lg:grid-cols-[minmax(0,1fr)_15rem_11.25rem_5rem]">
       <span className="grid min-w-0 gap-1">
         <span className="font-semibold text-pretty">{row.title}</span>
         <Contracts lines={lines} />

@@ -170,6 +170,15 @@ test.describe("Strategies", () => {
     await expect(line).toContainText(
       /Improving|Getting worse|No clear change|Too early/
     )
+    // On a wide screen the longest of these words stands clear of the scores beside it.
+    if (test.info().project.name === "desktop") {
+      const scored = row(main, LEARNED_12)
+      const word = await scored.getByText("No clear change").boundingBox()
+      const score = await scored
+        .getByText("Profit", { exact: true })
+        .boundingBox()
+      expect(word && score && score.x - word.x - word.width).toBeGreaterThan(8)
+    }
     const opened = await openRow(main, LEARNED_5)
     const chart = opened.getByRole("region", { name: /^Is it improving/ })
     await expect(chart).toContainText("in the last 4 weeks")

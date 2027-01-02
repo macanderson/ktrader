@@ -776,7 +776,9 @@ version() {
     '{commit: $commit, ts: $ts} + (if $package == "" then {} else {package: $package} end)'
 }
 
-# What this server has, for the Bot page.
+# What this server has, for the Bot page and for the message about a new version, which names
+# all that changed. 300 changes are days of work on main, and still fit into one argument of
+# jq: above 128 KB Linux starts no program, and then no bot could be moved any more.
 facts() {
   local current next other ready=null previous=null mine theirs old
   current=$(commit_in "$(place)")
@@ -789,7 +791,7 @@ facts() {
     ready=$(
       {
         version "$next" "$theirs"
-        git -C "$CODE" log --first-parent --max-count=20 --format=%s "$current..$next" -- "${PARTS[@]}" |
+        git -C "$CODE" log --first-parent --max-count=300 --format=%s "$current..$next" -- "${PARTS[@]}" |
           jq -R . | jq -s '{changes: .}'
         git -C "$CODE" rev-list --first-parent --count "$current..$next" -- "${PARTS[@]}" |
           jq '{count: .}'
