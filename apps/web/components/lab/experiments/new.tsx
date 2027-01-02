@@ -30,7 +30,7 @@ export async function LabNewExperiment({
   const subjects = list.value.ok ? list.value.value.subjects : []
   const follows = before?.ok && before.value?.ok ? before.value.value : null
   return (
-    <div className="max-w-[75ch]">
+    <div className="grid max-w-[75ch] gap-6">
       {!list.value.ok && <Problems problems={[list.value.problem]} />}
       <Panel
         title="New experiment"
