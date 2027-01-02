@@ -10,29 +10,7 @@
  */
 import { createSocket } from "node:dgram"
 
-/** What a time source said. */
-export interface Tracking {
-  /**
-   * This machine's clock minus the true time, in microseconds: above zero when our clock is
-   * ahead. Null while chronyd follows no source, because its 0 then means nothing.
-   */
-  offsetUs: number | null
-  /**
-   * The true offset is at most this far from `offsetUs`, as long as the source itself is
-   * right: root dispersion plus half the root delay. Null when `offsetUs` is.
-   */
-  errorUs: number | null
-  /** The way to the reference clock and back, and what may have added up since the last look at it. */
-  rootDelayUs: number
-  rootDispersionUs: number
-  /** The address of the server it follows. Null while there is none. */
-  source: string | null
-  /** Steps from a reference clock to this machine. One more than the source's own. 0 while there is none. */
-  stratum: number
-  synchronised: boolean
-  /** When the source was last compared with, epoch ms. Null while never. */
-  refTs: number | null
-}
+import type { Tracking } from "./watch"
 
 const VERSION = 6
 const REQUEST = 1

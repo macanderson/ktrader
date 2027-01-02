@@ -6,31 +6,39 @@
 import type { LineOf } from "../format"
 import { MINUTE, SECOND } from "../format"
 import { reasonOf } from "../log"
-import { askChrony } from "./chrony"
-import type { Tracking } from "./chrony"
-import { WallClock } from "./wall"
 import type { WallReading } from "./wall"
 
-/** Where the recorder learns about its clock. */
+/** What a time source said. */
+export interface Tracking {
+  /**
+   * This machine's clock minus the true time, in microseconds: above zero when our clock is
+   * ahead. Null while chronyd follows no source, because its 0 then means nothing.
+   */
+  offsetUs: number | null
+  /**
+   * The true offset is at most this far from `offsetUs`, as long as the source itself is
+   * right: root dispersion plus half the root delay. Null when `offsetUs` is.
+   */
+  errorUs: number | null
+  /** The way to the reference clock and back, and what may have added up since the last look at it. */
+  rootDelayUs: number
+  rootDispersionUs: number
+  /** The address of the server it follows. Null while there is none. */
+  source: string | null
+  /** Steps from a reference clock to this machine. One more than the source's own. 0 while there is none. */
+  stratum: number
+  synchronised: boolean
+  /** When the source was last compared with, epoch ms. Null while never. */
+  refTs: number | null
+}
+
+/** Where the recorder learns about its clock. `system.ts` has the real one. */
 export interface ClockSource {
   /** How far the clock is off. Rejects when nobody knows. */
   ask: () => Promise<Tracking>
   look: () => WallReading
   /** The microseconds after `ts`, a time that the wall clock gave just now. */
   after: (ts: number) => number | undefined
-}
-
-/** chronyd on this machine, and the clocks of its system. `wallMs` is `Date.now`. */
-export function systemClockSource(wallMs: () => number): ClockSource {
-  const wall = new WallClock({
-    wallMs,
-    monoUs: () => Number(process.hrtime.bigint()) / 1_000,
-  })
-  return {
-    ask: () => askChrony(),
-    look: () => wall.look(),
-    after: (ts) => wall.after(ts),
-  }
 }
 
 /**
@@ -76,6 +84,10 @@ export class ClockWatch {
   private lastStep: ClockHealth["lastStep"] = null
   /** Steps that no line has told yet, added up. */
   private stepUs = 0
+  /** Somebody set the clock, and chronyd has not answered since. */
+  private isSet = false
+  /** chronyd's last look at its source before somebody set the clock. */
+  private oldRefTs: number | null = null
   private readonly startUs: number
   /** When to ask next, by the monotonic clock: the other one may be set. */
   private nextUs = -Infinity
@@ -96,9 +108,7 @@ export class ClockWatch {
 
   /** Call it a few times a second. */
   tick(): void {
-    const { monoUs, stepUs } = this.look()
-    // What was known about the clock does not hold after a step.
-    if (stepUs !== 0) this.nextUs = monoUs
+    const { monoUs } = this.look()
     if (this.asking || monoUs < this.nextUs) return
     void this.measure().then(() => {
       if (this.latest && this.write(this.latest))
@@ -113,8 +123,8 @@ export class ClockWatch {
   }
 
   status(): { health: ClockHealth; problems: string[] } {
+    const nowUs = this.look().monoUs
     const { latest, known, lastStep } = this
-    const nowUs = this.source.look().monoUs
     const problems: string[] = []
     if (latest?.synchronised === false)
       problems.push(
@@ -146,7 +156,7 @@ export class ClockWatch {
     }
   }
 
-  /** Every look goes through here, because each step is told once. */
+  /** Every look goes through here, because the source tells each step once. */
   private look(): WallReading {
     const reading = this.source.look()
     if (reading.stepUs !== 0) {
@@ -155,6 +165,9 @@ export class ClockWatch {
         ts: Math.floor(reading.wallUs / 1_000),
         stepUs: reading.stepUs,
       }
+      // What was known about the clock does not hold any more.
+      this.isSet = true
+      this.nextUs = reading.monoUs
     }
     return reading
   }
@@ -162,12 +175,13 @@ export class ClockWatch {
   /**
    * Why an answer says nothing of the clock as it is now. chronyd does not notice when
    * somebody else sets the clock, and gives the old offset until it looks at its source again.
+   * The first answer after a step is from before it, so the one with another `refTs` counts.
    */
-  private doubt({ offsetUs, refTs }: Tracking, nowTs: number): string | null {
+  private doubt({ offsetUs, refTs }: Tracking): string | null {
     if (offsetUs === null) return "chronyd follows no time source"
-    if (refTs === null) return null
-    const isBeforeStep = this.lastStep !== null && refTs <= this.lastStep.ts
-    return isBeforeStep || refTs > nowTs + SECOND
+    if (this.isSet) this.oldRefTs = refTs
+    this.isSet = false
+    return refTs !== null && refTs === this.oldRefTs
       ? "the clock was set, and chronyd has not looked at its time source since"
       : null
   }
@@ -186,7 +200,7 @@ export class ClockWatch {
     }
     const { wallUs, monoUs } = this.look()
     if (tracking) {
-      why = this.doubt(tracking, wallUs / 1_000)
+      why = this.doubt(tracking)
       if (why !== null && tracking.offsetUs !== null) {
         tracking = { ...tracking, offsetUs: null, errorUs: null }
         this.nextUs = monoUs + AGAIN_US

@@ -9,7 +9,7 @@ import { KalshiRest } from "@ktrader/kalshi/rest"
 import { authHeaders } from "@ktrader/kalshi/sign"
 import { systemClock } from "@ktrader/live/clock"
 
-import { systemClockSource } from "./clock/watch"
+import { systemClockSource } from "./clock/system"
 import { ConfigError, readConfig } from "./config"
 import { freeBytes } from "./disk"
 import { LockError } from "./lock"

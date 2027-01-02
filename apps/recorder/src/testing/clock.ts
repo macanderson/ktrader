@@ -1,6 +1,5 @@
 /** A clock that is off by a known amount, and its line, for tests. */
-import type { Tracking } from "../clock/chrony"
-import type { ClockSource } from "../clock/watch"
+import type { ClockSource, Tracking } from "../clock/watch"
 import type { LineOf } from "../format"
 
 /** As chronyd on the recorder's server says it on a usual day. */

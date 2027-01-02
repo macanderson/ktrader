@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest"
 
 import { MINUTE, SECOND } from "../format"
-import type { Tracking } from "./chrony"
 import { ClockWatch } from "./watch"
+import type { Tracking } from "./watch"
 
 const START = Date.UTC(2027, 0, 5, 12, 0)
 
@@ -167,7 +167,7 @@ describe("the clock on the tape", () => {
     }
   )
 
-  it.each([300, -300])(
+  it.each([300, -300, -5_000])(
     "says at once that somebody set it by %d ms, and no offset until chronyd has looked again",
     async (by) => {
       const test = watch()
@@ -180,12 +180,15 @@ describe("the clock on the tape", () => {
       expect(test.lines).toMatchObject([
         { stepUs: by * 1_000, offsetUs: null, source: "169.254.169.123" },
       ])
+      // The clock passes the time of that look once more after a step back. It is still the old one.
+      await test.pass(9 * SECOND)
+      expect(test.lines.map(({ offsetUs }) => offsetUs)).toEqual([null, null])
       const { health } = test.watch.status()
       expect(health.lastStep).toMatchObject({ stepUs: by * 1_000 })
       test.chronyd.says = { offsetUs: by * 1_000 }
       await test.pass(8 * SECOND)
-      expect(test.lines).toHaveLength(2)
-      expect(test.lines[1]).toMatchObject({ stepUs: 0, offsetUs: by * 1_000 })
+      expect(test.lines).toHaveLength(3)
+      expect(test.lines[2]).toMatchObject({ stepUs: 0, offsetUs: by * 1_000 })
       expect(test.watch.status().problems).toHaveLength(1)
     }
   )
@@ -202,6 +205,17 @@ describe("the clock on the tape", () => {
     test.file.isFull = false
     await test.pass(2 * MINUTE)
     expect(test.lines).toMatchObject([{ stepUs: 70_000 }, { stepUs: 0 }])
+  })
+
+  it("tells a step that the health report saw first", async () => {
+    const test = watch()
+    await test.watch.start()
+    test.set(50)
+    expect(test.watch.status().health.lastStep).toMatchObject({
+      stepUs: 50_000,
+    })
+    await test.pass(SECOND)
+    expect(test.lines).toMatchObject([{ stepUs: 50_000 }])
   })
 
   it("tells a step once, and not again at the top of the next file", async () => {
