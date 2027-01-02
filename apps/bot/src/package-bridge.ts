@@ -102,6 +102,7 @@ const isWants = shape<WantsMemory>({ kind: is("wants"), ...about })
 const isState = shape<SaysState>({
   kind: is("state"),
   ...about,
+  saidTs: isNumber,
   memory: isAny,
 })
 const isReading = shape<IndexEvent>({
@@ -121,6 +122,7 @@ const isMemory = shape<BringsMemory>({
   ...about,
   memory: isAny,
   readings: listOf(isReading),
+  stateTs: orMissing(isNumber),
 })
 
 /** What is taken from it, by wire. */

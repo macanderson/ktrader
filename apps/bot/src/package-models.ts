@@ -49,11 +49,14 @@ interface Kept {
   isWaiting: boolean
   /**
    * The model has said a state of its own while it waited, so what it is brought for that is
-   * older. When nobody ever answers, this costs it the next memory, and only that one. Do not
-   * let it compare which state a memory was made from and say a lost one again: the keeper
-   * would write that old state over a memory that it has just made.
+   * older, unless it says that it was made from that state (`BringsMemory.stateTs`). It keeps
+   * off one memory and no more: a state can be lost on its way, and then nothing is ever made
+   * from it. Only while it waits: a `make` can take longer than a model takes to say its next
+   * state, and such a model would never get what is made for it.
    */
   hasNewer: boolean
+  /** When it said its newest state. */
+  saidTs: number
 }
 
 export interface PackageModels {
@@ -86,7 +89,7 @@ export function packageModels(
       ...{ model: null, failed: null, now: -Infinity },
       ...{ specs: new Map(), quotes: new Map() },
       ...{ memory: undefined, wantedTs: -Infinity, gapTs: null },
-      ...{ isWaiting: false, hasNewer: false },
+      ...{ isWaiting: false, hasNewer: false, saidTs: -Infinity },
     }
     kept.set(id, one)
     return one
@@ -178,17 +181,21 @@ export function packageModels(
     one.memory = memory
     // One that comes unasked was made from what was saved before it, so it is newer.
     one.hasNewer = one.isWaiting
-    tell({ kind: "state", ...about, memory })
+    // Two threads can ask at the same moment, and each question can bring a state.
+    one.saidTs = Math.max(one.now, one.saidTs + 1)
+    tell({ kind: "state", ...about, memory, saidTs: one.saidTs })
   }
 
   return {
     hear,
-    remember({ contractTypeId, modelVersion, memory, readings: older }) {
+    remember(news) {
+      const { contractTypeId, modelVersion, memory, readings: older } = news
       const type = registry.contractType(contractTypeId)
       if (type?.modelVersion !== modelVersion) return
       const one = keptOf(type)
+      const { stateTs = -Infinity } = news
       // The readings that come with it count all the same.
-      if (!one.hasNewer) one.memory = memory
+      if (!one.hasNewer || stateTs >= one.saidTs) one.memory = memory
       one.isWaiting = false
       one.hasNewer = false
       const isNews = older.filter((event) => readings.add(event)).length > 0
