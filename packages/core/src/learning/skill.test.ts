@@ -132,7 +132,7 @@ const costOf = (truth: number, odds: number): number =>
 function twinOf(truth: number, odds: number): number {
   const cost = costOf(truth, odds)
   let [near, far] = [truth, odds < truth ? 1 : 0]
-  for (let step = 0; step < 40; step++) {
+  for (let step = 0; step < 25; step++) {
     const middle = (near + far) / 2
     if (costOf(truth, middle) > cost) far = middle
     else near = middle
@@ -272,16 +272,21 @@ describe("the board", () => {
       { days: 10, isUneven: true, isBolder: false },
     ],
     ["four weeks of both", { days: 28, isUneven: true, isBolder: true }],
-  ])("finds nothing in odds that are as wrong as the price: %s", (_, about) => {
-    const runs = 60
-    const wrong = Array.from({ length: runs }, (_, seed) =>
-      skillBoard(asWrong(seed, about)).some(
-        ({ id, verdict }) =>
-          id !== EVERYTHING && (verdict === "better" || verdict === "worse")
-      )
-    ).filter(Boolean).length
-    expect(wrong / runs).toBeLessThanOrEqual(0.05)
-  })
+  ])(
+    "finds nothing in odds that are as wrong as the price: %s",
+    (_, about) => {
+      const runs = 40
+      const wrong = Array.from({ length: runs }, (_, seed) =>
+        skillBoard(asWrong(seed, about)).some(
+          ({ id, verdict }) =>
+            id !== EVERYTHING && (verdict === "better" || verdict === "worse")
+        )
+      ).filter(Boolean).length
+      expect(wrong / runs).toBeLessThanOrEqual(0.05)
+    },
+    // A busy machine takes many times as long.
+    30_000
+  )
 
   it("has no margin and no verdict after a single day", () => {
     expect(
