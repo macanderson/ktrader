@@ -103,6 +103,9 @@ than `RECORDER_LOW_FREE_MB` (20 GB) is left, or when the least free space of the
 much below that of a day before that the disk is full within seven days. `src/room.ts` in
 `apps/recorder` has the rule. A warning does not stop an update.
 
+It had 30 GB until 2 January 2027. The owner decided on that day that it gets 200 GB more (no ADR number: cloud
+session), which adds about $16 a month. That is room for more than a day of recording that cannot be packed.
+
 **Make it larger** while everything runs, without a restart. A disk can grow once in six hours,
 and never shrink. Each 100 GB costs about $8 a month.
 
