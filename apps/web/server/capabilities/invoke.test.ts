@@ -131,7 +131,7 @@ describe("a change", () => {
         expect.objectContaining({
           event: "request_refused",
           reason: "not_allowed",
-          account: "someone",
+          account: "someones",
         }),
       ]
     )

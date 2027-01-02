@@ -8,6 +8,7 @@ import { ask } from "@ktrader/capabilities/approval"
 import { BOT_REACTION, defaultPlan } from "@ktrader/core"
 import {
   changeBotControl,
+  changeBotList,
   type Db,
   type DocumentStore,
   memoryStore,
@@ -17,7 +18,6 @@ import {
   writeBotStatus,
 } from "@ktrader/db"
 import { activityOf } from "@ktrader/db/bot-activity"
-import { changeBotList } from "@ktrader/db/bot-list"
 import { ownerOfBot } from "@ktrader/db/bot-owner"
 import { registerExperiment } from "@ktrader/db/experiments"
 import {
