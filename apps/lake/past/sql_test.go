@@ -87,6 +87,7 @@ func frames(t *testing.T, path, stream string) (string, []string) {
 	return key, []string{
 		fmt.Sprintf("CREATE VIEW raw_lines AS SELECT '%s' AS src_key, toUInt32(rowNumberInAllBlocks() + 1) AS src_line, 'rest' AS node, line"+
 			" FROM file('%s', 'LineAsString') SETTINGS max_threads = 1", key, whole),
+		sqlOf(t, "frames"),
 		sqlOf(t, "past_frames"),
 	}
 }
@@ -420,6 +421,7 @@ func dayTables(t *testing.T, folder Folder, from time.Time) []string {
 	}
 	return []string{
 		"CREATE TABLE raw_lines ENGINE = Memory AS SELECT src_key, src_line, 'rest' AS node, line FROM file('" + path + "', 'JSONEachRow', 'src_key String, src_line UInt32, line String')",
+		sqlOf(t, "frames"),
 		sqlOf(t, "past_frames"),
 		"CREATE TABLE trades ENGINE = Memory AS SELECT * FROM (" + sqlOf(t, "past_trades") + ")",
 		"CREATE TABLE candles_1m ENGINE = Memory AS SELECT * FROM (" + sqlOf(t, "past_candles") + ")",
@@ -612,6 +614,36 @@ func TestACandleWithBothNamesOfAFieldKeepsBoth(t *testing.T) {
 	for _, name := range []string{"volume_fp", "open_interest_fp", "yes_ask", "price", "end_period_ts"} {
 		if kept, there := extra[name]; there {
 			t.Errorf("%s is in its columns and in extra: %s", name, kept)
+		}
+	}
+}
+
+// ClickHouse reads a number without quotes as 64 bits. One with more digits would come back changed in `extra`, so its
+// line is a note with its text, as a frame of the tape is.
+func TestALineWithANumberThatTheRowWouldChangeIsANote(t *testing.T) {
+	const (
+		trade  = `{"type":"trade","from":"/markets/trades","sent_ms":1793700001000,"msg":{"trade_id":"made-up","ticker":"KXMADEUP-A","count_fp":"1.00","yes_price_dollars":"0.4000","no_price_dollars":"0.6000","created_time":"2026-11-03T10:00:00Z","new":%s}}`
+		candle = `{"type":"candle","from":"/markets/candlesticks","sent_ms":1793700001000,"ticker":"KXMADEUP-A","msg":{"end_period_ts":1793700960,"yes_bid":{},"yes_ask":{},"price":{},"volume_fp":"1.00","open_interest_fp":"1.00","new":%s}}`
+	)
+	for stream, line := range map[string]string{TradeStream: trade, CandleStream: candle} {
+		var lines []string
+		for _, sent := range []string{"0.12345678901234567", "123456789012345678901", "2.5", "1234567890123456789", `"0.12345678901234567"`} {
+			lines = append(lines, "1793700000000000001\t"+fmt.Sprintf(line, sent))
+		}
+		path := filepath.Join(t.TempDir(), "numbers.tsv")
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, first := frames(t, path, stream)
+		rows := ask(t, append(first, "SELECT src_line, event, body FROM ("+sqlOf(t, "past_notes")+") ORDER BY src_line")...)
+		if len(rows) != 2 {
+			t.Fatalf("%s: %d notes, wanted the two lines whose number would change: %v", stream, len(rows), rows)
+		}
+		for i, r := range rows {
+			_, frame, _ := strings.Cut(lines[i], "\t")
+			if int(number(t, r["src_line"])) != i+1 || r["event"] != "lake: inexact number" || r["body"] != frame {
+				t.Errorf("%s: line %d gave %v", stream, i+1, r)
+			}
 		}
 	}
 }
