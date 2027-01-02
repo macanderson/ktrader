@@ -43,8 +43,9 @@ export function mailer(
     async send({ to, subject, text, html }) {
       const utf8 = (Data: string) => ({ Data, Charset: "UTF-8" })
       const client = new SESv2Client({ region: env.AWS_REGION })
-      try {
-        await client.send(
+      // What SES says can name the address, so only the kind of the failure goes on.
+      const failure = await client
+        .send(
           new SendEmailCommand({
             FromEmailAddress: from,
             Destination: { ToAddresses: [to] },
@@ -57,14 +58,13 @@ export function mailer(
           }),
           { abortSignal: AbortSignal.timeout(LONGEST_MS) }
         )
-      } catch (error) {
-        // What SES says can name the address, so only the kind of the failure goes on.
-        throw new Error(
-          `Amazon SES did not take the mail: ${error instanceof Error ? error.name : "unknown"}.`
+        .then(
+          () => null,
+          (error: unknown) => (error instanceof Error ? error.name : "unknown")
         )
-      } finally {
-        client.destroy()
-      }
+        .finally(() => client.destroy())
+      if (failure !== null)
+        throw new Error(`Amazon SES did not take the mail: ${failure}.`)
     },
   }
 }

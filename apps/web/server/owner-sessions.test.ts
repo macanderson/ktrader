@@ -2,6 +2,8 @@
 import type { Viewer } from "@ktrader/db"
 import { beforeEach, expect, it, vi } from "vitest"
 
+import type * as Sessions from "./owner-sessions"
+
 const { sessionsFrom } = vi.hoisted(() => ({
   sessionsFrom: vi.fn<() => Promise<number>>(),
 }))
@@ -15,7 +17,7 @@ const owner = (): Promise<Viewer> =>
   Promise.resolve({ userId: "owner", role: "owner" })
 
 /** What is heard is kept by the process, so each test starts one anew. */
-let sessions: typeof import("./owner-sessions")
+let sessions: typeof Sessions
 beforeEach(async () => {
   vi.resetModules()
   vi.useFakeTimers({ now: NOW })

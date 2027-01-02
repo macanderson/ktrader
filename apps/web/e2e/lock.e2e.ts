@@ -54,7 +54,7 @@ async function openUserMenu(page: Page): Promise<void> {
 }
 
 /** Goes from the field for an address to the one for the key. A click before the scripts have started does nothing. */
-async function useKey(page: Page): Promise<void> {
+async function showKey(page: Page): Promise<void> {
   const way = page.getByRole("button", { name: "Use the access key" })
   await expect(field(page).or(mailField(page))).toBeVisible()
   await expect(async () => {
@@ -64,7 +64,7 @@ async function useKey(page: Page): Promise<void> {
 }
 
 async function signIn(page: Page, key = MADE_UP_KEY): Promise<void> {
-  await useKey(page)
+  await showKey(page)
   await field(page).fill(key)
   await signInButton(page).click()
 }
@@ -96,7 +96,7 @@ test.describe("locked with a key", () => {
     await expect(page.getByRole("banner")).toHaveCount(0)
     await expect(page.getByRole("link")).toHaveCount(0)
     await expect(userMenu(page)).toHaveCount(0)
-    await useKey(page)
+    await showKey(page)
     await expect(field(page)).toHaveAttribute("type", "password")
 
     await signIn(page)
@@ -406,7 +406,7 @@ test.describe("locked with a key", () => {
       await page.goto("/bot")
       await expect(mailField(page)).toBeVisible()
       expect(await accessibilityProblems(page)).toEqual([])
-      await useKey(page)
+      await showKey(page)
       expect(await accessibilityProblems(page)).toEqual([])
       await signIn(page, "a-wrong-key-to-see-the-error-with-0123456789")
       await expect(page.getByText(WRONG_KEY)).toBeVisible()
