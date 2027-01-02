@@ -82,8 +82,8 @@ type loader struct {
 // shut and, where rows are shut as Kalshi's twins are, what `match` says of the ids in the file
 // (`said`: twins.go, `twinsOf`). A file that is loaded with another version is converted again.
 func (l *loader) version(f rawFile, said map[string]string) string {
-	version := fmt.Sprintf("%d.%s", f.source.conversion, sealVersion(l.seal, f))
-	if !f.source.twins() || version == fmt.Sprintf("%d.open", f.source.conversion) {
+	version := fmt.Sprintf("%d.%s", f.conversion(), sealVersion(l.seal, f))
+	if !f.source.twins() || version == fmt.Sprintf("%d.open", f.conversion()) {
 		return version
 	}
 	if twins := said[f.key]; twins != "" {
