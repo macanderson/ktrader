@@ -6,7 +6,9 @@
  * run, gets a ticket that lists what it may load, and reports what came of it.
  */
 import type {
+  AccountSettings,
   IgnoredInput,
+  BacktestResult,
   BacktestStats,
   BacktestVerdict,
   DatasetInfo,
@@ -15,6 +17,8 @@ import type {
   Rule,
 } from "@ktrader/core"
 import type { BookOffers, RunMoney } from "@ktrader/core/account"
+import type { Checks } from "@ktrader/core/sim/robust"
+import type { TriesBar } from "@ktrader/core/tries"
 
 /** One day of a dataset: one file to load. */
 export interface DayView {
@@ -90,6 +94,8 @@ export interface RunView {
   to: number
   /** What those days lacked when it started. Missing in a run from before this was written down. */
   missing?: MissingEvents
+  /** The server runs it and keeps what it came to, for `PATHS.job`. Missing for a run in a browser, and in one from before 2 January 2027. */
+  onServer?: true
   end: RunEnd | null
 }
 
@@ -196,6 +202,36 @@ export interface FinishAnswer {
   dataset: DatasetView
 }
 
+/** A test that the server runs while the page may be closed. The locked weeks are not for it. */
+export interface JobRequest {
+  start: Extract<StartRequest, { locked: false }>
+  account: AccountSettings
+}
+
+/** A finished run with everything that the page shows of one: what its own worker would have said. */
+export interface PageResult {
+  ticket: RunTicket
+  result: BacktestResult
+  bar: TriesBar
+  noMoney?: string
+  fewerDays?: string
+  /** Null when they could not be worked out. */
+  checks: Checks | null
+  /** Whether the record of runs has the result. */
+  isSaved: boolean
+}
+
+/** How a run on the server stands. One without a result is a refusal. */
+export type JobView =
+  | {
+      state: "running"
+      run: string
+      startedTs: number
+      /** Nobody works on it from then on. */
+      endsBy: number
+    }
+  | { state: "done"; page: PageResult }
+
 export interface CommitRequest {
   name: string
   rule: Rule
@@ -226,6 +262,11 @@ export type RefusalReason =
   | "sealed"
   | "no_run"
   | "data_changed"
+  /** A run on the server: it has no result, it broke off, or only its numbers were kept. */
+  | "no_result"
+  | "broke_off"
+  | "numbers_only"
+  | "bad_sizes"
 
 /** The server's no: what went wrong and what to do now. */
 export interface Refusal {
@@ -238,6 +279,8 @@ export const PATHS = {
   setup: "/api/backtest",
   runs: "/api/backtest/runs",
   rules: "/api/backtest/rules",
+  jobs: "/api/backtest/jobs",
+  job: (runId: string) => `/api/backtest/jobs/${encodeURIComponent(runId)}`,
   result: (runId: string) =>
     `/api/backtest/runs/${encodeURIComponent(runId)}/result`,
   shard: (datasetId: string, name: string, runId: string | null) =>

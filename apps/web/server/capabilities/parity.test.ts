@@ -88,6 +88,8 @@ const ROUTES: Record<string, Entry> = {
   "capabilities/[name] POST": "It is the way in to all of them.",
   "mcp POST": "It is the way in for other agents.",
   "backtest GET": ["backtest_setup"],
+  "backtest/jobs POST": ["backtest_run"],
+  "backtest/jobs/[run] GET": ["backtest_result"],
   "backtest/rules POST": ["rule_commit"],
   "backtest/runs POST": ["backtest_run", "backtest_result", "backtest_look"],
   "backtest/runs/[run]/result POST":
