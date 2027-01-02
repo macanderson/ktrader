@@ -231,6 +231,7 @@ Vercel a scheduled job starts a shift every five minutes, each shift records ele
 always overlap, and an hourly job joins their parts (`docs/recorder-on-vercel.md`). The server on AWS keeps
 every hour in a private S3 bucket and the shifts keep theirs in the Blob store. A reader refuses the newest 28 days unless a reason is logged. The server on AWS
 fetches a new version by itself when a merge changes the recorder, and starts it in a quiet minute.
+`docs/recorded-data.md` lists every kind of data that ktrader stores, since when, where and at what cost.
 
 ## From price to verdict
 

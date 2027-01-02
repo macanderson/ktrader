@@ -9,11 +9,14 @@ import type { Server } from "node:http"
 import type { AddressInfo } from "node:net"
 
 import type { ArchiveStatus } from "./archive"
+import type { StoredHours } from "./stored-hours"
 
 /** The report as it lies in the store for health reports, under `SERVER_HEALTH`. */
 export interface PublishedHealth extends Health {
   /** Whether a second store is set. */
   secondCopy: boolean
+  /** Which of the last 24 full hours are stored. Null until the manifests were read. */
+  hours: StoredHours[] | null
 }
 
 export interface Health {
@@ -26,6 +29,11 @@ export interface Health {
   recording: boolean
   /** What is wrong, one sentence each. Empty when `ok`. */
   problems: string[]
+  /**
+   * What will go wrong if nobody acts, such as a disk that fills up. Recording is
+   * whole so far, so `ok` stays true and an update at the server is not taken back.
+   */
+  warnings: string[]
   /** What is unusual but no fault here: Kalshi's weekly maintenance, or an index that it does not send. */
   notes: string[]
   kalshi: {
