@@ -312,7 +312,6 @@ async function openLoop(
       state.round
     )
     let savedAt = 0
-    let isMore = true
     const keep = async (): Promise<void> => {
       const fresh = steps.takeScored()
       // The part before the state: a crash in between writes the same part again.
@@ -335,8 +334,8 @@ async function openLoop(
       await save()
       savedAt = turn.worked()
     }
-    while (isMore) {
-      isMore = await steps.step()
+    for (;;) {
+      const isMore = await steps.step()
       await turn.rest()
       if (!isMore) break
       const isOver = turn.isOver()
