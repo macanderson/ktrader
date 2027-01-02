@@ -17,21 +17,20 @@ import {
 } from "@ktrader/core/strategy/propose"
 import { MOST_DAYS_BACK } from "@ktrader/core/strategy/recent"
 
-import type { BotSide } from "../bot/side"
-
 import { marketName, nameInSentence } from "./markets"
 import {
   askFor,
   type NoPlaces,
+  type OfBot,
   placesOf,
+  type ProposalBot,
   type ProposalReading,
 } from "./proposals"
 
 /** `unreadable`, `plan_lost`, `unknown_rule` and `tests_unread` are about the whole bot, every other one is about one strategy. */
 export type NoProposalReason = WhyNone["kind"] | NoPlaces | "tests_unread"
 
-export interface NoProposal {
-  side: BotSide
+export interface NoProposal extends OfBot {
   /** "Learned odds 12", or the name of the owner's rule. Null for a reason that is about the whole bot. */
   strategy: string | null
   /** `marketName` of every series that it trades there. */
@@ -126,15 +125,17 @@ function wordsOf(
  * @param titleOf What the pages call a rule that is not in the catalog, by `bodyHash`.
  */
 export function noProposalsFor(
-  side: BotSide,
+  { id, name, side }: ProposalBot,
   reading: ProposalReading | null,
   evidence: ProposalEvidence | null,
   gone: ReadonlySet<string> = new Set(),
   titleOf: (hash: string) => string | undefined = () => undefined
 ): NoProposal[] {
+  const whose: OfBot = { side, bot: { id, name, side } }
   const whole = (reason: keyof typeof WHOLE_BOT): NoProposal[] => [
     {
-      ...{ side, strategy: null, contracts: [], reason, versions: null },
+      ...whose,
+      ...{ strategy: null, contracts: [], reason, versions: null },
       words: WHOLE_BOT[reason],
     },
   ]
@@ -151,7 +152,7 @@ export function noProposalsFor(
       )
       return [
         {
-          side,
+          ...whose,
           strategy: version
             ? shortVersionName(version)
             : (titleOf(hash) ?? "A rule of your own"),

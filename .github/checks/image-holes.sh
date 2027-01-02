@@ -43,6 +43,8 @@ test "$code" = 2 || { echo "The scanner ended with $code, and 2 is right." && ex
 failed=""
 for image in "$@"; do
   echo "== $image"
+  # Without a tag `docker save` writes every tag there is, and the scanner takes one image alone.
+  [[ $image == *:* ]] || image=$image:latest
   docker save --output "$box/image.tar" "$image"
   chmod a+r "$box/image.tar"
   code=0

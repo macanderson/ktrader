@@ -1,5 +1,6 @@
 "use client"
 
+import { isOldBot } from "@ktrader/core/bots/list"
 import { upDownOfTicker } from "@ktrader/kalshi/coins"
 import type { SeriesFacts } from "@ktrader/kalshi/contract-kinds"
 import { Badge } from "@ktrader/ui/components/badge"
@@ -39,7 +40,7 @@ import { useFresh } from "@/lib/fresh"
 import { tickerMoment } from "@/lib/records"
 
 /**
- * One contract type from every side: what both bots do there, what it does right now
+ * One contract type from every side: what the bots do there, what it does right now
  * (`live`), every strategy on it against its test, and the newest trades.
  */
 export function ContractView({
@@ -71,7 +72,7 @@ export function ContractView({
   )
 }
 
-/** Both bots on one line each half: small, because what the contract does right now has to stay in sight. */
+/** Real money and paper on one line, each a half: small, because what the contract does right now has to stay in sight. */
 function BotsHere({
   sides,
   bots,
@@ -87,17 +88,22 @@ function BotsHere({
       {SIDES.map(({ value: side, label }) => (
         <li key={side} className="relative min-w-0 px-4 py-2.5">
           <Link
-            href={botPath(side)}
+            href={botPath(sides[side].bot ?? side)}
             className="flex items-center gap-1.5 text-ui font-medium after:absolute after:inset-0 hover:underline"
           >
-            {isOnDuty(sides[side]) && <FeedDot state={bots[side].dot} />}
+            {isOnDuty(sides[side]) && (
+              <FeedDot state={sides[side].dot ?? bots[side].dot} />
+            )}
             {label}
             <ChevronRightIcon
               aria-hidden="true"
               className="ml-auto size-4 text-muted-foreground"
             />
           </Link>
-          <Here at={sides[side]} isTrading={bots[side].isTrading} />
+          <Here
+            at={sides[side]}
+            isTrading={sides[side].isTrading ?? bots[side].isTrading}
+          />
         </li>
       ))}
     </ul>
@@ -190,13 +196,32 @@ const DUTY_WORDS: Record<TradedLine["duty"], string> = {
 /** So many strategies stand there until somebody asks for all of them. */
 const FIRST = 5
 
-/** The strategies of one contract type under each other: the test, then what each bot really got. */
+/** What the other bots do with a strategy there, by name. Nothing where there are none. */
+function OthersHere({ others }: { others: readonly TradedLine[] }) {
+  if (others.length === 0) return null
+  return (
+    <p className="mt-1 text-xs text-pretty text-muted-foreground tabular-nums">
+      {others.every(({ side }) => side === "paper") ? "Also on paper" : "Also"}:{" "}
+      {others
+        .map(({ name, duty, live }) => {
+          const made =
+            live && live.trades > 0
+              ? `, ${signedCents(live.net)} in ${live.trades} ${live.trades === 1 ? "trade" : "trades"}`
+              : ""
+          return `${name} ${DUTY_WORDS[duty]}${made}`
+        })
+        .join(" · ")}
+    </p>
+  )
+}
+
+/** The strategies of one contract type under each other: the test, then what the bots really got. */
 function Strategies({ rows }: { rows: StrategyHere[] }) {
   const [isAll, setAll] = React.useState(false)
   return (
     <Panel
       title="Strategies here"
-      explain="What one contract made on average, after fees: in the test, and in the trades of each bot."
+      explain="What one contract made on average, after fees: in the test, and in the trades of the bots. Paper is the main paper bot alone. The others stand under the name of the strategy."
       action={<MoreLink href="/strategies">All strategies</MoreLink>}
     >
       {rows.length === 0 ? (
@@ -209,7 +234,7 @@ function Strategies({ rows }: { rows: StrategyHere[] }) {
         <ul className="divide-y border-y">
           {rows
             .slice(0, isAll ? undefined : FIRST)
-            .map(({ hash, title, test, scores, sides }) => (
+            .map(({ hash, title, test, scores, sides, others = [] }) => (
               <li
                 key={hash}
                 className="grid gap-x-8 gap-y-2 py-3 md:grid-cols-[minmax(0,1fr)_18rem] md:items-center"
@@ -227,6 +252,7 @@ function Strategies({ rows }: { rows: StrategyHere[] }) {
                       return line ? [`${label}: ${DUTY_WORDS[line.duty]}`] : []
                     }).join(" · ")}
                   </p>
+                  <OthersHere others={others} />
                 </div>
                 <dl className="grid grid-cols-3 gap-3">
                   <Average label="Test" of={test?.stats} />
@@ -258,7 +284,17 @@ function Strategies({ rows }: { rows: StrategyHere[] }) {
 const BOUGHT = { yes: "YES", no: "NO", both: "YES and NO" } as const
 const SIDE_LABEL: Record<BotSide, string> = { real: "Real", paper: "Paper" }
 
-/** The newest trades of both bots, the open ones among them. */
+/** Whose trade it was: a bot of the list by its name. */
+const whoseTrade = ({
+  side,
+  bot = side,
+  name,
+}: Pick<ContractTrade, "side" | "bot" | "name">): string =>
+  isOldBot(bot) || name === undefined
+    ? SIDE_LABEL[side]
+    : `${SIDE_LABEL[side]}, ${name}`
+
+/** The newest trades of the bots, the open ones among them. */
 function Trades({ trades }: { trades: readonly ContractTrade[] }) {
   return (
     <Panel title="Latest trades">
@@ -270,14 +306,14 @@ function Trades({ trades }: { trades: readonly ContractTrade[] }) {
         />
       ) : (
         <ul className="divide-y border-y">
-          {trades.map(({ key, side, ticker, ts, bought, qty, price, pnl }) => (
+          {trades.map(({ key, ticker, ts, bought, qty, price, pnl, ...of }) => (
             <li key={key} className="flex items-center gap-4 py-2.5">
               <div className="min-w-0 flex-1">
                 <p className="text-ui font-medium">
                   {contractsOf(qty)} {BOUGHT[bought]} at {cents(price)}
                 </p>
                 <p className="truncate text-xs text-muted-foreground tabular-nums">
-                  {SIDE_LABEL[side]} · {dayOfYear(ts)}, {timeOfDay(ts)}
+                  {whoseTrade(of)} · {dayOfYear(ts)}, {timeOfDay(ts)}
                   {/* The time says which up-or-down contract it was, but not which level. */}
                   {upDownOfTicker(ticker) === null &&
                     ` · ${tickerMoment(ticker)}`}

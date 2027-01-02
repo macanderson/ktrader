@@ -49,15 +49,30 @@ export const watched = base.extend<{ blocked: string[]; mustBlock: boolean }>({
  * Whether a request began in a document that the page has left since, by a link or a reload. The
  * browser ends what is still open then, such as the live stream. Chromium 161 reports that, and 159
  * did not. A request that the app drops while its document stays is none of these.
+ *
+ * The document lives on until the next one is there, and begins requests until then. It may also
+ * change its own address in that time, as Next.js does when it starts: that is no new document.
  */
 function endedByLeaving(page: Page): (request: Request) => boolean {
   const ofThisDocument = new Set<Request>()
   const left = new WeakSet<Request>()
+  let next: Request | null = null
+  const isSame = (a: string, b: string) => a.split("#")[0] === b.split("#")[0]
   page.on("request", (request) => {
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+      next = request
       for (const earlier of ofThisDocument) left.add(earlier)
       ofThisDocument.clear()
-    } else ofThisDocument.add(request)
+    } else if (next) left.add(request)
+    else ofThisDocument.add(request)
+  })
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame() && next && isSame(frame.url(), next.url()))
+      next = null
+  })
+  // It was not left after all.
+  page.on("requestfailed", (request) => {
+    if (request === next) next = null
   })
   return (request) => left.has(request)
 }

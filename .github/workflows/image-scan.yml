@@ -1,6 +1,7 @@
 name: Image scan
 
-# Looks for known holes in the images of the bot and the recorder: .github/checks/image-holes.sh.
+# Looks for known holes in the images of the bot, the recorder and the web app:
+# .github/checks/image-holes.sh.
 # Every night, because a hole becomes known without any change here, and when a pull request changes
 # what an image is made of.
 # It is not a part of ci.yml and not required: a hole that became known tonight would hold up every
@@ -14,8 +15,10 @@ on:
       - apps/bot/deploy/Dockerfile*
       - apps/recorder/deploy/Dockerfile*
       - apps/recorder/deploy/build.sh
+      - apps/web/deploy/Dockerfile*
       - package.json
       - pnpm-lock.yaml
+      - pnpm-workspace.yaml
       - .github/checks/image-holes.sh
       - .github/checks/image-scanner/**
       - .github/workflows/image-scan.yml
@@ -29,10 +32,10 @@ concurrency:
 
 jobs:
   scan:
-    name: No serious known hole in the bot's and the recorder's image
+    name: No serious known hole in the images of the bot, the recorder and the web app
     # The servers in AWS have the same processor.
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,5 +44,6 @@ jobs:
         run: |
           docker build --quiet -f apps/bot/deploy/Dockerfile -t ktrader-bot .
           bash apps/recorder/deploy/build.sh ktrader-recorder
+          docker build --quiet -f apps/web/deploy/Dockerfile -t ktrader-web .
       - name: Scan them
-        run: bash .github/checks/image-holes.sh ktrader-bot ktrader-recorder
+        run: bash .github/checks/image-holes.sh ktrader-bot ktrader-recorder ktrader-web

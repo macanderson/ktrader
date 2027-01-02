@@ -1,6 +1,8 @@
+import { newYork } from "@ktrader/core"
 import { describe, expect, it } from "vitest"
 
-import { upDownOf } from "./coins"
+import { heardOf, PACKAGE_SERIES, UPDOWN_SERIES, upDownOf } from "./coins"
+import { ASSETS, KALSHI_SERIES } from "./series-rows"
 import {
   closeOf,
   currentWindow,
@@ -16,6 +18,7 @@ import {
 
 const at = (iso: string): number => Date.parse(iso)
 const MINUTE = 60_000
+const UP = { kind: "updown" } as const
 
 describe("reading and writing tickers", () => {
   it.each([
@@ -152,6 +155,123 @@ describe("reading and writing tickers", () => {
     expect(() => formatEvent("KXETHD", at("2027-01-05T20:15:00Z"))).toThrow(
       RangeError
     )
+  })
+})
+
+/** The names that Kalshi gave these markets, and when they closed: read from `GET /markets`. */
+const EURO_HOUR = [
+  ["KXEURUSD15M-26DEC021215-30", "2026-12-02T17:15:00Z"],
+  ["KXEURUSD15M-26DEC021230-30", "2026-12-02T17:30:00Z"],
+  ["KXEURUSD15M-26DEC021245-30", "2026-12-02T17:45:00Z"],
+  ["KXEURUSD15M-26DEC021300-30", "2026-12-02T18:00:00Z"],
+] as const
+
+describe("a currency, whose tickers all end in -30", () => {
+  const euro = heardOf("KXEURUSD15M")
+  if (!euro) throw new Error("KXEURUSD15M is not followed")
+
+  it.each(EURO_HOUR)("understands and names %s", (ticker, close) => {
+    const market = parseMarket(ticker)
+    expect(market).toEqual({
+      ...{ series: "KXEURUSD15M", ticker, closeTs: at(close) },
+      ...{ eventTicker: ticker.slice(0, -3), strike: { kind: "updown" } },
+    })
+    expect(market && formatMarket(market)).toBe(ticker)
+  })
+
+  it("has all four contracts of an hour in its timetable", () => {
+    for (const [ticker, close] of EURO_HOUR) {
+      const closeTs = at(close)
+      expect(currentWindow(closeTs - 1, euro)?.ticker).toBe(ticker)
+      expect(nextWindow(closeTs - 16 * MINUTE, euro).ticker).toBe(ticker)
+    }
+    const from = at(EURO_HOUR[0][1]) - 15 * MINUTE
+    const around = windowsAround(from, 46 * MINUTE, 0, euro)
+    expect(around.map(({ ticker }) => ticker)).toEqual(
+      EURO_HOUR.map(([ticker]) => ticker)
+    )
+  })
+
+  it("is so for every pair that a bot can follow", () => {
+    for (const { series } of PACKAGE_SERIES)
+      for (const [euroTicker, close] of EURO_HOUR) {
+        const ticker = euroTicker.replace("KXEURUSD15M", series)
+        const name = { series, closeTs: at(close), strike: UP }
+        expect(formatMarket(name)).toBe(ticker)
+        expect(parseMarket(ticker)).toMatchObject(name)
+      }
+  })
+
+  it("is read by the time in its event, whatever two digits follow", () => {
+    expect(parseMarket("KXEURUSD15M-26DEC021245-45")?.closeTs).toBe(
+      at("2026-12-02T17:45:00Z")
+    )
+    for (const wrong of ["1245-3", "1245-300", "1245-T1", "1245-", "1250-30"])
+      expect(parseMarket(`KXEURUSD15M-26DEC02${wrong}`)).toBeNull()
+  })
+})
+
+/**
+ * What a running bot trades keeps its names. `nameBefore` is how every up-or-down ticker was
+ * made and read before currencies got an end of their own.
+ */
+describe("every series but the currencies", () => {
+  const two = (value: number): string => String(value).padStart(2, "0")
+  const nameBefore = (series: string, closeTs: number): string => {
+    const { year, month, day, hour, minute } = newYork(closeTs)
+    const name = "JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC".split(" ")
+    const date = `${year % 100}${name[month - 1] ?? ""}${two(day)}`
+    return `${series}-${date}${two(hour)}${two(minute)}-${two(minute)}`
+  }
+  /** Every close of Wednesday, 2 December 2026, in New York. */
+  const CLOSES = Array.from(
+    { length: 96 },
+    (_, n) => at("2026-12-02T05:15:00Z") + n * 15 * MINUTE
+  )
+
+  it.each(UPDOWN_SERIES.map(({ series }) => series))(
+    "names and reads %s as before, over a day",
+    (series) => {
+      for (const closeTs of CLOSES) {
+        const ticker = nameBefore(series, closeTs)
+        expect(formatMarket({ series, closeTs, strike: UP })).toBe(ticker)
+        expect(parseMarket(ticker)).toMatchObject({ ticker, closeTs })
+        const of = upDownOf(series) ?? undefined
+        expect(currentWindow(closeTs - 1, of)?.ticker).toBe(ticker)
+        const read = ["00", "15", "30", "45"].filter(
+          (end) => parseMarket(ticker.slice(0, -2) + end) !== null
+        )
+        expect(read).toEqual([ticker.slice(-2)])
+      }
+    }
+  )
+
+  it.each([
+    ["KXBTCD", { kind: "above", floor: 50_199.99 }, "T50199.99"],
+    ["KXBTC", { kind: "range", middle: 50_150 }, "B50150"],
+  ] as const)(
+    "names and reads %s as before, over a day",
+    (series, strike, end) => {
+      for (const closeTs of CLOSES.filter((ts) => ts % (60 * MINUTE) === 0)) {
+        const ticker = `${nameBefore(series, closeTs).slice(0, -5)}-${end}`
+        expect(formatMarket({ series, closeTs, strike })).toBe(ticker)
+        expect(parseMarket(ticker)).toMatchObject({ ticker, closeTs, strike })
+      }
+    }
+  )
+
+  it("reads of a metal, an index, oil and a rate the close alone, as before", () => {
+    const assets = new Set(ASSETS.map(({ id }) => id))
+    const rows = KALSHI_SERIES.filter(
+      ({ asset, kind }) => assets.has(asset) && kind === "updown"
+    )
+    expect(rows.length).toBeGreaterThan(0)
+    for (const { series } of rows)
+      for (const closeTs of CLOSES) {
+        const ticker = nameBefore(series, closeTs)
+        expect(closeOf(ticker)).toBe(closeTs)
+        expect(parseMarket(ticker)).toBeNull()
+      }
   })
 })
 

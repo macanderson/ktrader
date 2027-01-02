@@ -1,8 +1,13 @@
 import { fromNewYork } from "@ktrader/core"
 import type { MarketSpec } from "@ktrader/core"
-import { BITCOIN_15M, upDownOf } from "@ktrader/kalshi/coins"
+import { BITCOIN_15M, heardOf, upDownOf } from "@ktrader/kalshi/coins"
 import { KalshiError } from "@ktrader/kalshi/rest"
 import type { MarketRow } from "@ktrader/kalshi/rest"
+import {
+  currentWindow,
+  parseMarket,
+  windowsAround,
+} from "@ktrader/kalshi/tickers"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { systemClock } from "./clock"
@@ -182,6 +187,74 @@ describe("createListing", () => {
       [...listing.specs.values()].every(({ coin }) => coin === "ETH")
     ).toBe(true)
     listing.stop()
+  })
+
+  it("finds all four contracts of a currency in an hour by the names that Kalshi gives them", async () => {
+    const euro = heardOf("KXEURUSD15M")
+    if (!euro) throw new Error("KXEURUSD15M is not followed")
+    // The hour from noon on, with the contract before it and the two after it.
+    const CLOSES = "1200 1215 1230 1245 1300 1315 1330".split(" ")
+    const start = Date.UTC(2026, 11, 2, 17)
+    /** All that this Kalshi lists, written down and not made by our own code. */
+    const real = new Map(
+      CLOSES.map((time, n) => {
+        const eventTicker = `KXEURUSD15M-26DEC02${time}`
+        const openTs = start + (n - 1) * 15 * MINUTE
+        const ticker = `${eventTicker}-30`
+        return [
+          eventTicker,
+          windowSpec(openTs, { eventTicker, ticker, floorStrike: 1.1 }, euro),
+        ]
+      })
+    )
+    const rowOf = (spec: MarketSpec): MarketRow => ({
+      ...{ spec, volume: 0, openInterest: 0 },
+      quote: {
+        ...{ ticker: spec.ticker, ts: Date.now(), last: null },
+        ...{ bid: null, bidQty: 0, ask: null, askQty: 0 },
+      },
+    })
+    const problems: string[] = []
+    vi.setSystemTime(start)
+    const listing = createListing({
+      rest: {
+        event: (eventTicker) => {
+          const spec = real.get(eventTicker)
+          return spec
+            ? Promise.resolve({
+                ...{ ticker: eventTicker, seriesTicker: euro.series },
+                ...{ title: "", markets: [rowOf(spec)] },
+              })
+            : Promise.reject(new KalshiError("not found", 404, "not_found"))
+        },
+      },
+      clock: systemClock,
+      of: euro,
+      refreshEvery: () => 5 * MINUTE,
+      onRead: () => undefined,
+      onProblem: (message) => problems.push(message),
+    })
+    const traded = new Set<string>()
+    for (let now = start; now < start + HOUR; now += MINUTE) {
+      listing.check()
+      await vi.advanceTimersByTimeAsync(MINUTE)
+      listing.check()
+      await vi.advanceTimersByTimeAsync(0)
+      const open = currentWindow(now, euro)?.ticker ?? ""
+      traded.add(open)
+      for (const { ticker, closeTs } of windowsAround(now, 0, 0, euro)) {
+        expect(listing.specs.get(ticker)?.closeTs).toBe(closeTs)
+        expect(parseMarket(ticker)?.closeTs).toBe(closeTs)
+      }
+    }
+    listing.stop()
+    expect([...traded]).toEqual([
+      "KXEURUSD15M-26DEC021215-30",
+      "KXEURUSD15M-26DEC021230-30",
+      "KXEURUSD15M-26DEC021245-30",
+      "KXEURUSD15M-26DEC021300-30",
+    ])
+    expect(problems).toEqual([])
   })
 
   it("finds strikes and results when they appear", async () => {

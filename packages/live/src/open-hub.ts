@@ -103,6 +103,8 @@ export interface OpenHubOptions
   measure?: ClockMeasure
   /** Hears every change that Kalshi's live feed brings, for the variables. See `SocketOptions.onMarketEvent`. */
   onMarketEvent?: SocketOptions["onMarketEvent"]
+  /** See `SocketOptions.factsFeed`. */
+  factsFeed?: SocketOptions["factsFeed"]
   /** Both are for networks that need a proxy. */
   agent?: Agent
   fetch?: typeof globalThis.fetch
@@ -117,6 +119,7 @@ export function openHub(options: OpenHubOptions): Hub {
     budget,
     measure,
     onMarketEvent,
+    factsFeed,
     ...rest
   } = options
   const { clock = systemClock, of = BITCOIN_15M } = options
@@ -147,6 +150,7 @@ export function openHub(options: OpenHubOptions): Hub {
     now,
     measure,
     onMarketEvent,
+    factsFeed,
     // The coin's own index, and the news of this series and nothing else. Kalshi's index
     // channel has none of an underlying that it does not price itself (`PACKAGE_SERIES`).
     index: of.coin.source === "cfbenchmarks" ? of.coin.index : null,
