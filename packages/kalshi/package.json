@@ -10,6 +10,14 @@
       "browser": null,
       "default": "./src/check.ts"
     },
+    "./key-check": {
+      "browser": null,
+      "default": "./src/key-check.ts"
+    },
+    "./key-file": {
+      "browser": null,
+      "default": "./src/key-file.ts"
+    },
     "./connection": {
       "browser": null,
       "default": "./src/connection.ts"

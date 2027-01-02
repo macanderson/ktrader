@@ -63,6 +63,7 @@ export interface CustomField extends Shared {
     | "theme"
     | "alert_test"
     | "agent_keys"
+    | "kalshi_key"
     | "users"
     | "own_address"
     | "sign_out_everywhere"

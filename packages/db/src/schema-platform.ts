@@ -35,6 +35,7 @@ import type {
   BotPlace,
   BotStrategy,
   ConnectionState,
+  KeyType,
   Gate,
   GrantFeature,
   GrantSource,
@@ -599,9 +600,18 @@ export const tradingConnections = ktrader.table(
     /** The last time the exchange accepted it. */
     checkedTs: moment("checked_ts"),
     state: text("state").$type<ConnectionState>().notNull(),
+    /** What kind of key it is. Null for one from before this was written down. */
+    keyType: text("key_type").$type<KeyType>(),
+    /** The first and the last characters of its ID. */
+    keyHint: text("key_hint"),
+    addedTs: moment("added_ts"),
   },
   (t) => [
     primaryKey({ columns: [t.accountId, t.id] }),
+    words<KeyType>("trading_connections_key_type", t.keyType, {
+      ed25519: true,
+      rsa: true,
+    }),
     words<"kalshi" | "kalshi_demo">(
       "trading_connections_exchange",
       t.exchange,

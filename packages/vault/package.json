@@ -7,7 +7,14 @@
   "sideEffects": false,
   "exports": {
     ".": "./src/index.ts",
-    "./*": "./src/*.ts"
+    "./store": {
+      "browser": null,
+      "default": "./src/store.ts"
+    },
+    "./open": {
+      "browser": null,
+      "default": "./src/open.ts"
+    }
   },
   "scripts": {
     "lint": "eslint",

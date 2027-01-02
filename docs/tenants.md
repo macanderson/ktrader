@@ -68,6 +68,30 @@ web app refuses a member's command with `no_server` (`serverProblem` in `app/api
 nobody carries out. A stop always passes. Rules such as one bot with real money for each contract type read the list of one
 tenant, and count within it.
 
+## A person's own Kalshi key
+
+Everybody who signs in can save a Kalshi key of their own: Settings, Kalshi (`components/settings/kalshi-key.tsx`). The owner's note of
+2 January 2027 says who it is for: "this is for when we scale to open this up to other users. not professional and not for a profit but
+for people like my mom". So family and friends who have never seen an API key, no traders by trade and no paying customers.
+
+**Nothing uses a saved key yet.** The owner's bots, prices and reports go on with the keys of the environment, whatever is saved here. The page
+says so too. A bot with real money changes its key only by a step that a person takes, never because one was saved.
+
+- **Whose it is.** One row of `trading_connections`, so row-level security holds. Only the signed-in person adds, checks, replaces or
+  removes it, at `POST /api/kalshi/key` and from ktrader's own page. The tenant comes from the session.
+- **What is checked.** `packages/kalshi/src/key-file.ts` reads the files, and `key-check.ts` asks Kalshi for the list of the account's keys,
+  which also says what this one may do. No order is placed. A key that Kalshi refuses, or could not be asked about, is not saved.
+- **The lock.** `packages/vault`. The web app holds the public half, `VAULT_PUBLIC_KEY`, and can only lock. The private half is for the bot's
+  server alone. The tenant, the connection and the exchange are bound into each locked key, so one that is copied into another row does
+  not open. `docs/operations.md`, "The lock for saved Kalshi keys", says how to make the two halves.
+- **Who can see it.** Nobody, once it is saved: not its owner, not the super user, no agent. `ktrader_app` may write `encrypted_key` and not read
+  it, and reading it as an operator is on record. Everybody else sees the type, a few characters of the ID, what it may do and two times.
+- **Agents** have `kalshi_key_read` and nothing that adds, replaces or removes a key, and K Agent is told never to ask for one.
+- **Removing one** is refused while a bot that is not put away trades with it, and so is replacing it: its orders would be left alone.
+
+Before a member's bot may trade with a saved key, a process has to run the bots of that tenant, open the key with
+`readEncryptedKey` and `openKey` for its own tenant only, call `noteConnectionCheck` when Kalshi refuses it, and have no other key to fall back to.
+
 ## When you add something
 
 - **A table** with anything of a person gets `account_id` first in its key, the policies of `ownedBy`, and grants for what a tenant does itself.

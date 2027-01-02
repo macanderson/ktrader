@@ -115,6 +115,7 @@ vi.mock("@ktrader/live/open-hub", async (original) => ({
   }),
 }))
 
+const NO_KEY = { keyId: "sample-key", privateKey: "none", publicKey: "" }
 const KEY = "a-made-up-key-for-this-test-0123456789"
 const CRON_SECRET = "a-made-up-secret-for-the-jobs-0123456789"
 const YEAR = 365 * 86_400_000
@@ -322,6 +323,12 @@ const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
     { method: "POST", body: { kind: "test", id: "server:anthropic" } },
     { method: "POST", body: { kind: "remove", id: "server:anthropic" } },
     { method: "POST", body: { kind: "order", ids: ["server:anthropic"] } },
+  ],
+  "kalshi/key": () => [
+    {},
+    { method: "POST", body: { kind: "check", ...NO_KEY } },
+    { method: "POST", body: { kind: "save", ...NO_KEY } },
+    { method: "POST", body: { kind: "remove" } },
   ],
   "agent/stop": (ids) => [
     { method: "POST", body: { conversation: ids.chat, turn: ids.turn } },
@@ -709,6 +716,7 @@ const INPUTS: Partial<Record<CapabilityName, (ids: Ids) => object[]>> = {
   account_statement: () => [{}, { manual: true, balances: true }],
   accounts_read: nothing,
   agent_settings_read: nothing,
+  kalshi_key_read: nothing,
   agent_settings_save: () => [{ effort: "high" }],
   approvals_list: () => [{}, { before: "0000000000000-x" }],
   backtest_look: (ids) => [{ ruleId: ids.rule, dataset: DATASET }],

@@ -17,6 +17,7 @@ import type { LucideIcon } from "lucide-react"
 import {
   BellIcon,
   CircleUserIcon,
+  KeyRoundIcon,
   MessageSquareTextIcon,
   SunMoonIcon,
   UsersIcon,
@@ -221,6 +222,27 @@ const LISTED = [
                 label: "Every device",
                 help: "Ends every session of yours, on this device too. Use it when you lost a phone or a computer, or signed in on somebody else's.",
                 control: "sign_out_everywhere",
+                needs: null,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        slug: "kalshi",
+        title: "Kalshi",
+        description: "Your own account at Kalshi.",
+        icon: KeyRoundIcon,
+        sections: [
+          {
+            title: "Your Kalshi key",
+            fields: [
+              {
+                type: "custom",
+                key: "kalshi-key",
+                label: "Key",
+                help: "A key is encrypted before it is saved.",
+                control: "kalshi_key",
                 needs: null,
               },
             ],

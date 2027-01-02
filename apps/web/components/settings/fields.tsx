@@ -13,6 +13,7 @@ import { BellIcon, LockIcon, Volume2Icon } from "lucide-react"
 import * as React from "react"
 
 import { AgentKeys } from "@/components/settings/agent-keys"
+import { KalshiKey } from "@/components/settings/kalshi-key"
 import { SignOutEverywhere } from "@/components/settings/sign-out-everywhere"
 import { OwnAddress, Users } from "@/components/settings/users"
 import { UserAvatar } from "@/components/shell/user-avatar"
@@ -190,6 +191,7 @@ function InfoValue({
 function CustomControl({ field, isLocked }: RendererProps<CustomField>) {
   // A form of its own, with a label and a hint for each of its fields.
   if (field.control === "agent_keys") return <AgentKeys />
+  if (field.control === "kalshi_key") return <KalshiKey />
   if (field.control === "users") return <Users />
   if (field.control === "own_address")
     return <OwnAddress label={field.label} help={field.help} />

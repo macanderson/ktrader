@@ -1089,6 +1089,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `KALSHI_TRADE_API_KEY_ID`, `KALSHI_TRADE_PRIVATE_KEY` | bot      | Another key for real orders, in place of the first                  |
 | `KALSHI_TRADE_SUBACCOUNT`                             | web, bot | The account of real orders until one is picked                      |
 | `CONTRACT_PACKAGES`                                   | bot      | Odds from packages of contract types (`docs/bot.md`)                |
+| `VAULT_PUBLIC_KEY`                                    | web      | Keeping a person's own Kalshi key (`docs/operations.md`)            |
 | `DATABASE_URL`                                        | web, bot | Permanent journal, saved rules, bot history                         |
 | `DATABASE_OWNER_URL`                                  | web      | The login of the deploy step (`packages/db/scripts/README.md`)      |
 | `BLOB_STORE_ID`                                       | web      | What was learned, backtest data, bot control                        |

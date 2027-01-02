@@ -247,6 +247,8 @@ const hashOf = ({ sql: text }: Migration): string =>
  * 0021 makes the links that sign somebody in by mail. Until it is there nobody but the owner
  * comes in, with the access key, and a session of theirs counts (`server/owner-sessions.ts` of the
  * web app).
+ * 0022 writes down what kind of Kalshi key somebody saved. Until it is there the settings cannot
+ * show or save one, and no bot, price or job asks for it.
  */
 const CAN_WAIT: ReadonlySet<string> = new Set([
   "0001_allowed_values",
@@ -265,6 +267,7 @@ const CAN_WAIT: ReadonlySet<string> = new Set([
   "0019_tenants",
   "0020_shared_market",
   "0021_sign_in",
+  "0022_kalshi_key_facts",
 ])
 
 /** Rejects unless the database has what this code needs. One query, and it only reads. */

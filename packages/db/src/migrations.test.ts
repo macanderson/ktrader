@@ -119,6 +119,7 @@ const REFUSED: Record<string, [table: Table | PlatformTable, change: Row]> = {
   ],
   trading_connections_state: ["trading_connections", { state: "'gone'" }],
   trading_connections_key: ["trading_connections", { encrypted_key: "null" }],
+  trading_connections_key_type: ["trading_connections", { key_type: "'dsa'" }],
   experiments_id: ["experiments", { id: "'Sample exit'" }],
   experiments_subject: ["experiments", { subject: "'sample-'" }],
   experiments_status: ["experiments", { status: "'finished'" }],

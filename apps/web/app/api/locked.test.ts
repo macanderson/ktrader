@@ -59,6 +59,7 @@ import { GET as getCapabilities } from "./capabilities/route"
 import { GET as getCoins } from "./coins/route"
 import { GET as getJobs } from "./jobs/health/route"
 import { GET as getKalshiCheck } from "./kalshi/check/route"
+import { GET as getKalshiKey, POST as postKalshiKey } from "./kalshi/key/route"
 import { POST as postMcp } from "./mcp/route"
 import { GET as getPage } from "./pages/[name]/route"
 import { GET as getHealth } from "./recorder/health/route"
@@ -273,6 +274,11 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
   ["POST /api/mcp", () => postMcp(post("/api/mcp", {}, SAME_SITE))],
   ["GET /api/jobs/health", () => getJobs()],
   ["GET /api/kalshi/check", () => getKalshiCheck(get("/api/kalshi/check"))],
+  ["GET /api/kalshi/key", () => getKalshiKey(get("/api/kalshi/key"))],
+  [
+    "POST /api/kalshi/key",
+    () => postKalshiKey(post("/api/kalshi/key", {}, SAME_SITE)),
+  ],
   [
     "GET /api/pages/[name]",
     () =>
@@ -392,7 +398,7 @@ describe("with the lock on", () => {
     carry(await ownersSession())
     for (const [name, ask] of ROUTES.filter(
       // The stream stays open, and Kalshi and Kraken are not asked from a test.
-      ([name]) => !/stream|kalshi|start|coins/.test(name)
+      ([name]) => !/stream|kalshi\/check|start|coins/.test(name)
     )) {
       const answer = await ask()
       expect(answer.status, name).not.toBe(401)
