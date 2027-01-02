@@ -8,6 +8,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 checkout=$(cd "$here/../../../.." && pwd)
 # shellcheck source=/dev/null
 . /etc/ktrader/lake.conf
+# As in lake.sh: a machine that runs got its lake.conf before there was this bucket.
+DOCUMENTS_BUCKET=${DOCUMENTS_BUCKET:-ktrader-documents-${LAKE_BUCKET#ktrader-lake-}}
 # One exact version, from ClickHouse's own packages. A new one: change it here, run this file on the
 # machine, and restart ClickHouse when no question runs.
 clickhouse=26.12.13.5
@@ -100,7 +102,7 @@ install -m 0644 "$checkout/apps/lake/door/door.sql" /usr/local/libexec/ktrader-l
 install -d /usr/local/libexec/ktrader-lake-ask
 install -m 0755 "$checkout"/apps/lake/ask/{lake,answer.sh,sealed-list.sh} /usr/local/libexec/ktrader-lake-ask/
 install -m 0755 "$here/lake.sh" /usr/local/bin/lake
-for name in disk door heartbeat rebuild seal start tables verify; do
+for name in days disk door heartbeat rebuild seal start state tables verify; do
   install -m 0755 "$here/$name.sh" "/usr/local/bin/ktrader-lake-$name"
 done
 install -m 0644 "$here/fast-days.conf" /etc/ktrader/fast-days.conf
@@ -112,7 +114,7 @@ install -d /etc/systemd/system/clickhouse-server.service.d
 install -m 0644 "$here/units/clickhouse-server.conf" /etc/systemd/system/clickhouse-server.service.d/ktrader.conf
 
 settings=/etc/clickhouse-server/config.d/ktrader.xml
-sed "s|LAKE_BUCKET|$LAKE_BUCKET|; s|TAPE_BUCKET|$TAPE_BUCKET|; s|MARKET_BUCKET|$MARKET_BUCKET|; s|REGION|$REGION|g" \
+sed "s|LAKE_BUCKET|$LAKE_BUCKET|; s|TAPE_BUCKET|$TAPE_BUCKET|; s|MARKET_BUCKET|$MARKET_BUCKET|; s|DOCUMENTS_BUCKET|$DOCUMENTS_BUCKET|; s|REGION|$REGION|g" \
   "$here/clickhouse.xml" >"$settings.new"
 changed=no
 cmp --silent "$settings.new" "$settings" || changed=yes
@@ -162,7 +164,7 @@ systemctl start ktrader-lake-seal || {
   echo "The list of sealed series did not come from the lake's bucket: see above. README.md, \"The list of sealed series\"." >&2
   exit 1
 }
-systemctl enable --quiet --now ktrader-lake-door.timer ktrader-lake-heartbeat.timer ktrader-lake-seal.timer ktrader-lake-tables.timer
+systemctl enable --quiet --now ktrader-lake-days.timer ktrader-lake-state.timer ktrader-lake-door.timer ktrader-lake-heartbeat.timer ktrader-lake-seal.timer ktrader-lake-tables.timer
 # As the user of the units, so that what the sign of life asks every minute is what was tried here.
 runuser -u ktrader-lake -- lake health || {
   echo "lake health is not ok: see above. The loader is not started by this file: start.sh does that." >&2

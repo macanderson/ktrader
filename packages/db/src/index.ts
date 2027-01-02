@@ -83,6 +83,7 @@ export {
   CHECKPOINT_LINES,
   checkSignalLog,
   checkSignals,
+  isSignalEntry,
   type LogTail,
   NO_SIGNALS,
   readSignalLines,
@@ -194,6 +195,7 @@ export {
 export {
   type DeletedRun,
   deleteWholeRun,
+  isOrderOf,
   listDeletedRuns,
   withoutDeleted,
   withoutRuns,
