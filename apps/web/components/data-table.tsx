@@ -13,7 +13,9 @@ export interface Column<Row> {
   action?: boolean
 }
 
-/** A plain table of records. The first column names the row. Scrolls by itself when it is too wide. */
+/**
+ * A plain table of records. The first column names the row. Scrolls by itself when it is too wide:
+ * on a phone its headings break and its columns move closer first, so that the last column stays in view. */
 export function DataTable<Row>({
   caption,
   columns,
@@ -30,7 +32,7 @@ export function DataTable<Row>({
 }) {
   const place = ({ numeric, wideOnly, action, width }: Column<Row>) =>
     cn(
-      "not-first:pl-3 @min-[34rem]/table:not-first:pl-5",
+      "not-first:pl-2 @min-[23rem]/table:not-first:pl-3 @min-[34rem]/table:not-first:pl-5",
       numeric || action ? "text-right" : "text-left",
       wideOnly && "hidden @min-[34rem]/table:table-cell",
       action && "w-11 not-first:pl-0! pointer-fine:w-8",
@@ -52,7 +54,7 @@ export function DataTable<Row>({
         >
           <caption className="sr-only">{caption}</caption>
           <thead className="text-muted-foreground">
-            <tr className="border-b border-border-strong [&>th]:pb-2 [&>th]:align-bottom [&>th]:eyebrow [&>th]:whitespace-nowrap">
+            <tr className="border-b border-border-strong [&>th]:pb-2 [&>th]:align-bottom [&>th]:eyebrow @min-[34rem]/table:[&>th]:whitespace-nowrap">
               {columns.map((column) => (
                 <th key={column.head} scope="col" className={place(column)}>
                   {column.action ? (

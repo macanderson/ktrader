@@ -109,16 +109,19 @@ function SkillTable({ lines }: { lines: readonly SkillLine[] }) {
         {
           head: "Better by",
           numeric: true,
-          cell: ({ id, skill, bar, margin }) => (
-            <>
-              {number(skill, true)}
-              {skill !== null && (
-                <span className="block text-xs text-muted-foreground">
-                  ± {number(id === EVERYTHING ? margin : bar)}
-                </span>
-              )}
-            </>
-          ),
+          cell: ({ id, skill, bar, margin }) => {
+            const needed = id === EVERYTHING ? margin : bar
+            return (
+              <>
+                {number(skill, true)}
+                {skill !== null && needed !== null && (
+                  <span className="block text-xs text-muted-foreground">
+                    ± {number(needed)}
+                  </span>
+                )}
+              </>
+            )
+          },
         },
         {
           head: "Likely",

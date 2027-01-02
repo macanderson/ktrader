@@ -21,6 +21,7 @@ import {
 import { periodOf, type Span, SPAN_LABELS, SPANS } from "@/app/reports/periods"
 import { PAPER_MARK, periodWords } from "@/app/reports/words"
 import { Problems } from "@/components/held-back"
+import { PageHeader } from "@/components/page-header"
 import { Charts } from "@/components/reports/charts"
 import { BotChoice } from "@/components/reports/choice"
 import { Entries } from "@/components/reports/entries"
@@ -34,6 +35,7 @@ import {
   TradingNumbers,
 } from "@/components/reports/numbers"
 import { PulseTiles } from "@/components/pulse-tiles"
+import { SwipeRow } from "@/components/swipe-row"
 import { ownerFetch } from "@/lib/owner/leave"
 
 type Days = { from: string; to: string }
@@ -132,20 +134,13 @@ function OwnDays({
   )
 }
 
-export function ReportsHeader({ children }: { children?: React.ReactNode }) {
-  return (
-    <header className="mb-6 flex flex-wrap items-end justify-between gap-x-8 gap-y-4">
-      <div className="min-w-0">
-        <h1 className="text-2xl display">Reports</h1>
-        <p className="mt-1 text-ui text-muted-foreground">
-          The statement of your account or of any bot: what the trades made,
-          every confirmation, and the cash.
-        </p>
-      </div>
-      {children}
-    </header>
-  )
-}
+export const ReportsHeader = ({ children }: { children?: React.ReactNode }) => (
+  <PageHeader
+    title="Reports"
+    explain="The statement of your account or of any bot: what the trades made, every confirmation, and the cash."
+    action={children}
+  />
+)
 
 export function ReportsSkeleton() {
   return (
@@ -234,7 +229,7 @@ export function ReportsView({ today }: { today: string }) {
             />
           )}
         </div>
-        <div className="-mx-4 overflow-x-auto px-4 md:mx-0 md:px-0">
+        <SwipeRow>
           <Segmented<Span>
             label="Time frame"
             value={span}
@@ -245,7 +240,7 @@ export function ReportsView({ today }: { today: string }) {
               label: SPAN_LABELS[value],
             }))}
           />
-        </div>
+        </SwipeRow>
         {span === "custom" && (
           <OwnDays shown={own} last={today} onDays={setOwn} />
         )}
