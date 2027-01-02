@@ -21,17 +21,10 @@ import { dirname, join } from "node:path"
 import { describe, it } from "node:test"
 import { promisify } from "node:util"
 
+import { loaderTests } from "../../apps/lake/part.mjs"
 import { testsFound } from "../../apps/web/e2e/part.mjs"
 import { browserSeconds, readLogs } from "../ci/measure.mjs"
-import {
-  botPart,
-  browserPart,
-  everything,
-  keptHashes,
-  planned,
-  planOf,
-  TASKS,
-} from "../ci/plan.mjs"
+import { everything, keptHashes, planned, planOf, TASKS } from "../ci/plan.mjs"
 
 const ROOT = join(import.meta.dirname, "../..")
 const CI = ".github/workflows/ci.yml"
@@ -68,8 +61,8 @@ const withDue = (due) => {
     shared: marked(real.shared),
     build: marked(real.build),
     images: marked(real.images),
-    bot: real.bot.map(marked),
-    browser: real.browser.map(marked),
+    split: real.split.map((one) => ({ ...one, tasks: marked(one.tasks) })),
+    browser: real.browser.map((one) => ({ ...one, tasks: marked(one.tasks) })),
   }
 }
 const seconds = json(".github/ci/seconds.json")
@@ -98,8 +91,8 @@ describe("the plan of a run", () => {
         found.push(`${taskId} ${shard}`.trim())
     }
     const shards = [
-      ...real.bot.map((_, i) => botPart(i + 1).replace(" -- ", " ")),
-      ...real.browser.map((_, i) => browserPart(i + 1).replace(" -- ", " ")),
+      ...real.split.map(({ run }) => run.replace(" -- ", " ")),
+      ...real.browser.map(({ run }) => run.replace(" -- ", " ")),
     ]
     const whole = (await planned(`${TASKS} build image e2e:part`))
       .map(({ taskId }) => taskId)
@@ -167,17 +160,11 @@ describe("the plan of a run", () => {
       ]
     )
     for (const { run, only } of parts)
-      assert.equal(only === "", /(^| )[^/]/.test(run), run)
-  })
-
-  it("does not spread the rest over more machines than end before the longest task", () => {
-    const names = new Set(["//#lake-loader", "//#lake-past", "//#lake"])
-    const { rules, parts } = plan((id) => names.has(id))
-    assert.deepEqual(rules, "//#lake-past //#lake")
-    assert.deepEqual(
-      parts.map(({ run }) => run),
-      ["//#lake-loader"]
-    )
+      assert.equal(
+        only === "",
+        run.split(" ").some((id) => /^[@\w]+.*#/.test(id)),
+        run
+      )
   })
 
   it("leaves machines for another run, also when everything is due", () => {
@@ -266,6 +253,17 @@ describe("the parts of the long tests", () => {
       part.some((name) => name.includes(" › frontend.e2e.ts › "))
     )
     assert.equal(withFrontend.length, 1)
+  })
+
+  it("have every test of the lake's loader once", async () => {
+    const all = loaderTests()
+    assert.ok(all.length > 50)
+    holdAll(
+      await listed("//#lake-loader", (part) =>
+        lines("apps/lake", "part.mjs", part, "--list")
+      ),
+      all
+    )
   })
 
   it("have every test file of the bot once", async () => {
@@ -405,7 +403,7 @@ describe("what makes a check due", () => {
   })
 
   it("each part of the lake: its own folder and the SQL", () => {
-    const ELSE = ["docs/", "apps/web/", "packages/", "apps/tape/"]
+    const ELSE = ["docs/", "apps/web/", "packages/core/", "apps/tape/"]
     holds(
       "//#lake",
       ["apps/lake/sql/", "apps/lake/door/", "apps/lake/ask/"],
@@ -477,8 +475,7 @@ describe("the seconds that the work is shared out by", () => {
       real.shared,
       real.build,
       real.images,
-      ...real.bot,
-      ...real.browser,
+      ...[...real.split, ...real.browser].map(({ tasks }) => tasks),
     ]
       .flat()
       .map(({ taskId }) => taskId)
@@ -501,6 +498,16 @@ describe("the seconds that the work is shared out by", () => {
       )
   })
 
+  it("name tests of the loader that are there", () => {
+    const all = loaderTests()
+    assert.deepEqual(
+      Object.keys(json("apps/lake/test-seconds.json")).filter(
+        (name) => !all.includes(name)
+      ),
+      []
+    )
+  })
+
   const at = "2026-12-30T10:00:00.0000000Z "
   /** A log as GitHub writes it. @param {string[]} lines */
   const log = (...lines) => lines.map((line) => at + line).join("\n")
@@ -509,7 +516,7 @@ describe("the seconds that the work is shared out by", () => {
     `web:e2e:part:   ✓  1 [phone] › e2e/x.e2e.ts:1:2 › Page › ${title} (${time})`
 
   it("are read from the logs of a run", () => {
-    const { tasks, bot, tests, isWhole } = readLogs([
+    const { tasks, bot, loader, tests, isWhole } = readLogs([
       log(
         "task-seconds web#test 60 of 90 in a",
         "task-seconds cli#test 30 of 90 in a"
@@ -518,6 +525,7 @@ describe("the seconds that the work is shared out by", () => {
         "bot:test: $ vitest run --testTimeout 60000 --shard=1/3",
         "bot:test:  \x1b[32m✓\x1b[39m src/a.test.ts (3 tests) 1500ms"
       ),
+      log("//:lake-loader: --- PASS: TestA (61.25s)"),
       log(
         "web:e2e:part: Part 2 of 2: 2 tests, about 3 s.",
         passed("a", "900ms"),
@@ -529,6 +537,7 @@ describe("the seconds that the work is shared out by", () => {
       "cli#test": 30,
     })
     assert.deepEqual(Object.fromEntries(bot), { "src/a.test.ts": 1.5 })
+    assert.deepEqual(Object.fromEntries(loader), { TestA: 61.25 })
     assert.deepEqual(Object.fromEntries(tests), {
       "x.e2e.ts › Page › a": 0.9,
       "x.e2e.ts › Page › b": 66,
@@ -695,7 +704,8 @@ describe("no test file", () => {
       files.map((file) => /^[^/]+\/[^/]+/.exec(file)?.[0])
     )
     assert.ok(folders.size > 10)
-    const tested = real.shared
+    const tested = [real.shared, ...real.split.map(({ tasks }) => tasks)]
+      .flat()
       .filter(({ taskId }) => taskId.endsWith("#test"))
       .map(({ taskId }) => taskId.split("#test")[0])
     return [...folders].filter((folder) =>

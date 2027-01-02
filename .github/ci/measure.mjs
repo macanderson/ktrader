@@ -18,6 +18,8 @@ const FILES = {
   tasks: ".github/ci/seconds.json",
   /** By file, from the folder of the bot. */
   bot: "apps/bot/test-seconds.json",
+  /** By the name of the test. */
+  loader: "apps/lake/test-seconds.json",
   /** By file, and by its whole name for a test that is much slower than the others there. */
   browser: "apps/web/e2e/seconds.json",
 }
@@ -37,7 +39,7 @@ const add = (map, name, seconds) =>
 
 /** What the logs of some jobs say. @param {readonly string[]} logs */
 export function readLogs(logs) {
-  const [tasks, bot, tests] = [new Map(), new Map(), new Map()]
+  const [tasks, bot, loader, tests] = Array.from({ length: 4 }, () => new Map())
   /** How many parts of the browser tests there were, and which of them the logs have. */
   const parts = new Map()
   for (const raw of logs) {
@@ -58,6 +60,11 @@ export function readLogs(logs) {
         / ✓ (\S+\.test\.\w+) \(\d+ tests?[^)]*\) (\d+)ms$/gm
       ))
         add(bot, file, Number(ms) / 1_000)
+    // `go test -v` of .github/checks/lake.sh. The other programs in Go do not name their tests.
+    for (const [, name, seconds] of log.matchAll(
+      / --- PASS: (Test\w+) \(([\d.]+)s\)$/gm
+    ))
+      add(loader, name, Number(seconds))
     // From apps/web/e2e/part.mjs.
     for (const [, index, count] of log.matchAll(
       / Part (\d+) of (\d+): \d+ tests, about /g
@@ -78,6 +85,7 @@ export function readLogs(logs) {
   return {
     tasks: means(tasks),
     bot: means(bot),
+    loader: means(loader),
     tests: means(tests),
     /** Whether every browser test was measured. */
     isWhole: [...parts].some(([count, seen]) => seen.size === Number(count)),
@@ -134,7 +142,7 @@ function main() {
       .jobs.filter(({ conclusion }) => conclusion === "success")
       .map(({ id }) => api(`${at}/jobs/${id}/logs`))
   )
-  const { tasks, bot, tests, isWhole } = readLogs(logs)
+  const { tasks, bot, loader, tests, isWhole } = readLogs(logs)
   if (!isWhole)
     console.log("Not every part of the browser tests is in these runs.")
   /** @param {string} path @param {(old: Record<string, number>) => Iterable<[string, number]>} change */
@@ -154,9 +162,10 @@ function main() {
   }
   write(FILES.tasks, (old) => new Map([...Object.entries(old), ...tasks]))
   write(FILES.bot, (old) => new Map([...Object.entries(old), ...bot]))
+  write(FILES.loader, (old) => new Map([...Object.entries(old), ...loader]))
   write(FILES.browser, (old) => browserSeconds(old, tests, isWhole))
   console.log(
-    `Measured: ${tasks.size} tasks, ${bot.size} files of the bot, ${tests.size} browser tests.`
+    `Measured: ${tasks.size} tasks, ${bot.size} files of the bot, ${loader.size} tests of the loader, ${tests.size} browser tests.`
   )
 }
 

@@ -38,14 +38,37 @@ const ELSEWHERE = {
   "ubuntu-24.04-arm": ["//#database-restore", "//#lake-server"],
   "macos-26": ["//#widgets"],
 }
-/** The bot's tests, each part on a machine of its own. */
-const BOT = { task: "bot#test", parts: 3 }
 /**
- * The browser tests, the same. They decide how long a run takes. Each part spends a minute on
- * getting ready, so one more would end only some 25 seconds sooner. A run that does everything
- * then takes 15 of the machines that the account has, and ci-parts.test.mjs allows 16.
+ * A task in parts, each on a machine of its own, and what the program of a part gets to hear.
+ * @typedef {{ task: string, name: string, parts: number, argument: (part: string) => string }} Split
  */
-const BROWSER = { task: "web#e2e:part", parts: 7 }
+/** @type {readonly Split[]} */
+const SPLIT = [
+  {
+    task: "bot#test",
+    name: "Tests of the bot",
+    parts: 2,
+    argument: (part) => `--shard=${part}`,
+  },
+  {
+    // Whole, it takes twenty minutes, longer than everything else.
+    task: "//#lake-loader",
+    name: "Tests of the lake's loader",
+    parts: 2,
+    argument: (part) => part,
+  },
+]
+/**
+ * The same, in a job of their own. Each part spends a minute on getting ready, so one more would
+ * end only some 40 seconds sooner.
+ * @type {Split}
+ */
+const BROWSER = {
+  task: "web#e2e:part",
+  name: "Browser tests",
+  parts: 6,
+  argument: (part) => part,
+}
 /** They share one machine, in this order: the scripts of the bot and of the recorder both install themselves in /opt/ktrader. */
 const IMAGES = ["bot", "recorder", "engine", "stream", "web"].map(
   (app) => `${app}#image`
@@ -53,11 +76,10 @@ const IMAGES = ["bot", "recorder", "engine", "stream", "web"].map(
 /** Not beside the others: `build` and `typecheck` both write to apps/web/.next. */
 const BUILD = "web#build"
 
-/**
- * Seconds of work that one machine should get, so that it ends with the browser tests: a part of
- * those has 210 seconds of tests and gets ready for 45 seconds longer than the other jobs.
- */
-const TARGET = 265
+/** Seconds of work that one of the shared machines should get, so that it ends with the browser tests. */
+const TARGET = 300
+/** How many of them there are at most, with that of the job `rules`. Then they get more. */
+const MOST = 3
 /** What the job `rules` does in any case. */
 const RULES = 110
 /** Seconds of a task that nobody has measured. */
@@ -81,24 +103,36 @@ export async function planned(args) {
   )
 }
 
-/** @param {number} index @param {number} count */
-export const botPart = (index, count = BOT.parts) =>
-  `${BOT.task} -- --shard=${index}/${count}`
-/** @param {number} index @param {number} count */
-export const browserPart = (index, count = BROWSER.parts) =>
-  `${BROWSER.task} -- ${index}/${count}`
+/**
+ * The parts of a task: how each is called, what it runs, and what turbo says of it.
+ * @param {Split} split @param {typeof planned} ask
+ */
+const inParts = ({ task, name, parts, argument }, ask) =>
+  Promise.all(
+    Array.from({ length: parts }, async (_, i) => {
+      const run = `${task} -- ${argument(`${i + 1}/${parts}`)}`
+      const tasks = await ask(run)
+      return { task, name: `${name}, ${i + 1} of ${parts}`, run, tasks }
+    })
+  )
 
 /** Everything there is, as turbo sees it: one list for the machines that are shared, and one for each part. */
 export async function everything(ask = planned) {
-  const parts = (count) => Array.from({ length: count }, (_, i) => i + 1)
-  const [shared, build, images, bot, browser] = await Promise.all([
+  const [shared, build, images, split, browser] = await Promise.all([
     ask(TASKS),
     ask("build"),
     ask("image"),
-    Promise.all(parts(BOT.parts).map((i) => ask(botPart(i)))),
-    Promise.all(parts(BROWSER.parts).map((i) => ask(browserPart(i)))),
+    Promise.all(SPLIT.map((one) => inParts(one, ask))),
+    inParts(BROWSER, ask),
   ])
-  return { shared, build, images, bot, browser }
+  const inPartsOnly = new Set(SPLIT.map(({ task }) => task))
+  return {
+    shared: shared.filter(({ taskId }) => !inPartsOnly.has(taskId)),
+    build,
+    images,
+    split: split.flat(),
+    browser,
+  }
 }
 
 /** @param {Task} task */
@@ -110,10 +144,10 @@ const isDue = ({ cache }) => cache.status !== "HIT"
  * @param {{ isMain: boolean, secondsOf: (taskId: string) => number }} options
  */
 export function planOf(all, { isMain, secondsOf }) {
+  const split = [...all.split, ...all.browser]
   for (const [{ taskId }, name] of [
     ...all.build.map((task) => [task, BUILD]),
-    ...all.bot.flat().map((task) => [task, BOT.task]),
-    ...all.browser.flat().map((task) => [task, BROWSER.task]),
+    ...split.flatMap(({ task, tasks }) => tasks.map((one) => [one, task])),
   ])
     if (taskId !== name)
       throw new Error(`.github/ci/plan.mjs has no place for ${taskId}.`)
@@ -124,10 +158,7 @@ export function planOf(all, { isMain, secondsOf }) {
     )
 
   const isBuildDue = all.build.some(isDue)
-  const due = all.shared.filter(
-    (task) => task.taskId !== BOT.task && isDue(task)
-  )
-  const ids = due.map(({ taskId }) => taskId)
+  const ids = all.shared.filter(isDue).map(({ taskId }) => taskId)
   /** @param {string} name */
   const pieceOf = (name) => ({ name, seconds: secondsOf(name) })
   const elsewhere = Object.entries(ELSEWHERE).map(([os, names]) => ({
@@ -143,25 +174,25 @@ export function planOf(all, { isMain, secondsOf }) {
   )
   const before = RULES + (isBuildDue ? secondsOf(BUILD) : 0)
   const work = here.reduce((sum, id) => sum + secondsOf(id), before)
-  // The run takes as long as its longest task, so the other machines may take as long as that.
-  const each = Math.max(TARGET, ...here.map(secondsOf))
   const [rules = [], ...machines] = shareOut(
     here,
     pieceOf,
-    Math.max(1, Math.ceil(work / each)),
+    Math.min(MOST, Math.max(1, Math.ceil(work / TARGET))),
     before
   )
   /** @param {readonly string[]} tasks The longest first. */
   const nameOf = ([longest = "", ...more]) =>
     more.length === 0 ? longest : `${longest} and ${more.length} more`
-  /** @param {readonly string[]} tasks */
-  const part = (tasks, os = USUAL) => ({
-    name: nameOf(tasks),
-    run: tasks.join(" "),
+  /** @param {string} run @param {string} name @param {string} [os] */
+  const part = (run, name, os = USUAL) => ({
+    name,
+    run,
     os,
     // The tasks of the repository itself need no package of a workspace.
-    only: tasks.every((id) => id.startsWith("//#")) ? "ktrader" : "",
+    only: / [^/-]/.test(` ${run.split(" -- ")[0]}`) ? "" : "ktrader",
   })
+  /** @param {typeof split} parts */
+  const dueOf = (parts) => parts.filter(({ tasks }) => tasks.some(isDue))
   return {
     /** Tasks for the job `rules`, which has a machine in any case. */
     rules: rules.join(" "),
@@ -169,28 +200,13 @@ export function planOf(all, { isMain, secondsOf }) {
     parts: [
       ...machines
         .filter((tasks) => tasks.length > 0)
-        .map((tasks) => part(tasks)),
+        .map((tasks) => part(tasks.join(" "), nameOf(tasks))),
       ...elsewhere
         .filter(({ tasks }) => tasks.length > 0)
-        .map(({ os, tasks }) => part(tasks, os)),
-      ...all.bot.flatMap((tasks, i) =>
-        tasks.some(isDue)
-          ? {
-              ...part([BOT.task]),
-              name: `Tests of the bot, ${i + 1} of ${BOT.parts}`,
-              run: botPart(i + 1),
-            }
-          : []
-      ),
+        .map(({ os, tasks }) => part(tasks.join(" "), nameOf(tasks), os)),
+      ...dueOf(all.split).map(({ run, name }) => part(run, name)),
     ],
-    browser: all.browser.flatMap((tasks, i) =>
-      tasks.some(isDue)
-        ? {
-            name: `Browser tests, part ${i + 1} of ${BROWSER.parts}`,
-            run: browserPart(i + 1),
-          }
-        : []
-    ),
+    browser: dueOf(all.browser).map(({ run, name }) => ({ run, name })),
     // On main they are always built: `release` hands them to the servers.
     images: IMAGES.filter((name) =>
       all.images.some((task) => task.taskId === name && (isMain || isDue(task)))
@@ -203,7 +219,10 @@ export const keptHashes = (
   /** @type {Awaited<ReturnType<typeof everything>>} */ all
 ) => [
   ...new Set(
-    [all.shared, all.build, all.images, ...all.bot, ...all.browser]
+    [
+      ...[all.shared, all.build, all.images],
+      ...[...all.split, ...all.browser].map(({ tasks }) => tasks),
+    ]
       .flat()
       .filter((task) => !isDue(task))
       .map(({ hash }) => hash)

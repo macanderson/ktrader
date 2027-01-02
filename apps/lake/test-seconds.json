@@ -1,0 +1,8 @@
+{
+  "TestCheckEndsWithOneWhenLinesAndRowsDiffer": 30,
+  "TestKilledBeforeEveryStatementOfAFirstLoad": 200,
+  "TestKilledBeforeEveryStatementOfALoadOverWhatIsLoaded": 200,
+  "TestKilledBeforeEveryStatementOfAStartThatFillsAWiderWindow": 200,
+  "TestKilledBeforeEveryStatementOfTheOtherSources": 200,
+  "TestKilledBeforeEveryStatementThatMakesTheWindowNarrower": 150
+}
