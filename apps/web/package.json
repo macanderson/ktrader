@@ -16,7 +16,6 @@
   },
   "dependencies": {
     "@aws-sdk/client-sesv2": "catalog:",
-    "@better-auth/passkey": "catalog:",
     "@ktrader/agent": "workspace:*",
     "@ktrader/billing": "workspace:*",
     "@ktrader/capabilities": "workspace:*",
@@ -33,7 +32,6 @@
     "@opentelemetry/sdk-node": "catalog:",
     "@vercel/functions": "^4.0.8",
     "@vercel/oidc-aws-credentials-provider": "catalog:",
-    "better-auth": "catalog:",
     "drizzle-orm": "catalog:",
     "jose": "catalog:",
     "lightweight-charts": "^5.4.0",

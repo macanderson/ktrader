@@ -15,8 +15,6 @@ catalog:
   "@aws-sdk/client-s3": ^3.1197.0
 
   # The platform for customers. Exact versions: these handle sign-in, money and keys.
-  better-auth: 1.7.32
-  "@better-auth/passkey": 1.7.32
   stripe: 23.4.0
   jose: 6.3.1
   "@aws-sdk/client-kms": 3.1197.0
