@@ -62,7 +62,7 @@ the agent wins over that (`cover` of the report), and a click wins over both.
 
 ## Another program that wants a report
 
-Build an `Artifact` and give it to `packages/reports`. `statementReport` in `apps/web/app/reports/pdf.ts` does so for the
+Build an `Artifact` and give it to `packages/reports`. `statementReport` in `apps/web/app/reports/report.ts` does so for the
 statement. To put one into the library, call `createArtifact` of `apps/web/server/artifacts/library.ts`, or
 `artifact_create`.
 

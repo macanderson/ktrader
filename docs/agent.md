@@ -328,6 +328,9 @@ a report and on paper: its `README.md` says how to put a chart into either.
 `artifact_create` and `artifact_revise` make a report of blocks that stays in the owner's library, and the other four list, read, rename
 and delete. Like a chart, a block names its data and the server fills it in. [library.md](library.md) says how.
 
+`statement_save` puts a statement of the account or of bots there, with the same choices as `account_statement`.
+[reports.md](reports.md) says what stands in it.
+
 ## The open web
 
 `web_search` and `web_read` (`web.ts` beside `handlers.ts`, `packages/agent/src/web.ts`) go through the provider of the

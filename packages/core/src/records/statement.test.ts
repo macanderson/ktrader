@@ -130,6 +130,7 @@ describe("the statement of a period", () => {
       ...{ opening: 106 * DOLLAR, closing: 110.5 * DOLLAR },
       ...{ deposits: 0, depositFees: 0, withdrawals: 0, credits: 0 },
       ...{ trading: 4.5 * DOLLAR, fees: 0.1 * DOLLAR, unexplained: 0 },
+      ...{ interest: 0, moves: 0, started: 0, unexplainedBefore: 0 },
     })
     expect(made.ledger?.map(({ kind }) => kind)).toEqual([
       ...["trade", "trade", "trade", "trade"],

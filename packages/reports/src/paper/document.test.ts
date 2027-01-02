@@ -56,6 +56,20 @@ const linesFor = (pages: number): number => {
     if (paperOf(report([lines(count)])).ownPages >= pages) return count
 }
 
+describe("a report with a mark", () => {
+  it("says it on every page, the cover and the contents too, and one without it nowhere", () => {
+    const mark = "Paper account, simulated trades"
+    const of = (more: Partial<Artifact>) =>
+      paperOf(report([lines(linesFor(4))], more), { cover: true }).pages
+    const pages = of({ mark })
+    expect(new Set(pages.map(({ kind }) => kind))).toEqual(
+      new Set(["cover", "contents", "report"])
+    )
+    for (const page of pages) expect(on(page).join(" ")).toContain(mark)
+    expect(of({}).flatMap(on).join(" ")).not.toContain(mark)
+  })
+})
+
 describe("the cover page with a table of contents", () => {
   it("comes by itself from three pages of report on, and not before", () => {
     expect(COVER_FROM_PAGES).toBe(3)

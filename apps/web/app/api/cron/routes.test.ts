@@ -8,7 +8,7 @@
  * 4. /api/cron/news
  * 5. /api/cron/repair
  * 6. /api/cron/books
- * 7. /api/cron/scores, /api/cron/track and /api/cron/bot-records
+ * 7. /api/cron/scores, /api/cron/track, /api/cron/bot-records and /api/cron/statements
  * 8. /api/cron/candidates
  * 9. /api/cron/watch
  * 10. /api/cron/shepherd
@@ -54,6 +54,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type * as Sharing from "../../../server/sharing/owner"
 import type { ShepherdDid } from "../../../server/shepherd/job"
+import type { StatementsDid } from "../../../server/statement-job"
 
 const { openHub } = vi.hoisted(() => ({
   openHub: vi.fn<typeof OpenHubModule.openHub>(),
@@ -93,6 +94,7 @@ const ROUTES: Record<string, () => Promise<{ GET: Handler }>> = {
   scores: () => import("./scores/route"),
   track: () => import("./track/route"),
   "bot-records": () => import("./bot-records/route"),
+  statements: () => import("./statements/route"),
   watch: () => import("./watch/route"),
   candidates: () => import("./candidates/route"),
   shepherd: () => import("./shepherd/route"),
@@ -347,6 +349,17 @@ describe("GET /api/cron/bot-records", () => {
     expect(status).toBe(200)
     expect(report.missing).toEqual(["database"])
     expect(report.did).toMatchObject({ state: "no_database", written: [] })
+  })
+})
+
+describe("GET /api/cron/statements", () => {
+  it("keeps nothing without a database: nobody could say who placed an order", async () => {
+    connect(blobLike())
+    const { status, report } = await call<StatementsDid>("statements")
+    expect(status).toBe(200)
+    expect(report.missing).toEqual(["database"])
+    expect(report.did).toMatchObject({ state: "no_database", read: 0 })
+    expect(offline).not.toHaveBeenCalled()
   })
 })
 
