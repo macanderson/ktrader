@@ -42,7 +42,7 @@ export async function keepStatement(
     { store, viewer },
     {
       id,
-      number: 1,
+      after: null,
       artifact,
       conversation,
       begins: beginningOf(artifact.blocks),
