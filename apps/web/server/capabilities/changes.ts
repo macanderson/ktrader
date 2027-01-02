@@ -26,7 +26,7 @@ import {
   saveCredential,
   savingWith,
 } from "../agent/credentials"
-import { reactionOf, ruleMeant, runHere } from "./backtests"
+import { accountOf, reactionOf, ruleMeant, runHere } from "./backtests"
 import { type Changes, no, yes } from "./handler"
 import { botChanges } from "./bot-changes"
 import type { botListChanges } from "./bot-list"
@@ -223,7 +223,7 @@ export const changes: Omit<
           ruleId: input.ruleId,
           reaction: reactionOf(input),
         },
-        input,
+        { ...input, account: accountOf(input.account) },
         context
       )
       return answer.ok

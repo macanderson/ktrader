@@ -58,6 +58,12 @@ export interface RunAnswer {
   answer: Answer<object> | null
   /** The answer has the result, and nothing of the checks yet: they are still at work. */
   isChecking: boolean
+  /**
+   * The same result as the Backtest page shows it, for `readJob` in `backtest-jobs.ts`, which
+   * alone checks its form. No capability gives it to anybody. Missing without a result, and in
+   * an answer from before 2 January 2027.
+   */
+  page?: unknown
 }
 
 const isAnswer: Check<Answer<object>> = (value): value is Answer<object> =>
@@ -75,6 +81,7 @@ const isRunAnswer = shape<RunAnswer>({
   cutOffTs: isMoment,
   answer: orNull(isAnswer),
   isChecking: isBoolean,
+  page: (value): value is unknown => true,
 })
 
 /** @param run Letters, digits and dashes: the contract of `backtest_result` lets nothing else through. */
@@ -83,6 +90,14 @@ const documentOf = (viewer: Viewer, run: string) =>
     `${tenantFolder("backtest", viewer)}answers/${run}.json`,
     (saved) => (isRunAnswer(saved) ? saved : null)
   )
+
+/** What is kept of a run, as it was written down. Null when there is nothing. */
+export const keptAnswer = async (
+  store: DocumentStore,
+  viewer: Viewer,
+  run: string
+): Promise<RunAnswer | null> =>
+  (await documentOf(viewer, run).load(store)).value
 
 export const saveAnswer = (
   store: DocumentStore,
