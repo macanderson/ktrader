@@ -65,7 +65,7 @@ export function StrategyBenchView({
       </Panel>
       <Panel
         title="Made money beyond chance"
-        explain="Those whose average after fees stays above zero even at the low end of what chance explains, 95 times out of 100. Luck alone is how many would stand there if none of them had an edge. Paper and real money are never added up."
+        explain="Those whose average after fees stays above zero even at the low end of what chance explains, 95 times out of 100. Luck alone is about how many would stand there if none of them had an edge. It is a rough number, for trades that have nothing to do with each other. Paper and real money are never added up."
       >
         <StatRow>
           {(

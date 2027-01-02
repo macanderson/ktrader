@@ -1,4 +1,5 @@
 /** What stands above the list of the bench: how many legs are in each state, and how many made money beyond what chance explains. */
+import { benchLuck } from "./luck"
 import {
   BENCH_STATES,
   type BenchSource,
@@ -24,7 +25,7 @@ export interface BenchLegCounted {
 export interface BenchProof {
   traded: number
   aboveZero: number
-  /** How many of them would stand above zero by luck alone, if none had an edge: `benchLuck`. */
+  /** About how many of them would stand above zero by luck alone, if none had an edge: `benchLuck`. */
   byLuck: number
 }
 
@@ -40,22 +41,6 @@ export const isAboveZero = ({
   net,
   margin,
 }: Pick<BenchArrived, "net" | "margin">): boolean => net - margin > 0
-
-/**
- * The chance that a leg without any edge stands above zero (`isAboveZero`). Its margin is as
- * wide as holds 95 of 100 averages (`errorsFor95`), and of the other five, half lie above.
- */
-export const ABOVE_BY_LUCK = 0.025
-
-/**
- * How many of these legs would stand above zero by luck alone, on average. One day has a
- * margin that no average passes (`summarizeDays`), so a leg counts from its second day on.
- * That legs make the same trades does not change the average, only how far it can be off.
- */
-export const benchLuck = (traded: readonly Pick<BenchArrived, "days">[]) =>
-  Math.round(
-    traded.filter(({ days }) => days >= 2).length * ABOVE_BY_LUCK * 1_000
-  ) / 1_000
 
 /** @param unread What could not be read: what rests on it is null. */
 export function benchTotals(

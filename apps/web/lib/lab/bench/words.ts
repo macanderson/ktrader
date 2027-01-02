@@ -35,7 +35,7 @@ export const BENCH_STATE_WORDS: Readonly<
 export const countWords = (count: number | null): string =>
   count === null ? "Not known yet" : count.toLocaleString("en-US")
 
-/** "Luck alone: about 1": how many would stand above zero if none had an edge. */
+/** "Luck alone: about 1": how many would stand above zero if none had an edge (`benchLuck`, a rough number). */
 export const luckWords = (byLuck: number): string => {
   const about = Number(byLuck.toFixed(1))
   return `Luck alone: ${

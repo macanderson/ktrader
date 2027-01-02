@@ -131,10 +131,11 @@ describe("what nobody knows", () => {
   })
 
   it("says how many luck alone would put above zero", () => {
-    // Three of the four traded on two days or more, and one day cannot stand above zero.
+    // Two of the four traded on two days or fewer, where luck puts none above zero.
     expect(shown(bench)).toContain(
-      "|On paper|2|of 4 that traded. Luck alone: about 0.1|"
+      "|On paper|2|of 4 that traded. Luck alone: fewer than 0.1|"
     )
+    expect(shown(bench)).toContain("It is a rough number")
     expect([0, 0.025, 1, 1.25, 1234].map(luckWords)).toEqual([
       "Luck alone: none",
       "Luck alone: fewer than 0.1",
