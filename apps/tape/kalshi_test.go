@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -62,13 +63,15 @@ func TestAMarketIsFollowedBeforeItOpens(t *testing.T) {
 	defer stop()
 	l := newLine("books-00", credentials{}, &pacer{})
 	var asked []string
+	var unlisted atomic.Int32
+	unlisted.Store(2)
 	keepListing(ctx, kalshi, "exclude", time.Hour, func(ticker string) *line {
 		asked = append(asked, ticker)
 		if len(asked) == 2 {
 			stop()
 		}
 		return l
-	})
+	}, &unlisted)
 	if !slices.Equal(asked, []string{"open", "unopened"}) {
 		t.Fatalf("followed %v", asked)
 	}
@@ -96,7 +99,7 @@ func TestTheListOfOpenMarketsAsksAgainForARefusedOne(t *testing.T) {
 				stop()
 			}
 			return l
-		})
+		}, new(atomic.Int32))
 		return l.books.missing(9)
 	}
 
@@ -109,5 +112,25 @@ func TestTheListOfOpenMarketsAsksAgainForARefusedOne(t *testing.T) {
 	served = "open"
 	if got := round(); !slices.Equal(got, []string{"NEW"}) {
 		t.Fatalf("the list of open markets asks for %v", got)
+	}
+}
+
+func TestAnAnswerWithoutAnyOpenMarketIsNoListThatWasRead(t *testing.T) {
+	asked := 0
+	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if asked++; asked == 4 {
+			stop()
+		}
+		fmt.Fprint(w, `{}`)
+	}))
+	defer server.Close()
+	var unlisted atomic.Int32
+	unlisted.Store(1)
+	keepListing(ctx, rest{client: server.Client(), url: server.URL, pace: &pacer{every: time.Millisecond}}, "only", time.Millisecond,
+		func(string) *line { return nil }, &unlisted)
+	if unlisted.Load() != 1 {
+		t.Error("an empty answer counts as the list of every market")
 	}
 }

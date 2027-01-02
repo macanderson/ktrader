@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -143,14 +144,33 @@ func record(set settings) error {
 	}
 
 	lines, books := plan(set)
+	lists := map[string]time.Duration{"exclude": 10 * time.Minute}
+	if set.combos {
+		lists["only"] = time.Hour
+	}
+	var unlisted atomic.Int32
+	unlisted.Store(int32(len(lists)))
+	for _, l := range books {
+		l.unlisted = &unlisted
+	}
+	for _, l := range lines {
+		if l.name == perpsBooks {
+			l.unlisted = &atomic.Int32{}
+			l.unlisted.Store(1)
+		}
+	}
 	of := func(ticker string) *line { return books[shardOf(ticker, len(books))] }
 
 	var running sync.WaitGroup
 	broken := make(chan error, len(lines))
-	for _, l := range lines {
+	clock := watchClock(ctx, chronyAddress, clockEvery)
+	for i, l := range lines {
 		running.Go(func() { l.run(ctx) })
 		running.Go(func() {
 			w := &tapeWriter{dir: set.dir, stream: l.name, closed: bucket.add}
+			if i == 0 {
+				w.notes = clock
+			}
 			if err := drain(l.frames, w); err != nil {
 				broken <- fmt.Errorf("%s cannot be written: %w", l.name, err)
 				stop()
@@ -161,12 +181,8 @@ func record(set settings) error {
 		})
 	}
 	kalshi := rest{client: &http.Client{Timeout: 30 * time.Second}, url: restURL, pace: &pacer{every: listSpacing}}
-	lists := map[string]time.Duration{"exclude": 10 * time.Minute}
-	if set.combos {
-		lists["only"] = time.Hour
-	}
 	for mve, every := range lists {
-		go keepListing(ctx, kalshi, mve, every, of)
+		go keepListing(ctx, kalshi, mve, every, of, &unlisted)
 	}
 	holders := books
 	for _, l := range lines {
@@ -264,6 +280,10 @@ func drain(frames <-chan frame, w *tapeWriter) error {
 			if err := w.write(f); err != nil {
 				return err
 			}
+		case f := <-w.notes:
+			if err := w.aside(f); err != nil {
+				return err
+			}
 		case now := <-tick.C:
 			at := now.UnixNano()
 			if w.seg != nil && at >= w.seg.until {
@@ -280,8 +300,9 @@ func drain(frames <-chan frame, w *tapeWriter) error {
 
 // keepListing finds what the news did not say. Markets that ended leave by their news only:
 // a list that is cut short must not stop a recording.
-func keepListing(ctx context.Context, kalshi rest, mve string, every time.Duration, of func(string) *line) {
-	for {
+func keepListing(ctx context.Context, kalshi rest, mve string, every time.Duration, of func(string) *line, unlisted *atomic.Int32) {
+	for read := false; ; {
+		whole := true
 		// Those that do not trade yet too: a window that is first asked for by the list after
 		// its opening has lost up to `every` of its book.
 		for _, status := range []string{"open", "unopened"} {
@@ -298,6 +319,12 @@ func keepListing(ctx context.Context, kalshi rest, mve string, every time.Durati
 				}
 			})
 			log.Printf("list %s %s: %d markets in %s, problem: %v", mve, status, count, time.Since(began).Round(time.Second), err)
+			// Kalshi always has open markets. A list without one is an answer that went wrong.
+			whole = whole && err == nil && (count > 0 || status != "open")
+		}
+		if whole && !read {
+			read = true
+			unlisted.Add(-1)
 		}
 		if !sleep(ctx, every) {
 			return
@@ -308,7 +335,7 @@ func keepListing(ctx context.Context, kalshi rest, mve string, every time.Durati
 // keepListingPerps finds new perpetual futures. Their news does not name them. One that has
 // ended is taken out by its absence: Kalshi gives this list whole or not at all.
 func keepListingPerps(ctx context.Context, kalshi rest, every time.Duration, l *line) {
-	for {
+	for read := false; ; {
 		found, err := kalshi.listPerps(ctx)
 		log.Printf("list perps: %d markets, problem: %v", len(found), err)
 		if err == nil && len(found) > 0 {
@@ -317,6 +344,10 @@ func keepListingPerps(ctx context.Context, kalshi rest, every time.Duration, l *
 				tickers[i] = m.Ticker
 			}
 			l.keepOnly(tickers)
+			if !read && l.unlisted != nil {
+				read = true
+				l.unlisted.Add(-1)
+			}
 		}
 		if !sleep(ctx, every) {
 			return

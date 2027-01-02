@@ -237,3 +237,24 @@ describe("tallies that come late", () => {
     expect(row?.raw[spread]).toBe(before?.raw[spread])
   })
 })
+
+describe("a first second", () => {
+  /** The facts of the market and its first bar were said before, and nobody says them again. */
+  const startTs = NOON + 65_000
+  it("leaves out the seconds before it, and the others are the same", () => {
+    const [all, some] = [whole, run({ startTs })]
+    expect(some.rows[0]?.ts).toBe(startTs)
+    // In that second every number comes that the other one had said before.
+    const after = (rows: readonly SecondRow[]) =>
+      rows.filter(({ ts }) => ts > startTs)
+    expect(after(some.rows)).toEqual(after(all.rows))
+    expect(after(all.rows).length).toBeGreaterThan(200)
+    expect(some.seconds.latest(TICKER)).toEqual(all.seconds.latest(TICKER))
+    expect(some.seconds.arrivals()).toEqual(all.seconds.arrivals())
+  })
+
+  it("may lie between two seconds, or before the first event", () => {
+    expect(run({ startTs: startTs + 1 }).rows[0]?.ts).toBe(startTs + 1_000)
+    expect(run({ startTs: NOON - 5_000 }).rows).toEqual(whole.rows)
+  })
+})
