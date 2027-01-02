@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright"
 import { expect, test as base } from "@playwright/test"
-import type { Locator, Page } from "@playwright/test"
+import type { Locator, Page, Request } from "@playwright/test"
 
 /** The page of Bitcoin's 15-minute contract, which has the clock and the call in the status bar. */
 export const UP_DOWN = "/markets/btc-updown-15"
@@ -46,6 +46,23 @@ export const watched = base.extend<{ blocked: string[]; mustBlock: boolean }>({
 })
 
 /**
+ * Whether a request began in a document that the page has left since, by a link or a reload. The
+ * browser ends what is still open then, such as the live stream. Chromium 161 reports that, and 159
+ * did not. A request that the app drops while its document stays is none of these.
+ */
+function endedByLeaving(page: Page): (request: Request) => boolean {
+  const ofThisDocument = new Set<Request>()
+  const left = new WeakSet<Request>()
+  page.on("request", (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+      for (const earlier of ofThisDocument) left.add(earlier)
+      ofThisDocument.clear()
+    } else ofThisDocument.add(request)
+  })
+  return (request) => left.has(request)
+}
+
+/**
  * Fails as `watched` does, and when the browser logged an error, a script threw, or a
  * request failed or was answered with an error.
  */
@@ -53,6 +70,7 @@ export const test = watched.extend<{ problems: string[] }>({
   problems: [
     async ({ page }, use) => {
       const problems: string[] = []
+      const isEnded = endedByLeaving(page)
       page.on("console", (message) => {
         if (message.type() === "error")
           problems.push(`console: ${message.text()}`)
@@ -71,7 +89,9 @@ export const test = watched.extend<{ problems: string[] }>({
         const { pathname, searchParams } = new URL(request.url())
         if (
           error === "net::ERR_ABORTED" &&
-          (searchParams.has("_rsc") || pathname === "/api/agent/chat")
+          (searchParams.has("_rsc") ||
+            pathname === "/api/agent/chat" ||
+            isEnded(request))
         )
           return
         problems.push(`request failed: ${request.url()} ${error}`)
