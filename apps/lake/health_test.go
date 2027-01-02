@@ -57,7 +57,7 @@ func TestHealth(t *testing.T) {
 		t.Fatal(explain(err))
 	}
 	for round := 1; round <= patience; round++ {
-		_, failures, err := l.pass(context.Background(), scope{w.set.since, -1})
+		_, failures, err := l.pass(context.Background(), scope{day: w.set.since, hour: -1})
 		if err != nil || failures != 1 {
 			t.Fatalf("round %d: %d streams and hours failed, wanted 1: %v", round, failures, err)
 		}
@@ -85,7 +85,7 @@ func TestHealth(t *testing.T) {
 
 	// The file is put right: the problem goes.
 	w.put("a", "trades", 30, madeUp(t, "trades", 30, 0))
-	if _, failures, err := l.pass(context.Background(), scope{w.set.since, -1}); err != nil || failures != 0 {
+	if _, failures, err := l.pass(context.Background(), scope{day: w.set.since, hour: -1}); err != nil || failures != 0 {
 		t.Fatalf("%d streams and hours failed after the file was put right: %v", failures, err)
 	}
 	if err := l.report(context.Background()); err != nil {

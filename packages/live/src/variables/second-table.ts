@@ -65,6 +65,8 @@ export interface SecondTableOptions {
    * The days to fill, as midnights (UTC) in ms: from the first up to the second. Rows from before
    * the first only warm up. Give some minutes of them, and for books the whole hour, because the
    * tape asks for every book once an hour. A market unknown at midnight has no numbers yet.
+   * A market whose last change or trade lies before the warm-up counts for "usual" only from its
+   * next one on (`COUNTING`), so give every day of one table a warm-up of the same length.
    */
   from: number
   until: number

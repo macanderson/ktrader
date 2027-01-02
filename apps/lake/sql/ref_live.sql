@@ -8,6 +8,9 @@
 -- Columns carry Kalshi's own field names. `body` is the object byte for byte. `extra` is a
 -- JSON object of the fields that have no column: a field that Kalshi adds lands there. Its
 -- values are written anew by ClickHouse (`2.50` becomes `2.5`), `body` has them as sent.
+-- `extra` also has `event_tickers`, the events of the milestone: Kalshi names none in live data, so the recorder
+-- writes them beside the object, as the milestone last had them. By them the loader tells whose row it is
+-- (apps/lake/sources.go). `has(JSONExtract(extra, 'event_tickers', 'Array(String)'), <event>)` finds an event's.
 -- `../reference/sql_test.go` checks every column against the object of this kind in `../reference/madeup_test.go`.
 WITH
     substring(line, position(line, '\t') + 1) AS frame,
@@ -22,8 +25,10 @@ SELECT
     src_line,
     toInt64(0) AS ts_ms,
     JSONExtractInt(frame, 'sent_ms') AS sent_ms,
-    concat('{', arrayStringConcat(arrayMap(pair -> concat(toJSONString(pair.1), ':', pair.2),
-        arrayFilter(pair -> NOT has(has_column, pair.1), JSONExtractKeysAndValuesRaw(msg))), ','), '}') AS extra,
+    concat('{', arrayStringConcat(arrayConcat(
+        if(JSONHas(frame, 'event_tickers'), [concat('"event_tickers":', JSONExtractRaw(frame, 'event_tickers'))], []),
+        arrayMap(pair -> concat(toJSONString(pair.1), ':', pair.2),
+            arrayFilter(pair -> NOT has(has_column, pair.1), JSONExtractKeysAndValuesRaw(msg)))), ','), '}') AS extra,
     JSONExtractString(frame, 'from') AS via,
     JSONExtractString(msg, 'milestone_id') AS milestone_id,
     JSONExtractString(msg, 'type') AS type,

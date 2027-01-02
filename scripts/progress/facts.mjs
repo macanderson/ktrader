@@ -2,8 +2,13 @@
 import { git, run } from "./git.mjs"
 
 export const REPOS = ["ktrader", "ktrader-data", "ktrader-contracts"]
-/** Branches that hold no work of their own. */
-export const NO_WORK = /^(?:main|handoff.*|(?:progress|claims)\/.*)$/
+/**
+ * Branches that hold no work of their own. One called like a repository is a folder without a
+ * branch that `take` once put back under the folder's name: every note names a repository.
+ */
+export const NO_WORK = new RegExp(
+  `^(?:main|handoff.*|(?:progress|claims)/.*|${REPOS.join("|")})$`
+)
 
 const api = async (path) => JSON.parse(await run(".", "gh", ["api", path]))
 
