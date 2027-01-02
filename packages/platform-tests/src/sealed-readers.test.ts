@@ -133,6 +133,10 @@ const READERS: Readonly<
     uses: ["store.list"],
     seal: "open: the owner's own conversations. What an answer holds of a market came through a capability",
   },
+  "apps/web/server/artifacts/store.ts": {
+    uses: ["store.list"],
+    seal: "open: the versions of one report. What it holds of a market came through a capability, asked as an agent",
+  },
   "apps/web/server/capabilities/bench-legs.ts": {
     uses: ["readCandidatesStanding"],
     seal: "sealed",
@@ -276,6 +280,7 @@ describe("what a capability can read", () => {
 const WHO_CHANGED = [
   "apps/web/app/bot/api.ts",
   "apps/web/server/record/giver.ts",
+  "apps/web/server/users/bots.ts",
 ]
 
 /** Who makes a person of the one who asks: routes and pages that let in the signed-in owner and nobody else. */

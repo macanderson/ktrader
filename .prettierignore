@@ -13,3 +13,6 @@ packages/ui/src/components/
 
 # Written by `pnpm --filter @ktrader/charts embed`.
 packages/charts/src/embed/script.ts
+
+# Written by `packages/reports/src/fonts/build.py`.
+packages/reports/src/fonts/files.ts

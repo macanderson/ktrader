@@ -10,9 +10,29 @@ import type { LockFacts, OwnerRefusal } from "./lock"
 import { refusalFor } from "./lock"
 
 export const SIGN_IN_PATH = "/sign-in"
+/**
+ * The sign-in page for somebody whose session is over although its cookie is still good: they signed out
+ * everywhere, or were switched off. Only the storage knows, so the proxy lets this address through.
+ */
+export const SIGN_IN_AGAIN = "/sign-in?ended=1"
+/** The page behind the link of a mail. What is secret stands behind `#`, which no server sees. */
+export const SIGN_IN_LINK_PATH = "/sign-in/link"
 /** Signing in, and asking whether the session still stands. */
 export const SESSION_PATH = "/api/session"
 export const SIGN_OUT_PATH = "/api/session/sign-out"
+/** Signing in by mail: ask for a link, use it, and type the code that it gave on another device. */
+export const ASK_LINK_PATH = "/api/session/email"
+export const USE_LINK_PATH = "/api/session/link"
+export const USE_CODE_PATH = "/api/session/code"
+export const SIGN_OUT_EVERYWHERE_PATH = "/api/session/everywhere"
+/** What a stranger may ask. Signing out everywhere takes a session, so it is not among them. */
+const SESSION_PATHS: ReadonlySet<string> = new Set([
+  SESSION_PATH,
+  SIGN_OUT_PATH,
+  ASK_LINK_PATH,
+  USE_LINK_PATH,
+  USE_CODE_PATH,
+])
 /** How the recorder and the scheduled jobs are doing, which a monitor may also ask for with the jobs' secret. */
 export const HEALTH_PATHS: ReadonlySet<string> = new Set([
   "/api/recorder/health",
@@ -30,6 +50,8 @@ export type RouteClass =
   | "static"
   /** The sign-in page. */
   | "sign_in"
+  /** The page behind the link of a mail. It opens for everybody, signed in or not. */
+  | "sign_in_link"
   /** Signing in and out. */
   | "session"
   /** A scheduled job. It checks `CRON_SECRET` itself, and Vercel calls it without a cookie. */
@@ -56,7 +78,8 @@ export function routeClassOf(pathname: string): RouteClass {
   if (pathname.startsWith("/_next/static/") || PUBLIC_FILES.has(pathname))
     return "static"
   if (pathname === SIGN_IN_PATH) return "sign_in"
-  if (pathname === SESSION_PATH || pathname === SIGN_OUT_PATH) return "session"
+  if (pathname === SIGN_IN_LINK_PATH) return "sign_in_link"
+  if (SESSION_PATHS.has(pathname)) return "session"
   if (CRON.test(pathname)) return "cron"
   if (HEALTH_PATHS.has(pathname)) return "health"
   if (PROGRAM.test(pathname)) return "program"
@@ -131,6 +154,12 @@ export type Decision =
   | { do: "refuse"; status: 401; refusal: OwnerRefusal }
 
 const PASS: Decision = { do: "pass" }
+const OPEN_TO_ALL: ReadonlySet<RouteClass> = new Set<RouteClass>([
+  "static",
+  "session",
+  "sign_in_link",
+  "cron",
+])
 
 export function decide({
   pathname,
@@ -143,14 +172,15 @@ export function decide({
   hasWidgetToken,
 }: Asked): Decision {
   const kind = routeClassOf(pathname)
-  if (kind === "static" || kind === "session" || kind === "cron") return PASS
+  if (OPEN_TO_ALL.has(kind)) return PASS
   const refusal = refusalFor(lock, hasSession)
   const isReading = method === "GET" || method === "HEAD"
   if (kind === "sign_in") {
     // Nothing to sign in to, or signed in already: on to the page that was asked for.
-    const next = new URLSearchParams(search).get("next")
-    return refusal === null && isReading
-      ? { do: "go", to: nextPath(next) }
+    const asked = new URLSearchParams(search)
+    const isOver = lock.state !== "open" && asked.has("ended")
+    return refusal === null && isReading && !isOver
+      ? { do: "go", to: nextPath(asked.get("next")) }
       : PASS
   }
   if (refusal === null) return PASS

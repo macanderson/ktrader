@@ -3,11 +3,11 @@
  * sees one that is not. The role for customers can put a key in and cannot read
  * it back: only an operator scope can, and that is the bot's.
  */
-import { and, asc, eq, ne } from "drizzle-orm"
+import { and, asc, eq, inArray, ne, sql } from "drizzle-orm"
 
 import { noteForAccount, noteForOperator } from "./audit"
-import type { ConnectionState } from "./platform-words"
-import { tradingConnections } from "./schema"
+import type { ConnectionState, KeyType } from "./platform-words"
+import { bots, tradingConnections } from "./schema"
 import type { AccountScope, OperatorScope, Within } from "./tenancy"
 
 export interface TradingConnection {
@@ -23,6 +23,11 @@ export interface TradingConnection {
   /** The last time the exchange accepted it. */
   checkedTs: number | null
   state: ConnectionState
+  /** These three are null for a key from before they were written down. */
+  keyType: KeyType | null
+  /** A few characters of its ID, for the person to know it by. */
+  keyHint: string | null
+  addedTs: number | null
 }
 
 /** Everything but the key. */
@@ -35,6 +40,9 @@ const SHOWN = {
   scopes: tradingConnections.scopes,
   checkedTs: tradingConnections.checkedTs,
   state: tradingConnections.state,
+  keyType: tradingConnections.keyType,
+  keyHint: tradingConnections.keyHint,
+  addedTs: tradingConnections.addedTs,
 }
 
 export async function listConnections({
@@ -48,13 +56,14 @@ export async function listConnections({
     .orderBy(asc(tradingConnections.id))
 }
 
+export type NewConnection = Omit<TradingConnection, "accountId" | "state"> & {
+  encryptedKey: string
+}
+
 /** Adds a key. Another key is another connection: one is never swapped behind a bot's back. */
 export async function addConnection(
   scope: AccountScope,
-  {
-    encryptedKey,
-    ...connection
-  }: Omit<TradingConnection, "accountId" | "state"> & { encryptedKey: string }
+  { encryptedKey, ...connection }: NewConnection
 ): Promise<void> {
   if (!encryptedKey || /-----BEGIN|PRIVATE KEY/.test(encryptedKey))
     throw new Error("not an encrypted key")
@@ -103,6 +112,48 @@ export async function revokeConnection(
       )
     )
   await noteForAccount(scope, { action: "connection.revoke", target: id })
+}
+
+/** Nobody may take a key away from a bot that trades with it: its open orders would be left alone. */
+export class KeyInUseError extends Error {
+  override readonly name = "KeyInUseError"
+}
+
+/**
+ * Makes this the one key that the account has at that exchange, and forgets the one before it.
+ * Null only forgets. Throws `KeyInUseError`, and changes nothing, while a bot that is not put
+ * away trades with the one before.
+ */
+export async function setOnlyConnection(
+  scope: AccountScope,
+  exchange: TradingConnection["exchange"],
+  next: NewConnection | null
+): Promise<void> {
+  const { db, accountId } = scope
+  // Two at once would each leave the other's key behind.
+  await db.execute(
+    sql`select pg_advisory_xact_lock(hashtextextended(${`connection ${accountId} ${exchange}`}, 0))`
+  )
+  const before = (await listConnections(scope)).filter(
+    (one) => one.exchange === exchange && one.state !== "revoked"
+  )
+  const ids = before.map(({ id }) => id)
+  if (ids.length > 0) {
+    const [used] = await db
+      .select({ id: bots.id })
+      .from(bots)
+      .where(
+        and(
+          eq(bots.accountId, accountId),
+          eq(bots.state, "active"),
+          inArray(bots.connectionId, ids)
+        )
+      )
+      .limit(1)
+    if (used) throw new KeyInUseError("A bot trades with this key.")
+  }
+  for (const id of ids) await revokeConnection(scope, id)
+  if (next) await addConnection(scope, next)
 }
 
 /** The key as it was saved, still encrypted. Null when it is revoked or not there. Each time is on record. */

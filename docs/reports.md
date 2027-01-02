@@ -39,6 +39,11 @@ Kalshi's own lists, read with the read key of the deployment (`KALSHI_API_KEY_ID
 `apps/web/app/reports/ledger.ts` puts them together. The ledger is kept in the process for one
 minute, so a change of the days or of a choice asks Kalshi nothing.
 
+## The PDF
+
+`statementReport` in `apps/web/app/reports/pdf.ts` puts the statement into the blocks of a report, and the one template of ktrader
+lays it out (`packages/reports`). A statement of 3 pages or more has a cover page and a table of contents.
+
 ## Rules of the count
 
 - **A trade** is one market with all of its orders. It counts on the New York day of its last

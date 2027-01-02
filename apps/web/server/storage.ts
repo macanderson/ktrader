@@ -12,8 +12,19 @@ import {
   tenantStorage,
   type Viewer,
 } from "@ktrader/db"
-import { type AccountScope, withAccount } from "@ktrader/db/tenancy"
-import { tenantOf } from "@ktrader/db/tenant"
+import type { Rule } from "@ktrader/core"
+import {
+  listSharedStrategies,
+  readOfferedRule,
+  type SharedStrategy,
+} from "@ktrader/db/strategy-offers"
+import {
+  type AccountScope,
+  type OperatorScope,
+  withAccount,
+  withOperator,
+} from "@ktrader/db/tenancy"
+import { isSuperUser, tenantOf } from "@ktrader/db/tenant"
 import { memberOfSession } from "@ktrader/db/tenant-users"
 
 /** The documents and rows of whoever asks, and market data to read. Nothing of another tenant. */
@@ -60,3 +71,55 @@ export const withOwnRows = async <T>(
     work,
     await database()
   )
+
+/**
+ * Work of the super user on what users may trade. Throws for anybody else, whatever the route
+ * in front of it let through. `reason` stands in the audit log.
+ */
+export const asSuperUser = async <T>(
+  viewer: Viewer,
+  reason: string,
+  work: (scope: OperatorScope) => Promise<T>
+): Promise<T> => {
+  if (!isSuperUser(viewer)) throw new Error("This is the super user's alone.")
+  return withOperator(
+    { operatorId: viewer.userId },
+    reason,
+    work,
+    await database()
+  )
+}
+
+/** The documents of a member, for the super user to see who trades a strategy. Throws for anybody else. */
+export const documentsOfMember = (
+  viewer: Viewer,
+  member: { accountId: string; userId: string }
+): TenantStorage["store"] => {
+  if (!isSuperUser(viewer)) throw new Error("This is the super user's alone.")
+  return storageOf({ ...member, role: "member" }).store
+}
+
+/** What the super user shared with whoever asks. Never a rule. */
+export const sharedWith = (viewer: Viewer): Promise<SharedStrategy[]> =>
+  withOwnRows(viewer, listSharedStrategies)
+
+/**
+ * The rule of a strategy that is shared with whoever asks, for their own bot and for no answer.
+ * It asks anew what is shared, with their own rights: null for everything else, however somebody
+ * came by its id.
+ */
+export async function sharedRuleFor(
+  viewer: Viewer,
+  versionId: string
+): Promise<Rule | null> {
+  const shared = (await sharedWith(viewer)).find(
+    (one) => one.versionId === versionId
+  )
+  if (!shared) return null
+  return withOperator(
+    { operatorId: viewer.userId },
+    "The rule of a shared strategy, for the bot of a user that it is shared with.",
+    (scope) => readOfferedRule(scope, shared),
+    await database()
+  )
+}

@@ -112,11 +112,6 @@ describe("on a frontend", () => {
       "fetch failed",
     ],
     [
-      "has another key",
-      () => Promise.resolve(new Response("{}", { status: 401 })),
-      "OWNER_ACCESS_KEY",
-    ],
-    [
       "breaks",
       () => Promise.resolve(new Response("oops", { status: 500 })),
       "500",
@@ -141,6 +136,19 @@ describe("on a frontend", () => {
       expect(said).not.toContain(jar[SESSION_COOKIE])
     }
   )
+
+  it("sends somebody to sign in again when the backend takes their session no more", async () => {
+    const lines = loggedLines()
+    send.mockResolvedValue(new Response("{}", { status: 401 }))
+    // The mark lets them through to the form. Without it the proxy, which sees a good cookie, sends them back.
+    await expect(pageReading("account", null)).rejects.toThrow(
+      "went to /sign-in?ended=1"
+    )
+    expect(send).toHaveBeenCalledTimes(1)
+    const said = JSON.stringify(lines())
+    expect(said).toContain("OWNER_ACCESS_KEY")
+    expect(said).not.toContain(jar[SESSION_COOKIE])
+  })
 
   /** What the machine of the backend that is still on an older version says: `app/api/pages/[name]/route.ts`. */
   const older = () =>

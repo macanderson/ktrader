@@ -7,7 +7,10 @@ import { route } from "../../../../server/http"
 
 export const maxDuration = 60
 
-/** Ends an answer, from any page and any device of its owner. A change that began comes to its end first. */
+/**
+ * Ends an answer, from any page and any device of its owner. A change that began comes to its end first.
+ * The messages that wait then wait until the owner sends them or goes on.
+ */
 export const POST = route(
   { feature: "signed_in", changes: true, body: isStopAsked },
   async ({ request, viewer, body }) => {

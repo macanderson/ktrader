@@ -52,10 +52,19 @@ import { saveDays, steady } from "@ktrader/live/testing/gap-days"
 import { leaveNightlyTrust } from "@ktrader/live/testing/nights"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import type * as Sharing from "../../../server/sharing/owner"
 import type { ShepherdDid } from "../../../server/shepherd/job"
 
 const { openHub } = vi.hoisted(() => ({
   openHub: vi.fn<typeof OpenHubModule.openHub>(),
+}))
+const { refreshShared } = vi.hoisted(() => ({
+  refreshShared: vi.fn<typeof Sharing.refreshSharedResults>(() =>
+    Promise.resolve()
+  ),
+}))
+vi.mock("../../../server/sharing/owner", () => ({
+  refreshSharedResults: refreshShared,
 }))
 vi.mock("next/server", () => ({ connection: () => Promise.resolve() }))
 vi.mock("@ktrader/live/open-hub", async (original) => ({
@@ -318,6 +327,16 @@ describe("GET /api/cron/track", () => {
     expect(status).toBe(200)
     expect(report.missing).toEqual(["database"])
     expect(report.did).toMatchObject({ state: "no_database", lines: 0 })
+  })
+
+  it("is a good run whatever becomes of what users read", async () => {
+    connect(blobLike())
+    refreshShared.mockClear()
+    refreshShared.mockReturnValueOnce(new Promise(() => undefined))
+    expect((await call<TrackDid>("track")).status).toBe(200)
+    refreshShared.mockRejectedValueOnce(new Error("No answer."))
+    expect((await call<TrackDid>("track")).status).toBe(200)
+    expect(refreshShared).toHaveBeenCalledTimes(2)
   })
 })
 

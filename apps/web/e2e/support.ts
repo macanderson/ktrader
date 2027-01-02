@@ -26,16 +26,19 @@ export const SCHEMES = ["light", "dark"] as const
  * to be refused something (`e2e/content-policy-everywhere.test.ts`). It fails when the content
  * policy (`server/headers.ts`) stopped something. `blocked` holds the browser's reports, of every
  * page of the test, of their workers, and also when a library caught the error by itself.
+ * `mustBlock` turns it around: for a hostile script, the test fails when nothing was stopped.
  */
-export const watched = base.extend<{ blocked: string[] }>({
+export const watched = base.extend<{ blocked: string[]; mustBlock: boolean }>({
+  mustBlock: [false, { option: true }],
   blocked: [
-    async ({ context }, use) => {
+    async ({ context, mustBlock }, use) => {
       const blocked: string[] = []
       context.on("request", (request) => {
         if (new URL(request.url()).pathname === "/api/session/csp")
           blocked.push(request.postData() ?? "")
       })
       await use(blocked)
+      if (mustBlock) return expect(blocked).not.toEqual([])
       expect(blocked, "stopped by the content policy").toEqual([])
     },
     { auto: true },
@@ -54,11 +57,17 @@ export const test = watched.extend<{ problems: string[] }>({
         if (message.type() === "error")
           problems.push(`console: ${message.text()}`)
       })
-      page.on("pageerror", (error) => problems.push(`script: ${error.message}`))
+      page.on("pageerror", (error) => {
+        // Playwright switches service workers off with a script of its own, which fails in a frame
+        // without the app's origin (`e2e/library.e2e.ts`).
+        if (/'serviceWorker'.*sandboxed/.test(error.message)) return
+        problems.push(`script: ${error.message}`)
+      })
       page.on("requestfailed", (request) => {
         const error = request.failure()?.errorText ?? ""
         // Ended by the page itself. Next.js cancels the rest of a page answer that it no longer needs,
-        // and the chat ends its connection when it is closed (`close` in `lib/agent/link.ts`).
+        // and the chat ends its connection when it is closed or connects anew (`close` and
+        // `connectAgain` in `lib/agent/link.ts`).
         const { pathname, searchParams } = new URL(request.url())
         if (
           error === "net::ERR_ABORTED" &&
@@ -81,6 +90,21 @@ export const test = watched.extend<{ problems: string[] }>({
 /** Kept pages stay in the document, hidden, after moving on. Only what can be seen counts. */
 export const seen = (locator: Locator): Locator =>
   locator.filter({ visible: true })
+
+/**
+ * On the sign-in page: from the field for an address to the one for the access key. A click before the scripts have
+ * started does nothing.
+ */
+export async function showKey(page: Page): Promise<void> {
+  const key = page.getByLabel("Access key", { exact: true })
+  const mail = page.getByLabel("Email address", { exact: true })
+  const way = page.getByRole("button", { name: "Use the access key" })
+  await expect(key.or(mail)).toBeVisible()
+  await expect(async () => {
+    if (!(await key.isVisible())) await way.click({ timeout: 2_000 })
+    await expect(key).toBeVisible({ timeout: 2_000 })
+  }).toPass()
+}
 
 /** Every button that does something. The icons of `Explain` only say what a name means. */
 export const buttons = (within: Locator): Locator =>

@@ -230,6 +230,12 @@ const STORAGE_PROBLEM =
 const COMMANDS_PROBLEM =
   "The commands of a bot could not be read, so the page cannot say which strategy it trades."
 
+/** Whether a result may be missing because it could not be read, and not because there is none. */
+export const lacksResults = ({
+  problems,
+}: Pick<StrategiesRead, "problems">): boolean =>
+  problems.includes(DATABASE_PROBLEM) || problems.includes(STORAGE_PROBLEM)
+
 /** The bots in the order in which the page speaks of what the last days propose. */
 const REAL_FIRST = ["real", "paper"] as const
 

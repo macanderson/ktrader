@@ -5,8 +5,8 @@ import { Button } from "@ktrader/ui/components/button"
 import { Textarea } from "@ktrader/ui/components/textarea"
 import { InlineSelect } from "@ktrader/ui/kit/field"
 import { ArrowUpIcon, SquareIcon } from "lucide-react"
-import * as React from "react"
 
+import { useSecondClick } from "@/components/agent/second-click"
 import { LONGEST_MESSAGE } from "@/lib/agent/conversation"
 import {
   type AgentSettingsShown,
@@ -21,7 +21,10 @@ export function Composer({
   picked,
   onPick,
   isBusy,
+  draft,
+  onDraft: setDraft,
   onSend,
+  onSendNow,
   onStop,
 }: {
   /** Null until the server has answered. */
@@ -29,17 +32,28 @@ export function Composer({
   picked: Picked
   onPick: (picked: Picked) => void
   isBusy: boolean
+  draft: string
+  onDraft: (text: string) => void
+  /** While an answer runs, the message waits for its end. */
   onSend: (text: string) => void
+  /** Interrupts the answer. Without a text, with the first message that waits. */
+  onSendNow: (text: string) => void
   onStop: () => void
 }) {
-  const [draft, setDraft] = React.useState("")
+  const isEmpty = draft.trim() === ""
+  const dropSecondClick = useSecondClick()
   function send(): void {
-    if (draft.trim() === "" || isBusy) return
+    if (isEmpty) return
     onSend(draft)
+    setDraft("")
+  }
+  function sendNow(): void {
+    onSendNow(draft)
     setDraft("")
   }
   return (
     <form
+      onClickCapture={dropSecondClick}
       className="border-t p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
       onSubmit={(event) => {
         event.preventDefault()
@@ -50,7 +64,9 @@ export function Composer({
       <div className="paper rounded-xl border border-input bg-card text-foreground transition-colors has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:ring-3 has-[textarea:focus-visible]:ring-ring/50 [&_select:disabled]:text-muted-foreground [&_select:disabled]:opacity-100">
         <Textarea
           aria-label="Message to K Agent"
-          placeholder="Ask or tell K Agent something"
+          placeholder={
+            isBusy ? "Write the next message" : "Ask or tell K Agent something"
+          }
           value={draft}
           maxLength={LONGEST_MESSAGE}
           rows={1}
@@ -65,7 +81,8 @@ export function Composer({
             )
               return
             event.preventDefault()
-            send()
+            if (isBusy && (event.ctrlKey || event.metaKey)) sendNow()
+            else send()
           }}
         />
         <div className="flex items-center gap-1 p-1.5 pt-0">
@@ -79,24 +96,46 @@ export function Composer({
               />
             )}
           </div>
-          {isBusy ? (
+          {isBusy && !isEmpty && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              aria-keyshortcuts="Control+Enter Meta+Enter"
+              className="touch-target"
+              onClick={sendNow}
+            >
+              Send now
+              <kbd
+                aria-hidden="true"
+                className="font-sans text-xs text-muted-foreground pointer-coarse:hidden"
+              >
+                {shortcut()}
+              </kbd>
+            </Button>
+          )}
+          {isBusy && (
             <Button
               type="button"
               variant="outline"
               size="icon"
               aria-label="Stop"
+              title="Stop (Esc)"
+              aria-keyshortcuts="Escape"
               className="touch-target"
               onClick={onStop}
             >
               <SquareIcon aria-hidden="true" />
             </Button>
-          ) : (
+          )}
+          {(!isBusy || !isEmpty) && (
             <Button
               type="submit"
               size="icon"
-              aria-label="Send"
+              aria-label={isBusy ? "Add to the queue" : "Send"}
+              title={isBusy ? "Add to the queue (Enter)" : undefined}
               className="touch-target disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
-              disabled={draft.trim() === ""}
+              disabled={isEmpty}
             >
               <ArrowUpIcon aria-hidden="true" />
             </Button>
@@ -106,6 +145,10 @@ export function Composer({
     </form>
   )
 }
+
+/** The panel is drawn in the browser alone. */
+const shortcut = (): string =>
+  /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘ Enter" : "Ctrl Enter"
 
 /** Two lists at Anthropic. Any other provider has one model and one effort, which are only named. */
 function Answering({
