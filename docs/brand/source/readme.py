@@ -139,7 +139,7 @@ def system(look):
         + put("hub", 330, 74, 220, 392, "Live hub", "Joins the sources into one stream of events.<br><br>With a Kalshi key, prices come the moment they change. Without one, it asks every few seconds.", "packages/live")
         + put("web", 620, 74, 240, 122, "Web server", "Streams to the browser", "apps/web")
         + put("jobs", 620, 226, 240, 122, "Scheduled jobs", "Predict, check, learn", "apps/web/app/api/cron")
-        + put("bot", 620, 378, 240, 122, "Bot", "Trades the assigned strategies", "apps/bot")
+        + put("bot", 620, 378, 240, 122, "Bot", "Trades its strategies", "apps/bot")
         + put("recorder", 620, 530, 240, 122, "Recorder", "Reads the sources itself", "apps/recorder")
         + put("browser", 930, 74, 230, 122, "Browser", "Runs the engine, shows the pages", "")
         + put("store", 930, 226, 230, 426, "Storage", """<strong>Postgres</strong><br>The permanent journal, saved rules and bot history

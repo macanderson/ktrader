@@ -37,6 +37,12 @@ export type Entry =
    * ones that are learned again each night. Left out, they are the fixed ones. A
    * rule that leaves it out keeps every hash it had: the field is then not written.
    *
+   * With `"package"` the odds come from a package of contract types, which the bot asks
+   * (`package-odds.ts` in `apps/bot/src`). `modelVersion` then names the version of the
+   * model that the rule was made for (`ContractType.modelVersion`), and a package with any
+   * other version has no odds for it: other odds would make it another strategy. No saved
+   * day has such odds, so no test of this repository can answer the rule.
+   *
    * `maxEdge` is for a rule that leaves the larger edges to another one. It buys the
    * better side only while that side's edge is below so many cents, so a rule with
    * `maxEdge: 1` and one with `minEdge: 1` never want the same moment. That holds while
@@ -56,7 +62,8 @@ export type Entry =
       minEdge: number
       maxEdge?: number
       odds: "blended" | "model"
-      numbers?: "nightly"
+      numbers?: "nightly" | "package"
+      modelVersion?: string
       waitsForMinute?: true
     }
   /** The contract itself moved at least `move` cents within `seconds`. */

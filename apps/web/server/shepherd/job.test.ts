@@ -133,6 +133,7 @@ describe("a day", () => {
       ["strategies_list", true],
       ["watch_read", true],
       ["candidates_list", true],
+      ["search_read", true],
       ["system_health", true],
       ["approvals_list", true],
       // These tests have no server for coding sessions.

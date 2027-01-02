@@ -15,7 +15,8 @@ import { ExperimentState } from "@/components/lab/experiments/list-view"
 import { timeOf } from "@/lib/lab/results/words"
 import type { WholeExperiment } from "@/server/capabilities/experiments-read"
 
-import { PlanPart, ReadingsPart, StepsPart } from "./record"
+import { ExperimentControls } from "./edit/controls"
+import { PlanPart, ReadingsPart, StepsPart, StrategiesPart } from "./record"
 
 /** One experiment with everything that is written down about it. */
 export function ExperimentView({
@@ -123,6 +124,8 @@ export function ExperimentView({
         </Part>
         <ReadingsPart experiment={one} />
         <StepsPart experiment={one} />
+        <StrategiesPart experiment={one} isPractice={isPractice} />
+        <ExperimentControls experiment={one} isPractice={isPractice} />
         <section>
           <h3 className="font-semibold">Data</h3>
           <p className="mt-1 break-words tabular-nums">

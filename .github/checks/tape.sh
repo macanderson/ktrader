@@ -31,6 +31,9 @@ shellcheck terraform/**/*.sh apps/stella/deploy/*.sh apps/lake/**/*.sh apps/lake
 echo "== The owner hears of a recorder that stops"
 bash .github/checks/tape-alarm.sh
 
+echo "== The walks through Kalshi's past wait, and tell how they are"
+bash terraform/live/past/tests/scripts.sh
+
 echo "== The recorder of the coins that the machine builds knows its settings"
 bash .github/checks/tape-coins-commit.sh
 

@@ -60,6 +60,7 @@ import { readContract, readTrading } from "@/app/trading/load"
 import { readSetup } from "@/lib/backtest/server/service"
 import { lockedFields } from "@/lib/settings/access"
 import { fieldsOf, findPage } from "@/lib/settings/registry"
+import { readLabSearch } from "@/lib/lab/search/load"
 import { readLabStrategies, readLabStrategy } from "@/lib/lab/strategies/load"
 import { missingSettings, type SettingId } from "@/lib/setup"
 
@@ -277,6 +278,12 @@ export const READINGS = {
     }
   ),
 
+  /** How the search for strategies stands. Null for an account without the research. */
+  labSearch: reading(isNothing, async () => {
+    const context = await requestLab()
+    return context && readLabSearch(context)
+  }),
+
   /** What the gap scanner found, on paper. Null for an account without the research. */
   labGaps: reading(isNothing, async () => {
     const context = await requestLab()
@@ -347,7 +354,7 @@ export const READINGS = {
     return { sample, read }
   }),
 
-  /** The strategies of the catalog for the Lab. Null for an account without bots. */
+  /** The strategies for the Lab. Null for an account without bots. */
   labStrategies: reading(isNothing, async () => {
     const viewer = await requireViewerPage("system")
     if (!viewer) return null
@@ -355,7 +362,7 @@ export const READINGS = {
     return { sample: tools.sample, ...(await readLabStrategies(tools)) }
   }),
 
-  /** One of them. `found` is null when the catalog has none with this id. */
+  /** One of them. `found` is null when there is none with this id. */
   labStrategy: reading(isId, async (id) => {
     const viewer = await requireViewerPage("system")
     if (!viewer) return null

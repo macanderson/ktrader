@@ -147,8 +147,9 @@ export function openHub(options: OpenHubOptions): Hub {
     now,
     measure,
     onMarketEvent,
-    // The coin's own index, and the news of this series and nothing else.
-    index: of.coin.index,
+    // The coin's own index, and the news of this series and nothing else. Kalshi's index
+    // channel has none of an underlying that it does not price itself (`PACKAGE_SERIES`).
+    index: of.coin.source === "cfbenchmarks" ? of.coin.index : null,
     series: seriesWith(of),
   }
   const openFeed: OpenFeed | null = credentials

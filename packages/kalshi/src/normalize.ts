@@ -17,7 +17,14 @@ import type {
   Quote,
 } from "@ktrader/core"
 
-import { BITCOIN, coinOfTicker, UPDOWN_SERIES } from "./coins"
+import {
+  BITCOIN,
+  coinOfTicker,
+  heardOf,
+  PACKAGE_SERIES,
+  UPDOWN_SERIES,
+} from "./coins"
+import type { Coin } from "./coins"
 import {
   asRow,
   optional,
@@ -82,7 +89,9 @@ export function eventFeesFrom(event: Row): FeeSchedule | null {
  */
 const KINDS: Record<string, MarketKind> = {
   ...Object.fromEntries(
-    UPDOWN_SERIES.map(({ series }): [string, MarketKind] => [series, "updown"])
+    [...UPDOWN_SERIES, ...PACKAGE_SERIES].map(
+      ({ series }): [string, MarketKind] => [series, "updown"]
+    )
   ),
   KXBTCD: "above",
   KXBTC: "range",
@@ -99,6 +108,10 @@ const STATUSES: Record<string, MarketStatus> = {
   finalized: "settled",
 }
 
+/** What a series is about: also an underlying that only a package prices (`PACKAGE_SERIES`). */
+const underlyingOf = (series: string): Coin | null =>
+  heardOf(series)?.coin ?? coinOfTicker(series)
+
 /** What a market's own payload does not say, or no longer reliably says. */
 export interface MarketContext {
   fees: FeeSchedule
@@ -113,7 +126,7 @@ export function specFrom(value: unknown, context: MarketContext): MarketSpec {
   const eventTicker = readText(row, "event_ticker")
   const series = context.seriesTicker ?? eventTicker.replace(/-.*$/, "")
   const kind = KINDS[series] ?? "other"
-  const coin = coinOfTicker(series)
+  const coin = underlyingOf(series)
   const decimals = decimalsFrom(row, series)
   const label = optional(readText, row, "yes_sub_title") ?? ticker
   const ending = endingFrom(row, "settlement_value_dollars")
@@ -216,7 +229,7 @@ function decimalsFrom(row: Row, series: string): number {
         : NaN
   return Number.isInteger(digits) && digits >= 0 && digits <= MOST_DECIMALS
     ? digits
-    : (coinOfTicker(series)?.decimals ?? CENTS)
+    : (underlyingOf(series)?.decimals ?? CENTS)
 }
 
 /** Kalshi names the rule of a strike that it gives in full under `custom_strike` there as well. */

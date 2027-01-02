@@ -155,7 +155,6 @@ import type {
   PlanMarket,
   TradedLeg,
 } from "@ktrader/core/plan-legs"
-import type { Tails } from "@ktrader/core/pricing/fair-value"
 import { savedDecision } from "@ktrader/core/records/decision-log"
 import type {
   DecisionMade,
@@ -353,6 +352,9 @@ import type { Level, Log, LogEvent } from "./log"
 import { reasonOf, sentence } from "./log"
 import { LogKeeper } from "./log-keeper"
 import { nightsProblem } from "./nights"
+import type { SeenOdds } from "./package-odds"
+import { PackageProblems, withPackageOdds } from "./package-view"
+import type { PackageView } from "./package-view"
 import { isPaced, pacedView, triggerWords } from "./paced"
 import type { LiveSource } from "./paced"
 import { recordWith } from "./paper-record"
@@ -505,6 +507,8 @@ export interface TraderOptions {
    * prices of, also while its series has a `seriesProblem`.
    */
   engine: Pick<Engine, "view">
+  /** The odds of a contract from a package of contract types, for a rule that was made for that model. Asked for no other rule. Left out, such a rule has none. */
+  packageOdds?: (view: LiveView, modelVersion: string) => SeenOdds
   /**
    * Until when the markets of a series had closed from which the engine's trust in the odds
    * of these numbers was learned, for the signal log alone. Left out, no line says it.
@@ -981,6 +985,10 @@ export class Trader {
 
   /** For the status: by series, the night behind the odds of the strategies that go by the nightly numbers. */
   private readonly nights = new Map<string, number | null>()
+  /** Why the strategies that go by a package have no odds. */
+  private readonly packages = new PackageProblems((level, message, about) => {
+    this.options.log?.(level, message, about)
+  })
 
   /** When something was last asked for, so that it is not asked for at every look. */
   private readonly asked = new Map<string, number>()
@@ -3006,6 +3014,7 @@ export class Trader {
     this.tracers.clear()
     this.unsold.clear()
     this.nights.clear()
+    this.packages.clear()
     this.alarm = null
     this.unmatched = null
     this.differed.clear()
@@ -3852,21 +3861,29 @@ export class Trader {
   /**
    * A market as a rule sees it. One strategy of several sees what it bought there
    * itself and its own orders: a rule sells what it finds, so it may only find its
-   * own. Without `leg` it is the whole account's. `numbers` are those that the rule
-   * asks for behind the odds, and `tails` whose tails the odds have.
+   * own. Without `leg` it is the whole account's. The odds are those that `rule` asks for.
    */
   private viewOf(
     { draft, now }: Look,
     spec: MarketSpec,
     run?: TradedRun,
     leg: string | null = null,
-    numbers?: Numbers,
-    tails?: Tails
+    rule?: Rule
   ): MarketView | null {
-    const found = this.options.engine.view(spec.ticker, now, numbers, tails)
+    const { engine } = this.options
+    const numbers = rule && numbersOf(rule)
+    const tails = rule && tailsOf(rule)
+    const found =
+      numbers === "package"
+        ? engine.view(spec.ticker, now)
+        : engine.view(spec.ticker, now, numbers, tails)
     if (!found) return null
-    if (numbers) this.nights.set(spec.seriesTicker, found.nightTs ?? null)
-    const seen = onNight(numbers, found)
+    if (numbers === "nightly")
+      this.nights.set(spec.seriesTicker, found.nightTs ?? null)
+    const seen =
+      rule && numbers === "package"
+        ? withPackageOdds(found, rule, this.options.packageOdds, this.packages)
+        : onNight(numbers, found)
     const { ticker } = spec
     const orders = openOrders(draft.ledger).map((one) => this.sent.dated(one))
     if (run && leg !== null)
@@ -3890,7 +3907,7 @@ export class Trader {
     { leg: { id, rule }, spec, hour }: TradedMarket
   ): MarketLook | null {
     const seen = (one: MarketSpec): MarketView | null =>
-      this.viewOf(look, one, run, id, numbersOf(rule), tailsOf(rule))
+      this.viewOf(look, one, run, id, rule)
     if (hour === null) {
       const view = seen(spec)
       return view && { view, isBlind: false, isPartial: false }
@@ -4118,11 +4135,14 @@ export class Trader {
         continue
       const turn = turnOf(rule, spec, now)
       // The reading of the index that ends the minute comes a moment after the turn. Only a rule that asks for it waits: the order goes out later.
+      // The odds of a package are an answer from a moment ago. At a turn that is one about the minute before, so such a rule always waits for the next, as long as the turn allows: the price of an underlying that is no coin can take a second.
+      const isOfPackage = numbersOf(rule) === "package"
       const isMinuteDue =
         turn !== null &&
         rule.entry.kind === "edge" &&
-        rule.entry.waitsForMinute === true &&
-        waitForMinute(view, turn) !== null
+        (isOfPackage || rule.entry.waitsForMinute === true) &&
+        waitForMinute(view, turn, isOfPackage ? LAST_TRY_MS : undefined) !==
+          null
       const isWaiting =
         isMinuteDue ||
         (waitsFor !== null &&
@@ -4885,7 +4905,7 @@ export class Trader {
 
   private signalLine(
     { draft, now, coming }: Look,
-    view: MarketView & Pick<LiveView, "nightTs">,
+    view: MarketView & Pick<LiveView, "nightTs"> & PackageView,
     request: OrderRequest,
     leg: string | null
   ): Extract<SignalLine, { kind: "signal" }> {
@@ -4893,13 +4913,14 @@ export class Trader {
     const book = this.books.get(spec.ticker)
     const isKnown = (odds: number | null): odds is number =>
       odds !== null && odds >= 0 && odds <= 1
-    // Only the blended odds rest on a trust. Odds with other tails have none.
-    const through = isKnown(view.blended)
-      ? this.options.learnedThrough?.(
-          spec.seriesTicker,
-          view.nightTs == null ? undefined : "nightly"
-        )
-      : undefined
+    // Only the blended odds rest on a trust. Odds with other tails have none, and a package has a trust of its own.
+    const through =
+      isKnown(view.blended) && !view.isOfPackage
+        ? this.options.learnedThrough?.(
+            spec.seriesTicker,
+            view.nightTs == null ? undefined : "nightly"
+          )
+        : undefined
     return {
       kind: "signal",
       ts: now,
@@ -5661,6 +5682,9 @@ export class Trader {
             this.legsOf(run).map(({ rule }) => rule),
             nights
           )
+        : null) ??
+      (isActive
+        ? this.packages.ofAll(this.legsOf(run).map(({ rule }) => rule))
         : null)
     const made = run ? madeInRun(saved, run) : { pnl: 0, fees: 0 }
     return {

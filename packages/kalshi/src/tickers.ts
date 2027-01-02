@@ -20,7 +20,7 @@ import { fromNewYork, newYork } from "@ktrader/core"
 import type { StrikeEdges } from "@ktrader/core/records/position-marks"
 import { nextTradingTs, tradesThrough } from "@ktrader/core/trading-hours"
 
-import { BITCOIN_15M, UPDOWN_SERIES, upDownOf } from "./coins"
+import { BITCOIN_15M, heardOf, PACKAGE_SERIES, UPDOWN_SERIES } from "./coins"
 import type { UpDownSeries } from "./coins"
 
 /** Bitcoin's hourly ladders. No other coin's are followed. */
@@ -37,9 +37,12 @@ export const BITCOIN_SERIES: readonly BitcoinSeries[] = [
   "KXBTC",
 ]
 
-/** Every series whose tickers are read here: Bitcoin's three, then the up-or-down series of the other coins. */
+/** Every series whose tickers are read here: Bitcoin's three, then the other up-or-down series that a bot can follow. */
 export const SERIES: readonly string[] = [
-  ...new Set([...BITCOIN_SERIES, ...UPDOWN_SERIES.map(({ series }) => series)]),
+  ...new Set([
+    ...BITCOIN_SERIES,
+    ...[...UPDOWN_SERIES, ...PACKAGE_SERIES].map(({ series }) => series),
+  ]),
 ]
 
 export interface EventName {
@@ -73,7 +76,7 @@ const FOLLOWED: ReadonlySet<string> = new Set(SERIES)
 
 /** How far apart the closes of a series are: the length of a window, or an hour. */
 const stepOf = (series: string): number =>
-  (upDownOf(series)?.minutes ?? 60) * MINUTE
+  (heardOf(series)?.minutes ?? 60) * MINUTE
 
 /** What an event ticker says by itself, whatever its series. Null when it names a time that never happens. */
 function readEvent(
@@ -106,7 +109,7 @@ export function parseEvent(eventTicker: string): EventName | null {
   if (!event || event.hasH || !FOLLOWED.has(event.series)) return null
   const { series, closeTs, saysMinute } = event
   // Only the up-or-down contracts say the minute. The hourly ones close on the hour.
-  if ((upDownOf(series) !== null) !== saysMinute) return null
+  if ((heardOf(series) !== null) !== saysMinute) return null
   if (closeTs % stepOf(series) !== 0) return null
   return { series, eventTicker, closeTs }
 }
@@ -144,7 +147,7 @@ export function strikeInTicker(ticker: string): StrikeEdges | null {
 }
 
 function parseStrike(event: EventName, text: string): StrikeName | null {
-  if (upDownOf(event.series))
+  if (heardOf(event.series))
     return text === two(newYork(event.closeTs).minute)
       ? { kind: "updown" }
       : null
@@ -169,7 +172,7 @@ export function formatEvent(series: string, closeTs: number): string {
     throw new RangeError(`${series} has no event closing at ${closeTs}`)
   const { year, month, day, hour, minute } = newYork(closeTs)
   const date = `${two(year % 100)}${MONTHS[month - 1] ?? ""}${two(day)}`
-  const time = `${two(hour)}${upDownOf(series) ? two(minute) : ""}`
+  const time = `${two(hour)}${heardOf(series) ? two(minute) : ""}`
   const secondPass =
     fromNewYork(year, month, day, hour, minute, true) === closeTs
   return `${series}-${date}${time}${secondPass ? "EST" : ""}`
@@ -326,7 +329,7 @@ function hourListed(closeTs: number): boolean {
  * nights are not looked at, since they belong to the coin.
  */
 export const isListed = (series: string, closeTs: number): boolean =>
-  upDownOf(series) ? !inMaintenance(closeTs) : hourListed(closeTs)
+  heardOf(series) ? !inMaintenance(closeTs) : hourListed(closeTs)
 
 const SPACING = { hour: 100, day: 250, week: 500 }
 const HOURS_OPEN = { hour: 1, day: 25, week: 169 }

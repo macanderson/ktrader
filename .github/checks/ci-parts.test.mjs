@@ -729,8 +729,14 @@ describe("the check of apps/tape and terraform", () => {
       copyFileSync(join(ROOT, ".github/checks/tape.sh"), script)
       const GO = ".github/checks/go.sh"
       copyFileSync(join(ROOT, GO), join(folder, GO))
-      for (const other of ["tape-alarm.sh", "tape-coins-commit.sh"])
-        writeFileSync(join(folder, ".github/checks", other), "")
+      for (const other of [
+        ".github/checks/tape-alarm.sh",
+        ".github/checks/tape-coins-commit.sh",
+        "terraform/live/past/tests/scripts.sh",
+      ]) {
+        mkdirSync(join(folder, dirname(other)), { recursive: true })
+        writeFileSync(join(folder, other), "")
+      }
       const all = { go: "", gofmt: "", docker: "", shellcheck: "", ...tools }
       for (const [name, code] of Object.entries(all)) {
         writeFileSync(join(folder, "bin", name), `#!/bin/bash\n${code}\n`)
