@@ -9,7 +9,11 @@ import {
   underlyingChartOf,
 } from "./underlying-charts"
 import type { UnderlyingChart } from "./underlying-charts"
-import { chartEventsOf, readUnderlyingChart } from "./underlying-events"
+import {
+  chartEventsOf,
+  readUnderlyingChart,
+  runningEventOf,
+} from "./underlying-events"
 
 const HOUR = 3_600_000
 const utc = (month: number, day: number, hour = 0, minute = 0): number =>
@@ -322,6 +326,23 @@ describe("the events of a day", () => {
     expect(tickers("USDSEK", utc(12, 30), "minutes")).toEqual([
       "KXUSDSEKAW-26DEC31",
     ])
+  })
+})
+
+describe("the event that runs", () => {
+  it("is the one that closes next, and at a close the one that begins then", () => {
+    const euro = rowOf("EURUSD")
+    const five = utc(12, 29, 22)
+    expect(runningEventOf(euro, five - 1)).toBe("KXEURUSD15M-26DEC291700")
+    expect(runningEventOf(euro, five)).toBe("KXEURUSD15M-26DEC291715")
+    // 23:50 UTC in summer is 19:50 in New York.
+    expect(runningEventOf(euro, utc(7, 14, 23, 50))).toBe(
+      "KXEURUSD15M-26JUL142000"
+    )
+  })
+
+  it("is none for a price that Kalshi draws by the minute alone", () => {
+    expect(runningEventOf(rowOf("USDCHF"), utc(12, 29, 22))).toBeNull()
   })
 })
 

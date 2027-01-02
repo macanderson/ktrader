@@ -15,8 +15,13 @@ import { WORK, lives } from "./machine.mjs"
 
 const HUB = process.env.KTRADER_CLONES ?? "https://github.com/macanderson"
 const SHARED = join(WORK, ".shared")
-/** One checkout of ktrader-data has 3 GB. */
-const SLOW = { wait: 600_000 }
+/** One checkout of ktrader-data with its `data/` has 3 GB. */
+export const SLOW = { wait: 600_000 }
+/**
+ * What a checkout leaves out. Ten folders of one lane with all of it once filled the disk of a
+ * machine, and the work of everybody on it stopped. git takes a hidden file for unchanged.
+ */
+export const HIDDEN = { "ktrader-data": "data" }
 const MAIN = "+refs/heads/main:refs/heads/main"
 
 /**
@@ -73,6 +78,11 @@ export class Clones {
     return this.#made.get(repo)
   }
 
+  /** The repositories that have a clone here. */
+  repos() {
+    return [...this.#made.keys()]
+  }
+
   async #make(repo) {
     const clone = join(this.#folder, repo)
     const shared = await sharedOf(repo)
@@ -91,6 +101,12 @@ export class Clones {
       ])
     await git(clone, ["fetch", "-q", "origin"], SLOW)
     await git(clone, ["remote", "set-head", "origin", "main"])
+    // Every worktree of the clone begins with the same patterns.
+    if (HIDDEN[repo])
+      await git(clone, [
+        ...["sparse-checkout", "set", "--no-cone"],
+        ...["/*", `!/${HIDDEN[repo]}/`],
+      ])
     return clone
   }
 

@@ -1,4 +1,5 @@
-# Stella's server, planned against a made-up AWS: `terraform test`. It needs no account.
+# Stella's server, planned against a made-up AWS and Vercel: `terraform test`. It needs no account.
+mock_provider "vercel" {}
 mock_provider "aws" {
   # A made-up policy is no JSON, and the roles refuse that.
   mock_data "aws_iam_policy_document" {
@@ -102,22 +103,35 @@ run "a_silent_server_is_heard_of" {
   }
 }
 
-run "without_a_domain_or_an_address_there_is_neither_certificate_nor_alarm" {
+run "without_an_address_there_is_no_alarm" {
   command = plan
   assert {
-    condition     = length(aws_acm_certificate.stella) + length(aws_cloudwatch_metric_alarm.silent) + length(aws_cloudfront_distribution.stella.aliases) == 0
-    error_message = "The server has to work with CloudFront's own name."
+    condition     = length(aws_cloudwatch_metric_alarm.silent) == 0
+    error_message = "An alarm without an address mails nobody."
   }
 }
 
-# A name without an issued certificate is refused by CloudFront.
-run "a_domain_is_used_once_its_certificate_is_there" {
+run "the_server_has_its_name_in_the_domain" {
   command = plan
-  variables {
-    domain = "stella.example.com"
+  assert {
+    condition     = output.url == "https://stella.ktrader.app" && aws_cloudfront_distribution.stella.aliases == toset(["stella.ktrader.app"])
+    error_message = "STELLA_URL of the web app is this name. CloudFront answers 403 to a name that is not among its aliases."
   }
   assert {
-    condition     = length(aws_acm_certificate.stella) == 1 && length(aws_cloudfront_distribution.stella.aliases) == 0
-    error_message = "First the certificate, then the name."
+    condition     = aws_acm_certificate.stella.region == "us-east-1" && aws_acm_certificate.stella.domain_name == "stella.ktrader.app"
+    error_message = "CloudFront takes only a certificate of us-east-1 that carries this very name."
+  }
+  assert {
+    condition     = vercel_dns_record.host.domain == "ktrader.app" && vercel_dns_record.host.name == "stella" && vercel_dns_record.host.type == "CNAME"
+    error_message = "Without this record the name leads to Vercel, which answers 404."
+  }
+}
+
+# A name without an issued certificate is refused by CloudFront. A plan does not know either ARN yet, so this reads the file.
+run "the_name_waits_for_its_certificate" {
+  command = plan
+  assert {
+    condition     = can(regex("acm_certificate_arn += aws_acm_certificate_validation\\.stella\\.certificate_arn", file("${path.module}/door.tf")))
+    error_message = "First the certificate, then the name: take the ARN from aws_acm_certificate_validation, which is there once AWS has issued it."
   }
 }

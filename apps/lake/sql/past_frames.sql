@@ -1,6 +1,6 @@
 -- past_frames: every non-empty line of the streams `past-trades` and `past-candles`, parsed
--- once and sent to exactly one table. Run this file first, then past_trades.sql,
--- past_candles.sql and past_notes.sql: together they give one row for each line.
+-- once and sent to exactly one table. Run frames.sql first, for `lake_inexact`, then this file, then
+-- past_trades.sql, past_candles.sql and past_notes.sql: together they give one row for each line.
 --
 -- In: `raw_lines (src_key String, src_line UInt32, node String, line String)`, a view or a
 -- table over raw files as `LineAsString`, as every file of this folder reads it.
@@ -29,9 +29,12 @@ SELECT
     recv_ns = 0 OR type = '' AS unreadable,
     -- A trade or a candle counts only with an object as `msg`, at the end of the line.
     msg_at > 0 AND isValidJSON(msg) AND JSONType(msg) = 'Object' AND JSONExtractRaw(frame, 'msg') != '' AS whole,
+    -- A number that `extra` could not give back, as in frames.sql (part 4): the line goes to `notes` whole. Here the
+    -- fields of `msg` are read once, and one that comes back equal after two times does after one.
+    NOT unreadable AND lake_inexact(frame) AS inexact,
     -- The stream decides first, then the type, as in frames.sql.
     multiIf(
-        unreadable, 'notes',
+        unreadable OR inexact, 'notes',
         stream = 'past-trades' AND type = 'trade' AND whole, 'trades',
         stream = 'past-candles' AND type = 'candle' AND whole, 'candles_1m',
         'notes') AS goes_to

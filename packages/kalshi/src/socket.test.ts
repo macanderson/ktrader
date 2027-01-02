@@ -412,9 +412,10 @@ describe("a slow start", () => {
 
 describe("a slow connection", () => {
   it("does not count as live, because the prices are old", async () => {
-    const { exchange, socket, clock } = await setUp({ books: [A] })
+    // A clock that stands still: the way from one socket to the other takes longer on a busy machine.
+    const now = () => NOON + 60_000
+    const { exchange, socket } = await setUp({ books: [A] }, { now }, { now })
     await eventually(() => expect(socket.status().isLive).toBe(true))
-    const fromTs = clock.now()
     exchange.transitMs = 2_000
     for (let i = 1; i <= 30; i++)
       exchange.floor.setBook(A, { bid: [[4_500, i * 100]] })
@@ -424,9 +425,7 @@ describe("a slow connection", () => {
         problem: "Kalshi's messages arrive 2.0 seconds late.",
       })
     })
-    const { delayTs, lastTs } = socket.status()
-    expect(delayTs).toBeGreaterThanOrEqual(fromTs)
-    expect(delayTs).toBeLessThanOrEqual(lastTs ?? -Infinity)
+    expect(socket.status()).toMatchObject({ delayTs: now(), lastTs: now() })
   })
 })
 
