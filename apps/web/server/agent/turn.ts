@@ -54,7 +54,7 @@ const TOOLS: readonly Tool[] = [
   {
     name: ASK_OWNER,
     description:
-      "Shows the owner a question and marks this conversation as waiting for the answer. Only for what you cannot go on without. Call it last, and end your answer after it without asking again.",
+      "Shows the owner a question and marks this conversation as waiting for the answer. Only for what you cannot go on without. Call it last, and end your answer after it in one sentence without asking again.",
     input: {
       type: "object",
       properties: {
@@ -107,21 +107,32 @@ export async function answerMessage(
     conversation: asked.conversation,
   } as const
 
+  let question: string | null = null
+  /** A model often says nothing more after a question, which is no answer to Stella. Here it is the end. */
+  const unlessAsked = <E extends { ok: boolean; text: string }>(end: E): E =>
+    end.ok || question === null || signal.aborted
+      ? end
+      : { ...end, ok: true, text: question }
+
   async function callTool(
     name: string,
     input: unknown,
     over: AbortSignal
   ): Promise<ToolAnswer> {
     if (name === ASK_OWNER) {
-      const { question } = (input ?? {}) as { question?: unknown }
+      const asks = (input ?? {}) as { question?: unknown }
       const text =
-        typeof question === "string"
-          ? question.trim().slice(0, LONGEST_QUESTION)
+        typeof asks.question === "string"
+          ? asks.question.trim().slice(0, LONGEST_QUESTION)
           : ""
       if (text === "")
         return { ok: false, text: "question: Write the question." }
+      question = text
       send({ type: "question", text })
-      return { ok: true, text: "The owner sees it. End your answer now." }
+      return {
+        ok: true,
+        text: "The owner sees it. End your answer now with one short sentence.",
+      }
     }
     try {
       const answer = await invoke(name, input, { ...asker, over })
@@ -142,30 +153,32 @@ export async function answerMessage(
     isCapabilityName(name) ? CAPABILITIES[name].title : name
   const time = `It is ${NEW_YORK.format(context.tools.now())} in New York.`
   try {
-    const end = await runTurn({
-      stella,
-      askers,
-      messages: [
-        { role: "system", content: PROMPT },
-        ...asked.history.map(messageOf),
-        {
-          role: "user",
-          content: `${asked.message}\n\n${reported(time)}`,
+    const end = unlessAsked(
+      await runTurn({
+        stella,
+        askers,
+        messages: [
+          { role: "system", content: PROMPT },
+          ...asked.history.map(messageOf),
+          {
+            role: "user",
+            content: `${asked.message}\n\n${reported(time)}`,
+          },
+        ],
+        tools: TOOLS,
+        callTool,
+        emit(event) {
+          if (event.type === "tool") {
+            const { id, name, state } = event
+            // The question itself is shown.
+            if (name === ASK_OWNER) return
+            send({ type: "tool", id, title: titles(name), state })
+          } else send(event)
         },
-      ],
-      tools: TOOLS,
-      callTool,
-      emit(event) {
-        if (event.type === "tool") {
-          const { id, name, state } = event
-          // The question itself is shown.
-          if (name === ASK_OWNER) return
-          send({ type: "tool", id, title: titles(name), state })
-        } else send(event)
-      },
-      signal,
-      purse,
-    })
+        signal,
+        purse,
+      })
+    )
     const { ok, costUsd, models } = end
     console.log(JSON.stringify({ event: "agent_turn", ok, costUsd, models }))
     send({ type: "end", ...end })
@@ -174,13 +187,15 @@ export async function answerMessage(
     logError("answering a message to the agent", error)
     send({
       type: "end",
-      ok: false,
-      text:
-        error instanceof StellaError || error instanceof ModelError
-          ? error.message
-          : "The agent stopped in the middle. Send the message again.",
-      costUsd: 0,
-      models: [],
+      ...unlessAsked({
+        ok: false,
+        text:
+          error instanceof StellaError || error instanceof ModelError
+            ? error.message
+            : "The agent stopped in the middle. Send the message again.",
+        costUsd: 0,
+        models: [],
+      }),
     })
   }
 }

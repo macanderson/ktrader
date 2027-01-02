@@ -211,3 +211,15 @@ it("searches the web for what ktrader does not know, answers with links and coun
   expect(sent[0]).toContain(search)
   expect(sent[0]).not.toContain("5000")
 })
+
+it("asks the owner with a tool, which changes nothing", async () => {
+  const { sent, cards, asked, end } = await say("Look at the spread", [
+    { calls: [{ name: "ask_owner", input: { question: "Which market?" } }] },
+    { text: "" },
+  ])
+  expect(sent).toContainEqual({ type: "question", text: "Which market?" })
+  expect(end).toMatchObject({ type: "end", ok: true })
+  expect(cards).toEqual([])
+  expect(JSON.stringify(asked[1]?.messages)).not.toContain("does not exist")
+  expect(await isOn()).toBe(false)
+})
