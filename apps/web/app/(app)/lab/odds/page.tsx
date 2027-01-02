@@ -42,6 +42,7 @@ async function LabBody() {
       <LabView
         scores={read.scores}
         weights={read.weights}
+        skill={read.skill}
         held={read.held}
         problems={read.problems}
         noWeights={

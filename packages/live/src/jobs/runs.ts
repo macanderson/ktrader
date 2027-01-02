@@ -23,6 +23,7 @@ export const JOBS = [
   "minute",
   "news",
   "nights",
+  "odds-skill",
   "pack",
   "record",
   "repair",

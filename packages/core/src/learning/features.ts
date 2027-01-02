@@ -141,3 +141,17 @@ export function buildFeatures(inputs: FeatureInputs): number[] {
     Number.isFinite(values[name]) ? Math.min(1, Math.max(-1, values[name])) : 0
   )
 }
+
+/**
+ * How far the coin moved when a prediction was made, as a multiple of its ordinary day: what `volatility` was
+ * worked out from. Null when nobody knew, and in features of another version.
+ */
+export function livelinessOf(
+  features: readonly number[],
+  version: number
+): number | null {
+  const kept = features[FEATURES.indexOf("volatility")]
+  return version !== FEATURE_VERSION || kept === undefined || kept === 0
+    ? null
+    : Math.exp(Math.atanh(kept))
+}
