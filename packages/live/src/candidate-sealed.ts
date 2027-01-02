@@ -4,23 +4,21 @@
  * has to think of it.
  *
  * It is not enough to keep the test of a sealed candidate. The bar of every other one falls
- * once it earned its place, so each number that follows from a bar says whether it did: what
- * a place needs, the way to it, how many were found. And so does the state of a candidate
- * whose wealth lies between the two bars that it could have: it is on trial with the one
- * and has earned its place with the other.
+ * once it earned its place. So whatever followed from a bar since then says whether it did:
+ * what a place needs, how many were found, and when and whether another one earned its own.
  *
- * So for every candidate the lowest and the highest bar are worked out that it could have had
- * when it was last asked for its place, whoever of the hidden ones had earned one by then:
- *  - On trial with a wealth below the lowest bar, or with a place that it earned with a wealth
- *    at or above the highest: its state is the same either way, and it is told.
- *  - Anything else: its test is kept like a sealed one. Its own find is then as little known,
- *    and the others are looked at again.
+ * It goes by time alone. No sealed candidate can have earned a place before markets began to
+ * count for one (`sealedOpens`), so until then all is as if there were none:
+ *  - A test that took its last round by then is told, and so is a place that was earned by
+ *    then. What the bar of a test that goes on is today is left out.
+ *  - A test that took a round since, without a place from before, is kept like a sealed one.
+ *
+ * Its wealth cannot decide it. A candidate is asked at each of its rounds, and the lower bar
+ * may have been met by a wealth that the higher one would have let grow or fall: two bars that
+ * are compared with the wealth of one moment leave out the way to it. `testing/sealed-worlds.ts`
+ * has such ways.
  */
-import { candidateBar, candidateWealth } from "@ktrader/core/watch/candidate"
-import { candidatePlanOf, repeatsOf } from "@ktrader/core/watch/candidate-day"
-import type { JudgedCandidate } from "@ktrader/core/watch/candidate-judge"
 import type { CandidateEntry } from "@ktrader/core/watch/candidate-list"
-import { ideasFoundRange } from "@ktrader/core/watch/candidate-unknown"
 
 import { entryCountsFrom } from "./candidate-door"
 import type {
@@ -34,11 +32,11 @@ import {
 import { type Caller, SEALED_WORDS, sealedAfter } from "./jobs/seal"
 
 /** Why the test of a candidate on open markets is kept. */
-export const TELLS_OF_SEALED = `How this rule stands would tell how a rule on sealed markets stands. ${SEALED_WORDS}`
+export const TELLS_OF_SEALED = `This rule took a round after markets began to count for a rule on sealed markets. Whether it has earned a place since could tell how that rule stands. ${SEALED_WORDS}`
 
-/** Said beside the tests while a sealed candidate is on the list. */
+/** Said beside the tests from the first day on that could tell how a sealed candidate stands. */
 export const BARS_TELL_OF_SEALED =
-  "What a rule needs for its place falls with every idea that was found, so it would tell how a rule on sealed markets stands. While such a rule is on the list, these are left out: how many were found, and what a place needs wherever that rule could have changed it."
+  "What a rule needs for its place falls with every idea that was found, so it could tell how a rule on sealed markets stands. Since markets began to count for such a rule, these are left out: how many were found, what a place needs, and the test of every rule that took a round since and had no place before."
 
 export interface CandidateTestsShown extends Omit<
   CandidateTestsStanding,
@@ -50,74 +48,6 @@ export interface CandidateTestsShown extends Omit<
   whyNoTest: (string | null)[]
   /** `BARS_TELL_OF_SEALED` while numbers are left out for it. */
   sealed: string | null
-}
-
-/** A test without the numbers that follow from its bar. The way of one that has its place is whole, whatever the bar was. */
-const withoutBar = (test: CandidateTestTold): CandidateTestTold => ({
-  ...test,
-  needs: null,
-  wayToItsPlace: test.earned ? test.wayToItsPlace : null,
-  earned: test.earned && {
-    ...test.earned,
-    ...{ needed: null, foundBefore: null, isNewIdea: null },
-  },
-})
-
-/** The places of the candidates whose test nobody may hear who may not know how the sealed ones stand, and who of them may have been found by a moment. */
-function hiddenAmong(
-  entries: readonly CandidateEntry[],
-  { judged, accepted }: Pick<CandidateTestsRecord, "judged" | "accepted">,
-  isSealed: (entry: CandidateEntry) => boolean
-) {
-  const countsFrom = new Map(
-    entries.map((entry, at) => [
-      entry.place,
-      judged[at]?.from ?? entryCountsFrom(entry),
-    ])
-  )
-  const hidden = new Set(entries.filter(isSealed).map(({ place }) => place))
-  /** Nobody earns a place before a market of theirs counts. */
-  const mayBeFoundBy = (ts: number): number[] =>
-    [...hidden].filter((place) => (countsFrom.get(place) ?? -Infinity) < ts)
-  const isRepeat = repeatsOf(
-    entries.flatMap((entry) => candidatePlanOf(entry) ?? [])
-  )
-
-  const isTheSameEitherWay = (one: JudgedCandidate): boolean => {
-    const { place, test, earned, last } = one
-    // A candidate is asked for its place at the close of its own rounds alone (`judgeMoment`).
-    const asked = earned?.ts ?? last
-    if (asked === null) return true
-    const unknown = mayBeFoundBy(asked)
-    if (unknown.length === 0) return true
-    const finds = judged.flatMap(({ place: other, earned: found }) =>
-      found && other !== place && !hidden.has(other)
-        ? [{ place: other, isNew: found.isNew, ts: found.ts }]
-        : []
-    )
-    const { least, most } = ideasFoundRange(
-      place,
-      finds.filter(({ ts }) => ts < asked),
-      // Whoever was found at the same moment may have been found before it or after.
-      [
-        ...unknown,
-        ...finds.filter(({ ts }) => ts === asked).map((find) => find.place),
-      ],
-      isRepeat
-    )
-    return earned
-      ? earned.wealth >= candidateBar(place, least, accepted)
-      : candidateWealth(test) < candidateBar(place, most, accepted)
-  }
-
-  for (let isAdded = true; isAdded;) {
-    const more = judged.filter(
-      (one) => !hidden.has(one.place) && !isTheSameEitherWay(one)
-    )
-    for (const { place } of more) hidden.add(place)
-    isAdded = more.length > 0
-  }
-  return { hidden, mayBeFoundBy }
 }
 
 /**
@@ -134,27 +64,39 @@ export function candidatesShownTo(
   // One trial is about all of its series at once, so one that is sealed is enough.
   const isSealed = ({ series }: CandidateEntry): boolean =>
     series.some((one) => sealedAfter(one, caller) < Infinity)
-  const { tests } = standing
-  const whyNoTest = entries.map((entry) =>
+  const sealedOnly = entries.map((entry) =>
     isSealed(entry) ? SEALED_WORDS : null
   )
-  if (!entries.some(isSealed) || tests === null)
-    return { ...standing, whyNoTest, sealed: null }
-  const kept = record ?? startCandidateTests()
-  const { hidden, mayBeFoundBy } = hiddenAmong(entries, kept, isSealed)
+  const { tests } = standing
+  if (tests === null)
+    return { ...standing, tests, whyNoTest: sealedOnly, sealed: null }
+
+  const { judged, through } = record ?? startCandidateTests()
+  /** The first moment at which a market of a sealed candidate can open and count. Every round that closed by then came before any of theirs. Infinite while none is on the list. */
+  const sealedOpens = Math.min(
+    ...entries.flatMap((entry, at) =>
+      isSealed(entry) ? [judged[at]?.from ?? entryCountsFrom(entry)] : []
+    )
+  )
+  const whyNoTest = sealedOnly.map((why, at) => {
+    const one = judged[at]
+    // A candidate is asked for its place at the close of its own rounds alone (`judgeMoment`).
+    const asked = one?.earned?.ts ?? one?.last ?? -Infinity
+    return why ?? (asked > sealedOpens ? TELLS_OF_SEALED : null)
+  })
+  const isBarKept = through !== null && through > sealedOpens
   return {
     ...standing,
-    found: null,
-    tests: tests.map((test, at) => {
-      if (hidden.has(at + 1)) return null
-      const moment = kept.judged[at]?.earned?.ts ?? kept.through
-      return moment === null || mayBeFoundBy(moment).length === 0
-        ? test
-        : withoutBar(test)
-    }),
-    whyNoTest: whyNoTest.map(
-      (why, at) => why ?? (hidden.has(at + 1) ? TELLS_OF_SEALED : null)
+    found: isBarKept ? null : standing.found,
+    tests: tests.map((test, at) =>
+      whyNoTest[at] !== null
+        ? null
+        : // A place that was earned has the numbers of its own moment.
+          isBarKept && !test.earned
+          ? { ...test, needs: null, wayToItsPlace: null }
+          : test
     ),
-    sealed: BARS_TELL_OF_SEALED,
+    whyNoTest,
+    sealed: isBarKept ? BARS_TELL_OF_SEALED : null,
   }
 }

@@ -1,63 +1,55 @@
 /**
  * What `candidates_list` and `bench_read` tell an agent while a candidate on sealed markets is
- * on the list. Two stores differ in the record of that candidate and in nothing else. To an
- * agent they have to be one, letter for letter, and to the owner they are two. The rule has its
- * own test: `packages/live/src/candidate-sealed.test.ts`.
+ * on the list. Two stores differ in the rounds of that candidate and in what the judge made of
+ * them. To an agent they have to be one, letter for letter, and to the owner they are two. The
+ * rule has its own test: `packages/live/src/candidate-sealed.test.ts`.
  */
+import type { Rule } from "@ktrader/core"
+import { findVersion } from "@ktrader/core/strategy/catalog"
 import {
-  type CatalogVersion,
-  findVersion,
-} from "@ktrader/core/strategy/catalog"
-import { candidateBar } from "@ktrader/core/watch/candidate"
-import { startJudgedCandidate } from "@ktrader/core/watch/candidate-judge"
-import type { JudgedCandidate } from "@ktrader/core/watch/candidate-judge"
-import { entryCountsFrom } from "@ktrader/live/candidate-door"
-import { TELLS_OF_SEALED } from "@ktrader/live/candidate-sealed"
-import { readCandidateList } from "@ktrader/live/candidate-store"
-import {
-  CANDIDATES_ACCEPTED,
-  candidateTestsDocument,
-  startCandidateTests,
-} from "@ktrader/live/candidate-tests"
+  BARS_TELL_OF_SEALED,
+  TELLS_OF_SEALED,
+} from "@ktrader/live/candidate-sealed"
 import { SEALED_WORDS } from "@ktrader/live/jobs/seal"
 import { saveFirstDays } from "@ktrader/live/testing/candidate-days"
-import { beforeEach, expect, it, vi } from "vitest"
+import { writeSealedWorlds } from "@ktrader/live/testing/sealed-worlds"
+import { expect, it, vi } from "vitest"
 
 import { readLabBench } from "../../lib/lab/bench/load"
-import { OWNER, type TestTools, testTools } from "../testing/tools"
+import { OWNER, testTools } from "../testing/tools"
 import type { StrategyBench } from "./bench"
 import { candidatesPage, type CandidatesPage } from "./candidates-read"
 import { type Asker, invoke } from "./invoke"
 
-const seal = vi.hoisted(() => ({ result: null as string | null }))
-vi.mock("@ktrader/live/jobs/seal-lifted", () => ({
-  get JANUARY_TEST_RESULT() {
-    return seal.result
-  },
-}))
-beforeEach(() => void (seal.result = null))
+vi.mock("@ktrader/live/jobs/seal-lifted", () => ({ JANUARY_TEST_RESULT: null }))
 
-const DAY = 86_400_000
-/** A candidate on Bitcoin's 15 minutes counts from 18 January 2027 on, so only after that can it have earned a place. */
-const THROUGH = Date.UTC(2027, 0, 28)
 const SEALED_SERIES = "KXBTC15M"
-const OPEN_SERIES = "KXETH15M"
-const bar = (place: number, found: number): number =>
-  candidateBar(place, found, CANDIDATES_ACCEPTED)
 
-const version = (id: string): CatalogVersion => {
+const ruleOf = (id: string): Rule => {
   const found = findVersion(id)
   if (!found) throw new Error(`The catalog has no ${id}. Take another one.`)
-  return found
+  return found.rule
 }
-const SEALED_RULE = version("learned-odds@1")
-const OPEN_RULE = version("learned-odds@2")
+/** Rules of the catalog, so that the bench has a leg for each candidate. */
+const RULES = [
+  "learned-odds@1",
+  "learned-odds@2",
+  "late-favorite@1",
+  "above-98@1",
+].map(ruleOf)
 
-const asked = async (
+const newAsker = (): Asker => ({
+  viewer: OWNER,
+  tools: testTools(),
+  via: "cli",
+  conversation: null,
+})
+
+async function asked(
   name: string,
   input: object,
   asker: Asker
-): Promise<unknown> => {
+): Promise<unknown> {
   const answer = await invoke(name, input, asker)
   if (!answer.ok) throw new Error(answer.refusal.error)
   return answer.value.value
@@ -68,131 +60,104 @@ interface Answers {
   bench: StrategyBench
 }
 
-/** What an agent and the owner are told where the sealed candidate has earned its place or nothing, and the open one is at `wealth`. */
-async function answers(
-  series: string[],
-  isFound: boolean,
-  wealth: number
-): Promise<Record<"agent" | "owner", Answers>> {
-  const tools: TestTools = testTools()
-  await saveFirstDays(tools.store)
-  const asker: Asker = { viewer: OWNER, tools, via: "cli", conversation: null }
-  for (const [{ rule }, on] of [
-    [SEALED_RULE, series],
-    [OPEN_RULE, [OPEN_SERIES]],
-  ] as const)
-    await asked(
-      "candidate_write",
-      { rule, series: on, claim: "It makes more than nothing a contract." },
-      asker
-    )
-  const { entries } = await readCandidateList(tools.store)
-  const judged = entries.map((entry): JudgedCandidate => {
-    const began = startJudgedCandidate(entry, entryCountsFrom(entry))
-    const isSealed = entry.place === 1
-    const now = isSealed ? (isFound ? 99 : 0.5) : wealth
-    return {
-      ...began,
-      last: THROUGH - DAY,
-      test: { parts: began.test.parts.map(() => now), seen: 9, refused: 0 },
-      earned:
-        isSealed && isFound
-          ? {
-              ...{ ts: THROUGH - 3 * DAY, found: 0, isNew: true },
-              ...{ wealth: 99, bar: bar(1, 0) },
-            }
-          : // At the highest bar it has its place, whatever became of the other.
-            !isSealed && wealth >= bar(2, 0)
-            ? {
-                ...{ ts: THROUGH - DAY, found: isFound ? 1 : 0, isNew: true },
-                ...{ wealth, bar: bar(2, isFound ? 1 : 0) },
-              }
-            : null,
-    }
-  })
-  await candidateTestsDocument.save(tools.store, {
-    ...startCandidateTests(),
-    ...{ through: THROUGH, judged },
-  })
+const toAgent = async (asker: Asker): Promise<Answers> => ({
+  candidates: (await asked("candidates_list", {}, asker)) as CandidatesPage,
+  bench: (await asked("bench_read", { most: 500 }, asker)) as StrategyBench,
+})
+
+async function toOwner({ tools }: Asker): Promise<Answers> {
   const [paper, real] = await Promise.all([
     tools.bot("paper"),
     tools.bot("real"),
   ])
-  const owners = await readLabBench({
+  const bench = await readLabBench({
     paper: { ...paper, caller: "person" },
     real: { ...real, caller: "person" },
   })
-  if (!owners.ok) throw new Error(owners.problem)
+  if (!bench.ok) throw new Error(bench.problem)
+  const page = { before: null, most: 20 }
   return {
-    agent: {
-      candidates: (await asked("candidates_list", {}, asker)) as CandidatesPage,
-      bench: (await asked("bench_read", { most: 500 }, asker)) as StrategyBench,
-    },
-    owner: {
-      candidates: await candidatesPage(
-        { before: null, most: 20 },
-        { tools, caller: "person" }
-      ),
-      bench: owners.value,
-    },
+    candidates: await candidatesPage(page, { tools, caller: "person" }),
+    bench: bench.value,
   }
 }
 
-const LOW = bar(2, 1) * 0.9
-const MIDDLE = (bar(2, 1) + bar(2, 0)) / 2
-const HIGH = bar(2, 0) * 1.1
+it("tells an agent the same of worlds that differ in the sealed rounds alone", async () => {
+  const seen = { differ: 0, kept: 0, told: 0 }
+  for (let seed = 1; seed <= 40; seed++) {
+    const worlds = [newAsker(), newAsker()]
+    await writeSealedWorlds(
+      worlds.map(({ tools }) => tools.store),
+      { seed, rules: RULES }
+    )
+    const [agent, other] = await Promise.all(worlds.map(toAgent))
+    const [owner, others] = await Promise.all(worlds.map(toOwner))
+    if (!agent || !other || !owner || !others) throw new Error("No world.")
+    for (const name of ["candidates", "bench"] as const)
+      expect(JSON.stringify(agent[name]), `${name}, seed ${String(seed)}`).toBe(
+        JSON.stringify(other[name])
+      )
+    expect(owner.candidates.problem).toBeNull()
+    expect(owner.candidates.judged.problem).toBeNull()
+    if (
+      JSON.stringify(owner.candidates) !== JSON.stringify(others.candidates) &&
+      JSON.stringify(owner.bench) !== JSON.stringify(others.bench)
+    )
+      seen.differ++
 
-it.each([
-  ["low", LOW, "running", "candidate"],
-  ["middle", MIDDLE, undefined, "candidate"],
-  ["high", HIGH, "earned", "ready"],
-])(
-  "tells an agent the same of an open candidate at a %s wealth, whether the sealed one earned its place",
-  async (_, wealth, test, state) => {
-    const found = await answers([SEALED_SERIES], true, wealth)
-    const notFound = await answers([SEALED_SERIES], false, wealth)
-    for (const name of ["candidates", "bench"] as const) {
-      expect(JSON.stringify(found.agent[name])).toBe(
-        JSON.stringify(notFound.agent[name])
-      )
-      expect(JSON.stringify(found.owner[name])).not.toBe(
-        JSON.stringify(notFound.owner[name])
-      )
+    const { candidates, judged } = agent.candidates
+    if (judged.sealed !== undefined) {
+      expect(judged.sealed).toBe(BARS_TELL_OF_SEALED)
+      expect(judged.found).toBeNull()
     }
-
-    const [open, sealed] = found.agent.candidates.candidates
-    expect(sealed).toMatchObject({ test: null, whyNoTest: SEALED_WORDS })
-    expect(open?.test?.state).toBe(test)
-    expect(open?.whyNoTest).toBe(
-      test === undefined ? TELLS_OF_SEALED : undefined
-    )
-    const { judged } = found.agent.candidates
-    expect(judged).toMatchObject({
-      ...{ found: null, sealed: expect.stringMatching(/left out/) as string },
-      earnedPlaces: test === "earned" ? [2] : [],
-    })
-    const leg = found.agent.bench.legs.find(
-      (one) => one.version === OPEN_RULE.id && one.series === OPEN_SERIES
-    )
-    expect(leg?.state).toBe(state)
-    if (state === "candidate") expect(leg?.needs[0]?.have).toBeNull()
-    if (test === undefined)
-      expect(leg?.because.text).toContain("How this rule stands would tell")
+    for (const { series, test, whyNoTest } of candidates) {
+      if (series.includes(SEALED_SERIES))
+        expect({ test, whyNoTest }).toEqual({
+          test: null,
+          whyNoTest: SEALED_WORDS,
+        })
+      else if (test) seen.told++
+      else {
+        expect(whyNoTest).toBe(TELLS_OF_SEALED)
+        seen.kept++
+      }
+    }
+    // The bench says why too, where a kept trial decides the state of a leg.
+    if (candidates.some(({ whyNoTest }) => whyNoTest === TELLS_OF_SEALED))
+      expect(
+        agent.bench.legs.some(({ because }) =>
+          because.text.includes(TELLS_OF_SEALED)
+        )
+      ).toBe(true)
   }
-)
+  expect(seen.differ).toBeGreaterThan(30)
+  expect(seen.kept).toBeGreaterThan(5)
+  expect(seen.told).toBeGreaterThan(5)
+})
 
 it("keeps the trial of a candidate of which any series is sealed, wherever that one stands", async () => {
   // The names are kept in the order of the alphabet, so a sealed series can come second or first.
   for (const other of ["KXBNB15M", "KXSOL15M"]) {
-    const { agent } = await answers([other, SEALED_SERIES], true, LOW)
-    const legs = agent.bench.legs.filter(
-      ({ version: id, series }) => id === SEALED_RULE.id && series !== null
+    const asker = newAsker()
+    await saveFirstDays(asker.tools.store)
+    await asked(
+      "candidate_write",
+      {
+        rule: RULES[0],
+        series: [other, SEALED_SERIES],
+        claim: "It makes more than nothing a contract.",
+      },
+      asker
+    )
+    const { candidates, bench } = await toAgent(asker)
+    const legs = bench.legs.filter(
+      ({ version, series }) => version === "learned-odds@1" && series !== null
     )
     expect(legs).toHaveLength(2)
     for (const { state, because } of legs) {
       expect(state).toBe("candidate")
       expect(because.text).toContain(SEALED_WORDS)
     }
-    expect(agent.candidates.candidates[1]?.test).toBeNull()
+    expect(candidates.candidates[0]?.test).toBeNull()
   }
 })

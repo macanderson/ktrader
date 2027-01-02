@@ -127,18 +127,15 @@ export interface CandidateTestTold {
    * candidate.
    */
   wayToItsPlace: number | null
-  /**
-   * When it earned its place, with the numbers of that moment. Null otherwise. Three of
-   * the numbers are null where they would tell of a sealed candidate.
-   */
+  /** When it earned its place, with the numbers of that moment. Null otherwise. */
   earned: {
     at: string
     wealth: number
-    needed: number | null
+    needed: number
     /** Ideas that had earned a place before it, without the one that it repeats. */
-    foundBefore: number | null
+    foundBefore: number
     /** Whether it was the first of its idea (`isSameIdea`). One that was not lowers the bar of no other. */
-    isNewIdea: boolean | null
+    isNewIdea: boolean
   } | null
   /** When its test ended, and why. Null otherwise. */
   ended: { at: string; why: CandidateStopReason; inWords: string } | null
@@ -163,7 +160,7 @@ export interface CandidateTestsStanding {
   lastDay: string | null
   /** Of all candidates that earn their place, the share that may be false in the long run (`CANDIDATES_ACCEPTED`). */
   acceptedFalseShare: number
-  /** Candidates that have earned their place, copies of one idea each counted. Null while `problem` says why nothing is shown, and for an agent while a sealed candidate is on the list. */
+  /** Candidates that have earned their place, copies of one idea each counted. Null while `problem` says why nothing is shown, and for an agent where it would tell of a sealed candidate (`candidate-sealed.ts`). */
   found: number | null
   /** Why no test is shown, in plain words. Null when they are. */
   problem: string | null

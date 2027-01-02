@@ -1,7 +1,7 @@
 /**
- * Tests of candidate-sealed.ts, through `readCandidatesStanding`. Each compares two stores
- * that differ in how a candidate on sealed markets stands, and in what the judge made of the
- * others because of it. To an agent they have to be one.
+ * Tests of candidate-sealed.ts, through `readCandidatesStanding`. To an agent two stores are one
+ * when they differ in how a candidate on sealed markets did, and in what the judge made of the
+ * others because of it.
  */
 import type { Rule } from "@ktrader/core"
 import { candidateBar } from "@ktrader/core/watch/candidate"
@@ -29,6 +29,7 @@ import {
 } from "./jobs/testing/candidates"
 import { blobLike } from "./jobs/testing/market"
 import { momentOf, ONE, OTHER } from "./testing/candidate-days"
+import { writeSealedWorlds } from "./testing/sealed-worlds"
 
 const seal = vi.hoisted(() => ({ result: null as string | null }))
 vi.mock("./jobs/seal-lifted", () => ({
@@ -44,17 +45,17 @@ const BITCOIN = BITCOIN_15M.series
 const OPENS = Date.UTC(2027, 0, 18)
 const THROUGH = OPENS + 9 * DAY
 
-/** What the judge keeps of one candidate: its wealth now, and with what it earned its place. */
+/** What the judge keeps of one candidate that took rounds. */
 interface Kept {
-  wealth: number
-  /** Ideas that were found before it, where it earned its place. */
-  earnedAfter?: number
-  /** When it took its last round, and earned its place if it did. */
-  ts?: number
+  /** The close of its last round. */
+  last: number
+  /** When it earned its place. */
+  earnedTs?: number
   stopped?: JudgedCandidate["stopped"]
 }
 type Candidate = [Rule, string[], Kept | null]
 
+const WEALTH = 50
 const bar = (place: number, found: number): number =>
   candidateBar(place, found, CANDIDATES_ACCEPTED)
 
@@ -72,19 +73,12 @@ async function told(
     const began = startJudgedCandidate(entry, entryCountsFrom(entry))
     const kept = candidates[at]?.[2]
     if (!kept) return began
-    const { wealth, earnedAfter, ts = THROUGH - DAY, stopped = null } = kept
+    const { last, earnedTs: ts, stopped = null } = kept
+    const parts = began.test.parts.map(() => WEALTH)
+    const found = { found: 0, isNew: true, wealth: 99, bar: bar(at + 1, 0) }
     return {
-      ...began,
-      last: ts,
-      test: { parts: began.test.parts.map(() => wealth), seen: 30, refused: 0 },
-      stopped,
-      earned:
-        earnedAfter === undefined
-          ? null
-          : {
-              ...{ ts, wealth, found: earnedAfter, isNew: true },
-              bar: bar(entry.place, earnedAfter),
-            },
+      ...{ ...began, last, stopped, test: { parts, seen: 30, refused: 0 } },
+      earned: ts === undefined ? null : { ts, ...found },
     }
   })
   await candidateTestsDocument.save(store, {
@@ -94,135 +88,111 @@ async function told(
   return readCandidatesStanding(store, caller)
 }
 
-/** The sealed candidate, which earned its place two days before the others were last asked for theirs, or has nothing. */
-const sealed = (isFound: boolean): Candidate => [
-  ALWAYS,
-  [BITCOIN],
-  isFound
-    ? { wealth: 99, earnedAfter: 0, ts: THROUGH - 3 * DAY }
-    : { wealth: 0.5 },
-]
-/** An open one at the second place as the judge keeps it: it has its place once its wealth is at the bar. */
-const open = (wealth: number, isFound: boolean): Candidate => [
-  ALWAYS,
-  [ONE.series],
-  {
-    wealth,
-    ...(wealth >= bar(2, isFound ? 1 : 0) && { earnedAfter: isFound ? 1 : 0 }),
-  },
-]
+const SEALED: Candidate = [ALWAYS, [BITCOIN], { last: THROUGH - DAY }]
+const open = (kept: Kept | null): Candidate => [ALWAYS, [ONE.series], kept]
 
-const LOW = bar(2, 1) * 0.9
-const MIDDLE = (bar(2, 1) + bar(2, 0)) / 2
-const HIGH = bar(2, 0) * 1.1
-
-describe("what an agent hears beside a candidate on sealed markets", () => {
-  it.each([
-    ["low", LOW, "running"],
-    ["middle", MIDDLE, null],
-    ["high", HIGH, "earned"],
-  ])(
-    "is the same whether that one earned its place, at a %s wealth",
-    async (_, wealth, state) => {
-      const both = (caller: Caller) =>
-        Promise.all(
-          [true, false].map(async (isFound) =>
-            JSON.stringify(
-              await told(caller, [sealed(isFound), open(wealth, isFound)])
-            )
-          )
-        )
-      const [found, notFound] = await both("agent")
-      expect(found).toBe(notFound)
-      const [ofOwner, other] = await both("person")
-      expect(ofOwner).not.toBe(other)
-
-      const { tests, whyNoTest, ...rest } = await told("agent", [
-        sealed(true),
-        open(wealth, true),
-      ])
-      expect(rest).toMatchObject({ found: null, sealed: BARS_TELL_OF_SEALED })
-      expect(tests?.[0]).toBeNull()
-      expect(tests?.[1]?.state ?? null).toBe(state)
-      expect(whyNoTest).toEqual([
-        SEALED_WORDS,
-        state === null ? TELLS_OF_SEALED : null,
-      ])
-    }
-  )
-
-  it("holds the wealth of an open one, and none of the numbers that follow from its bar", async () => {
-    const low = await told("agent", [sealed(true), open(LOW, true)])
-    expect(low.tests?.[1]).toMatchObject({
-      ...{ state: "running", rounds: 30, earned: null },
-      ...{ needs: null, wayToItsPlace: null },
-    })
-    expect(low.tests?.[1]?.wealth).toBeCloseTo(LOW, 9)
-    const high = await told("agent", [sealed(true), open(HIGH, true)])
-    expect(high.tests?.[1]).toMatchObject({
-      ...{ needs: null, wayToItsPlace: 1 },
-      earned: {
-        ...{ at: new Date(THROUGH - DAY).toISOString(), wealth: HIGH },
-        ...{ needed: null, foundBefore: null, isNewIdea: null },
-      },
-    })
-  })
-
-  it("keeps the test of a third one whose bar the kept one of the second could change", async () => {
-    // The second has its place in the one world and not in the other, so the third needs less there.
-    const wealth = (bar(3, 2) + bar(3, 0)) / 2
-    const world = (isFound: boolean) =>
-      told("agent", [
-        sealed(isFound),
-        open(MIDDLE, isFound),
-        [ALWAYS_NO, [OTHER.series], { wealth }],
-      ])
-    expect(JSON.stringify(await world(true))).toBe(
-      JSON.stringify(await world(false))
+it("tells an agent the same of worlds that differ in the sealed rounds alone, whatever the list", async () => {
+  const seen = { differ: 0, whole: 0, bare: 0, kept: 0 }
+  for (let seed = 1; seed <= 150; seed++) {
+    const stores = [blobLike(), blobLike()]
+    await writeSealedWorlds(stores, { seed })
+    const inBoth = (caller: Caller) =>
+      Promise.all(stores.map((store) => readCandidatesStanding(store, caller)))
+    const [agent, other] = await inBoth("agent")
+    expect(JSON.stringify(agent), `seed ${seed.toString()}`).toBe(
+      JSON.stringify(other)
     )
-    expect((await world(true)).whyNoTest).toEqual([
-      ...[SEALED_WORDS, TELLS_OF_SEALED, TELLS_OF_SEALED],
-    ])
+    const [owner, others] = await inBoth("person")
+    expect(owner?.problem).toBeNull()
+    if (JSON.stringify(owner) !== JSON.stringify(others)) seen.differ++
+    for (const [at, test] of (agent?.tests ?? []).entries())
+      if (test) seen[test.needs === null ? "bare" : "whole"]++
+      else if (agent?.whyNoTest[at] === TELLS_OF_SEALED) seen.kept++
+  }
+  // None of these is worth much where a part of it never comes up.
+  expect(seen.differ).toBeGreaterThan(120)
+  for (const part of ["whole", "bare", "kept"] as const)
+    expect(seen[part], part).toBeGreaterThan(5)
+})
+
+describe("what an agent hears of an open candidate beside one on sealed markets", () => {
+  it("is nothing once it took a round that the sealed one could have changed", async () => {
+    const after = { last: OPENS + 1 }
+    for (const kept of [
+      after,
+      { ...after, earnedTs: OPENS + 1 },
+      { ...after, stopped: { ts: OPENS + 1, why: "below_least" } } as const,
+    ]) {
+      const agent = await told("agent", [SEALED, open(kept)])
+      expect(agent).toMatchObject({
+        ...{ found: null, sealed: BARS_TELL_OF_SEALED, tests: [null, null] },
+        whyNoTest: [SEALED_WORDS, TELLS_OF_SEALED],
+      })
+    }
   })
 
-  it("keeps a test that ended for want of a place, where the lower bar would have given it one", async () => {
-    const ended = (wealth: number): Candidate => [
-      ALWAYS,
-      [ONE.series],
-      { wealth, stopped: { ts: THROUGH - DAY, why: "time_over" } },
+  it("is all but its bar of today, where its last round came before", async () => {
+    const candidates = [
+      SEALED,
+      open({ last: OPENS }),
+      // It counts, and no round of it has come.
+      [ALWAYS_NO, [OTHER.series], null] satisfies Candidate,
+      // Kept itself, and it counted weeks before. It opens nothing for the others.
+      [ALWAYS, [OTHER.series], { last: OPENS + 1 }] satisfies Candidate,
     ]
-    const stateAt = async (wealth: number) =>
-      (await told("agent", [sealed(false), ended(wealth)])).tests?.[1]?.state
-    expect(await stateAt(LOW)).toBe("ended")
-    expect(await stateAt(MIDDLE)).toBeUndefined()
+    const agent = await told("agent", candidates)
+    const person = await told("person", candidates)
+    expect(agent.whyNoTest).toEqual([SEALED_WORDS, null, null, TELLS_OF_SEALED])
+    for (const at of [1, 2]) {
+      expect(person.tests?.[at]?.needs).toBe(bar(at + 1, 0))
+      expect(agent.tests?.[at]).toEqual({
+        ...person.tests?.[at],
+        ...{ needs: null, wayToItsPlace: null },
+      })
+    }
   })
 
-  it("is everything but the number found while no market of the sealed one has counted", async () => {
-    const before = OPENS - DAY
+  it("is the place that it had earned before, with every number of that moment", async () => {
+    const candidates = [SEALED, open({ last: THROUGH - DAY, earnedTs: OPENS })]
+    const agent = await told("agent", candidates)
+    expect(agent.tests?.[1]).toEqual(
+      (await told("person", candidates)).tests?.[1]
+    )
+    expect(agent.tests?.[1]).toMatchObject({
+      ...{ state: "earned", needs: bar(2, 0), wayToItsPlace: 1 },
+      earned: { needed: bar(2, 0), foundBefore: 0, isNewIdea: true },
+    })
+    expect(agent.found).toBeNull()
+  })
+
+  it("is everything until the judge took a day on which a sealed market counted", async () => {
     const candidates: Candidate[] = [
       [ALWAYS, [BITCOIN], null],
-      [ALWAYS, [ONE.series], { wealth: MIDDLE, ts: before - DAY }],
+      open({ last: OPENS - DAY }),
+      [ALWAYS_NO, [OTHER.series], { last: OPENS - DAY, earnedTs: OPENS - DAY }],
     ]
-    const agent = await told("agent", candidates, before)
-    const person = await told("person", candidates, before)
-    expect(agent.tests?.[1]).toEqual(person.tests?.[1])
-    expect(agent.tests?.[1]?.needs).toBe(bar(2, 0))
-    expect([agent.found, person.found]).toEqual([null, 0])
+    const { tests, ...agent } = await told("agent", candidates, OPENS)
+    const person = await told("person", candidates, OPENS)
+    expect(tests).toEqual([null, ...(person.tests?.slice(1) ?? [])])
+    expect(agent).toMatchObject({
+      ...{ found: 1, sealed: null, whyNoTest: [SEALED_WORDS, null, null] },
+    })
   })
 
   it("is everything when nothing on the list is sealed, and once the seal is lifted", async () => {
+    const kept = { last: THROUGH - DAY }
     const openOnly: Candidate[] = [
-      [ALWAYS, [OTHER.series], { wealth: 99, earnedAfter: 0 }],
-      open(MIDDLE, false),
+      [ALWAYS, [OTHER.series], { ...kept, earnedTs: THROUGH - DAY }],
+      open(kept),
     ]
     const agent = await told("agent", openOnly)
     expect(agent).toEqual(await told("person", openOnly))
     expect(agent).toMatchObject({
       ...{ found: 1, sealed: null, whyNoTest: [null, null] },
     })
-    const list = [sealed(true), open(MIDDLE, true)]
+    const list = [SEALED, open(kept)]
     const owner = await told("person", list)
-    expect(owner).toMatchObject({ found: 2, sealed: null })
+    expect(owner).toMatchObject({ found: 0, sealed: null })
     seal.result = "made up"
     expect(await told("agent", list)).toEqual(owner)
   })
