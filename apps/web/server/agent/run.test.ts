@@ -134,7 +134,7 @@ function api(runner: Runner) {
       url.searchParams.get("conversation") ?? (await chats().latestChat())
     lists.push(url.searchParams.get("after"))
     const chat = id === null ? null : await chats().loadChat(id)
-    if (!chat) throw new AgentProblem("None.", 404, "no_chat")
+    if (!chat) return new Response(null, { status: 204 })
     const cut = new AbortController()
     open.add(cut)
     init.signal?.addEventListener("abort", () => cut.abort())

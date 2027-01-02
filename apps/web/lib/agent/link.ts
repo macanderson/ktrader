@@ -102,7 +102,7 @@ export function openLink({
   }
 
   /** One connection, until it ends. */
-  async function read(signal: AbortSignal): Promise<"gone" | "ended"> {
+  async function read(signal: AbortSignal): Promise<"ended" | "no chat"> {
     const { id, place, isFresh } = seen.thread
     const query = new URLSearchParams({
       ...(!isFresh && { conversation: id }),
@@ -112,9 +112,10 @@ export function openLink({
       cache: "no-store",
       signal,
     })
+    if (answer.status === 204) return "no chat"
     if (!answer.body) return "ended"
     for await (const { id: at, data } of readEvents(answer.body)) {
-      if (signal.aborted) return "gone"
+      if (signal.aborted) break
       heardMs = Date.now()
       const thread = arrive(
         seen.thread,
@@ -131,8 +132,9 @@ export function openLink({
     let failed = 0
     while (!over.aborted) {
       const { isFresh, place, pending } = seen.thread
-      // The server has nothing yet of a conversation that was just begun.
-      if (!isFresh && !place && !pending) {
+      // The server has nothing yet of a conversation that was just begun. One message that may or
+      // may not have arrived is worth a look.
+      if (!isFresh && !place && pending?.problem === undefined) {
         await pause(null, over)
         continue
       }
@@ -145,9 +147,9 @@ export function openLink({
       }, 5_000)
       let isMissing = false
       try {
-        await read(signal)
-      } catch (error) {
-        isMissing = error instanceof AgentProblem && error.reason === "no_chat"
+        isMissing = (await read(signal)) === "no chat"
+      } catch {
+        // It connects again below.
       } finally {
         clearInterval(watch)
       }
@@ -209,6 +211,7 @@ export function openLink({
               problem: status === 404 ? UPDATING : wordsOf(error),
             },
           })
+          go()
           return
         }
         await new Promise((resolve) =>

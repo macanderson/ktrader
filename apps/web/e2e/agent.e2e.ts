@@ -116,10 +116,7 @@ async function answers(page: Page, ...turns: TurnSent[][]) {
     const first = asked[0]
     const id = query.get("conversation") ?? first?.conversation
     if (!first || id !== first.conversation)
-      return route.fulfill({
-        status: 404,
-        json: { reason: "no_chat", error: "None." },
-      })
+      return route.fulfill({ status: 204 })
     const after = parsePlace(query.get("after"))
     const lines: string[] = []
     const line = (sent: ChatSent, at?: string) =>
