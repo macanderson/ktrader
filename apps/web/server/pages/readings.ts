@@ -7,7 +7,7 @@
  * is null for an account without it, and `system` is the super user alone. What it answers has to be plain data: see `plain.ts`.
  */
 import { inUse, type ListedBot, OLD_BOTS } from "@ktrader/core/bots/list"
-import { can, readBotList } from "@ktrader/db"
+import { can, isSuperUser, readBotList } from "@ktrader/db"
 import {
   type Check,
   exactly,
@@ -60,6 +60,7 @@ import { readContract, readTrading } from "@/app/trading/load"
 import { readSetup } from "@/lib/backtest/server/service"
 import { lockedFields } from "@/lib/settings/access"
 import { fieldsOf, findPage } from "@/lib/settings/registry"
+import { readLabSearch } from "@/lib/lab/search/load"
 import { readLabStrategies, readLabStrategy } from "@/lib/lab/strategies/load"
 import { missingSettings, type SettingId } from "@/lib/setup"
 
@@ -67,6 +68,7 @@ import type { MissingSetting } from "@ktrader/ui/kit/setup-notice"
 
 import { logError } from "../log"
 import { profileOf } from "../profile"
+import { readShared } from "../sharing/member"
 import { storageOf } from "../storage"
 
 import type { Plain } from "./plain"
@@ -138,7 +140,7 @@ export const READINGS = {
   /** What the menu calls whoever is using the app. */
   account: reading(isNothing, async () => {
     const viewer = await requireUserPage()
-    return profileOf(viewer)
+    return { ...(await profileOf(viewer)), isSuperUser: isSuperUser(viewer) }
   }),
 
   /** What the instance that holds the data is missing. Only the super user can add it, so nobody else is told. */
@@ -154,11 +156,22 @@ export const READINGS = {
   settings: reading(isId, async (slug) => {
     const viewer = await requireUserPage()
     const page = findPage(slug)
-    if (!page) return null
+    // For somebody who may not have it, a page does not exist.
+    if (!page || (page.needs && !can(viewer, page.needs))) return null
     return {
       locked: lockedFields(viewer, fieldsOf(page)),
       profile: await profileOf(viewer),
     }
+  }),
+
+  /** What is shared with a user, and how their bot does. Null for the super user, who has bots of their own. */
+  shared: reading(isNothing, async () => {
+    const viewer = await requireViewerPage("shared_strategies")
+    if (!viewer) return null
+    const shown = await readShared({
+      ...{ viewer, store: storageOf(viewer).store, now: () => Date.now() },
+    })
+    return shown.ok ? shown.value : null
   }),
 
   /** What both bots trade, for the dashboard, the markets and the Bot page. */
@@ -277,6 +290,12 @@ export const READINGS = {
     }
   ),
 
+  /** How the search for strategies stands. Null for an account without the research. */
+  labSearch: reading(isNothing, async () => {
+    const context = await requestLab()
+    return context && readLabSearch(context)
+  }),
+
   /** What the gap scanner found, on paper. Null for an account without the research. */
   labGaps: reading(isNothing, async () => {
     const context = await requestLab()
@@ -347,7 +366,7 @@ export const READINGS = {
     return { sample, read }
   }),
 
-  /** The strategies of the catalog for the Lab. Null for an account without bots. */
+  /** The strategies for the Lab. Null for an account without bots. */
   labStrategies: reading(isNothing, async () => {
     const viewer = await requireViewerPage("system")
     if (!viewer) return null
@@ -355,7 +374,7 @@ export const READINGS = {
     return { sample: tools.sample, ...(await readLabStrategies(tools)) }
   }),
 
-  /** One of them. `found` is null when the catalog has none with this id. */
+  /** One of them. `found` is null when there is none with this id. */
   labStrategy: reading(isId, async (id) => {
     const viewer = await requireViewerPage("system")
     if (!viewer) return null

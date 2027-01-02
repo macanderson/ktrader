@@ -30,6 +30,7 @@ import {
   saveBotHistory,
 } from "@ktrader/db"
 import type {
+  AccountViewer,
   BotHistory,
   BotOwner,
   Db,
@@ -39,7 +40,7 @@ import type {
 } from "@ktrader/db"
 import { watchExchanges } from "@ktrader/feeds/exchanges/watch"
 import type { MarketEvent } from "@ktrader/core/variables/events"
-import { seriesOf, upDownOfTicker } from "@ktrader/kalshi/coins"
+import { seriesOf, upDownOf, upDownOfTicker } from "@ktrader/kalshi/coins"
 import type { Coin } from "@ktrader/kalshi/coins"
 import { DEMO_HOSTS, LIVE_HOSTS } from "@ktrader/kalshi/hosts"
 import type { IndexListOptions } from "@ktrader/kalshi/index-list"
@@ -94,6 +95,8 @@ import { nightNews } from "./nights"
 import { OrderNotes } from "./order-notes"
 import { OrderTimes, timesWords } from "./order-times"
 import type { OrderClock } from "./order-times"
+import { PackageOdds } from "./package-odds"
+import type { PackageWire } from "./package-odds"
 import { openRestartPlace } from "./restart-place"
 import { resultFinder } from "./result"
 import { kalshiAccountOf } from "./saved"
@@ -106,6 +109,7 @@ import {
 } from "./self-learning"
 import type { SelfLearningProcess } from "./self-learning-process"
 import { openShared, wordOf } from "./shared-capital"
+import type { SharedOnly } from "./shared-only"
 import { StudyLog } from "./study-log"
 import { TurnLog } from "./turn-log"
 import { Trader } from "./trader"
@@ -139,6 +143,14 @@ const PAPER_BOT: TradeKey = {
   why: "This is the paper bot. Real money is traded by the real-money bot, which you start on its own.",
 }
 
+/** A member's key is nowhere that this process can open, and the owner's is for the owner alone. */
+const MEMBER_BOT: TradeKey = {
+  credentials: null,
+  why: "This bot works for a user of the owner's, on paper only. It has no key for real money.",
+}
+/** A member's process asks Kalshi for no more than one part in so many, and leaves the rest to the owner's bots. */
+const MEMBER_PARTS = 10
+
 /** Everything outside this process that the bot talks to. */
 export interface BotClients {
   openDocuments(env: Env): DocumentStore
@@ -164,6 +176,8 @@ export interface BotClients {
   signals: Pick<NodeJS.EventEmitter, "on">
   /** Starts a process that learns once in place of the web app: see `self-learning.ts`. The first thread calls it for all. Without it no bot of this process ever learns. */
   startSelfLearning?: (order: SelfLearningOrder) => SelfLearningProcess
+  /** Opens the way to the thread with the packages of contract types: see `package-odds.ts`. Called once a rule of this thread wants their odds, and never before. Left out, such a rule has none. */
+  packageWire?: () => PackageWire
   /** Takes one line of the log. Standard output unless told otherwise. */
   write?: (line: string) => void
 }
@@ -187,6 +201,14 @@ export interface ThreadPlace {
     /** False on the demo exchange, where one paper bot trades and nobody else. */
     hasOthers: boolean
   }) => void
+}
+
+/** For a process that works for one member and not for the owner: `member-process.ts`. */
+export interface ForMember {
+  viewer: AccountViewer
+  /** The bots of that tenant that it runs. On paper, each of them. */
+  runs: readonly ListedBot[]
+  sharedOnly: Pick<SharedOnly, "problem">
 }
 
 /** A bot that this thread runs. */
@@ -258,11 +280,13 @@ export const newHolder = (now: number): string =>
  * the answer is the exit code.
  *
  * @param place Left out, this thread is the whole process and runs every bot of the list.
+ * @param member Left out, the bots are the owner's. That is every process but those of `member-process.ts`.
  */
 export async function runBot(
   env: Env,
   clients: BotClients,
-  place?: ThreadPlace
+  place?: ThreadPlace,
+  member?: ForMember
 ): Promise<number> {
   const clock = kalshiClock(clients.clock, clients.passed)
   /** Whose bots these are. Known once the process knows for whom it trades. */
@@ -326,9 +350,9 @@ export async function runBot(
     const shared = openLastingDocuments(env, (settings) =>
       clients.openDocuments(settings)
     )
-    const viewer = await getViewer()
+    const viewer = member?.viewer ?? (await getViewer())
     botId = viewer.userId
-    const tradeKey = await findTradeKey(env, viewer)
+    const tradeKey = member ? MEMBER_BOT : await findTradeKey(env, viewer)
     const journal = await openJournal(env, {
       remote: shared,
       now: () => clock.now(),
@@ -447,6 +471,7 @@ export async function runBot(
 
     /** The bots of the list that this thread runs. The demo exchange has other prices, so there only the paper bot from before trades. */
     const wanted = (): ListedBot[] =>
+      member?.runs.slice() ??
       crew.bots.filter((bot) =>
         switches.allowDemo ? bot.id === "paper" : runs(bot)
       )
@@ -467,10 +492,15 @@ export async function runBot(
         new Promise<void>((done) => clock.after(FIRST_LIST_MS, done)),
       ])
     if (crew.list) wanted().forEach(pageOf)
-    else OLD_BOTS.filter(runs).forEach(pageOf)
+    else (member?.runs ?? OLD_BOTS.filter(runs)).forEach(pageOf)
 
     // Prices come from the exchange that is traded on: the demo exchange has books of its own.
-    const key = await findKey(env, viewer, switches.allowDemo ? "demo" : "read")
+    // Prices are the same for everybody, so a member's process reads them with the key of the system.
+    const key = await findKey(
+      env,
+      member ? await getViewer() : viewer,
+      switches.allowDemo ? "demo" : "read"
+    )
     // On a server nobody reads a warning. A bot without a key would run for weeks and hardly trade.
     if (!key.credentials && env.NODE_ENV === "production")
       throw new ConfigError(
@@ -491,7 +521,11 @@ export async function runBot(
     // Counted once, so a thread that comes later slows down itself and not the others.
     const budget = hubBudget(
       () => clock.now(),
-      place === undefined ? 1 : 1 + crew.otherThreads.length
+      member
+        ? MEMBER_PARTS
+        : place === undefined
+          ? 1
+          : 1 + crew.otherThreads.length
     )
     const lateMessages = new LateMessages({
       now: () => clock.now(),
@@ -525,6 +559,9 @@ export async function runBot(
           wake()
         }
     }
+    /** Null while no rule of this thread has asked a package for odds: then nothing of it exists here. */
+    let packageOdds: PackageOdds | null = null
+    const { packageWire } = clients
     const desk = createDesk({
       openHub: (of) =>
         clients.openHub({
@@ -546,6 +583,7 @@ export async function runBot(
         }),
       onIndex: (event) => {
         orderTimes.hear(event, clock.now())
+        packageOdds?.hear(event)
       },
       // Every connection, not only the home coin's that the listeners hear of.
       onHealth: (series, feeds) => {
@@ -619,15 +657,18 @@ export async function runBot(
       }
       await Promise.all([
         // Each coin's odds rest on its own last hours, and each series on what was learned about it.
-        ...desk.followed().map(({ series, coin }) =>
-          read(
-            tellOf(`${coin.name}'s last hours`),
-            clients.readMinutes(now, coin).then((history) => {
-              const { closes } = history
-              if (closes.length > 0) desk.addCloses(series, closes)
-              return hoursNews(history, coin, now)
-            })
-          )
+        // Not for a series of `PACKAGE_SERIES`: Kalshi draws no such chart, and no odds of ours rest on one.
+        ...desk.followed().flatMap(({ series, coin }) =>
+          upDownOf(series) === null
+            ? []
+            : read(
+                tellOf(`${coin.name}'s last hours`),
+                clients.readMinutes(now, coin).then((history) => {
+                  const { closes } = history
+                  if (closes.length > 0) desk.addCloses(series, closes)
+                  return hoursNews(history, coin, now)
+                })
+              )
         ),
         read(
           tellOfInputs.learned,
@@ -770,10 +811,20 @@ export async function runBot(
         shiftEndsTs,
         // The trader sees every contract that is listed, and asks for itself whether it may open anything there: what it holds it sells either way.
         engine: { view: desk.viewDespiteProblem },
+        ...(packageWire && {
+          packageOdds: (view, modelVersion) => {
+            packageOdds ??= new PackageOdds(packageWire(), randomUUID())
+            return packageOdds.oddsOf(view, modelVersion, () => {
+              bots.get(bot.id)?.wake()
+            })
+          },
+        }),
         learnedThrough: (series, numbers) =>
           learnedThrough[numbers ?? "usual"][series],
-        seriesProblem: (series, now) =>
-          crew.seriesTaken(bot, series) ?? desk.problem(series, now),
+        seriesProblem: (series, now, rule) =>
+          member?.sharedOnly.problem(rule, now) ??
+          crew.seriesTaken(bot, series) ??
+          desk.problem(series, now),
         // A plan with one rule stays on Bitcoin, whatever other coins this process follows.
         series: DEFAULT_SERIES,
         open: openFor(bot, owner, (now) => {
@@ -961,7 +1012,7 @@ export async function runBot(
     onBegin?.({ shiftEndsTs, hasOthers: !switches.allowDemo })
     log(
       "info",
-      `The bot ${holder} starts. It trades on paper${switches.allowDemo ? " or on the demo exchange" : " and with real money, each when you start it"}.${config.shiftMs === null ? "" : ` Its shift lasts ${config.shiftMs / MINUTE} minutes.`}`,
+      `The bot ${holder} starts. It trades on paper${member ? " alone, for a user of the owner's" : switches.allowDemo ? " or on the demo exchange" : " and with real money, each when you start it"}.${config.shiftMs === null ? "" : ` Its shift lasts ${config.shiftMs / MINUTE} minutes.`}`,
       { event: "bot_started" }
     )
     desk.snapshot().forEach(hear)

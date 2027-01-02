@@ -48,7 +48,7 @@ flowchart LR
     valkey[("Valkey<br/>live messages")]
     stream["apps/stream<br/>server-sent events"]
     bot["apps/bot<br/>workers, many bots each"]
-    kms["KMS key for<br/>customers' keys"]
+    lock["Lock for<br/>customers' keys"]
   end
   subgraph vercel["Vercel"]
     web["apps/web<br/>pages, sign-in, checkout, admin"]
@@ -62,8 +62,8 @@ flowchart LR
   browser <--> web
   web <--> pg
   web <-->|cards, invoices| stripe[Stripe]
-  web -->|encrypt only| kms
-  bot -->|decrypt only| kms
+  web -->|public half: lock only| lock
+  bot -->|private half: open| lock
   bot <--> pg
   stream -->|grants, missed signals| pg
   bot -->|orders, each with its customer's key| K
@@ -179,8 +179,9 @@ These markets are small. If every bot buys at once, the price moves and nobody h
 
 **A customer's key.** The customer makes it at Kalshi with only the `read` and `write::trade` scopes, so it cannot
 move money out. Where their Kalshi tier has numbered subaccounts, the key is locked to one. ktrader refuses a key that can
-do more. The key is encrypted under a KMS key with the account and the connection as context, so it opens for that
-account and connection only. The web app may encrypt and not decrypt. Only the bot may decrypt.
+do more. The key is locked with the public half of a pair of keys, with the account and the connection bound in, so it opens for
+that account and connection only. The web app can lock and not open. Only the bot's server has the other half. What is built
+of this, and for whom: `docs/tenants.md`, "A person's own Kalshi key".
 
 **A customer's order** that opens or adds to a position needs all of these at the same time:
 
@@ -290,8 +291,9 @@ for is developed elsewhere:
 | `macanderson/ktrader-data`      | Private. Research data and results, permissions, legal questions and customer matters                                      |
 
 - No new paid model or strategy is added to this repository.
-- The private package has the same shape as the sample. The engine and the bot load it by name from a setting when they
-  start. They refuse to start when a named package is missing.
+- The private package has the same shape as the sample. The engine and the bot load it by name from a setting. The engine
+  refuses to start when a named package is missing. The bot trades on, and a strategy that needs the package buys nothing
+  and says why (`docs/bot.md`, "Strategies that go by a package").
 - The web app and the stream never load it. They read names and versions from Postgres. A customer can read a
   strategy's name and version, never its rule.
 - The public repository installs, builds and passes CI without the package and without a token for it. The

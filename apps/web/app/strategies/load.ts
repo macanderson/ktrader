@@ -64,7 +64,11 @@ import {
 import { DATASETS } from "@ktrader/live/jobs/history"
 import { sealedAfter } from "@ktrader/live/jobs/seal"
 import { readScores, type StrategyScore } from "@ktrader/live/scores"
-import { readStrategies, seriesOfMarket } from "@ktrader/live/strategies"
+import {
+  isVersionFollowed,
+  readStrategies,
+  seriesOfMarket,
+} from "@ktrader/live/strategies"
 
 import { BOT_NAMES } from "../../components/strategy-results/words"
 import { type BotTools, readBot } from "../api/bot/service"
@@ -225,6 +229,12 @@ const STORAGE_PROBLEM =
   "File storage did not answer, so some results are missing. Load the page again in a minute."
 const COMMANDS_PROBLEM =
   "The commands of a bot could not be read, so the page cannot say which strategy it trades."
+
+/** Whether a result may be missing because it could not be read, and not because there is none. */
+export const lacksResults = ({
+  problems,
+}: Pick<StrategiesRead, "problems">): boolean =>
+  problems.includes(DATABASE_PROBLEM) || problems.includes(STORAGE_PROBLEM)
 
 /** The bots in the order in which the page speaks of what the last days propose. */
 const REAL_FIRST = ["real", "paper"] as const
@@ -934,13 +944,19 @@ export async function readEverything(
     unnamed(hash, `trial:${id}`, rule)
   const onPaper = heldBy(readings.paper)
   const withMoney = heldBy(readings.real)
+  /** Whether each of them has a test on this series or gets one. */
+  const canBeTested = (from: string, to: string, series: string): boolean =>
+    [from, to].every((hash) => {
+      const row = byHash.get(hash)
+      return !row || isVersionFollowed({ hash, rule: row.rule }, series)
+    })
   const evidence: ProposalEvidence | null =
     days &&
     ((from, to, series) => {
       const [one, other] = [from, to].map((hash) =>
         days.get(testKey(hash, series))
       )
-      if (!one || !other) return null
+      if (!one || !other) return canBeTested(from, to, series) ? null : "never"
       if (areTooOld(one, other, now))
         return sealedAfter(series, bots.paper.caller) < now
           ? "sealed"

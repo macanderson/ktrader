@@ -20,7 +20,7 @@ import { cookies, headers } from "next/headers"
 import { redirect } from "next/navigation"
 
 import { backendAddress } from "../lib/backend/address"
-import { SIGN_IN_PATH } from "../lib/owner/gate"
+import { SESSION_PATH, SIGN_IN_AGAIN, SIGN_IN_PATH } from "../lib/owner/gate"
 import { deploymentLock } from "../lib/owner/deployment"
 import { NOT_THE_OWNER, noKey, SIGNED_OUT } from "../lib/owner/lock"
 import type { LockState, OwnerRefusal } from "../lib/owner/lock"
@@ -34,6 +34,7 @@ import {
 import type { ProgramDoor, Session } from "../lib/owner/session"
 import { type Access, mayUse } from "../server/capabilities/access"
 import { logError } from "../server/log"
+import { ownerSessionStands } from "../server/owner-sessions"
 import { memberNow } from "../server/storage"
 
 export type { Access }
@@ -50,9 +51,16 @@ async function sessionHere(): Promise<Session | OwnerRefusal> {
   return (await readSession(lock.key, cookie, Date.now())) ?? SIGNED_OUT
 }
 
-/** Who a session stands for now. Null for a member who has no account any more. Rejects when the database does not answer. */
-export const viewerOf = async (session: Session): Promise<Viewer | null> =>
-  session.who === "owner" ? getViewer() : memberNow(session)
+/**
+ * Who a session stands for now. Null when it is over: signed out everywhere, or a member who has no
+ * account any more. Rejects for a member when the database does not answer, and never for the owner.
+ */
+export async function viewerOf(session: Session): Promise<Viewer | null> {
+  if (session.who === "member") return memberNow(session)
+  return (await ownerSessionStands(session.sinceTs, getViewer))
+    ? getViewer()
+    : null
+}
 
 /**
  * Why the request at hand is not the owner's. Null when it is: the app is not
@@ -61,7 +69,8 @@ export const viewerOf = async (session: Session): Promise<Viewer | null> =>
 export async function ownerRefusal(): Promise<OwnerRefusal | null> {
   const session = await sessionHere()
   if ("reason" in session) return session
-  return session.who === "owner" ? null : NOT_THE_OWNER
+  if (session.who === "member") return NOT_THE_OWNER
+  return (await viewerOf(session)) === null ? SIGNED_OUT : null
 }
 
 /** How this deployment is locked. For what the page shows, never for a decision about data. */
@@ -160,7 +169,7 @@ export async function requireSessionPage(): Promise<Session> {
 /** For the readers behind a page: the same, and comes back with whoever is signed in. */
 export async function requireUserPage(): Promise<Viewer> {
   const viewer = await viewerOf(await requireSessionPage())
-  if (viewer === null) redirect(SIGN_IN_PATH)
+  if (viewer === null) redirect(SIGN_IN_AGAIN)
   return viewer
 }
 
@@ -176,10 +185,45 @@ export async function requireViewerPage(
   return mayUse(viewer, feature) ? viewer : null
 }
 
-/** Whether somebody is signed in already. For the sign-in page, which then leads on. */
+/**
+ * Whether the backend takes the session of this request. A frontend has no database to look it up in. Null when it
+ * does not say: it is down, or its database is.
+ */
+async function backendAccepts(backend: string): Promise<boolean | null> {
+  const cookie = (await cookies()).get(SESSION_COOKIE)?.value ?? ""
+  try {
+    const { status } = await fetch(new URL(SESSION_PATH, backend), {
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(BACKEND_MS),
+      headers: { Cookie: `${SESSION_COOKIE}=${cookie}` },
+    })
+    return status === 401 ? false : status < 500 || null
+  } catch (error) {
+    logError("asking the backend whether a session still stands", error)
+    return null
+  }
+}
+const BACKEND_MS = 10_000
+
+/**
+ * Whether somebody is signed in already. For the sign-in page, which then leads on. While nobody can say so, an
+ * owner's session counts and a member's does not: in a browser where a member was signed in, the owner still finds
+ * the field for the access key, which needs no database.
+ */
 export async function isSignedIn(): Promise<boolean> {
   const session = await sessionHere()
   if ("reason" in session) return false
-  // A frontend cannot look a member up. Its backend refuses one who has no account any more.
-  return backendAddress() !== null || (await viewerOf(session)) !== null
+  const backend = backendAddress()
+  const stands =
+    backend === null
+      ? await viewerOf(session).then(
+          (viewer) => viewer !== null,
+          (error: unknown) => {
+            logError("looking up who is signed in", error)
+            return null
+          }
+        )
+      : await backendAccepts(backend)
+  return stands ?? session.who === "owner"
 }

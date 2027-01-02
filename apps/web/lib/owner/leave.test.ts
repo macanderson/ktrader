@@ -41,6 +41,12 @@ describe("leaveForSignIn", () => {
     expect(assign).not.toHaveBeenCalled()
   })
 
+  it("stays on the page behind the link of a mail, which would lose the link", () => {
+    const { page, assign } = pageAt("/sign-in/link")
+    leaveForSignIn(page)
+    expect(assign).not.toHaveBeenCalled()
+  })
+
   it("starts once, however many requests are refused, so that no start cancels the one before", async () => {
     const { page, assign } = pageAt("/levels")
     const refused = watchSession(

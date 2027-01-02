@@ -59,6 +59,11 @@ type DayCheck struct {
 	// The differences of all markets added up, whichever way they point.
 	Difference Count
 	Apart      []Apart
+	// Markets with a stored trade for which the walk asked no candles, because their tickers begin
+	// with one of LeftOutBy, and their contracts. They are in Traded and not in Difference.
+	LeftOut       int
+	LeftOutTraded Count
+	LeftOutBy     []string
 	// NoList: the candles were asked without a list of the day's markets, so a market whose
 	// trades are all missing was not asked for. Listed counts the markets on the list.
 	NoList bool
@@ -83,7 +88,8 @@ type DayCheck struct {
 	Outside int64
 }
 
-// OK is true when every hour is there, the candles were asked by one walk with a whole list of
+// OK says nothing of the markets that were left out: Print names their number beside it.
+// It is true when every hour is there, the candles were asked by one walk with a whole list of
 // the day's markets, no line is left out of the sums, and the day is within one part in a thousand.
 func (d DayCheck) OK() bool {
 	return len(d.NoTrades) == 0 && len(d.NoCandles) == 0 && !d.NoList && len(d.NotListed) == 0 &&
@@ -101,6 +107,9 @@ func (d DayCheck) Print(out io.Writer) {
 		share = fmt.Sprintf("%.4f%% of the volume", 100*float64(d.Difference)/float64(d.Volume))
 	}
 	fmt.Fprintf(out, "apart                    %s, %s, allowed 0.1%%\n", d.Difference, share)
+	if len(d.LeftOutBy) > 0 {
+		fmt.Fprintf(out, "left out by the walk      %d markets with %s contracts, not compared: tickers that begin with %s\n", d.LeftOut, d.LeftOutTraded, strings.Join(d.LeftOutBy, ", "))
+	}
 	if len(d.NoTrades) > 0 {
 		fmt.Fprintf(out, "hours without a whole file of trades: %v\n", d.NoTrades)
 	}
@@ -146,8 +155,12 @@ func (d DayCheck) Print(out io.Writer) {
 	if d.OtherDay > 0 {
 		fmt.Fprintf(out, "%d trades in the day's files are of another day and count there\n", d.OtherDay)
 	}
+	withList := d
+	withList.NoList = false
 	if d.OK() {
 		fmt.Fprintln(out, "ok")
+	} else if withList.OK() {
+		fmt.Fprintln(out, "NOT OK, for want of the list alone: all that was asked agrees.")
 	} else {
 		fmt.Fprintln(out, "NOT OK. Run the day again: `past run` with PAST_FROM and PAST_TO around it and a PAST_NAME of its own.")
 	}
@@ -186,6 +199,7 @@ type checkedLine struct {
 	Markets   *int     `json:"markets"`
 	Listed    *int     `json:"listed"`
 	NotListed []string `json:"not_listed"`
+	LeftOutBy []string `json:"left_out_by"`
 }
 
 // textOf is a JSON text, and empty for anything else, as `text_of` in ../sql/past_trades.sql.
@@ -269,6 +283,9 @@ func Check(ctx context.Context, store Store, from time.Time) (DayCheck, error) {
 		}
 		result.Outside += line.Outside
 		// The note of a day's first hour of candles says which markets were asked.
+		if line.Event == "window" && line.Markets != nil {
+			result.LeftOutBy = line.LeftOutBy
+		}
 		if line.Event == "window" && line.Markets != nil && line.Listed != nil {
 			result.NoList, result.Listed, result.NotListed = false, *line.Listed, line.NotListed
 		}
@@ -359,6 +376,12 @@ func Check(ctx context.Context, store Store, from time.Time) (DayCheck, error) {
 		}
 	}
 	for ticker, count := range traded {
+		// One that has candles all the same is compared.
+		if _, asked := volume[ticker]; !asked && begins(ticker, result.LeftOutBy) {
+			result.LeftOut++
+			result.LeftOutTraded += count
+			continue
+		}
 		if gap := count - volume[ticker]; gap != 0 {
 			result.Difference += max(gap, -gap)
 			result.Apart = append(result.Apart, Apart{ticker, count, volume[ticker]})

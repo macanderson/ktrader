@@ -105,6 +105,12 @@ function seenWords(rule: Rule, view: MarketView): string {
   ].join(" ")
 }
 
+/** What a turn that bids first may pay once the bid is over: "1 UP at 50.0¢ first, then at 51.0¢ or better". Empty for any other. */
+const thenWords = ({ side, then }: Turn & { why: null }): string =>
+  then === undefined
+    ? ""
+    : ` first, then at ${cents(onYesScale(side, then.price))} or better`
+
 /** One turn that was decided. `turn` is its moment, and `view` what the decision was made on. */
 export function turnWords(
   rule: Rule,
@@ -119,7 +125,7 @@ export function turnWords(
   const goesByEdge = judged.why === "no signal" && rule.entry.kind === "edge"
   const decision =
     judged.why === null
-      ? `Wants to buy ${orderName(spec, judged.request)}`
+      ? `Wants to buy ${orderName(spec, judged.request)}${thenWords(judged)}`
       : `No trade: ${goesByEdge ? noSignal : WHY[judged.why]}`
   return `${minutesLeft(spec, turn)}. ${decision}. ${seenWords(rule, view)}`
 }

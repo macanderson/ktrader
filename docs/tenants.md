@@ -5,7 +5,8 @@ you add a table, a document, a route, a page, a capability, a job or a file that
 
 A **tenant** is a row of `accounts`. The owner's has the id `owner` and came first. Its one user is the **super user**: role
 `owner`, id `owner`, and the table `users` takes no second one. Everybody else is a **member** with a tenant that
-`createTenant` of `@ktrader/db/tenant-users` makes, with email, first and last name in `user_profiles`.
+`createTenant` of `@ktrader/db/tenant-users` makes, with email, first and last name in `user_profiles`. The super user adds them in
+Settings, "Users" or through the agent, and they sign in by mail: `docs/architecture.md`, "Signing in by mail".
 
 ## The one way to data
 
@@ -44,6 +45,8 @@ const { store, openDb } = storageOf(viewer) // apps/web/server/storage.ts
 | What markets paid: `outcomes`, `market_payouts`                                                                                                                                               | Shared, read only              | `ktrader_app` may read them and nothing else                                            |
 | ktrader's own signals: `predictions`, `tier_results`, `whale_orders`, `news_items`, `packed_days`, documents `journal/` and `journal-packed/`                                                 | Shared, read only              | The feature `journal`, through `signalsFor(viewer)`. `ktrader_app` has no grant on them |
 | Every other document: `jobs/`, `watch/`, `limits/`, research, the tape                                                                                                                        | The super user's and the jobs' | `tenantDocuments` refuses them                                                          |
+| `user_access`: when somebody was invited, signed in, and from when on their sessions count                                                                                                    | A tenant reads its own line    | Row-level security. Only an operator writes it                                          |
+| `sign_in_links`: hashes of links and codes                                                                                                                                                    | A tenant reads its own lines   | Row-level security. Only an operator, which is the sign-in, writes one                  |
 | `accounts`, `members`, `users`                                                                                                                                                                | A tenant reads its own line    | Row-level security                                                                      |
 | Products, prices, gates, source rights, signals for sale                                                                                                                                      | The platform's (`platform.md`) | Row-level security and grants                                                           |
 | The browser's own storage: theme, layout, choices, chats                                                                                                                                      | The signed-in user's           | `lib/settings/who.ts` tells the browser whose they are                                  |
@@ -57,14 +60,40 @@ tenant alone. A member's goes on as soon as they look at the conversation.
 ## A share of a strategy
 
 `strategy_shares` holds which version the super user gave to which user (`packages/db/src/strategy-shares.ts`). Nobody has one until
-it is given, a tenant can read only its own, and only an operator writes one.
+it is given, a tenant can read only its own, and only an operator writes one. `strategy_offers` holds what users read of it, and the
+rule, which no tenant can read. [shared-strategies.md](shared-strategies.md) has the rest.
 
 ## Bots and money
 
-One process on AWS runs the bots of the owner's tenant, with the keys of its environment. It looks at no other tenant's folder. So the
+One process on AWS runs the bots of the owner's tenant, with the keys of its environment. It looks at no other tenant's folder. A
+member's bot for a shared strategy has a process of its own, on paper ([shared-strategies.md](shared-strategies.md)). Everywhere else the
 web app refuses a member's command with `no_server` (`serverProblem` in `app/api/bot/service.ts`), and would not write one that
 nobody carries out. A stop always passes. Rules such as one bot with real money for each contract type read the list of one
 tenant, and count within it.
+
+## A person's own Kalshi key
+
+Everybody who signs in can save a Kalshi key of their own: Settings, Kalshi (`components/settings/kalshi-key.tsx`). The owner's note of
+2 January 2027 says who it is for: "this is for when we scale to open this up to other users. not professional and not for a profit but
+for people like my mom". So family and friends who have never seen an API key, no traders by trade and no paying customers.
+
+**Nothing uses a saved key yet.** The owner's bots, prices and reports go on with the keys of the environment, whatever is saved here. The page
+says so too. A bot with real money changes its key only by a step that a person takes, never because one was saved.
+
+- **Whose it is.** One row of `trading_connections`, so row-level security holds. Only the signed-in person adds, checks, replaces or
+  removes it, at `POST /api/kalshi/key` and from ktrader's own page. The tenant comes from the session.
+- **What is checked.** `packages/kalshi/src/key-file.ts` reads the files, and `key-check.ts` asks Kalshi for the list of the account's keys,
+  which also says what this one may do. No order is placed. A key that Kalshi refuses, or could not be asked about, is not saved.
+- **The lock.** `packages/vault`. The web app holds the public half, `VAULT_PUBLIC_KEY`, and can only lock. The private half is for the bot's
+  server alone. The tenant, the connection and the exchange are bound into each locked key, so one that is copied into another row does
+  not open. `docs/operations.md`, "The lock for saved Kalshi keys", says how to make the two halves.
+- **Who can see it.** Nobody, once it is saved: not its owner, not the super user, no agent. `ktrader_app` may write `encrypted_key` and not read
+  it, and reading it as an operator is on record. Everybody else sees the type, a few characters of the ID, what it may do and two times.
+- **Agents** have `kalshi_key_read` and nothing that adds, replaces or removes a key, and K Agent is told never to ask for one.
+- **Removing one** is refused while a bot that is not put away trades with it, and so is replacing it: its orders would be left alone.
+
+Before a member's bot may trade with a saved key, a process has to run the bots of that tenant, open the key with
+`readEncryptedKey` and `openKey` for its own tenant only, call `noteConnectionCheck` when Kalshi refuses it, and have no other key to fall back to.
 
 ## When you add something
 

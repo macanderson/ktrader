@@ -362,6 +362,25 @@ describe("the start", () => {
     expect(openPositions(sold!.account)).toEqual([])
   })
 
+  it("reads no last hours of a series that only a package prices", async () => {
+    const asked = new Set<string | undefined>()
+    const bot = processWith(
+      {},
+      {
+        readMinutes(_now, coin) {
+          asked.add(coin?.id)
+          return Promise.resolve({ closes: [], statuses: [] })
+        },
+      }
+    )
+    const markets = [{ series: "KXUSDJPY15M", share: 1 }]
+    const leg = { id: "yen", rule: ruleWith({}), markets }
+    await bot.arm({ plan: { kind: "set", legs: [leg] } })
+    await bot.run(120_000)
+    expect(bot.followed()).toEqual([BITCOIN, "KXUSDJPY15M"])
+    expect(asked).toEqual(new Set(["BTC"]))
+  })
+
   it("reads Bitcoin's last hours at the start and every minute", async () => {
     const bot = processWith({})
     await bot.settle()

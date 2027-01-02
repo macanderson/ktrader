@@ -31,6 +31,7 @@ import type { Engine, EngineInputs } from "@ktrader/core/live/engine"
 import {
   BITCOIN,
   BITCOIN_15M,
+  heardOf,
   seriesWith,
   UPDOWN_SERIES,
 } from "@ktrader/kalshi/coins"
@@ -117,7 +118,7 @@ interface Following {
 
 /** The up-or-down series whose hub delivers the contracts of `series`. Null when none does. */
 const hubOf = (series: string): UpDownSeries | null =>
-  UPDOWN_SERIES.find((of) => of.series === series) ??
+  heardOf(series) ??
   UPDOWN_SERIES.find((of) => seriesWith(of).includes(series)) ??
   null
 

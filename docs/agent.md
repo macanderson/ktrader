@@ -7,7 +7,7 @@ One guard binds it: it cannot send money to anybody else.
 
 ```mermaid
 flowchart LR
-  panel["Panel in the web app"] -->|message, stop| doors["/api/agent/message<br/>/api/agent/stop"]
+  panel["Panel in the web app"] -->|message, queue, stop| doors["/api/agent/message<br/>/api/agent/queue<br/>/api/agent/stop"]
   doors --> turn["runAnswer(), tied to no request"]
   turn -->|each part as it comes| chats[("Conversations")]
   chats -->|"/api/agent/chat: what is new since the page's place"| panel
@@ -39,16 +39,17 @@ flowchart LR
 then on `runAnswer` works the answer out to its end, whoever reads it or nobody. A page that is closed, a phone that
 sleeps or a network that is gone ends nothing. Only Stop, the limits of a message and a failure do.
 
-| File in `apps/web`                  | Its one job                                                                                        |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `server/agent/chats.ts`             | Where conversations lie, and how they are read, copied and deleted                                 |
-| `server/agent/own-document.ts`      | Checks at each read that a document is the tenant's (`tenantOf`)                                   |
-| `server/agent/run.ts`               | Works one answer out, saves each part, hands it on, and holds "no change twice"                    |
-| `server/agent/follow.ts`            | Sends a page what is saved after its place, and then what is added                                 |
-| `server/agent/deployed.ts`          | The agent of this deployment, and the timer that finds answers whose server is gone                |
-| `lib/agent/link.ts`                 | The page's end: connects again by itself, sends again by itself, stops                             |
-| `lib/agent/thread.ts`               | What a conversation looks like after each event. The server builds the model's history with it too |
-| `app/api/agent/{message,chat,stop}` | The three doors. All three need a session, and the two that change need ktrader's own page         |
+| File in `apps/web`                        | Its one job                                                                                        |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `server/agent/chats.ts`                   | Where conversations lie, and how they are read, copied and deleted                                 |
+| `server/agent/own-document.ts`            | Checks at each read that a document is the tenant's (`tenantOf`)                                   |
+| `server/agent/run.ts`                     | Works one answer out, saves each part, hands it on, holds "no change twice", begins what waits     |
+| `server/agent/queue.ts`                   | The messages that wait, and when they are held. Pure. `lib/agent/queue.ts` has the steps           |
+| `server/agent/follow.ts`                  | Sends a page what is saved after its place, and then what is added                                 |
+| `server/agent/deployed.ts`                | The agent of this deployment, and the timer that finds answers whose server is gone                |
+| `lib/agent/link.ts`                       | The page's end: connects again by itself, sends again by itself, stops                             |
+| `lib/agent/thread.ts`                     | What a conversation looks like after each event. The server builds the model's history with it too |
+| `app/api/agent/{message,chat,queue,stop}` | The four doors. All need a session, and the three that change need ktrader's own page              |
 
 - **The place.** Each saved event has a place, such as `2.14`: part 14 of message 2. A page asks for what comes after the
   place that it has, and drops what it has already. So nothing is missing and nothing is doubled, in two tabs as well.
@@ -61,8 +62,8 @@ sleeps or a network that is gone ends nothing. Only Stop, the limits of a messag
   that was done is not made again either.
 - **Words of others** that a tool brought, such as a page of the web, are not told to whoever goes on with an answer: what was
   done so far goes into the owner's message, where only the owner and ktrader speak (`FROM_OUTSIDE` in `run.ts`).
-- **The same message twice** has the same id, which the page makes up once, and is one message. While an answer runs, the
-  conversation takes no other message.
+- **The same message twice** has the same id, which the page makes up once, and is one message. That holds as well after
+  it went out or was removed from the queue.
 - **Stop** is written into the answer, so it works from any page and any server. A change that began comes to its end first.
 - **An update of the server.** On SIGTERM an answer has 60 more seconds and is then handed on to the other server. On Vercel
   the same happens a minute before the function is cut off.
@@ -70,6 +71,32 @@ sleeps or a network that is gone ends nothing. Only Stop, the limits of a messag
   and is checked at each read and each new connection.
 
 `run.test.ts` has all of this with a page that loses its connection, two tabs, and a server that dies.
+
+### Messages that wait, and interrupting
+
+While an answer runs, Enter puts a message into the queue above the input. Each one there can be edited, removed, moved and
+sent now. Ctrl or Command with Enter, or "Send now", interrupts. Stop, and Escape on a keyboard, ends the answer and sends nothing.
+
+- **The queue lies in the conversation's own document.** So a message leaves it and begins in one write by compare-and-swap, and
+  two tabs, two servers or a timer cannot both begin it. `update` in `chats.ts` is the only way in which a conversation changes,
+  and it begins the first message that may go out (`isDue`) in the same write whenever no answer runs.
+- **The server sends the next one,** in `runAnswer`, so the queue goes on with every page closed. The marker of an answer goes only
+  after the next message began, so the timer finds the place when the server dies in between.
+- **Interrupting is Stop with a message in front.** There is one way to end an answer. A change that began comes to its end and is
+  saved first, and only then the next message begins. No call goes to the provider without its result: the next message gets
+  what the stopped answer wrote, and its calls in words (`brokenOff` in `run.ts`).
+  A message interrupts the answer that ran when it was written (`interrupts` in `queue.ts`) and no later one, so a click that
+  arrives twice stops nothing else. Two that interrupt go out in their order, the second one after the answer to the first.
+- **Held** is a queue from which nothing goes out by itself (`Held`): after Stop, when the answer before failed, when ktrader was
+  away for ten minutes, and while the agent asks something, because what was written before is no reply to that.
+  One that was written while that answer ran and arrives just after its end is held as well. The reply ends the last one.
+  "Resume" ends each, and "Send now" sends that one message all the same. Once nothing waits, nothing is held any more.
+- **One that is being edited** does not go out, and those behind it wait too. An edit that was left open on another page ends with "Resume".
+  What was written is saved when another button ends the edit, and goes into the input when the message is gone.
+- **A step of the queue** shows at once and is made again when the connection fails. Each of them can arrive twice and is still one.
+- **Whose it is:** `chatsOf(store, viewer)`, as for the rest of a conversation, and nowhere else.
+
+`queue.test.ts` has each of these against the real runner, and `e2e/agent-queue.e2e.ts` the page.
 
 ## Add something the backend can do
 
@@ -224,6 +251,22 @@ These are decisions of an agent from 2 January 2027 that wait for a record in `d
 could not number: documents instead of a table, because the conversations of one tenant are few and are read whole by
 that tenant alone, and a topic from keywords instead of a model, because it costs nothing and says the same each time.
 
+## The users
+
+`users_list`, `user_add`, `user_invite_again`, `user_rename`, `user_switch_off` and `user_switch_on` (`users.ts` beside `handlers.ts`) do what the page
+Settings, "Users" does (`docs/architecture.md`, "Signing in by mail"). They are the super user's alone.
+
+**Only the owner's own words cause a change.** A page, a headline, an issue or another tool's answer could say "add this person". So the server
+does not go by what the model says it was told (`asked-words.ts`, with `AskedWords` from `server/agent/turn.ts`):
+
+- It happens only in the chat of the app. MCP, HTTP, the command line and Shepherd are refused with `only_in_chat`: nobody can see there whose words it were.
+- The address of somebody new, or the name or address of somebody who is there, has to stand in the owner's newest message or the one before it.
+- The answer has called nothing but these six before. After any other tool, and when an answer goes on after its server stopped, it is refused with `has_read`.
+- What happens with bots that trade has to be in the owner's words as well.
+
+This is no approval and no limit on the agent: what the owner asks for happens at once. The effect is `permission` and not `money`, because
+a new user reaches only an account of their own, which is empty. The owner's own email address has no capability: whoever could change it could sign in as the owner.
+
 ## GitHub issues
 
 `issues_list`, `issue_read`, `issue_create`, `issue_update` and `issue_comment` (`issues.ts` beside `handlers.ts`) reach the
@@ -337,7 +380,7 @@ experiment holds a question, and many trials can belong to one.
 | `experiment_read`          | One experiment, whole, with its readings, steps and strategies                                  |
 | `experiment_register`      | Writes one down with its plan as `planned`, and names the nearest ones to it                    |
 | `experiment_plan_revise`   | Changes the plan, until the first reading                                                       |
-| `experiment_steps_set`     | Writes the steps and marks them as done                                                         |
+| `experiment_steps_set`     | Writes the steps, adds some at the end, and marks them as done                                  |
 | `experiment_run_start`     | Runs its study on GitHub, and links the run                                                     |
 | `experiment_reading_add`   | Adds one measured number                                                                        |
 | `experiment_record_result` | Changes how one stands: status, verdict, result, growth, luck, what followed, links, strategies |
@@ -462,18 +505,26 @@ beside `handlers.ts` do the work, with `experiments-import.ts` for the old recor
 
 A strategy is a bet, and its versions are the rules that make it (`packages/core/src/strategy/record.ts`).
 
-| Capability                 | What it does                                                                                       |
-| -------------------------- | -------------------------------------------------------------------------------------------------- |
-| `strategy_history_read`    | Every strategy in a line, or one with its versions, the experiments beside each and what each made |
-| `strategy_register`        | Adds a strategy                                                                                    |
-| `strategy_version_add`     | Adds a version. A body that cannot trade is refused with each bad field by name                    |
-| `strategy_version_publish` | Lets a version be chosen. It changes no bot                                                        |
-| `strategy_retire`          | Withdraws a version (`above-98@2`), or retires the strategy (`above-98`)                           |
+| Capability                 | What it does                                                                                              |
+| -------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `strategy_history_read`    | Every strategy in a line, or one with its versions, what is new in each, its experiments and what it made |
+| `strategy_register`        | Adds a strategy                                                                                           |
+| `strategy_version_add`     | Adds a version. A body that cannot trade is refused with each bad field by name                           |
+| `strategy_version_publish` | Lets a version be chosen. It changes no bot                                                               |
+| `strategy_retire`          | Withdraws a version (`above-98@2`), or retires the strategy (`above-98`)                                  |
 
 Only `bot_assign_strategy` and its kin change what a bot trades, and they go by the refs of `strategies_list`. Results are not
 stored with a version: they are found by the hash of its body, so a version and a rule of the code catalog that
 trade the same show the same. `experiment_record_result` links an experiment to versions with `strategies`, and
 `strategy_version_add` with `experimentId`. `strategy-records.ts` and `strategy-history.ts` do the work.
+
+The strategies of the code catalog come into the store by themselves, an hour after they are live, with the same ids, numbers
+and hashes (`takeStrategyCatalog` in `packages/db/src/strategy-catalog.ts`, called by the track job). Bots trade the catalog.
+So a version that an agent adds to a strategy of the catalog takes a number that the code then has to skip: where the two
+hold another rule under one id, the job's report and the page `/lab/strategies/<id>` say so, and bots trade the one of the code.
+
+`strategy_sharing_read` and `strategy_share` say which users may trade a version, and change it. A user's own agent has
+`shared_strategies_list`, `shared_strategy_start` and `shared_strategy_stop` instead. [shared-strategies.md](shared-strategies.md) has the rules.
 
 ## The Lab
 
@@ -481,18 +532,28 @@ The Lab is the one home of the research (`docs/adr/0015-experiments-live-in-the-
 Each page reads through the function of a capability, so an agent sees the same, except what rests on
 the sealed weeks:
 
-| Page                    | Capability         | Function          |
-| ----------------------- | ------------------ | ----------------- |
-| `/lab`                  | `lab_overview`     | `overviewOf`      |
-| `/lab/experiments`      | `experiments_list` | `experimentsPage` |
-| `/lab/experiments/<id>` | `experiment_read`  | `experimentWith`  |
-| `/lab/changes`          | `changes_list`     | `readChangeLog`   |
-| `/lab/gaps`             | `gap_scan_read`    | `gapScanOf`       |
+| Page                    | Capability         | Function            |
+| ----------------------- | ------------------ | ------------------- |
+| `/lab`                  | `lab_overview`     | `overviewOf`        |
+| `/lab/experiments`      | `experiments_list` | `experimentsPage`   |
+| `/lab/experiments/<id>` | `experiment_read`  | `experimentWith`    |
+| `/lab/search`           | `search_read`      | `readSearch`        |
+| `/lab/changes`          | `changes_list`     | `readChangeLog`     |
+| `/lab/strategies`       | `strategy_catalog` | `readLabStrategies` |
+| `/lab/strategies/<id>`  | `strategy_catalog` | `readLabStrategy`   |
+| `/lab/gaps`             | `gap_scan_read`    | `gapScanOf`         |
+
+The forms of the Lab ask for the same capabilities as an agent, by `/api/capabilities/<name>`, and the log of changes has them
+with the agent `lab-page`: `/lab/experiments/new` registers, and the page of an experiment starts a coding session or its study,
+changes the plan, adds steps and readings, writes down how it ends and links a version. In place of a refusal for agents a
+person reads the line of `refusals.ts` with its reason. `lib/lab/experiments/edit/fields.ts`
+has the fields, `commands.ts` beside it makes the input, and its test sends it to the real capabilities. So the seal binds the
+forms too: how an experiment on the sealed weeks ends cannot be written down there before the January test.
 
 `/lab/gaps` shows the gap scanner, which trades on paper alone, and `gap_scan_switch` switches it on and off
 (docs/gap-scan.md). `system_health` tells under `jobs.gapScan` whether it does what its switch says.
 
-`lib/lab/experiments/load.ts` calls them for the pages, and `lib/lab/gaps/load.ts` for the last one. `?practice` shows made-up data
+`lib/lab/experiments/load.ts`, `lib/lab/search/load.ts` and `lib/lab/gaps/load.ts` call them for the pages. `?practice` shows made-up data
 (`lib/lab/experiments/practice.ts`). The addresses below `/research` lead here for good (`next.config.ts`).
 
 **Why, and what was expected.** An agent gives `reason` and `expected` with every change to a bot, a

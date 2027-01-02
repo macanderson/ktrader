@@ -116,6 +116,7 @@ vi.mock("@ktrader/live/open-hub", async (original) => ({
   }),
 }))
 
+const NO_KEY = { keyId: "sample-key", privateKey: "none", publicKey: "" }
 const KEY = "a-made-up-key-for-this-test-0123456789"
 const CRON_SECRET = "a-made-up-secret-for-the-jobs-0123456789"
 const YEAR = 365 * 86_400_000
@@ -288,10 +289,23 @@ const aMessage = (ids: Ids) => ({
 })
 const DECEMBER = "?from=2026-12-01&to=2026-12-31&manual=1&balances=1"
 
+/** Of a strategy that nobody shared. `server/sharing/sharing.test.ts` has those that are. */
+const A_START = {
+  ...{ id: "0123456789abcdef", money: "paper" },
+  ...{ mostToLose: 20, confirms: false },
+}
+
 /** What is asked of each route, with the ids of somebody. Null: see the tests further down. */
 const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
   "agent/chat": (ids) => [{}, { query: `?conversation=${ids.chat}` }],
   "agent/message": (ids) => [{ method: "POST", body: aMessage(ids) }],
+  "agent/queue": (ids) => [
+    { method: "POST", body: { conversation: ids.chat, kind: "resume" } },
+    ...(["edit", "now", "remove"] as const).map((kind) => ({
+      method: "POST" as const,
+      body: { conversation: ids.chat, kind, id: ids.turn },
+    })),
+  ],
   "agent/sessions": (ids) => [
     {},
     { query: "?kind=coding&archived=1" },
@@ -323,6 +337,12 @@ const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
     { method: "POST", body: { kind: "test", id: "server:anthropic" } },
     { method: "POST", body: { kind: "remove", id: "server:anthropic" } },
     { method: "POST", body: { kind: "order", ids: ["server:anthropic"] } },
+  ],
+  "kalshi/key": () => [
+    {},
+    { method: "POST", body: { kind: "check", ...NO_KEY } },
+    { method: "POST", body: { kind: "save", ...NO_KEY } },
+    { method: "POST", body: { kind: "remove" } },
   ],
   "agent/stop": (ids) => [
     { method: "POST", body: { conversation: ids.chat, turn: ids.turn } },
@@ -450,6 +470,15 @@ const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
   "reports/statement/pdf": () => [{}, { query: DECEMBER }],
   "session/csp": () => [{ method: "POST", body: { "csp-report": {} } }],
   session: () => [{}],
+  // Without a way to send mail. `server/users/sign-in.test.ts` has all three with one.
+  "session/email": () => [
+    { method: "POST", body: { email: "anna@example.com" } },
+  ],
+  "session/link": () => [{ method: "POST", body: { token: "a".repeat(43) } }],
+  // A wrong code gets 401, like somebody who is not signed in.
+  "session/code": null,
+  // It ends what began before it. The sessions of this test begin later.
+  "session/everywhere": () => [{ method: "POST" }],
   "session/sign-out": () => [{ method: "POST" }],
   settings: () => [
     {},
@@ -458,6 +487,9 @@ const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
       body: { account: "owner", values: { watchFalseAlarms: "weekly" } },
     },
   ],
+  shared: () => [{}],
+  "shared/start": () => [{ method: "POST", body: A_START }],
+  "shared/stop": () => [{ method: "POST", body: {} }],
   start: () => [{}],
   "strategies/delete": (ids) => [
     { method: "POST", body: { strategies: [`saved:${ids.rule}`] } },
@@ -481,7 +513,10 @@ const SYSTEM_ROUTES = [
   "jobs/health",
   "kalshi/check",
   "recorder/health",
+  "sharing",
   "strategies/results",
+  "users",
+  "users/own-address",
 ]
 
 const MODULES = import.meta.glob<Record<string, Handler>>("./**/route.ts")
@@ -666,7 +701,7 @@ describe("every route", () => {
 /** What each reading is asked. One that is left out is asked for nothing. */
 const ASKED: Partial<Record<ReadingName, (ids: Ids) => unknown[]>> = {
   missing: () => [["storage"]],
-  settings: () => [["profile"], ["trading"]].flat(),
+  settings: () => ["profile", "trading", "users"],
   contract: () => ["crypto-15m", "updown-15"],
   strategy: (ids) => [`saved:${ids.rule}`, "version:above-98@1"],
   strategyRuns: (ids) => [`saved:${ids.rule}`, `run:${ids.run}`],
@@ -749,6 +784,7 @@ const INPUTS: Partial<Record<CapabilityName, (ids: Ids) => object[]>> = {
   account_statement: () => [{}, { manual: true, balances: true }],
   accounts_read: nothing,
   agent_settings_read: nothing,
+  kalshi_key_read: nothing,
   agent_settings_save: () => [{ effort: "high" }],
   approvals_list: () => [{}, { before: "0000000000000-x" }],
   artifact_create: () => [
@@ -861,6 +897,9 @@ const INPUTS: Partial<Record<CapabilityName, (ids: Ids) => object[]>> = {
     { kind: "chat", id: ids.chat, topic: "markets" },
   ],
   settings_read: nothing,
+  shared_strategies_list: nothing,
+  shared_strategy_start: () => [{ id: A_START.id }],
+  shared_strategy_stop: nothing,
   signals_now: nothing,
   strategy_delete: (ids) => [{ strategies: [`saved:${ids.rule}`] }],
   strategy_restore: (ids) => [{ strategies: [`saved:${ids.rule}`] }],

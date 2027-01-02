@@ -13,12 +13,15 @@ import { isPaperThread } from "./crew"
 /** Steps down from the usual 0. At 5 a thread gets about a third of what one at 0 gets when both want all of a processor. */
 const PAPER_NICE = 5
 
+type SetPriority = (pid: number, priority: number) => void
+
+/** For a thread of bots: only one of paper bots says that it can wait. */
+export const yieldToReal = (thread: string, set?: SetPriority): boolean =>
+  isPaperThread(thread) && yieldThread(set)
+
 /** Linux takes 0 for the thread that asks. Returns whether it was done. Anything else goes on as before. */
-export function yieldToReal(
-  thread: string,
-  set: (pid: number, priority: number) => void = setPriority
-): boolean {
-  if (!isPaperThread(thread) || process.platform !== "linux") return false
+export function yieldThread(set: SetPriority = setPriority): boolean {
+  if (process.platform !== "linux") return false
   try {
     set(0, PAPER_NICE)
     return true

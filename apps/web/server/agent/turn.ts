@@ -17,11 +17,13 @@ import type { Chart } from "@ktrader/capabilities/chart"
 import { chartSummary } from "@ktrader/capabilities/chart-summary"
 import {
   CAPABILITIES,
+  type CapabilityName,
   isCapabilityName,
   isChange,
 } from "@ktrader/capabilities/registry"
 import type { Viewer } from "@ktrader/db"
 
+import type { AskedWords } from "../capabilities/asked-words"
 import type { Context } from "../capabilities/handler"
 import { forModel, invoke } from "../capabilities/invoke"
 import { listFor } from "../capabilities/may-call"
@@ -103,6 +105,16 @@ const ASKING: Tool = {
   readOnly: true,
 }
 
+/** After any other call an answer changes no user any more: `asked-words.ts`. */
+const KEEPS_TO_USERS: ReadonlySet<string> = new Set<CapabilityName>([
+  "users_list",
+  "user_add",
+  "user_invite_again",
+  "user_rename",
+  "user_switch_off",
+  "user_switch_on",
+])
+
 /** What the agent of this tenant may use. `invoke` refuses it all the others. */
 const toolsOf = (viewer: Viewer): readonly Tool[] => [
   ...listFor({ viewer, via: "app" }).map(
@@ -148,6 +160,17 @@ export async function answerMessage(
     thoughts.end()
     sendNow(event)
   }
+  /** Whoever goes on with an answer does not know what the run before had read. */
+  const words: AskedWords = {
+    said: [
+      asked.message,
+      ...asked.history
+        .filter(({ role }) => role === "user")
+        .slice(-1)
+        .map(({ text }) => text),
+    ],
+    hasRead: soFar !== null,
+  }
   const asker = {
     ...context,
     web: openVisit(purse, [
@@ -156,6 +179,7 @@ export async function answerMessage(
         role === "user" ? [text] : []
       ),
     ]),
+    words,
     via: "app",
     conversation: asked.conversation,
     onReport: (report: ArtifactCard) => send({ type: "report", report }),
@@ -198,6 +222,8 @@ export async function answerMessage(
       isChange: isCapabilityName(name) && isChange(name),
     })
     if (refused) return refused
+    // Before the answer comes: another call of the same step may be on its way.
+    if (!KEEPS_TO_USERS.has(name)) words.hasRead = true
     const answer = await call(name, input, over)
     if (answer.isUnknown) unknown.add(id)
     await book.end(id, answer)

@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { checkSchema, type Db, ensureSchema } from "./client"
 import { addReading, listReadings } from "./experiment-readings"
-import { finishStep, listSteps, setSteps } from "./experiment-steps"
+import { addSteps, finishStep, listSteps, setSteps } from "./experiment-steps"
 import {
   countExperimentLines,
   countExperiments,
@@ -76,6 +76,7 @@ const needsTheStore = (
     () => addReading(db, owner, readingWish(), NOW),
     () => listReadings(db, owner, experimentId),
     () => setSteps(db, owner, experimentId, [{ text: "Collect" }]),
+    () => addSteps(db, owner, experimentId, [{ text: "Judge" }]),
     () => finishStep(db, owner, experimentId, 1, NOW),
     () => listSteps(db, owner, experimentId),
   ]

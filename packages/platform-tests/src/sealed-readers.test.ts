@@ -206,6 +206,10 @@ const READERS: Readonly<
     uses: ["scoresDocument", "setScoresDocument"],
     seal: "sealed",
   },
+  "packages/live/src/search/days.ts": {
+    uses: ["loadWholeDataset"],
+    seal: "sealed",
+  },
   "packages/live/src/track.ts": {
     uses: ["store.list", "trackDocument"],
     seal: "sealed",
@@ -272,6 +276,7 @@ describe("what a capability can read", () => {
 const WHO_CHANGED = [
   "apps/web/app/bot/api.ts",
   "apps/web/server/record/giver.ts",
+  "apps/web/server/users/bots.ts",
 ]
 
 /** Who makes a person of the one who asks: routes and pages that let in the signed-in owner and nobody else. */

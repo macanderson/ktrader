@@ -24,7 +24,8 @@ export async function saveTalk(
   const key = { chat, turn }
   const asked = { conversation: chat, id: turn, message, history: [] }
   const begun = await chats.begin(asked, tools.now())
-  if (!begun.ok) throw new Error("The answer before still runs.")
+  if (!begun.ok || begun.state !== "begun")
+    throw new Error("The answer before still runs.")
   const end = events.find((event) => event.type === "end")
   const answer: Answer = {
     ...chats.emptyAnswer(tools.now()),

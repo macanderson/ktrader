@@ -23,13 +23,16 @@ import { marketReaders } from "./market"
 import { positionReaders } from "./positions"
 import { readRecord } from "./record-read"
 import { recordReaders } from "./records"
+import { searchChanges, searchReaders } from "./search"
 import { readShepherd } from "./shepherd"
+import { sharingChanges, sharingReaders } from "./sharing"
 import { sessionChanges, sessionReaders } from "./sessions"
 import { statementReaders } from "./statement"
 import { strategyReaders } from "./strategies"
 import { strategyHistoryReaders } from "./strategy-history"
 import { strategyRecordChanges } from "./strategy-records"
 import { underlyingReaders } from "./underlyings"
+import { userChanges, userReaders } from "./users"
 import { webReaders } from "./web"
 
 export const READERS: Readers = {
@@ -43,7 +46,9 @@ export const READERS: Readers = {
   ...candidateReaders,
   ...experimentReaders,
   lab_overview: readOverview,
+  ...searchReaders,
   gap_scan_read: readGapScan,
+  ...sharingReaders,
   ...changeReaders,
   ...codingReaders,
   ...sessionReaders,
@@ -51,6 +56,7 @@ export const READERS: Readers = {
   ...botListReaders,
   arxiv_search: searchArxiv,
   ...webReaders,
+  ...userReaders,
   ...underlyingReaders,
   chart_draw: buildChart,
   ...artifactReaders,
@@ -67,10 +73,13 @@ export const CHANGES: Changes = {
   ...readingChanges,
   ...runChanges,
   ...strategyRecordChanges,
+  ...searchChanges,
   ...codingChanges,
   ...sessionChanges,
   ...issueChanges,
   ...artifactChanges,
   ...botListChanges,
   ...gapScanChanges,
+  ...sharingChanges,
+  ...userChanges,
 }

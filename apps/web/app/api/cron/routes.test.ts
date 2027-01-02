@@ -14,6 +14,7 @@
  * 10. /api/cron/shepherd
  * 11. /api/cron/history, /api/cron/archive and /api/cron/nights
  * 12. /api/cron/underlying-values
+ * 13. /api/cron/search
  *
  * A new route gets a line in `ROUTES` and a part of its own. When each route starts:
  * `vercel.test.ts`. What a job does: the test beside it in `packages/live/src/jobs`.
@@ -43,6 +44,7 @@ import type { WatchDid } from "@ktrader/live/jobs/watch"
 import { readCandidateTests } from "@ktrader/live/candidate-tests"
 import { readGapSigns } from "@ktrader/live/gap-signs"
 import type { Hub } from "@ktrader/live/hub"
+import type { SearchDid } from "@ktrader/live/search/loop"
 import { rememberNights } from "@ktrader/live/nights"
 import type * as OpenHubModule from "@ktrader/live/open-hub"
 import { addSignals, windowTicker } from "@ktrader/live/testing/bot-log"
@@ -50,10 +52,19 @@ import { saveDays, steady } from "@ktrader/live/testing/gap-days"
 import { leaveNightlyTrust } from "@ktrader/live/testing/nights"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import type * as Sharing from "../../../server/sharing/owner"
 import type { ShepherdDid } from "../../../server/shepherd/job"
 
 const { openHub } = vi.hoisted(() => ({
   openHub: vi.fn<typeof OpenHubModule.openHub>(),
+}))
+const { refreshShared } = vi.hoisted(() => ({
+  refreshShared: vi.fn<typeof Sharing.refreshSharedResults>(() =>
+    Promise.resolve()
+  ),
+}))
+vi.mock("../../../server/sharing/owner", () => ({
+  refreshSharedResults: refreshShared,
 }))
 vi.mock("next/server", () => ({ connection: () => Promise.resolve() }))
 vi.mock("@ktrader/live/open-hub", async (original) => ({
@@ -86,6 +97,7 @@ const ROUTES: Record<string, () => Promise<{ GET: Handler }>> = {
   candidates: () => import("./candidates/route"),
   shepherd: () => import("./shepherd/route"),
   "underlying-values": () => import("./underlying-values/route"),
+  search: () => import("./search/route"),
 }
 
 /** Knows nothing but how to say hello. */
@@ -315,6 +327,16 @@ describe("GET /api/cron/track", () => {
     expect(status).toBe(200)
     expect(report.missing).toEqual(["database"])
     expect(report.did).toMatchObject({ state: "no_database", lines: 0 })
+  })
+
+  it("is a good run whatever becomes of what users read", async () => {
+    connect(blobLike())
+    refreshShared.mockClear()
+    refreshShared.mockReturnValueOnce(new Promise(() => undefined))
+    expect((await call<TrackDid>("track")).status).toBe(200)
+    refreshShared.mockRejectedValueOnce(new Error("No answer."))
+    expect((await call<TrackDid>("track")).status).toBe(200)
+    expect(refreshShared).toHaveBeenCalledTimes(2)
   })
 })
 
@@ -555,5 +577,17 @@ describe("GET /api/cron/underlying-values", () => {
     expect(JSON.parse(new TextDecoder().decode(lease?.body))).toMatchObject({
       until: 0,
     })
+  })
+})
+
+describe("GET /api/cron/search", () => {
+  it("leaves the search alone until somebody turns it on", async () => {
+    const store = blobLike()
+    connect(store)
+    const { status, report } = await call<SearchDid>("search")
+    expect(status).toBe(200)
+    expect(report.did).toMatchObject({ state: "off", scored: 0 })
+    expect(report.left).toBeNull()
+    expect(await store.read("search/state.json")).toBeNull()
   })
 })

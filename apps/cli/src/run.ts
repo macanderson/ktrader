@@ -188,9 +188,10 @@ export async function run(
       return found
     }
     if (first === "help") {
+      const widest = Math.max(...capabilities.map(({ name }) => name.length))
       out(
         rest[0] === undefined
-          ? `${HELP}\n\n${capabilities.map(({ name, title }) => `  ${name.padEnd(22)}${title}`).join("\n")}`
+          ? `${HELP}\n\n${capabilities.map(({ name, title }) => `  ${name.padEnd(widest + 2)}${title}`).join("\n")}`
           : describe(find(rest[0]))
       )
       return EXIT.done

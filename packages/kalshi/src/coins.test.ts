@@ -92,6 +92,12 @@ describe("the coins that are followed", () => {
       "KXBNB15M",
       "KXZEC15M",
       "KXNEAR15M",
+      // Their tickers are read, and no more: `PACKAGE_SERIES`.
+      "KXEURUSD15M",
+      "KXUSDJPY15M",
+      "KXGBPUSD15M",
+      "KXUSDCAD15M",
+      "KXAUDUSD15M",
     ])
   })
 

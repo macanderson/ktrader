@@ -6,6 +6,8 @@ that the day's list names, day by day. It stores each object unchanged below `re
 `trades` and `candles_1m`. It needs no key, places no order and holds no market logic.
 `walk.go` maps the files. A module of its own, so that it builds without the rest of `apps/lake`.
 
+It runs on a machine of its own, `terraform/live/past`, which says which days are fetched in which order.
+
 The tape (`apps/tape`) has every trade from 30 December 2026 on. This is what came before.
 Order books of the past are not here: Kalshi does not publish them.
 
@@ -47,6 +49,7 @@ tests of the SQL are skipped, and with `CI` set they fail instead.
   to reach back 45 to 57 days (`research/README.md`). A market without a candle in either is
   named in the day's note. A day is asked with one minute more at its end: Kalshi gives the
   candle that ends at `start_ts`, and does not say whether it gives the one at `end_ts`.
+  Markets whose ticker begins as `PAST_CANDLE_LEAVE_OUT` says are not asked.
 - **What a request costs.** The table has what was seen. A batch of candles with one market
   cost 50 on 31 December 2026, and whether one with six costs more was not seen.
 - **The pace.** One request at a time, never more than `PAST_TOKENS` a second, with a bucket
@@ -59,6 +62,27 @@ tests of the SQL are skipped, and with `CI` set they fail instead.
 - Kalshi's allowance belongs to the address, also for requests without a key: 600 tokens and
   200 more a second, seen in `X-RateLimit-Limit` on 31 December 2026. Everything else on the
   address spends the same tokens.
+
+## How long candles take
+
+An old market costs a request of 50 tokens for each day on which it traded, so 180 tokens a second are 3.6 markets a
+second. Counted on 2 January 2027 from `GET /historical/trades`, two days whole and the others from one minute in
+twenty, times 2.8 (what the two whole days gave):
+
+| Day               | Markets with a trade | Of those no combos (`KXMVE`) | Hours for these |
+| ----------------- | -------------------- | ---------------------------- | --------------- |
+| 10 December 2025  |                      | about 8,000                  | 0.6             |
+| 10 March, whole   | 119,627              | 17,607                       | 1.4             |
+| 16 June           |                      | about 25,000                 | 1.9             |
+| 12 August         |                      | about 32,000                 | 2.5             |
+| 25 October, whole | 2,228,516            | 61,517                       | 4.7             |
+| 11 November       |                      | about 48,000                 | 3.7             |
+
+- Twelve such days, one a month, have 28,000 on average: **about five weeks for the 371 days** from December 2025 on.
+- With combos 25 October alone takes 172 hours. A combo had two trades on that day, and its price follows from its
+  legs. So leave them out, and ask for the candles of single ones when a study needs them.
+- A day is stored at once, when all its markets are asked. Until then the program renews the file `answered` in
+  `PAST_DIR` once a minute while Kalshi answers.
 
 ## The list of a day's markets
 
@@ -105,9 +129,10 @@ tape and as `apps/lake/reference` writes below `rest/v1/`.
   (trades without a `trade_id` or a time, kept as they came), `edge` and `outside` (of `rows`,
   those of another hour, "What is asked"). For candles also `walk`, a name made by chance that
   the 24 files of one day share when one walk wrote them all. For the first hour of a day of candles
-  also `markets` (with a stored trade) and `without_candles` (of those, with no candle
-  anywhere), and when the day had a list `listed` (markets on it) and `not_listed` (markets
-  with a stored trade that it lacks).
+  also `markets` (with a stored trade, and asked) and `without_candles` (of those, with no candle
+  anywhere), when the walk leaves some out `left_out` (how many with a stored trade) and
+  `left_out_by` (the beginnings of their tickers), and when the day had a list `listed` (markets on
+  it, without those left out) and `not_listed` (markets with a stored trade that it lacks).
 - A file is whole or not there: it reaches the store only when its hour is done. An hour
   without a trade has a file with the note alone. So "the file is there" means "the hour was
   asked", and the same hour asked again replaces the file.
@@ -164,6 +189,9 @@ when all of this holds, and ends with 1 otherwise:
   0.00 to 4611686018427.38, and every line is a trade, a candle or a note of the walk. The check
   says how many are not. They are in no sum.
 
+Markets that the walk left out (`left_out_by` in the day's note) are not compared. The check prints how many they are
+and their contracts, and `ok` says nothing of them. When only the list is missing, its last line says so.
+
 `sql/check_day.sql` says the same from the tables, column for field. Tests hold the two together
 for each case above. They differ where one sees what the other cannot, or reads less strictly:
 
@@ -205,18 +233,20 @@ No study may read those rows before the test has run (due 17 January 2027,
 
 ## Settings
 
-| Name                        | Default  | Meaning                                                                                                                                                        |
-| --------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PAST_BUCKET`, `AWS_REGION` | required | Where files go, below `rest/v1/`. Or `PAST_FOLDER`, a folder for a trial                                                                                       |
-| `PAST_DIR`                  | required | Folder for files until the store has them                                                                                                                      |
-| `PAST_NAME`                 | `all`    | Names the walk's document. Two walks with two names can run side by side                                                                                       |
-| `PAST_FROM`, `PAST_TO`      | none     | UTC days like `2026-11-01`. Without `PAST_FROM`: the oldest day with a trade. Without `PAST_TO`: for ever. They count only for a walk that has no document yet |
-| `PAST_TOKENS`               | 100      | Kalshi's tokens a second, of the 200 that the address has                                                                                                      |
-| `PAST_CANDLE_DAYS`          | 730      | Candles for days that are at most this old. 0: no candles                                                                                                      |
-| `KALSHI_API_URL`            | Kalshi's | The host for reads                                                                                                                                             |
+| Name                        | Default  | Meaning                                                                                                                                                                       |
+| --------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PAST_BUCKET`, `AWS_REGION` | required | Where files go, below `rest/v1/`. Or `PAST_FOLDER`, a folder for a trial                                                                                                      |
+| `PAST_DIR`                  | required | Folder for files until the store has them                                                                                                                                     |
+| `PAST_NAME`                 | `all`    | Names the walk's document. Two walks with two names can run side by side                                                                                                      |
+| `PAST_FROM`, `PAST_TO`      | none     | UTC days like `2026-11-01`. Without `PAST_FROM`: the oldest day with a trade. Without `PAST_TO`: for ever. They count only for a walk that has no document yet                |
+| `PAST_TOKENS`               | 100      | Kalshi's tokens a second, of the 200 that the address has                                                                                                                     |
+| `PAST_CANDLE_DAYS`          | 730      | Candles for days that are at most this old. 0: no candles                                                                                                                     |
+| `PAST_ONLY_CANDLES`         | `no`     | `yes`: other walks stored the trades of these days, so only candles are asked. Needs `PAST_FROM` and `PAST_TO`. An hour without its file of trades ends the run with an error |
+| `PAST_CANDLE_LEAVE_OUT`     | none     | Beginnings of tickers, with commas between them, whose candles are not asked: `KXMVE` for combos                                                                              |
+| `KALSHI_API_URL`            | Kalshi's | The host for reads                                                                                                                                                            |
 
 `past run` goes on until it is stopped, or until `PAST_TO`. `past status` prints the walk's
-document. Wrong settings end the process with code 78, and systemd leaves it stopped.
+document. `past ended` ends with 0 when the walk has reached `PAST_TO`, and with 1 otherwise. Wrong settings end the process with code 78, and systemd leaves it stopped.
 
 `past markets <UTC day>` reads tickers from its input, one a line, and stores them as the list
 of that day's markets.

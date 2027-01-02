@@ -21,6 +21,7 @@ const COMMANDS = Object.keys(RESEARCH_LOG) as ResearchChange[]
 const A_BOT = "changes a bot, and the log shows it whole"
 const A_SETTING = "changes a setting, and the log shows it whole"
 const A_SESSION = "names a session by its title, and holds nothing of it"
+const A_USER = "is about somebody who may sign in, and no command of the Lab"
 const AN_ISSUE = "writes a text to GitHub, and no command of the Lab"
 const A_REPORT = "belongs to the library of reports, and no command of the Lab"
 const A_RULE = "is about a rule for a test, and no command of the Lab"
@@ -45,7 +46,10 @@ const WITHOUT_LINE: Readonly<Record<string, string>> = {
   own_price_save: "is a note of what the owner paid",
   settings_save: A_SETTING,
   agent_settings_save: A_SETTING,
+  search_set: A_SETTING,
   gap_scan_switch: A_SETTING,
+  shared_strategy_start: "is a user's own start, and names no result",
+  shared_strategy_stop: "stops a user's own bot, and holds nothing else",
   job_run: "names a job and nothing else",
   rule_commit: A_RULE,
   rule_delete: A_RULE,
@@ -61,6 +65,11 @@ const WITHOUT_LINE: Readonly<Record<string, string>> = {
   session_topic_set: A_SESSION,
   session_delete: A_SESSION,
   conversation_branch: A_SESSION,
+  user_add: A_USER,
+  user_invite_again: A_USER,
+  user_rename: A_USER,
+  user_switch_off: A_USER,
+  user_switch_on: A_USER,
   issue_create: AN_ISSUE,
   issue_update: AN_ISSUE,
   issue_comment: AN_ISSUE,

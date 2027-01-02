@@ -1294,6 +1294,13 @@ describe("message by message", () => {
       expect(only("index").map(({ tick }) => tick.value)).toEqual([3_000.25])
     })
 
+    it("asks for no index of an underlying that has none there", () => {
+      const yen = { index: null, series: ["KXUSDJPY15M"] }
+      const { line, socket } = script({}, 0, yen)
+      expect(JSON.stringify(line.sent)).not.toContain("cfbenchmarks_value")
+      expect(socket.status().index.canArrive).toBe(false)
+    })
+
     it("passes on the news of its own series and of no other", () => {
       const { hear, only } = script({}, 0, ETHER)
       const news = (market_ticker: string): void => {

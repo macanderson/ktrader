@@ -23,6 +23,8 @@ it("says of each rule how its trial stands, with the numbers of the judge", () =
   expect(text).toContain("Trial ended. Place 2")
   expect(text).toContain("had no number for what it made.")
   expect(text).toContain("cannot read the rule")
+  // The two that still have time say until when.
+  expect(text.split("if it has no place by then.")).toHaveLength(3)
   expect(text).toContain(
     "Solana, 15-minute up or down takes no round since 2026-12-27: its saved day did not come."
   )

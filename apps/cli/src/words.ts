@@ -15,6 +15,7 @@ const UNITS: Readonly<Record<string, (amount: number) => string>> = {
       minimumFractionDigits: 2,
       maximumFractionDigits: 6,
     })}`,
+  PercentADay: (amount) => `${amount}% a day`,
   Percent: (amount) => `${amount}%`,
   Cents: (amount) => `${amount}¢`,
 }
@@ -22,7 +23,7 @@ const UNITS: Readonly<Record<string, (amount: number) => string>> = {
 /** Also of a field that is only the unit, such as `largestFall.dollars`. */
 const unitOf = (key: string): string | undefined =>
   Object.keys(UNITS).find(
-    (unit) => key.endsWith(unit) || key === unit.toLowerCase()
+    (unit) => key.endsWith(unit) || key.toLowerCase() === unit.toLowerCase()
   )
 
 const isFields = (value: unknown): value is Fields =>
@@ -37,6 +38,8 @@ function labelOf(key: string): string {
   const unit = unitOf(key)
   const words = ((unit && key.slice(0, -unit.length)) || key)
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    // The A of "percentADay" is a word too.
+    .replace(/([A-Z])(?=[A-Z][a-z])/g, "$1 ")
     .replaceAll("_", " ")
     .toLowerCase()
   return words.charAt(0).toUpperCase() + words.slice(1)

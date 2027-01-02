@@ -27,6 +27,7 @@ const candidate: Candidate = {
   ruleHash: "sample",
   series: ["KXETH15M", "KXSOL15M"],
   lineCents: 0.5,
+  dropsAt: "2027-12-20T00:00:00.000Z",
   test,
 }
 
@@ -62,6 +63,7 @@ export const sampleCandidates: CandidatesPage = {
       ...candidate,
       place: 3,
       claim: "Cheap contracts are bought too often in the first minute.",
+      dropsAt: null,
       test: {
         ...test,
         ...{ state: "earned", wealth: 188.2, needs: 98.4 },
@@ -85,6 +87,7 @@ export const sampleCandidates: CandidatesPage = {
       place: 2,
       claim: "A price that jumps comes back within a minute.",
       rule: null,
+      dropsAt: null,
       test: {
         ...test,
         ...{ state: "ended", needs: null, wayToItsPlace: null },

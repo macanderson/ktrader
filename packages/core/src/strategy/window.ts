@@ -39,18 +39,22 @@ const tradesOf = (
   contracts: readonly MarketBars[],
   trustIn: TrustIn,
   isQuiet: IsQuiet
-): BacktestTrade[] =>
-  marketsFor(rule, contracts).flatMap(
+): BacktestTrade[] => {
+  const numbers = numbersOf(rule)
+  // No saved day has the odds of a package, so such a rule trades nothing here.
+  if (numbers === "package") return []
+  return marketsFor(rule, contracts).flatMap(
     (market) =>
       replayMarket(market, {
         rule,
         delayMs: BOT_REACTION.delayMs,
         fees: STANDARD_FEES,
         bands: market.kind === "updown" ? FINE_TAILS : WHOLE_CENTS,
-        trust: trustIn(numbersOf(rule)),
+        trust: trustIn(numbers),
         isQuiet,
       }).trades
   )
+}
 
 /**
  * The rules trade as they would with the bot. Rules for another kind of market did

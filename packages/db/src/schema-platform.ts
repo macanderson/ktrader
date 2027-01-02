@@ -35,6 +35,7 @@ import type {
   BotPlace,
   BotStrategy,
   ConnectionState,
+  KeyType,
   Gate,
   GrantFeature,
   GrantSource,
@@ -122,6 +123,76 @@ export const userProfiles = ktrader.table(
 )
 
 /**
+ * How far a user has come with signing in. Apart from `user_profiles`, because a tenant may
+ * change what its users are called and nothing here. No row: nobody invited them, and every
+ * session of theirs counts.
+ */
+export const userAccess = ktrader.table(
+  "user_access",
+  {
+    accountId: accountId(),
+    userId: text("user_id").notNull(),
+    /** When the newest invitation was sent. */
+    invitedTs: moment("invited_ts"),
+    /** Null until they have signed in by email once. */
+    firstTs: moment("first_ts"),
+    lastTs: moment("last_ts"),
+    /** A session that began before this is over: signed out everywhere, or switched off. */
+    sessionsFromTs: moment("sessions_from_ts"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.accountId, t.userId] }),
+    foreignKey({
+      name: "user_access_member",
+      columns: [t.accountId, t.userId],
+      foreignColumns: [members.accountId, members.userId],
+    }).onDelete("cascade"),
+    ...ownedBy(t.accountId),
+  ]
+)
+
+/**
+ * The links that sign somebody in, one row for each mail. It holds hashes alone: whoever reads
+ * this table can sign nobody in. Only an operator writes one: `sign-in-links.ts` says how it is used.
+ */
+export const signInLinks = ktrader.table(
+  "sign_in_links",
+  {
+    accountId: accountId(),
+    /** SHA-256 of what the link holds, in hex. */
+    linkHash: text("link_hash").notNull(),
+    userId: text("user_id").notNull(),
+    /** SHA-256 of the cookie of the browser that asked for the mail. */
+    browserHash: text("browser_hash").notNull(),
+    createdTs: moment("created_ts").notNull(),
+    /** Of the link, and once it was opened elsewhere, of the code. */
+    expiresTs: moment("expires_ts").notNull(),
+    /** When the button behind the link was pressed. It works once. */
+    usedTs: moment("used_ts"),
+    /** Only after it was pressed in another browser: what the first one has to type. */
+    codeHash: text("code_hash"),
+    codeTries: integer("code_tries").notNull().default(0),
+    /** When somebody came in with it, or when it was called off. */
+    doneTs: moment("done_ts"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.accountId, t.linkHash] }),
+    foreignKey({
+      name: "sign_in_links_member",
+      columns: [t.accountId, t.userId],
+      foreignColumns: [members.accountId, members.userId],
+    }).onDelete("cascade"),
+    uniqueIndex("sign_in_links_hash").on(t.linkHash),
+    index("sign_in_links_browser").on(t.browserHash),
+    check(
+      "sign_in_links_hashes",
+      sql`${t.linkHash} ~ '^[0-9a-f]{64}$' and ${t.browserHash} ~ '^[0-9a-f]{64}$' and (${t.codeHash} is null or ${t.codeHash} ~ '^[0-9a-f]{64}$')`
+    ),
+    ...ownedBy(t.accountId),
+  ]
+)
+
+/**
  * Which version of a strategy the super user gave to which user. A tenant reads its own
  * rows, and only an operator writes one. No row means no: nothing is shared by itself.
  */
@@ -149,6 +220,45 @@ export const strategyShares = ktrader.table(
       sql`${t.versionId} ~ '^[^@]+@[1-9][0-9]*$'`
     ),
     ...ownedBy(t.accountId),
+  ]
+)
+
+/**
+ * What the super user wrote about a strategy to share it with users, and whether all of them
+ * may use it. A tenant sees the rows that it may use now, without the rule, and nobody but an
+ * operator writes one. This has nothing to do with a version that is published in the catalog.
+ */
+export const strategyOffers = ktrader.table(
+  "strategy_offers",
+  {
+    /** `name@1`, as in `strategy_shares`. A rule that the owner saved has `own-<hash>@1`, so a changed one is another. */
+    versionId: text("version_id").primaryKey(),
+    /** What users read. */
+    name: text("name").notNull(),
+    explanation: text("explanation").notNull(),
+    /** As it was when it was shared. No tenant may read it. */
+    rule: jsonb("rule").$type<unknown>().notNull(),
+    /** `bodyHash` of the rule. The bots compare what they trade with it. */
+    ruleHash: text("rule_hash").notNull(),
+    /** What it made in tests and since, as `OfferResults` of `strategy-offers.ts`. Null while nobody wrote it down. */
+    results: jsonb("results").$type<unknown>(),
+    /** Since when every user may use it. Null while only those in `strategy_shares` may. */
+    forAllTs: moment("for_all_ts"),
+    updatedTs: moment("updated_ts").notNull(),
+  },
+  (t) => [
+    check(
+      "strategy_offers_version",
+      sql`${t.versionId} ~ '^[^@]+@[1-9][0-9]*$'`
+    ),
+    check("strategy_offers_hash", sql`${t.ruleHash} ~ '^[0-9a-f]{64}$'`),
+    check(
+      "strategy_offers_words",
+      sql`btrim(${t.name}) <> '' and btrim(${t.explanation}) <> ''`
+    ),
+    ...shownWhen(
+      sql`${currentAccount} is not null and (${t.forAllTs} is not null or exists (select 1 from ${strategyShares} where ${strategyShares.versionId} = ${t.versionId} and ${strategyShares.accountId} = ${currentAccount} and ${strategyShares.endedTs} is null))`
+    ),
   ]
 )
 
@@ -529,9 +639,18 @@ export const tradingConnections = ktrader.table(
     /** The last time the exchange accepted it. */
     checkedTs: moment("checked_ts"),
     state: text("state").$type<ConnectionState>().notNull(),
+    /** What kind of key it is. Null for one from before this was written down. */
+    keyType: text("key_type").$type<KeyType>(),
+    /** The first and the last characters of its ID. */
+    keyHint: text("key_hint"),
+    addedTs: moment("added_ts"),
   },
   (t) => [
     primaryKey({ columns: [t.accountId, t.id] }),
+    words<KeyType>("trading_connections_key_type", t.keyType, {
+      ed25519: true,
+      rsa: true,
+    }),
     words<"kalshi" | "kalshi_demo">(
       "trading_connections_exchange",
       t.exchange,

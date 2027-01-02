@@ -383,11 +383,22 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
   // No provider has a key here.
   agent_settings_save: [{ effort: "high" }, /has no key/],
   job_run: [{ job: "news" }, null],
+  search_set: [{ minutesADay: 30 }, null],
   rule_commit: [{ name: "Mine", rule: defaultPlan().rule }, null],
   rule_delete: [{ ruleId: "gone" }, /no saved rule/],
   strategy_delete: [{ strategies: ["version:learned-odds@2"] }, null],
   strategy_restore: [{ strategies: ["version:gone@1"] }, /not there any more/],
   gap_scan_switch: [{ isOn: true }, null],
+  // `server/sharing/sharing.test.ts` has users and a database for these. The owner has other bots.
+  strategy_share: [
+    {
+      ...{ strategy: "above-98@1", isForAll: true },
+      ...{ name: "Calm river", explanation: "It waits." },
+    },
+    /No database/,
+  ],
+  shared_strategy_start: [{ id: "none" }, /does not include/],
+  shared_strategy_stop: [{}, /does not include/],
   backtest_look: [{ ruleId: "gone", dataset: "gone" }, /no saved rule/],
   candidate_write: [
     {
@@ -501,6 +512,15 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     { repository: "macanderson/ktrader-data", number: 1, body: "Done." },
     /no way to GitHub/,
   ],
+  // `users.test.ts` has users, and a chat in which the owner asks.
+  user_add: [
+    { firstName: "Ruth", email: "ruth@example.com" },
+    /Only the super user/,
+  ],
+  user_invite_again: [{ id: "gone" }, /Only the super user/],
+  user_rename: [{ id: "gone", firstName: "Ruth" }, /Only the super user/],
+  user_switch_off: [{ id: "gone" }, /Only the super user/],
+  user_switch_on: [{ id: "gone" }, /Only the super user/],
 }
 
 describe("every capability", () => {

@@ -120,6 +120,20 @@ describe("what the live log says about a turn", () => {
     )
   })
 
+  it("names the bid and the limit of the order after it for a rule that bids first", () => {
+    const bidsFirst: Rule = {
+      ...EDGE,
+      order: { kind: "take", maxSlippage: 0, bidFirst: 5 },
+    }
+    expect(told(bidsFirst, { model: 0.9, bid: 7_800, ask: 8_000 })).toContain(
+      "Wants to buy 1 UP at 78.0¢ first, then at 80.0¢ or better. Odds"
+    )
+    // DOWN costs what is left of a dollar: the bid of UP is its offer.
+    expect(told(bidsFirst, { model: 0.1, bid: 7_800, ask: 8_000 })).toContain(
+      "Wants to buy 1 DOWN at 20.0¢ first, then at 22.0¢ or better. Odds"
+    )
+  })
+
   it("says that neither side is cheap enough, and by how much", () => {
     expect(told(EDGE, { model: 0.52 })).toBe(
       "14 min left. No trade: neither side is cheap enough. Odds of UP 52.0%. UP costs 51.0¢, edge -0.7¢. DOWN costs 52.0¢, edge -5.7¢. The rule needs 1.0¢."

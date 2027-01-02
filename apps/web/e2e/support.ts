@@ -66,7 +66,8 @@ export const test = watched.extend<{ problems: string[] }>({
       page.on("requestfailed", (request) => {
         const error = request.failure()?.errorText ?? ""
         // Ended by the page itself. Next.js cancels the rest of a page answer that it no longer needs,
-        // and the chat ends its connection when it is closed (`close` in `lib/agent/link.ts`).
+        // and the chat ends its connection when it is closed or connects anew (`close` and
+        // `connectAgain` in `lib/agent/link.ts`).
         const { pathname, searchParams } = new URL(request.url())
         if (
           error === "net::ERR_ABORTED" &&
@@ -89,6 +90,21 @@ export const test = watched.extend<{ problems: string[] }>({
 /** Kept pages stay in the document, hidden, after moving on. Only what can be seen counts. */
 export const seen = (locator: Locator): Locator =>
   locator.filter({ visible: true })
+
+/**
+ * On the sign-in page: from the field for an address to the one for the access key. A click before the scripts have
+ * started does nothing.
+ */
+export async function showKey(page: Page): Promise<void> {
+  const key = page.getByLabel("Access key", { exact: true })
+  const mail = page.getByLabel("Email address", { exact: true })
+  const way = page.getByRole("button", { name: "Use the access key" })
+  await expect(key.or(mail)).toBeVisible()
+  await expect(async () => {
+    if (!(await key.isVisible())) await way.click({ timeout: 2_000 })
+    await expect(key).toBeVisible({ timeout: 2_000 })
+  }).toPass()
+}
 
 /** Every button that does something. The icons of `Explain` only say what a name means. */
 export const buttons = (within: Locator): Locator =>
@@ -189,6 +205,23 @@ export const wordsOf = (page: Page): Promise<string> =>
     for (const clock of copy.querySelectorAll("[role=timer]")) clock.remove()
     return copy.innerText ?? copy.textContent ?? ""
   })
+
+/**
+ * Waits until nothing moves on the page any more. Call it before you measure or photograph
+ * what is in a drawer: it is visible from the first frame on, and slides in for 450 ms more.
+ */
+export const atRest = (page: Page): Promise<unknown> =>
+  page.evaluate(() =>
+    // One that is taken away while it runs rejects, and one that repeats for ever never ends.
+    Promise.allSettled(
+      document
+        .getAnimations()
+        .filter((one) =>
+          Number.isFinite(one.effect?.getComputedTiming().endTime)
+        )
+        .map(({ finished }) => finished)
+    )
+  )
 
 /**
  * What the accessibility checker finds wrong, one line each. Empty when all is well.
