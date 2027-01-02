@@ -151,7 +151,7 @@ function Side({
   return (
     <section aria-label={name} className="min-w-0 space-y-1.5">
       <div className="flex items-center gap-1">
-        <h4 className="mr-auto eyebrow text-muted-foreground">{name}</h4>
+        <p className="mr-auto eyebrow text-muted-foreground">{name}</p>
         <Button
           variant="ghost"
           size="xs"
