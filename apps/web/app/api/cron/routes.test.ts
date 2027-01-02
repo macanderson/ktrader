@@ -14,7 +14,8 @@
  * 10. /api/cron/shepherd
  * 11. /api/cron/history, /api/cron/archive and /api/cron/nights
  * 12. /api/cron/underlying-values
- * 13. /api/cron/search
+ * 13. /api/cron/factory
+ * 14. /api/cron/search
  *
  * A new route gets a line in `ROUTES` and a part of its own. When each route starts:
  * `vercel.test.ts`. What a job does: the test beside it in `packages/live/src/jobs`.
@@ -25,6 +26,7 @@ import type { HistoryDid } from "@ktrader/live/jobs/history"
 import { readEarlierDays } from "@ktrader/live/earlier-days"
 import type { ArchiveDid } from "@ktrader/live/jobs/archive"
 import type { BooksDid } from "@ktrader/live/jobs/books"
+import type { FactoryDid } from "@ktrader/live/jobs/factory"
 import type { CandidatesDid } from "@ktrader/live/jobs/candidates"
 import type { EarlierDaysDid } from "@ktrader/live/jobs/earlier-days"
 import type { MinuteDid } from "@ktrader/live/jobs/minute"
@@ -98,6 +100,7 @@ const ROUTES: Record<string, () => Promise<{ GET: Handler }>> = {
   watch: () => import("./watch/route"),
   candidates: () => import("./candidates/route"),
   shepherd: () => import("./shepherd/route"),
+  factory: () => import("./factory/route"),
   "underlying-values": () => import("./underlying-values/route"),
   search: () => import("./search/route"),
 }
@@ -590,6 +593,17 @@ describe("GET /api/cron/underlying-values", () => {
     expect(JSON.parse(new TextDecoder().decode(lease?.body))).toMatchObject({
       until: 0,
     })
+  })
+})
+
+describe("GET /api/cron/factory", () => {
+  it("does nothing until somebody turns the factory on", async () => {
+    const store = blobLike()
+    connect(store)
+    const { status, report } = await call<FactoryDid>("factory")
+    expect(status).toBe(200)
+    expect(report.did).toMatchObject({ state: "off", changed: [] })
+    expect((await store.list("factory/")).documents).toEqual([])
   })
 })
 

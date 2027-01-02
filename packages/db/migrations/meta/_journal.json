@@ -169,6 +169,13 @@
       "when": 1798870246646,
       "tag": "0023_strategy_offers",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798888041662,
+      "tag": "0024_factory_ledger",
+      "breakpoints": true
     }
   ]
 }

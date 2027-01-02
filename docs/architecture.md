@@ -455,6 +455,9 @@ can be compared by it.
 they are judged on. `planted-days.ts` copies saved days so that a rule is worth nothing in them, or earns an
 edge of a known size. `planted-batch.ts` hides both among real candidates and reads the judge's words: a
 fake that passes, or a plant that is missed too often, puts the results since the last good check in doubt.
+When more fakes pass than luck explains, or the canary finds the lab early, that judge's first reading is off for
+good and the admissions of its last batches go back into doubt (`bookOf`). `readings-due.ts` lists who has to be
+read next, and on which days not. `judge list` prints it. The ledger and the loop around the judge: `docs/factory.md`.
 
 **How far to trust a result.** `runChecks` (`packages/core/src/sim/robust.ts`) asks what the
 numbers of a run do not say by themselves. It replays the same rule on the same markets, so

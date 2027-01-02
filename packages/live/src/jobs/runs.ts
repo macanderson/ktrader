@@ -18,6 +18,7 @@ export const JOBS = [
   "books",
   "bot-records",
   "candidates",
+  "factory",
   "history",
   "minute",
   "news",

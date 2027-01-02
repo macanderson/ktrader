@@ -357,6 +357,11 @@ agent's own key ([ADR 0019](adr/0019-the-agent-searches-the-web-through-the-prov
 - **The shepherd has neither** (`NOT_FOR_IT` in `server/shepherd/turn.ts`).
 - OpenRouter's search engine keeps to its own rules about what it stores, whatever the model's provider is told.
 
+## The factory
+
+`factory_read`, `factory_set`, `factory_take`, `factory_report` and `factory_write` (`packages/capabilities/src/factory.ts`).
+`docs/factory.md` has the order of the calls for a worker and what each kind of row holds.
+
 ## The experiment registry
 
 The owner decided on 31 December 2026 that experiments are tracked in Postgres, in a table of the

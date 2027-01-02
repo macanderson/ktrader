@@ -40,6 +40,7 @@ import {
 } from "./capability"
 import { bot } from "./bot-input"
 import { chartInput, coin } from "./chart"
+import { factoryCapabilities } from "./factory"
 import { researchCapabilities } from "./research"
 import { searchCapabilities } from "./search"
 import {
@@ -1305,6 +1306,8 @@ export const CAPABILITIES = {
   }),
   /* Plans, readings, steps and runs of experiments, and the strategies with their versions */
   ...researchCapabilities,
+  /* The factory that looks for strategies: its ledger, its tickets and its switch */
+  ...factoryCapabilities,
   ...searchCapabilities,
 
   /* The bots */
@@ -2338,6 +2341,7 @@ export const CAPABILITIES = {
         "bot-records",
         "watch",
         "candidates",
+        "factory",
         "shepherd",
         "statements",
         "underlying-values",

@@ -90,6 +90,7 @@ describe("one batch", () => {
       expect(reviewChecks([check], settings)).toEqual({
         inDoubt: [],
         firstReading: "on",
+        offAt: null,
       })
     }
   })
@@ -181,6 +182,7 @@ describe("all checks of a judge", () => {
     expect(reviewChecks(lucky, settings)).toMatchObject({
       inDoubt: [{ after: null, before: 2 }],
       firstReading: "on",
+      offAt: null,
     })
     const more = [check(1, three)]
     expect(reviewChecks(more, settings).firstReading).toBe("off")
@@ -203,6 +205,7 @@ describe("all checks of a judge", () => {
         },
       ],
       firstReading: "off",
+      offAt: 2,
     })
   })
 
@@ -213,6 +216,7 @@ describe("all checks of a judge", () => {
         { after: 1, before: 3, why: ["The canary found the lab early."] },
       ],
       firstReading: "off",
+      offAt: 2,
     })
   })
 
@@ -232,10 +236,12 @@ describe("all checks of a judge", () => {
     expect(reviewChecks(once, settings)).toEqual({
       inDoubt: [],
       firstReading: "on",
+      offAt: null,
     })
     expect(reviewChecks([...once, check(3)], settings)).toEqual({
       inDoubt: [],
       firstReading: "on",
+      offAt: null,
     })
     // The check at 2 was not good, so the doubt reaches back to 1.
     const twice = reviewChecks([...once, check(3, missedA)], settings)
@@ -247,6 +253,7 @@ describe("all checks of a judge", () => {
     expect(reviewChecks([...once, other], settings)).toEqual({
       inDoubt: [],
       firstReading: "on",
+      offAt: null,
     })
   })
 

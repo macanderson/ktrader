@@ -44,6 +44,8 @@ const MADE = [
   "user_access",
   "user_profiles",
 ]
+/** Tables that later migrations added. They are empty too. */
+const MADE_LATER = ["factory_ledger", "factory_link"]
 
 let test: TestDatabase
 let owner: Viewer
@@ -94,7 +96,7 @@ it("leaves every row as it was, adds empty tables only, and can run again", asyn
   const after = await everything()
   expect(after).toEqual({
     ...before,
-    ...Object.fromEntries(MADE.map((name) => [name, []])),
+    ...Object.fromEntries([...MADE, ...MADE_LATER].map((name) => [name, []])),
   })
   await ensureSchema(test.db)
   expect(await everything()).toEqual(after)
