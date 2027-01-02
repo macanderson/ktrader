@@ -418,9 +418,12 @@ describe("the book", () => {
     expect(readingsDue(off, settings)).toEqual([
       // Nobody has read it yet, and this judge never will.
       ...[{ id: "b", why: "first reading off", waitsFor: "another judge" }].map(
-        (one) => ({ ...one, readDays: daysFrom(20) })
+        (one) => ({ ...one, reading: 2, readDays: daysFrom(20) })
       ),
-      { id: "c", why: "never read", waitsFor: "another judge", readDays: [] },
+      {
+        ...{ id: "c", why: "never read", reading: null },
+        ...{ waitsFor: "another judge", readDays: [] },
+      },
     ])
     // Another judge reads it once it is frozen for it. Its days stay read.
     const newer = { ...settings, form: "t2" }
@@ -430,7 +433,7 @@ describe("the book", () => {
     })
     const again = [...off, freeze("b", { form: "t2" })]
     expect(readingsDue(again, newer).find(({ id }) => id === "b")).toEqual({
-      ...{ id: "b", why: "never read", waitsFor: null },
+      ...{ id: "b", why: "never read", reading: null, waitsFor: null },
       readDays: daysFrom(20),
     })
   })

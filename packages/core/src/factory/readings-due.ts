@@ -11,6 +11,8 @@ import type { BookSettings, Doubt, JudgeLine } from "./book"
 export interface ReadingDue {
   id: string
   why: "never read" | Doubt["why"]
+  /** `at` of the reading that is in doubt. Null for one that was never read. */
+  reading: number | null
   /**
    * What has to come first. The first reading of a judge that was switched off stays off, so a candidate waits for
    * another judge. One that was frozen for an earlier judge is frozen again.
@@ -73,6 +75,7 @@ export function readingsDue(
         {
           id,
           why: isNew ? "never read" : doubt.why,
+          reading: isNew ? null : doubt.reading,
           waitsFor:
             firstReading === "off"
               ? "another judge"
