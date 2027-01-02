@@ -8,6 +8,7 @@
  *
  * The parts, in this order:
  * - `SecondRow`, `Arrivals`, `Seconds`, `SecondsOptions`: what comes out and what it needs. `Subject`: one market or index.
+ * - `variablesOf`: the columns that are worked out.
  * - `createSeconds`: first how far back is remembered, then
  *   - `pastFor`: the asset's past days. What today adds to them is counted in `day-tallies.ts`
  *   - `subjectOf`: makes a market or an index when it is first heard of
@@ -54,12 +55,18 @@ export interface Seconds {
   hear(event: MarketEvent): SecondRow[]
   /** The same without an event: nothing more will arrive with a time of arrival before `now`. */
   advance(now: number): SecondRow[]
+  /**
+   * Asks `tallies` again, which is otherwise asked once a day: for tallies that were not there in time. The seconds that
+   * ended before `now` are finished without them and returned. From `now` on the numbers are those of a reader that had
+   * them all along. Left out, `asset` is every one.
+   */
+  renewPast(now: number, asset?: string): SecondRow[]
   /** The numbers of one market or index as they stand now. Null when it is not known. */
   latest(of: string): SecondRow | null
   arrivals(): Record<Stream, Arrivals>
   /**
    * What the days so far were like, by asset and day. A day is finished, and may be saved, with
-   * the first second after it.
+   * the first second after it. Throws when nobody counts them (`SecondsOptions.makesTallies`).
    */
   tallies(asset?: string): DayTally[]
 }
@@ -67,7 +74,7 @@ export interface Seconds {
 export interface SecondsOptions {
   registry: Registry
   /**
-   * The saved tallies of an asset, asked for once a day (`pastAgeSeconds`). The job answers with
+   * The saved tallies of an asset, asked for once a day (`pastAgeSeconds`) and by `Seconds.renewPast`. The job answers with
    * its own (`Seconds.tallies`), too. The bot never may: it has seen a part of the day.
    */
   tallies: (asset: string) => readonly DayTally[]
@@ -76,6 +83,17 @@ export interface SecondsOptions {
    * ticker does not say. Such a market is kept until `end`, and has a row an hour after its close, too.
    */
   closeOf: (ticker: string) => number | null
+  /**
+   * The columns to work out (`columnOf`), for who reads no others, such as a bot with one model. `Registry.id` and the saved
+   * tallies stay those of the whole registry, and each column has the same number as with all of them. Rows hold these
+   * alone, in the order of the registry, and come when one of these changed. No tallies are made.
+   */
+  only?: readonly string[]
+  /**
+   * False when nobody reads `Seconds.tallies`, as in a bot: then nothing is counted for them. Left out, they are made
+   * unless `only` is there, because a day without the other columns must never be saved under this id.
+   */
+  makesTallies?: boolean
 }
 
 interface Subject {
@@ -96,8 +114,8 @@ interface Subject {
   heardTs: number
   /** The same with what does not count for "usual", such as a block trade. Long after it no number can change. */
   freshTs: number
-  /** What its seconds add to the day. */
-  counter: SubjectCounter
+  /** What its seconds add to the day. Null when nobody reads that. */
+  counter: SubjectCounter | null
   /** The hour and the past of the last second that was worked out. With another one the numbers change. */
   hour: number
   past: Past | null
@@ -107,12 +125,34 @@ interface Subject {
 /** The series of a ticker: "KXBTC15M-26DEC281015-15" is of KXBTC15M. */
 const seriesOf = (ticker: string): string => ticker.split("-", 1)[0] ?? ticker
 
+/** The variables of these columns, in the order of the registry. */
+function variablesOf(
+  { id, variables }: Registry,
+  only?: readonly string[]
+): readonly Variable[] {
+  if (only === undefined) return variables
+  const known = new Set(variables.map(columnOf))
+  const unknown = only.filter((column) => !known.has(column))
+  if (unknown.length > 0)
+    throw new Error(
+      `The registry has no column ${unknown.join(", ")}. Name columns that it has, or make it with other settings: ${id}.`
+    )
+  return variables.filter((one) => only.includes(columnOf(one)))
+}
+
 export function createSeconds({
   registry,
   tallies: saved,
   closeOf,
+  only,
+  makesTallies = only === undefined,
 }: SecondsOptions): Seconds {
-  const { settings, variables } = registry
+  if (makesTallies && only !== undefined)
+    throw new Error(
+      "Tallies with a part of the columns cannot be saved for the whole registry. Leave out `only` or `makesTallies`."
+    )
+  const { settings } = registry
+  const variables = variablesOf(registry, only)
   const {
     ageSeconds,
     spansSeconds,
@@ -149,7 +189,7 @@ export function createSeconds({
 
   const subjects = new Map<string, Subject>()
   const pasts = new Map<string, { day: number; past: Past }>()
-  const days = new DayTallies(registry.id, pastDays)
+  const days = makesTallies ? new DayTallies(registry.id, pastDays) : null
   const arrivals: Record<Stream, Arrivals> = {
     book: { all: 0, late: 0 },
     trades: { all: 0, late: 0 },
@@ -207,7 +247,7 @@ export function createSeconds({
       since: allSince,
       heardTs: -Infinity,
       freshTs: -Infinity,
-      counter: new SubjectCounter(days, asset, kind),
+      counter: days && new SubjectCounter(days, asset, kind),
       hour: -1,
       past: null,
       row: { kind, of, ts: 0, raw: none, value: none },
@@ -261,7 +301,8 @@ export function createSeconds({
         return other?.kind === "index" ? other.index : null
       },
     })
-    const counter = t - subject.heardTs > reach ? null : subject.counter.at(day)
+    const counter =
+      t - subject.heardTs > reach ? null : (subject.counter?.at(day) ?? null)
     const row: SecondRow = {
       kind,
       of: subject.of,
@@ -345,7 +386,7 @@ export function createSeconds({
         const change = subject?.trades.add(print, seenTs)
         if (!subject || !change) return []
         arrived("trades", print.ts, seenTs)
-        subject.counter.order(change, seenTs)
+        subject.counter?.order(change, seenTs)
         return [subject]
       }
       case "index": {
@@ -403,11 +444,18 @@ export function createSeconds({
       const { type, seenTs } = event
       for (const subject of take(event)) {
         subject.heardTs = seenTs
-        if (type === "change" || type === "print") subject.counter.moved(seenTs)
+        if (type === "change" || type === "print")
+          subject.counter?.moved(seenTs)
       }
       return rows
     },
     advance,
+    renewPast(now, asset) {
+      const rows = advance(now)
+      if (asset === undefined) pasts.clear()
+      else pasts.delete(asset)
+      return rows
+    },
     latest: (of) => subjects.get(of)?.row ?? null,
     arrivals: () => ({
       book: { ...arrivals.book },
@@ -416,6 +464,12 @@ export function createSeconds({
       facts: { ...arrivals.facts },
       minutes: { ...arrivals.minutes },
     }),
-    tallies: (asset) => days.list(asset),
+    tallies(asset) {
+      if (!days)
+        throw new Error(
+          "These seconds make no tallies: `only` or `makesTallies: false` was given to createSeconds."
+        )
+      return days.list(asset)
+    },
   }
 }

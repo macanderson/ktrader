@@ -68,6 +68,14 @@ DOCUMENTS_BUCKET=... AWS_REGION=... pnpm --silent --filter @ktrader/live variabl
 
 A bot gets them with `readTallies`, which also names the days that are missing: it does not trade on a variable then.
 
+## What a bot asks for and the job does not
+
+- `only` of `createSeconds` names the columns that its model reads. Nothing else is worked out, and `Registry.id` and the
+  saved tallies stay those of the whole registry. Never make a smaller registry for it: that one has another id and no tallies.
+- `makesTallies: false` when it reads every column. Nothing is counted for a day then. With `only` that is so by itself.
+- `renewPast(now)` when a missing day is there at last. `tallies` is asked once a day otherwise, so without it the bot has no
+  numbers until the next one. The table of such a bot is filled with `late` of `fillSecondTable`.
+
 **When the variables or their numbers change,** run `configure` again. It adds the new registry beside those that are kept,
 and each of them gets its new days, so a bot that runs misses none. Each costs one more reading of the lake a day. Run
 `variables forget --registry <folder>` once no bot reads one: `configure` prints the folders. What was saved stays. When the code can no
@@ -110,7 +118,7 @@ that they gave:
 
 ## Traps
 
-- The bot reads saved tallies and never its own: it has seen a part of the day.
+- The bot reads saved tallies and never its own: it has seen a part of the day. So it makes none (`makesTallies`).
 - Whoever connects `onMarketEvent` calls `advance` by a timer as well, or a quiet second comes late.
 - What arrives later than its age is missing from that second for good, in the table too: `recv_ns` decides.
 - A market is forgotten when it closes, which its ticker says (`closeOf` of `createSeconds`). One whose ticker says
