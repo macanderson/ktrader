@@ -102,10 +102,11 @@ describe("a rule with odds from a package", () => {
 })
 
 describe("nothing here works out odds for such a rule", () => {
-  const bars = barsFrom([
-    { bid: 40, ask: 42, odds: 90 },
-    { bid: 40, ask: 42, odds: 90 },
-  ])
+  const rows = Array.from({ length: 15 }, () => [40, 42] as const)
+  const bars = {
+    ...barsFrom(rows),
+    odds: Uint16Array.from(rows, () => 9_000),
+  }
 
   it("so it has none on a live contract until its package was asked", () => {
     const seen = { nightTs: 1, model: 0.9, blended: 0.8 }
@@ -118,9 +119,15 @@ describe("nothing here works out odds for such a rule", () => {
   it("so a past day tells nothing about it", () => {
     const [market] = marketsWith("package", [bars])
     expect(market?.odds.every((odds) => odds === 0)).toBe(true)
-    expect(
-      playWindow(bars, [{ id: "a", rule }], () => []).trades.get("a")
-    ).toEqual([])
+    const own = { odds: "model" } as const
+    const legs = [
+      { id: "package", rule: { ...rule, entry: { ...PACKAGE, ...own } } },
+      { id: "plain", rule: { ...rule, entry: { ...PLAIN, ...own } } },
+    ]
+    const { trades } = playWindow(bars, legs, () => [])
+    expect(trades.get("package")).toEqual([])
+    // By the engine's own odds it buys on that day.
+    expect(trades.get("plain")).not.toEqual([])
   })
 
   it("and whoever asks for a test hears why there is none", () => {
