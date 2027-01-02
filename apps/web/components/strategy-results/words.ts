@@ -390,6 +390,7 @@ export function comparedSide(row: Tests, coin: OnCoin): BotSide {
 /**
  * Whether the bots make what the test says: one sentence for every coin that a bot
  * traded, each against the test on that coin, and one in all while no bot traded.
+ * Whether a test is still to come is said by `testWords` above it, and not here.
  */
 export function comparisons(
   row: Pick<StrategyRow, "coins" | "backtested" | "nightly">
@@ -405,7 +406,7 @@ export function comparisons(
     return [
       hasTest
         ? "No trade of a bot has a result yet, so there is nothing to compare with the test."
-        : "There is no test to hold the bots against yet.",
+        : "There is no test to hold the bots against.",
     ]
   }
   return traded.map((coin) => {
@@ -429,7 +430,7 @@ export function compareWords(
   const on = `on ${nameInSentence(coin)}`
   switch (comparison.kind) {
     case "no_test":
-      return `There is no test ${on} to hold the bots against yet.`
+      return `There is no test ${on} to hold the bots against.`
     case "no_trades":
       return `No ${kind} ${on} has a result yet, so there is nothing to compare with the test.`
     case "too_few": {

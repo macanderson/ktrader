@@ -216,6 +216,13 @@ describe("what the tests say", () => {
     expect(testWords(never)).toBe(`No test. ${why}`)
     expect(noScoresWords(never)).toBe(`K scores: none. ${why}`)
     expect(nightLacks(null, why)).toBe(why)
+    // Nor does the line on the bots that trade it, which stands in the same block.
+    const coins = [
+      bitcoin({ traded: { paper: traded(stats({ trades: 30 })), real: null } }),
+    ]
+    expect(comparisons({ ...never, coins })).toEqual([
+      "There is no test on Bitcoin to hold the bots against.",
+    ])
     // A saved day whose night is still to come changes nothing.
     const line = { series: "KXBTC15M", market: "Bitcoin", line: null }
     expect(testWords({ ...never, nightly: [line] })).toBe(`No test. ${why}`)
@@ -354,7 +361,7 @@ describe("the bots against the test", () => {
 
   it("needs a test, then trades, then enough of them", () => {
     expect(comparisons(row())).toEqual([
-      "There is no test to hold the bots against yet.",
+      "There is no test to hold the bots against.",
     ])
     expect(
       comparisons(row({ coins: [bitcoin({ followed: followed() })] }))
@@ -439,7 +446,7 @@ describe("the bots against the test", () => {
     expect(comparisons(both)).toEqual([
       "The paper trades on Bitcoin are in line with the test: they make the same on each contract, which can be chance.",
       "The paper trades on Ethereum are behind the test: they make $0.067 less on each contract. That is more than chance explains.",
-      "There is no test on Solana to hold the bots against yet.",
+      "There is no test on Solana to hold the bots against.",
     ])
   })
 
