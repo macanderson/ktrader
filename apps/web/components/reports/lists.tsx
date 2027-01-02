@@ -1,22 +1,31 @@
 "use client"
 
 import type { Statement } from "@ktrader/core/records/statement"
-import type { CashLine } from "@ktrader/core/records/statement-cash"
+import type {
+  CashLine,
+  TransferLine,
+} from "@ktrader/core/records/statement-cash"
 import { Button } from "@ktrader/ui/components/button"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { Segmented } from "@ktrader/ui/kit/segmented"
-import { cents, contracts, dollars, percent } from "@ktrader/ui/lib/format"
+import { cents, contracts, dollars } from "@ktrader/ui/lib/format"
 import * as React from "react"
 
 import { paidDollars } from "@/app/bot/small-money"
 import { momentWords } from "@/app/bot/words"
+import type { ReadyStatement, StatementBot } from "@/app/reports/api"
 import {
   byWords,
   confirmWords,
+  isTransfer,
   lineWords,
+  makerWords,
   outcomeWord,
   sideWords,
+  sourceWords,
+  stateWords,
+  transferWords,
 } from "@/app/reports/words"
 import { type Column, DataTable } from "@/components/data-table"
 import { Money } from "@/components/money"
@@ -84,14 +93,14 @@ function Paged<Row>({
 type Trade = Statement["trades"][number]
 type Confirm = Statement["confirms"][number]
 
-const tradeColumns = (showsWho: boolean): Column<Trade>[] => [
+const tradeColumns = (bots: readonly StatementBot[]): Column<Trade>[] => [
   {
     head: "Market",
     cell: (trade) => (
       <>
         {tickerName(trade.ticker)}
         <Small>
-          {momentWords(trade.ts)}
+          {momentWords(trade.entryTs)}
           <span className="@min-[34rem]/table:hidden">
             {" · "}
             {sideWords(trade)} {contracts(trade.qty)} at {cents(trade.price, 1)}
@@ -127,9 +136,14 @@ const tradeColumns = (showsWho: boolean): Column<Trade>[] => [
     cell: (trade) => (
       <>
         {outcomeWord(trade)}
-        {showsWho && <Small>{byWords(trade.by)}</Small>}
+        {trade.exitTs !== null && <Small>{momentWords(trade.exitTs)}</Small>}
       </>
     ),
+  },
+  {
+    head: "Made by",
+    wideOnly: true,
+    cell: (trade) => makerWords(trade, bots),
   },
   {
     head: "Profit",
@@ -229,72 +243,66 @@ const CASH_COLUMNS: Column<CashLine>[] = [
   },
 ]
 
-const SERIES_COLUMNS: Column<Statement["series"][number]>[] = [
-  { head: "Series at Kalshi", cell: ({ series }) => series },
-  { head: "Trades", numeric: true, cell: ({ trades }) => String(trades) },
+const paymentColumns = (isPaper: boolean): Column<TransferLine>[] => [
   {
-    head: "Won",
-    numeric: true,
-    wideOnly: true,
-    cell: ({ wins, trades }) => (
+    head: "Payment",
+    cell: (line) => {
+      const [what, how] = transferWords(line)
+      return (
+        <>
+          {what}
+          <Small>{how}</Small>
+        </>
+      )
+    },
+  },
+  { head: "Time", wideOnly: true, cell: ({ ts }) => momentWords(ts) },
+  {
+    head: "State",
+    cell: (line) => (
       <>
-        {wins}
-        <Small>{trades === 0 ? "" : percent(wins / trades)}</Small>
+        {stateWords(line)}
+        <Small>{sourceWords(line, isPaper)}</Small>
       </>
     ),
   },
   {
-    head: "Paid",
+    head: "Amount",
     numeric: true,
-    wideOnly: true,
-    cell: ({ paid }) => dollars(paid),
+    cell: ({ amount, fee }) => (
+      <>
+        {dollars(amount)}
+        {fee !== 0 && <Small>{paidDollars(fee)} fee</Small>}
+      </>
+    ),
   },
   {
-    head: "Fees",
+    head: "In the balance",
     numeric: true,
-    wideOnly: true,
-    cell: ({ fees }) => paidDollars(fees),
+    cell: ({ cash }) => <Money amount={cash} />,
   },
-  { head: "Profit", numeric: true, cell: ({ net }) => <Money amount={net} /> },
 ]
 
-/** Which kinds of contract the profit came from. */
-export function BySeries({ series }: Pick<Statement, "series">) {
-  return (
-    <Panel
-      title="By kind of contract"
-      explain="The trades with a result, sorted by Kalshi's name for the kind of contract. The kind with the most profit comes first."
-    >
-      {series.length === 0 ? (
-        <EmptyState
-          size="small"
-          title="No trade with a result"
-          description="Pick a longer time frame to see more."
-        />
-      ) : (
-        <DataTable
-          caption="Profit by kind of contract"
-          rows={series}
-          columns={SERIES_COLUMNS}
-          keyOf={({ series: name }) => name}
-        />
-      )}
-    </Panel>
-  )
-}
+type List = "trades" | "confirms" | "payments" | "cash"
 
-type List = "trades" | "confirms" | "cash"
-
-/** The three lists of a statement: each market, each fill, and each line of the cash. */
-export function Lists({ statement }: { statement: Statement }) {
+/** The lists of a statement: each market, each fill, each payment in or out, and each line of the cash. */
+export function Lists({
+  ready: { statement, bots, money },
+}: {
+  ready: ReadyStatement
+}) {
   const { trades, confirms, ledger, manual, balances, tellsManual } = statement
   const [asked, setAsked] = React.useState<List>("trades")
-  const list = asked === "cash" && ledger === null ? "trades" : asked
+  const payments = ledger?.filter(isTransfer) ?? []
+  const list =
+    ledger === null && (asked === "cash" || asked === "payments")
+      ? "trades"
+      : asked
   const showsWho = manual && tellsManual
   return (
     <Panel
       title="Every trade"
-      explain="Trades: one line for each market, with all of its orders together. Confirmations: one line for each fill, as Kalshi reports it. Cash: every line that moved money, with the balance after it."
+      explain="Trades: one line for each market, with all of its orders together. Confirmations: one line for each fill, as Kalshi reports it. Payments: what was paid in and out, of which only completed ones are in the balance. Cash: every line that moved money, with the balance after it."
     >
       <div className="-mx-4 mb-4 overflow-x-auto px-4 md:mx-0 md:px-0">
         <Segmented<List>
@@ -307,7 +315,13 @@ export function Lists({ statement }: { statement: Statement }) {
             { value: "confirms", label: `Confirmations (${confirms.length})` },
             ...(ledger === null
               ? []
-              : [{ value: "cash" as const, label: `Cash (${ledger.length})` }]),
+              : [
+                  {
+                    value: "payments" as const,
+                    label: `Payments (${payments.length})`,
+                  },
+                  { value: "cash" as const, label: `Cash (${ledger.length})` },
+                ]),
           ]}
         />
       </div>
@@ -316,8 +330,8 @@ export function Lists({ statement }: { statement: Statement }) {
           key="trades"
           caption="Trades of the time frame, newest first"
           rows={trades}
-          columns={tradeColumns(showsWho)}
-          keyOf={({ ticker }) => ticker}
+          columns={tradeColumns(bots)}
+          keyOf={({ ticker, bot, by }) => `${ticker} ${bot} ${by}`}
           empty="No trade in this time frame"
         />
       )}
@@ -329,6 +343,16 @@ export function Lists({ statement }: { statement: Statement }) {
           columns={confirmColumns(showsWho, balances)}
           keyOf={({ id }) => id}
           empty="No fill in this time frame"
+        />
+      )}
+      {list === "payments" && (
+        <Paged
+          key="payments"
+          caption="Payments in and out, newest first"
+          rows={payments}
+          columns={paymentColumns(money === "paper")}
+          keyOf={({ kind, id }) => `${kind} ${id}`}
+          empty="No payment in this time frame"
         />
       )}
       {list === "cash" && ledger !== null && (

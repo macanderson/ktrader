@@ -2,7 +2,6 @@
  * The lists of a statement for a spreadsheet: every trade, and every line that moved cash. Plain
  * numbers in dollars without a sign for the currency, and each moment twice: New York and UTC.
  */
-import type { CashLine } from "@ktrader/core/records/statement-cash"
 import { CONTRACT, DOLLAR, PRICE_ONE } from "@ktrader/core/units"
 
 import { sideOn, tickerName } from "@/lib/records"
@@ -10,6 +9,7 @@ import { sideOn, tickerName } from "@/lib/records"
 import type { ReadyStatement } from "./api"
 import {
   byWords,
+  isTransfer,
   lineWords,
   outcomeWord,
   PAPER_MARK,
@@ -69,11 +69,6 @@ export const tradesCsv = (ready: ReadyStatement): string =>
     ]),
   ])
 
-const isPayment = (
-  line: CashLine
-): line is Exclude<CashLine, { kind: "trade" | "settlement" }> =>
-  line.kind !== "trade" && line.kind !== "settlement"
-
 /** Null for a statement without balances: it shows no amount of cash anywhere. */
 export const cashCsv = (ready: ReadyStatement): string | null =>
   ready.statement.ledger &&
@@ -87,10 +82,10 @@ export const cashCsv = (ready: ReadyStatement): string | null =>
       accountOf(ready),
       ...times(line.ts),
       ...lineWords(line),
-      isPayment(line) ? stateWords(line) : "Completed",
-      inDollars(isPayment(line) ? line.amount : Math.abs(line.cash)),
+      isTransfer(line) ? stateWords(line) : "Completed",
+      inDollars(isTransfer(line) ? line.amount : Math.abs(line.cash)),
       ...[inDollars(line.fee), inDollars(line.cash), inDollars(line.balance)],
-      isPayment(line)
+      isTransfer(line)
         ? sourceWords(line, ready.money === "paper")
         : ready.money === "paper"
           ? "ktrader"

@@ -12,7 +12,7 @@ import { contracts, fullDate, timeOfDay } from "@ktrader/ui/lib/format"
 
 import { sideOn, tickerName } from "@/lib/records"
 
-import type { ReadyStatement } from "./api"
+import type { ReadyStatement, StatementBot } from "./api"
 
 /** Noon of a day like "2026-12-30", which is the same day in New York. */
 export const noonOf = (day: string): number => Date.parse(`${day}T17:00:00Z`)
@@ -60,6 +60,21 @@ export const BY_WORDS = {
 
 export const byWords = (by: StatementTrade["by"]): string =>
   by === null ? "Not known" : BY_WORDS[by]
+
+/** Who made a trade: its strategies and its bot, or that no bot did. */
+export const makerWords = (
+  { strategies, bot, by }: StatementTrade,
+  bots: readonly StatementBot[]
+): string =>
+  [
+    ...strategies,
+    bots.find(({ id }) => id === bot)?.name ??
+      (by === "manual" ? "No bot" : byWords(by)),
+  ].join(", ")
+
+/** Every line of the cash that is no trade and no market that paid. */
+export const isTransfer = (line: CashLine): line is TransferLine =>
+  line.kind !== "trade" && line.kind !== "settlement"
 
 /** How a trade ended, in a word. */
 export function outcomeWord({ pnl, result }: StatementTrade): string {
@@ -135,20 +150,11 @@ const KIND_WORDS: Record<TransferLine["kind"], string> = {
 
 /** What a line of the cash is, and what about: ["Deposit", "Bank transfer (ACH)"]. */
 export function lineWords(line: CashLine): [what: string, detail: string] {
-  switch (line.kind) {
-    case "trade":
-      return [confirmWords(line), tickerName(line.ticker)]
-    case "settlement":
-      return [
-        line.cash === 0 ? "Market ended, nothing paid" : "Market paid",
-        tickerName(line.ticker),
-      ]
-    case "unexplained":
-      return [KIND_WORDS.unexplained, "In no list of the account"]
-    default:
-      return [
-        `${KIND_WORDS[line.kind]}${STATE_WORDS[line.state]}`,
-        METHODS[line.method] ?? line.method,
-      ]
+  if (isTransfer(line)) {
+    const [what, how] = transferWords(line)
+    return [`${what}${STATE_WORDS[line.state]}`, how]
   }
+  const name = tickerName(line.ticker)
+  if (line.kind === "trade") return [confirmWords(line), name]
+  return [line.cash === 0 ? "Market ended, nothing paid" : "Market paid", name]
 }

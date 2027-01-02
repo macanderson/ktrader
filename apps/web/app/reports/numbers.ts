@@ -8,6 +8,7 @@ import type { StatementCash } from "@ktrader/core/records/statement"
 import {
   ENOUGH_DAYS,
   type Grouping,
+  METRICS,
   type TradeCount,
 } from "@ktrader/core/records/statement-performance"
 import type { Micros } from "@ktrader/core/units"
@@ -45,6 +46,18 @@ export function timeWords(ms: number): string {
 
 /** A name, its value, and what has to be said about it. */
 export type NumberRow = readonly [name: string, value: string, note?: string]
+
+/** The lines of a statement that `METRICS` explains under another name. */
+const EXPLAINED_AS: Record<string, string> = {
+  "Trades with a result": "Trade",
+  "Average win": "Average and median win, average and median loss",
+  "Average loss": "Average and median win, average and median loss",
+  "Expectancy of a trade": "Expectancy",
+  "Expectancy of a contract": "Expectancy",
+}
+/** What a number of a statement means. Undefined for one whose name says it. */
+export const meaningOf = (name: string): string | undefined =>
+  METRICS.find(([known]) => known === (EXPLAINED_AS[name] ?? name))?.[1]
 
 /** The balance from the start of the period to its end: the lines add up to the last one. */
 export function balanceRows(

@@ -7,8 +7,6 @@
  */
 import type { Artifact, ArtifactBlock } from "@ktrader/capabilities/artifact"
 import type { Chart, ChartPane } from "@ktrader/capabilities/chart"
-import type { Statement } from "@ktrader/core/records/statement"
-import type { TransferLine } from "@ktrader/core/records/statement-cash"
 import { METRICS } from "@ktrader/core/records/statement-performance"
 import { DOLLAR } from "@ktrader/core/units"
 import {
@@ -33,9 +31,10 @@ import {
 } from "./numbers"
 import {
   accountWords,
-  byWords,
   confirmWords,
+  isTransfer,
   lineWords,
+  makerWords,
   momentOf,
   noonOf,
   outcomeWord,
@@ -66,10 +65,6 @@ const heading = (text: string, level: 1 | 2 = 1): Block => ({
   ...{ type: "heading", text, level },
 })
 const text = (said: string): Block => ({ type: "text", text: said })
-
-const isTransfer = (
-  line: NonNullable<Statement["ledger"]>[number]
-): line is TransferLine => line.kind !== "trade" && line.kind !== "settlement"
 
 /** A chart has one point for the end of each day: a line has no pixels for more. */
 const endOf = (day: string): number => noonOf(day) + 6 * 3_600_000
@@ -392,16 +387,7 @@ export function statementReport(
         ({ pnl }) => (pnl === null ? "" : signedDollars(pnl)),
       ],
       ["Result", "words", outcomeWord],
-      [
-        "Made by",
-        "words",
-        ({ strategies, bot, by }) =>
-          [
-            ...strategies,
-            ready.bots.find(({ id }) => id === bot)?.name ??
-              (by === "manual" ? "No bot" : byWords(by)),
-          ].join(", "),
-      ],
+      ["Made by", "words", (trade) => makerWords(trade, ready.bots)],
     ]),
 
     heading("Trade confirmations"),
