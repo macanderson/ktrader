@@ -4,12 +4,14 @@ import { memoryStore, type Viewer } from "@ktrader/db"
 import { renderToStaticMarkup } from "react-dom/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
+import { readSearch, type SearchSummary } from "@ktrader/live/search/summary"
 import { ALL_EXPERIMENTS } from "@/lib/lab/experiments/address"
 import {
   practiceExperiment,
   practiceExperiments,
   practiceResults,
 } from "@/lib/lab/experiments/practice"
+import { practiceSearch } from "@/lib/lab/search/practice"
 import {
   type LabStrategy,
   readLabStrategies,
@@ -20,6 +22,7 @@ import { NO_REGISTRY } from "@/server/capabilities/experiments-read"
 import { LabExperiment, LabExperiments } from "./experiments"
 import { LabPlace } from "./place"
 import { LabResults } from "./results"
+import { LabSearch } from "./search"
 import { LabStrategies, LabStrategyDetail } from "./strategies"
 
 const { place, pageReading } = vi.hoisted(() => ({
@@ -70,6 +73,7 @@ describe("the tabs", () => {
       ["/lab", "Results"],
       ["/lab/experiments", "Experiments"],
       ["/lab/experiments/sample-exit", "Experiments"],
+      ["/lab/search", "Search"],
       ["/lab/changes", "Changes"],
       ["/lab/strategies", "Strategies"],
       ["/lab/strategies/learned-odds", "Strategies"],
@@ -86,6 +90,7 @@ describe("the tabs", () => {
     expect(hrefs(at("/lab"))).toEqual([
       "/lab",
       "/lab/experiments",
+      "/lab/search",
       "/lab/changes",
       "/lab/strategies",
       "/lab/gaps",
@@ -94,6 +99,7 @@ describe("the tabs", () => {
     expect(hrefs(at("/lab", "practice="))).toEqual([
       "/lab?practice=",
       "/lab/experiments?practice=",
+      "/lab/search?practice=",
       "/lab/changes?practice=",
       "/lab/strategies?practice=",
       "/lab/gaps?practice=",
@@ -398,4 +404,42 @@ it("says that the server does not answer or is older than the page, or that the 
     told(null)
     expect(await html(page())).toContain("for the account holder only")
   }
+})
+
+describe("the search", () => {
+  const shownAs = (search: SearchSummary | null): Promise<string> => {
+    told({ search })
+    return html(LabSearch(asking()))
+  }
+  const store = memoryStore()
+
+  it("says that it is off and that nothing was tried", async () => {
+    const page = await shownAs(await readSearch(store, Date.UTC(2027, 0, 2)))
+    expect(pageReading).toHaveBeenCalledWith("labSearch", null)
+    expect(page).toContain("Off")
+    expect(page).toContain("No rule passed yet")
+  })
+
+  it("shows every tier, what passed and what it waits for", async () => {
+    const page = await shownAs(practiceSearch)
+    for (const words of [
+      "46,980",
+      "It waits for the time of the next round.",
+      "Passed the check",
+      "+0.90¢ a contract",
+      "Candidate 2.",
+      "0.18 (0.02 to 0.33)",
+      // Too few days have trades of both, and that is not the same as independent.
+      "Unknown",
+    ])
+      expect(page, words).toContain(words)
+    expect(hrefs(page)).toContain("/lab/experiments/sample-search-3")
+  })
+
+  it("says why it cannot run, and when nothing could be read", async () => {
+    expect(
+      await shownAs({ ...practiceSearch, problem: "It has no plan." })
+    ).toContain("It has no plan.")
+    expect(await shownAs(null)).toContain("could not be read")
+  })
 })

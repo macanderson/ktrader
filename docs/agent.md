@@ -481,13 +481,14 @@ the sealed weeks:
 | `/lab`                  | `lab_overview`     | `overviewOf`      |
 | `/lab/experiments`      | `experiments_list` | `experimentsPage` |
 | `/lab/experiments/<id>` | `experiment_read`  | `experimentWith`  |
+| `/lab/search`           | `search_read`      | `readSearch`      |
 | `/lab/changes`          | `changes_list`     | `readChangeLog`   |
 | `/lab/gaps`             | `gap_scan_read`    | `gapScanOf`       |
 
 `/lab/gaps` shows the gap scanner, which trades on paper alone, and `gap_scan_switch` switches it on and off
 (docs/gap-scan.md). `system_health` tells under `jobs.gapScan` whether it does what its switch says.
 
-`lib/lab/experiments/load.ts` calls them for the pages, and `lib/lab/gaps/load.ts` for the last one. `?practice` shows made-up data
+`lib/lab/experiments/load.ts`, `lib/lab/search/load.ts` and `lib/lab/gaps/load.ts` call them for the pages. `?practice` shows made-up data
 (`lib/lab/experiments/practice.ts`). The addresses below `/research` lead here for good (`next.config.ts`).
 
 **Why, and what was expected.** An agent gives `reason` and `expected` with every change to a bot, a

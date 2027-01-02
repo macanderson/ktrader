@@ -202,6 +202,10 @@ const READERS: Readonly<
     uses: ["scoresDocument", "setScoresDocument"],
     seal: "sealed",
   },
+  "packages/live/src/search/days.ts": {
+    uses: ["loadWholeDataset"],
+    seal: "sealed",
+  },
   "packages/live/src/track.ts": {
     uses: ["store.list", "trackDocument"],
     seal: "sealed",

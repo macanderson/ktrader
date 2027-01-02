@@ -39,6 +39,7 @@ import {
 import { bot } from "./bot-input"
 import { chartInput, coin } from "./chart"
 import { researchCapabilities } from "./research"
+import { searchCapabilities } from "./search"
 import {
   experimentData,
   experimentImport,
@@ -1035,6 +1036,7 @@ export const CAPABILITIES = {
   }),
   /* Plans, readings, steps and runs of experiments, and the strategies with their versions */
   ...researchCapabilities,
+  ...searchCapabilities,
 
   /* The bots */
   trading_overview: capability({
@@ -2007,6 +2009,7 @@ export const CAPABILITIES = {
         "candidates",
         "shepherd",
         "underlying-values",
+        "search",
       ]),
     }),
   }),

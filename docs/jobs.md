@@ -5,24 +5,25 @@ The logic lives in `packages/live/src/jobs`, the shepherd's in `apps/web/server/
 routes in `apps/web/app/api/cron` only check the secret, call the job, log one line and answer
 with its report.
 
-| Address                       | Runs (UTC)             | Limit | What it does                                             |
-| ----------------------------- | ---------------------- | ----- | -------------------------------------------------------- |
-| `/api/cron/minute`            | every minute           | 300 s | Learns, writes this minute's odds down, looks up results |
-| `/api/cron/news`              | every minute           | 60 s  | Headlines and scheduled dates for the News page          |
-| `/api/cron/history`           | at 7, 22, 37, 52 past  | 800 s | Adds finished days, then earlier ones, for backtests     |
-| `/api/cron/nights`            | at 2, 17, 32, 47 past  | 800 s | Learns the numbers of the price model again every night  |
-| `/api/cron/archive`           | at 13, 28, 43, 58 past | 800 s | Saves finished days of all crypto markets, and tidies up |
-| `/api/cron/record`            | every 5 minutes        | 800 s | One shift of the recorder: 11 minutes of order books     |
-| `/api/cron/pack`              | at 10 past every hour  | 800 s | Joins the shifts' parts into hourly files, in two stores |
-| `/api/cron/repair`            | at 16 past every hour  | 120 s | Finds contracts without a result, packs old days         |
-| `/api/cron/books`             | at 18 past every hour  | 800 s | Compares each finished day of all bots with Kalshi       |
-| `/api/cron/scores`            | at 27 and 57 past      | 800 s | Tests every strategy, and our setups, on the saved days  |
-| `/api/cron/track`             | at 31 past every hour  | 120 s | Writes down how each strategy does against its test      |
-| `/api/cron/bot-records`       | at 33 past every hour  | 300 s | Copies what the bots write down for the lake             |
-| `/api/cron/watch`             | at 4 and 34 past       | 800 s | Gives the signs of the watch the bots' rounds and days   |
-| `/api/cron/candidates`        | at 19 and 49 past      | 800 s | Judges the candidate rules on the days saved since       |
-| `/api/cron/shepherd`          | at 9, 24, 39, 54 past  | 800 s | Wakes the shepherd once a day and at every alarm         |
-| `/api/cron/underlying-values` | at 26 and 56 past      | 800 s | Saves the prices of Kalshi's other underlyings           |
+| Address                       | Runs (UTC)             | Limit | What it does                                              |
+| ----------------------------- | ---------------------- | ----- | --------------------------------------------------------- |
+| `/api/cron/minute`            | every minute           | 300 s | Learns, writes this minute's odds down, looks up results  |
+| `/api/cron/news`              | every minute           | 60 s  | Headlines and scheduled dates for the News page           |
+| `/api/cron/history`           | at 7, 22, 37, 52 past  | 800 s | Adds finished days, then earlier ones, for backtests      |
+| `/api/cron/nights`            | at 2, 17, 32, 47 past  | 800 s | Learns the numbers of the price model again every night   |
+| `/api/cron/archive`           | at 13, 28, 43, 58 past | 800 s | Saves finished days of all crypto markets, and tidies up  |
+| `/api/cron/record`            | every 5 minutes        | 800 s | One shift of the recorder: 11 minutes of order books      |
+| `/api/cron/pack`              | at 10 past every hour  | 800 s | Joins the shifts' parts into hourly files, in two stores  |
+| `/api/cron/repair`            | at 16 past every hour  | 120 s | Finds contracts without a result, packs old days          |
+| `/api/cron/books`             | at 18 past every hour  | 800 s | Compares each finished day of all bots with Kalshi        |
+| `/api/cron/scores`            | at 27 and 57 past      | 800 s | Tests every strategy, and our setups, on the saved days   |
+| `/api/cron/track`             | at 31 past every hour  | 120 s | Writes down how each strategy does against its test       |
+| `/api/cron/bot-records`       | at 33 past every hour  | 300 s | Copies what the bots write down for the lake              |
+| `/api/cron/watch`             | at 4 and 34 past       | 800 s | Gives the signs of the watch the bots' rounds and days    |
+| `/api/cron/candidates`        | at 19 and 49 past      | 800 s | Judges the candidate rules on the days saved since        |
+| `/api/cron/search`            | at 12 and 42 past      | 800 s | Searches the saved days for new strategies, when it is on |
+| `/api/cron/shepherd`          | at 9, 24, 39, 54 past  | 800 s | Wakes the shepherd once a day and at every alarm          |
+| `/api/cron/underlying-values` | at 26 and 56 past      | 800 s | Saves the prices of Kalshi's other underlyings            |
 
 The schedules are in `apps/web/jobs.json` and the limits in `apps/web/vercel.json`. A test
 (`apps/web/app/api/cron/vercel.test.ts`) fails when these files and the routes disagree.
@@ -72,6 +73,7 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
   | scores            | something went wrong before a single strategy or setup was tested                                |
   | watch             | a sign could not be fed, also when others were                                                   |
   | candidates        | the candidates or the saved days could not be read, or a day has waited too long for a part      |
+  | search            | its state or the saved days could not be read, or a round could not be registered                |
   | underlying-values | something went wrong and not one chart with prices came                                          |
 
   Something smaller that went wrong is in `problems` or `problem`, and the answer
@@ -596,6 +598,20 @@ history job has saved since the sign's last one, oldest first, and writes the si
   goes on from there. A day that the new list does not name is then taken as a day without
   a market: the sign loses what that day would have told it, and nothing else.
 
+## The search job
+
+`runSearch` in `packages/live/src/search/loop.ts`. It is off until `search_set` turns it on. Then
+it scores rules on saved days, one round a day, sends the best through the tiers and writes the few
+that are left into the list of candidates. `docs/search.md` says how, what each tier asks and how
+luck is counted. It asks Kalshi for nothing, changes nothing that a bot reads and starts no bot.
+
+- **A round goes on where it stopped.** Its state is saved every 30 seconds with everything that
+  it counts, so a run that dies costs half a minute and no rule is counted twice.
+- **It never takes a whole core for long.** It works in short steps and rests as long as each took,
+  and it stops for the UTC day after `minutesADay` of computing.
+- **A state that cannot be read stops it.** It never begins again from nothing: the count of all
+  tries would be lost, and with it the bar.
+
 ## The candidates job
 
 `runCandidates` in `jobs/candidates.ts`. It replays every rule of the list of candidates
@@ -1021,7 +1037,7 @@ interface JobsHealth {
 
 - A job is late when no run of it has ended well for 10 minutes (minute), 15 minutes
   (news), 30 minutes (record), an hour (history), two and a half hours (pack) or three
-  hours (archive, books, bot-records, candidates, nights, repair, scores, shepherd, track, underlying-values, watch). Kalshi's weekly maintenance takes two hours. No odds can be
+  hours (archive, books, bot-records, candidates, nights, repair, scores, search, shepherd, track, underlying-values, watch). Kalshi's weekly maintenance takes two hours. No odds can be
   written down in it, so the minute job is late then.
 - It is also late when its runs end well and its work falls behind all the same:
   learning by more than six hours, the journal's copy by more than one, finished days
@@ -1150,6 +1166,11 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `watch/candidates.json`                     | `candidate_write`        | `{ entries }`: the list of candidate rules (`CandidateEntry`). Only added to                                                                     |
 | `watch/candidate-tests.json`                | candidates               | `CandidateTestsRecord`: the test of each candidate, the day up to which they are judged, and the days on which a series was left out             |
 | `jobs/leases/candidates.json`               | candidates               | `{ holder, until }`: which run judges the candidates right now                                                                                   |
+| `search/settings.json`                      | `search_set`             | `SearchSettings`: whether the search is on, how much it computes, its plan and the proof that it may run                                         |
+| `search/state.json`                         | search                   | `SearchState`: the round under way, all counts so far, the survivors and the newest 200 rounds. Never delete it: the bar rests on it             |
+| `search/scored/<part>.json`                 | search                   | The hash of every rule that was ever scored. Each part is written once                                                                           |
+| `search/tracks/<round>.json`                | search                   | `StoredTrack`: by day and window, what the rules did that got a place in a round                                                                 |
+| `jobs/leases/search.json`                   | search                   | `{ holder, until }`: which run searches right now                                                                                                |
 | `agent/<userId>/shepherd/state.json`        | shepherd                 | `ShepherdState`: the reasons that are over, the wake that is open, and why the last one ended badly                                              |
 | `agent/<userId>/shepherd/wakes/<name>.json` | shepherd                 | `ShepherdWake`: why it woke, what it knew and asked, its report and its cost. The newest name comes first. Never removed                         |
 | `jobs/leases/shepherd.json`                 | shepherd                 | `{ holder, until }`: which run is awake right now                                                                                                |
