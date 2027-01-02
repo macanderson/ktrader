@@ -1750,17 +1750,15 @@ account. Nothing in this repository asks Kalshi to pay money out.
 - **When nobody knows what came of it**, the live log says so at once, and the page after a minute: Kalshi
   answered a move with an error of its own or not at all, has had a transfer on its way for more than a minute,
   or does not give out its lists. The bot asks for the same move again, and after an hour for a new one.
-- **What somebody else moved to another exchange stays there for a day**: to pay it out, or for a trade by hand.
-  After that it is cash like any other. The ids of the bot's moves begin with "ktrd" in hexadecimal, so every
-  other transfer in the list is somebody else's. The first look goes back one day too.
+- **All of it, whoever moved it away** (the owner's decision of 2 January 2027: the bot leaves no cash alone).
+  Only the exchange where another bot of the account trades keeps its cash. The ids of the bot's moves begin
+  with "ktrd" in hexadecimal, so the list tells them from everybody else's.
 - **Kalshi moves cash by itself as well.** For an order that a person places in its app or on its page it
   [moves what is missing](https://docs.kalshi.com/getting_started/exchange_sharding) to the exchange of that
   market, from the bot's exchange too. What the order does not use, as after a bid that was canceled, stays
-  there. Kalshi's list does not say who asked for a transfer, so this cash stays for a day like the rest.
-  A person who needs it sooner moves it back on Kalshi's page.
+  there until the bot brings it back, within half a minute.
 - **Kalshi's automatic rebalancing** is off until somebody switches it on. It then moves cash every 10 seconds to
-  the shares that were set there, away from the bot's exchange too. The bot does not work against it: use one of
-  the two.
+  the shares that were set there, away from the bot's exchange too. The bot brings it back each time, so leave it off.
 - **The setting** is "Use the cash in every part of the account" on the Bot page, `moveCash` in the money
   settings, and `movesCash` for `bot_set_money`. It is on until somebody switches it off.
 - **The key** needs the scope `write` or `write::transfer`. With `write::trade` alone Kalshi refuses, and the

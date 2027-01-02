@@ -3622,12 +3622,7 @@ export class Trader {
     if (bringsTo === shardOf(saved)) return null
     if (bringsTo !== null)
       return `Another of your bots brings cash that is free to ${exchangeName(bringsTo)}, where it trades.`
-    return this.moves.stuckWords(
-      saved.cashMoves ?? NO_MOVES,
-      shardOf(saved),
-      now,
-      shards
-    )
+    return this.moves.stuckWords(saved.cashMoves ?? NO_MOVES, now, shards)
   }
 
   /**
@@ -3638,11 +3633,7 @@ export class Trader {
   private coming(books: Books, now: number): Micros {
     if (this.peers.isSharing) return 0
     return this.venue?.gateway.cashMover && this.cashStuck(books, now) === null
-      ? this.moves.coming(
-          books.cashMoves ?? NO_MOVES,
-          shardOf(books),
-          books.account.cash
-        )
+      ? this.moves.coming(books.cashMoves ?? NO_MOVES, books.account.cash)
       : 0
   }
 
@@ -5608,10 +5599,7 @@ export class Trader {
     now: number
   ): Pick<BotStatusDetails, "cashElsewhere" | "movesCash" | "cashStuck"> {
     const isReal = this.options.viewer.side === "real"
-    const cash = this.moves.elsewhere(
-      saved.cashMoves ?? NO_MOVES,
-      shardOf(saved)
-    )
+    const cash = this.moves.elsewhere(saved.cashMoves ?? NO_MOVES)
     const stuck = isReal && cash > 0 ? this.cashStuck(saved, now) : null
     return {
       ...(isReal && { movesCash: this.canMoveCash }),
