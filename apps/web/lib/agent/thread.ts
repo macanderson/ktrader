@@ -16,6 +16,7 @@ import {
   type ToolStep,
 } from "./conversation"
 import type { Picked } from "./provider"
+import type { QueueShown } from "./queue"
 
 export type Item =
   | { kind: "user" | "event" | "problem"; text: string }
@@ -37,6 +38,10 @@ export interface Thread {
   running?: string
   /** A message that the server has not confirmed. */
   pending?: Pending
+  /** The messages that wait for the end of the answer, as the server has them. */
+  queue?: QueueShown
+  /** Those on their way into the queue, in order. */
+  outbox?: Pending[]
   /** Nobody chose this one: the page shows the newest conversation of the account in its place. */
   isFresh?: boolean
 }
@@ -47,6 +52,8 @@ export interface Pending {
   text: string
   /** Why it did not arrive. Missing while it is on its way. */
   problem?: string
+  /** What `MessageAsked` says. */
+  when?: "queued" | "now"
 }
 
 /** An answer runs, or a message is on its way. */
@@ -55,6 +62,29 @@ export const isAnswering = ({ running, pending }: Thread): boolean =>
   (pending !== undefined && pending.problem === undefined)
 
 export const START: Place = { turn: 0, parts: 0 }
+
+/** With what the server says of the queue, unless this page knows of something newer. */
+export function withQueue(thread: Thread, queue: QueueShown | null): Thread {
+  if (!queue || (thread.queue && thread.queue.rev >= queue.rev)) return thread
+  const { rev, held, items } = queue
+  const waiting = new Set(items.map(({ id }) => id))
+  return withoutSent({ ...thread, queue: { rev, held, items } }, (id) =>
+    waiting.has(id)
+  )
+}
+
+/** Without the messages that are not on their way any more. */
+export function withoutSent(
+  { outbox, pending, ...rest }: Thread,
+  isThere: (id: string) => boolean
+): Thread {
+  const left = outbox?.filter(({ id }) => !isThere(id)) ?? []
+  return {
+    ...rest,
+    ...(left.length > 0 && { outbox: left }),
+    ...(pending && !isThere(pending.id) && { pending }),
+  }
+}
 
 const add = (thread: Thread, ...items: Item[]): Thread => ({
   ...thread,
@@ -85,15 +115,28 @@ export function receive(thread: Thread, sent: ChatSent): Thread {
         items: sent.before.map(({ role, text }) => ({ kind: role, text })),
         place: START,
         ...(thread.picked && { picked: thread.picked }),
-        ...(thread.pending &&
-          thread.id === sent.id && { pending: thread.pending }),
+        ...(thread.id === sent.id && {
+          ...(thread.pending && { pending: thread.pending }),
+          ...(thread.outbox && { outbox: thread.outbox }),
+        }),
       }
+    case "queue":
+      return withQueue(thread, sent)
     case "asked": {
-      const { pending, ...rest } = ask(thread, sent.text)
+      const { queue, ...rest } = withoutSent(
+        ask(thread, sent.text),
+        (id) => id === sent.id
+      )
       return {
         ...rest,
         running: sent.id,
-        ...(pending && pending.id !== sent.id && { pending }),
+        // It left the queue, also when the newest list is still on its way.
+        ...(queue && {
+          queue: {
+            ...queue,
+            items: queue.items.filter(({ id }) => id !== sent.id),
+          },
+        }),
       }
     }
     case "notice":
@@ -273,9 +316,9 @@ export const historyOf = ({ items }: Thread): Said[] =>
 export function parseThread(text: string | null): Thread | null {
   if (text === null) return null
   try {
-    const { id, items, picked, place, running, pending, isFresh } = JSON.parse(
-      text
-    ) as Partial<Thread>
+    const saved = JSON.parse(text) as Partial<Thread>
+    const { id, items, picked, place, running, pending, isFresh } = saved
+    const { queue, outbox } = saved
     if (typeof id !== "string" || id === "" || !Array.isArray(items))
       return null
     const read =
@@ -287,6 +330,8 @@ export function parseThread(text: string | null): Thread | null {
       ...(read && { place: read }),
       ...(read && typeof running === "string" && { running }),
       ...(pending && { pending }),
+      ...(queue && Array.isArray(queue.items) && { queue }),
+      ...(Array.isArray(outbox) && { outbox }),
       ...(isFresh && { isFresh }),
     }
     // What still runs on the server is not over.

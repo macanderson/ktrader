@@ -18,12 +18,12 @@ import { botStatus, OWNER, type TestTools, testTools } from "../testing/tools"
 
 import { type Answer, type AnswerKey, chatsOf } from "./chats"
 import { followChat } from "./follow"
+import { RESUME_WITHIN_MS } from "./queue"
 import { eventLine } from "./turn"
 import {
   FROM_OUTSIDE,
   LEASE_MS,
   MOST_RUNS,
-  RESUME_WITHIN_MS,
   runAnswer,
   type Runner,
 } from "./run"

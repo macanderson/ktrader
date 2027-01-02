@@ -7,9 +7,11 @@
  * Vercel ends a request that it passes on after 120 seconds of silence.
  */
 import type { ChatSent, Place } from "../../lib/agent/conversation"
+import { isDue } from "../../lib/agent/queue"
 import { logError } from "../log"
 
 import type { AnswerKey, Chat, Chats } from "./chats"
+import { queueOf, queueShown } from "./queue"
 import { isFree } from "./run"
 import { eventLine } from "./turn"
 import { listen } from "./wake"
@@ -54,6 +56,8 @@ export function followChat({
       const beat = setInterval(() => send({ type: "here" }), STILL_HERE_MS)
       const end = setTimeout(() => gone.abort(), lifetimeMs)
       const ear = listen(chats.wakeName(opened.id))
+      // Each part of an answer wakes the first one. Only this one is worth reading the queue again.
+      const queueEar = listen(chats.queueName(opened.id))
 
       const follow = async (): Promise<void> => {
         let chat = opened
@@ -64,13 +68,33 @@ export function followChat({
           isCaughtUp = true
           await ear.wait(ms, signal)
         }
+        let readTs = now()
+        const readChat = async (): Promise<void> => {
+          queueEar.takeWoken()
+          readTs = now()
+          chat = (await chats.loadChat(chat.id)) ?? chat
+        }
+        let rev: number | null = null
+        /** Before the message that left it, so that no page shows that one twice. */
+        const sendQueue = (): void => {
+          const queue = queueShown(chat)
+          if (!queue || queue.rev === rev) return
+          rev = queue.rev
+          send({ type: "queue", ...queue })
+        }
         if (from === null)
           send({ type: "chat", id: chat.id, before: chat.before })
         while (!signal.aborted) {
+          sendQueue()
           const asked = chat.turns[turn]
           if (!asked) {
             await rest(LOOK_IDLE_MS)
-            if (!signal.aborted) chat = (await chats.loadChat(chat.id)) ?? chat
+            if (signal.aborted) return
+            await readChat()
+            const last = chat.turns.at(-1)
+            // Whoever worked on the last answer died before the next message began.
+            if (last && !chat.turns[turn] && isDue(queueOf(chat)))
+              revive({ chat: chat.id, turn: last.id })
             continue
           }
           if (parts === 0) {
@@ -89,10 +113,14 @@ export function followChat({
           if (value && value.state !== "running") {
             turn++
             parts = 0
+            // The next message may have begun.
+            if (!chat.turns[turn]) await readChat()
             continue
           }
           if (isFree(value, now())) revive(key)
           await rest(LOOK_MS)
+          if (queueEar.takeWoken() || now() - readTs > LOOK_IDLE_MS)
+            await readChat()
         }
       }
       void follow()
@@ -102,6 +130,7 @@ export function followChat({
           clearInterval(beat)
           clearTimeout(end)
           ear.close()
+          queueEar.close()
           try {
             controller.close()
           } catch {

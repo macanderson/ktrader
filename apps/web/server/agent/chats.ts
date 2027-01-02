@@ -7,7 +7,7 @@
  *
  * | Below `agent/<tenant>/` | |
  * |---|---|
- * | `chats/<chat>.json` | `Chat`: the messages, in order |
+ * | `chats/<chat>.json` | `Chat`: the messages, in order, and those that wait (`queue.ts`) |
  * | `chats/<chat>/<turn>.json` | `Answer`: one answer as far as it got |
  * | `running/<chat>/<turn>.json` | There while that answer is not over, for `startSweeping` in `deployed.ts` |
  * | `latest-chat.json` | The conversation that the last message went to |
@@ -32,7 +32,24 @@ import {
   type Said,
   type TurnSent,
 } from "../../lib/agent/conversation"
+import {
+  type MessageTaken,
+  type QueueShown,
+  type QueueStep,
+  stepped,
+} from "../../lib/agent/queue"
 
+import {
+  heldAfter,
+  heldWith,
+  MOST_QUEUED,
+  type Queue,
+  queueOf,
+  queueShown,
+  withFirstBegun,
+  withMessage,
+  withQueue,
+} from "./queue"
 import { wake } from "./wake"
 
 export interface ChatTurn {
@@ -51,6 +68,8 @@ export interface Chat {
   /** What was said before conversations were kept here, as the browser had it. */
   before: Said[]
   turns: ChatTurn[]
+  /** Missing until a message had to wait. */
+  queue?: Queue
 }
 
 export interface Call {
@@ -126,8 +145,27 @@ const parseLatest = (saved: unknown): Latest | null =>
     : null
 
 export type Begun =
-  /** `isNew` is false for a message that had arrived before. */
-  { ok: true; isNew: boolean } | { ok: false; why: "busy" }
+  | (Omit<MessageTaken, "conversation" | "turn"> & {
+      ok: true
+      /** False for a message that had arrived before. */
+      isNew: boolean
+      /** The answer to work on now, which somebody may already do. */
+      work: AnswerKey | null
+    })
+  | { ok: false; why: "full" }
+
+export type Arranged =
+  | { ok: true; queue: QueueShown | null; work: AnswerKey | null }
+  /** `sent`: its answer has begun. `gone`: it was removed on another page. */
+  | { ok: false; why: "sent" | "gone" }
+
+interface Updated {
+  chat: Chat | null
+  /** The answer that runs, or the one of the message that has just begun. */
+  work: AnswerKey | null
+  /** That one ran before. */
+  isBusy: boolean
+}
 
 export type Chats = ReturnType<typeof chatsOf>
 
@@ -172,6 +210,77 @@ export function chatsOf(store: DocumentStore, viewer: Viewer) {
   const loadAnswer = (key: AnswerKey): Promise<Loaded<Answer>> =>
     answerAt(key).load(store)
 
+  /** Writes down that an answer has to stop. */
+  async function stopAnswer(key: AnswerKey, now: number): Promise<void> {
+    await updateDocument(store, answerAt(key), (answer) => {
+      if (answer && (answer.state !== "running" || answer.stop)) return null
+      return { ...(answer ?? emptyAnswer(now)), stop: true }
+    })
+    wake(stopName(key))
+  }
+
+  const emptyAnswer = (now: number): Answer => ({
+    owner,
+    state: "running",
+    run: null,
+    runs: 0,
+    aliveTs: now,
+    stop: false,
+    mustLook: false,
+    events: [],
+    calls: [],
+    spentUsd: 0,
+    costUsd: 0,
+  })
+  const wakeName = (chat: string): string => `chat:${owner}/${chat}`
+  const queueName = (chat: string): string => `queue:${owner}/${chat}`
+  const stopName = ({ chat, turn }: AnswerKey): string =>
+    `stop:${owner}/${chat}/${turn}`
+
+  /**
+   * The one way in which a conversation changes. `step` answers what it is then, or the same one to
+   * leave it. When no answer runs, the first message of the queue that may go out begins in the
+   * same write. So of two at the same time only one begins it, and the other one sees that.
+   */
+  async function update(
+    id: string,
+    now: number,
+    step: (chat: Chat | null, isBusy: boolean) => Chat | null
+  ): Promise<Updated> {
+    const document = chatAt(id)
+    for (;;) {
+      const { value, etag } = await document.load(store)
+      const turn = value?.turns.at(-1)?.id
+      const last =
+        turn === undefined ? null : (await loadAnswer({ chat: id, turn })).value
+      const isBusy =
+        turn !== undefined && (last?.state ?? "running") === "running"
+      const found =
+        value && last && !isBusy ? heldAfter(value, last, now) : value
+      let next = step(found, isBusy)
+      if (next && !isBusy && next.turns.length === (value?.turns.length ?? 0))
+        next = withFirstBegun(next, now)
+      if (next === null || next === value)
+        return {
+          chat: value,
+          work: isBusy && turn !== undefined ? { chat: id, turn } : null,
+          isBusy,
+        }
+      if ((await document.replace(store, next, etag)) === null) continue
+      const newest = next.turns.at(-1)?.id
+      const work = newest === undefined ? null : { chat: id, turn: newest }
+      const isBegun = newest !== turn
+      if (work && isBegun) {
+        // Without it the answer is still found by whoever follows or sends again.
+        await store.write(markerOf(work), "{}")
+        await latest.save(store, { owner, chat: id })
+      }
+      wake(queueName(id))
+      wake(wakeName(id))
+      return { chat: next, work: isBusy || isBegun ? work : null, isBusy }
+    }
+  }
+
   return {
     owner,
     loadChat,
@@ -179,10 +288,8 @@ export function chatsOf(store: DocumentStore, viewer: Viewer) {
     latestChat: async (): Promise<string | null> =>
       (await latest.load(store)).value?.chat ?? null,
 
-    /** What `wake.ts` calls this conversation. */
-    wakeName: (chat: string): string => `chat:${owner}/${chat}`,
-    stopName: ({ chat, turn }: AnswerKey): string =>
-      `stop:${owner}/${chat}/${turn}`,
+    /** What `wake.ts` calls this conversation, the messages that wait in it, and Stop. */
+    ...{ wakeName, queueName, stopName },
 
     /** Saves while the saved version is `etag`. Null when somebody else was first. */
     replaceAnswer: (
@@ -192,71 +299,120 @@ export function chatsOf(store: DocumentStore, viewer: Viewer) {
     ): Promise<string | null> => answerAt(key).replace(store, answer, etag),
 
     /**
-     * Writes a message down, once. Two messages at the same time cannot both begin an answer:
-     * each adds itself to the version of the chat in which the answer before was over.
+     * Writes a message down, once. It begins at once, or it waits while an answer runs. One that
+     * interrupts stops that answer.
      */
     async begin(asked: MessageAsked, now: number): Promise<Begun> {
-      const { conversation, id, message, history, model, effort } = asked
-      const document = chatAt(conversation)
-      const key = { chat: conversation, turn: id }
-      for (;;) {
-        const { value, etag } = await document.load(store)
-        const isNew = !value?.turns.some((turn) => turn.id === id)
-        if (isNew) {
-          const last = value?.turns.at(-1)
-          if (last) {
-            const before = await loadAnswer({
-              chat: conversation,
-              turn: last.id,
-            })
-            if ((before.value?.state ?? "running") === "running")
-              return { ok: false, why: "busy" }
+      const { conversation, id, history, when } = asked
+      const came = { isNew: false, isFull: false }
+      const { chat, work, isBusy } = await update(
+        conversation,
+        now,
+        (found, isRunning) => {
+          const before: Chat = found ?? {
+            ...{ owner, id: conversation, before: history, turns: [] },
           }
-          const turn: ChatTurn = {
-            id,
-            askedTs: now,
-            message,
-            ...(model !== undefined && { model }),
-            ...(effort !== undefined && { effort }),
-          }
-          const next: Chat = value
-            ? { ...value, turns: [...value.turns, turn] }
-            : { owner, id: conversation, before: history, turns: [turn] }
-          if ((await document.replace(store, next, etag)) === null) continue
-          // Without it the answer is still found by whoever follows or sends again.
-          await store.write(markerOf(key), "{}")
-          await latest.save(store, { owner, chat: conversation })
-          wake(this.wakeName(conversation))
+          const { items, held, removed } = queueOf(before)
+          came.isNew =
+            !before.turns.some((turn) => turn.id === id) &&
+            !items.some((item) => item.id === id) &&
+            !removed.includes(id)
+          came.isFull = came.isNew && items.length >= MOST_QUEUED
+          if (came.isFull) return found
+          if (came.isNew) return withMessage(before, asked, isRunning, now)
+          return when === "now" &&
+            items.some((item) => item.id === id && !item.isNow)
+            ? withQueue(before, stepped({ held, items }, { kind: "now", id }))
+            : found
         }
-        return { ok: true, isNew }
+      )
+      if (came.isFull || !chat) return { ok: false, why: "full" }
+      const isQueued = queueOf(chat).items.some((item) => item.id === id)
+      if (isQueued && when === "now" && isBusy && work)
+        await stopAnswer(work, now)
+      return {
+        ok: true,
+        isNew: came.isNew,
+        work,
+        state: isQueued
+          ? "queued"
+          : chat.turns.some((turn) => turn.id === id)
+            ? "begun"
+            : "removed",
+        queue: queueShown(chat),
       }
     },
 
-    /** Writes down that an answer has to stop. False when there is no such answer. */
+    /** Changes the messages that wait. The same step twice is one. */
+    async arrange(
+      conversation: string,
+      step: QueueStep,
+      now: number
+    ): Promise<Arranged> {
+      const came = {
+        why: null as "sent" | "gone" | null,
+        isThere: false,
+      }
+      const { chat, work, isBusy } = await update(
+        conversation,
+        now,
+        (found) => {
+          came.why = found ? null : "gone"
+          if (!found) return null
+          const { items, held, removed } = queueOf(found)
+          if (step.kind !== "resume") {
+            const { id } = step
+            came.isThere = items.some((item) => item.id === id)
+            if (!came.isThere) {
+              const isSent = found.turns.some((turn) => turn.id === id)
+              // What was wanted is so already.
+              const isDone =
+                step.kind === "now" ? isSent : step.kind === "remove" && !isSent
+              came.why = isDone ? null : isSent ? "sent" : "gone"
+              // It can still arrive, when the page gave up on it.
+              return step.kind === "remove" && !isSent && !removed.includes(id)
+                ? withQueue(found, { removed: [...removed, id] })
+                : found
+            }
+          }
+          const next = stepped({ held, items }, step)
+          // A message that the owner has just touched is not late.
+          const touched =
+            step.kind === "now" || step.kind === "save"
+              ? next.items.map((item) =>
+                  item.id === step.id ? { ...item, askedTs: now } : item
+                )
+              : next.items
+          return withQueue(found, {
+            held: next.held,
+            items: touched,
+            ...(step.kind === "remove" && { removed: [...removed, step.id] }),
+          })
+        }
+      )
+      if (came.why !== null) return { ok: false, why: came.why }
+      if (step.kind === "now" && came.isThere && isBusy && work)
+        await stopAnswer(work, now)
+      return { ok: true, queue: chat && queueShown(chat), work }
+    },
+
+    /**
+     * Writes down that an answer has to stop. What waits is held first, so nothing goes out when it
+     * ends. False when there is no such answer.
+     */
     async askToStop(key: AnswerKey, now: number): Promise<boolean> {
       const chat = await loadChat(key.chat)
       if (!chat?.turns.some(({ id }) => id === key.turn)) return false
-      await updateDocument(store, answerAt(key), (answer) => {
-        if (answer && (answer.state !== "running" || answer.stop)) return null
-        return { ...(answer ?? this.emptyAnswer(now)), stop: true }
-      })
-      wake(this.stopName(key))
+      await update(key.chat, now, (found) => found && heldWith(found, "stop"))
+      await stopAnswer(key, now)
       return true
     },
 
-    emptyAnswer: (now: number): Answer => ({
-      owner,
-      state: "running",
-      run: null,
-      runs: 0,
-      aliveTs: now,
-      stop: false,
-      mustLook: false,
-      events: [],
-      calls: [],
-      spentUsd: 0,
-      costUsd: 0,
-    }),
+    /** An answer is over: begins the next message, if one may go out. Answers what there is to work on. */
+    settle: async (chat: string, now: number): Promise<AnswerKey | null> =>
+      (await update(chat, now, (found) => found)).work,
+
+    emptyAnswer,
 
     /** Every answer that is not over, as far as the markers know. */
     async listRunning(): Promise<AnswerKey[]> {

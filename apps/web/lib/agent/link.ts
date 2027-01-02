@@ -14,7 +14,17 @@ import {
 } from "./conversation"
 import { AgentProblem, post, wordsOf } from "./client"
 import type { Picked } from "./provider"
-import { arrive, historyOf, isAnswering, START, type Thread } from "./thread"
+import { type MessageTaken, type QueueStep, stepped } from "./queue"
+import {
+  arrive,
+  historyOf,
+  isAnswering,
+  type Pending,
+  START,
+  type Thread,
+  withoutSent,
+  withQueue,
+} from "./thread"
 
 /** The server says something every 15 seconds. After this long without a word it is gone. */
 const SILENT_MS = 40_000
@@ -28,6 +38,11 @@ const UPDATING =
   "ktrader's server is being updated. Try again in a few minutes."
 const NOT_SURE =
   "The connection broke off before the server confirmed this message."
+const AFTER_ANOTHER = "This one waits for the message before it."
+
+/** A page that was loaded again in the middle of sending cannot know whether it arrived. */
+const inDoubt = (one: Pending): Pending =>
+  one.problem === undefined ? { ...one, problem: NOT_SURE } : one
 
 export interface Seen {
   thread: Thread
@@ -35,6 +50,8 @@ export interface Seen {
   isCutOff: boolean
   /** Why Stop did not work. */
   stopProblem: string | null
+  /** Why a change of the messages that wait did not work. */
+  queueProblem: string | null
 }
 
 export interface LinkParts {
@@ -78,14 +95,15 @@ export function openLink({
   newId,
   pauseMs = 500,
 }: LinkParts) {
-  // A page that was loaded again in the middle of sending cannot know whether it arrived.
   let seen: Seen = {
-    thread:
-      stored.pending && stored.pending.problem === undefined
-        ? { ...stored, pending: { ...stored.pending, problem: NOT_SURE } }
-        : stored,
+    thread: {
+      ...stored,
+      ...(stored.pending && { pending: inDoubt(stored.pending) }),
+      ...(stored.outbox && { outbox: stored.outbox.map(inDoubt) }),
+    },
     isCutOff: false,
     stopProblem: null,
+    queueProblem: null,
   }
   const hearers = new Set<() => void>()
   let life = new AbortController()
@@ -94,6 +112,11 @@ export function openLink({
   let isNudged = false
   let go = (): void => undefined
   let sending: Promise<void> = Promise.resolve()
+  let arranging: Promise<unknown> = Promise.resolve()
+  /** The answer for which Stop was pressed here. */
+  let stopped: string | null = null
+  /** Counts Stop, "Send now" and "Resume": a later one ends the tries of an earlier one. */
+  let orders = 0
 
   const show = (next: Partial<Seen>): void => {
     seen = { ...seen, ...next }
@@ -191,50 +214,90 @@ export function openLink({
     }
   }
 
-  /** Brings `pending` to the server. Sent again with the same id, it is still one message. */
-  async function deliver(): Promise<void> {
-    const { id: conversation, pending, picked, place } = seen.thread
-    if (!pending) return
-    const { id, text } = pending
-    const { isFresh, ...chosen } = seen.thread
-    show({
-      thread: { ...chosen, pending: { id, text } },
-      stopProblem: null,
+  /** A message on its way. */
+  const sentOf = (id: string): Pending | undefined =>
+    [seen.thread.pending, ...(seen.thread.outbox ?? [])].find(
+      (one) => one?.id === id
+    )
+  function setSent(next: Pending): void {
+    const { pending, outbox } = seen.thread
+    change({
+      ...(pending?.id === next.id && { pending: next }),
+      ...(outbox && {
+        outbox: outbox.map((one) => (one.id === next.id ? next : one)),
+      }),
     })
+  }
+
+  /** What the server said to message `id`: it waits, or its answer comes with what this page follows. */
+  function take(id: string, taken: Partial<MessageTaken> | null): void {
+    const isNew = !seen.thread.place
+    // What this page shows of the conversation stays, and the server adds to it.
+    let thread = withQueue(
+      { ...seen.thread, place: seen.thread.place ?? START },
+      taken?.queue ?? null
+    )
+    const waits = taken?.state === "queued" || taken?.state === "removed"
+    const begun = thread.outbox?.find((one) => one.id === id)
+    if (waits || (begun && thread.pending))
+      thread = withoutSent(thread, (one) => one === id)
+    else if (begun)
+      thread = {
+        ...withoutSent(thread, (one) => one === id),
+        pending: { id, text: begun.text },
+      }
+    show({ thread })
+    if (isNew || !waits) connectAgain()
+  }
+
+  /** Brings a message to the server. Sent again with the same id, it is still one message. */
+  async function deliver(id: string): Promise<void> {
+    const { id: conversation, pending, outbox = [] } = seen.thread
+    const first = sentOf(id)
+    if (!first) return
+    const waiting = outbox.findIndex((one) => one.id === id)
+    if (
+      waiting >= 0 &&
+      [pending, ...outbox.slice(0, waiting)].some((one) => one?.problem)
+    )
+      return setSent({ ...first, problem: AFTER_ANOTHER })
+    const { problem: _, ...one } = first
+    setSent(one)
+    const { isFresh, ...chosen } = seen.thread
+    show({ thread: chosen, stopProblem: null })
     // It may be fetching the newest conversation, which must not take the place of this one now.
     if (isFresh) connectAgain()
     const isStill = (): boolean =>
-      seen.thread.id === conversation && seen.thread.pending?.id === id
+      seen.thread.id === conversation && sentOf(id) !== undefined
     const startedMs = Date.now()
     for (let tries = 0; isStill() && !life.signal.aborted; tries++)
       try {
-        await ask(
+        const { picked, place } = seen.thread
+        const when = sentOf(id)?.when
+        const answer = await ask(
           "/api/agent/message",
           outliving(
             post({
-              id,
-              conversation,
-              message: text,
+              ...{ id, conversation, message: one.text },
               history: place ? [] : historyOf(seen.thread),
+              ...(when && { when }),
               ...picked,
             } satisfies MessageAsked)
           )
         )
-        if (seen.thread.id !== conversation) return
-        // What this page shows of the conversation stays, and the server adds to it.
-        if (!seen.thread.place) change({ place: START })
-        connectAgain()
+        const taken = (await answer
+          .json()
+          .catch(() => null)) as Partial<MessageTaken> | null
+        if (seen.thread.id === conversation) take(id, taken)
         return
       } catch (error) {
         if (!isStill()) return
         const status = error instanceof AgentProblem ? error.status : null
         if (!mayPass(error) || Date.now() - startedMs > RESEND_MS) {
-          change({
-            pending: {
-              id,
-              text,
-              problem: status === 404 ? UPDATING : wordsOf(error),
-            },
+          setSent({
+            ...one,
+            ...(sentOf(id)?.when === "queued" && { when: "queued" }),
+            problem: status === 404 ? UPDATING : wordsOf(error),
           })
           go()
           return
@@ -242,7 +305,57 @@ export function openLink({
         await sleep(Math.min(pauseMs * 2 ** tries, LONGEST_PAUSE_MS))
       }
   }
-  const deliverNext = (): Promise<void> => (sending = sending.then(deliver))
+  const deliverNext = (id: string): Promise<void> =>
+    (sending = sending.then(() => deliver(id)))
+
+  /** Shows a step at once and brings it to the server. False when it was not made. */
+  async function arrange(step: QueueStep): Promise<boolean> {
+    const { id: conversation, queue } = seen.thread
+    if (step.kind === "now" || step.kind === "resume") orders++
+    const own = orders
+    // Whether the editor may open is for the server to say: the message can be on its way out.
+    if (queue && step.kind !== "edit")
+      show({
+        thread: {
+          ...seen.thread,
+          queue: { ...queue, ...stepped(queue, step) },
+        },
+        queueProblem: null,
+      })
+    for (let tries = 1; ; tries++)
+      try {
+        const answer = await ask(
+          "/api/agent/queue",
+          outliving(post({ conversation, ...step }))
+        )
+        const taken = (await answer.json()) as Partial<MessageTaken>
+        if (seen.thread.id === conversation)
+          show({
+            thread: withQueue(seen.thread, taken.queue ?? null),
+            queueProblem: null,
+          })
+        return true
+      } catch (error) {
+        if (mayPass(error) && tries < STOP_TRIES && own === orders) {
+          await sleep(pauseMs * 2 ** tries)
+          continue
+        }
+        if (seen.thread.id !== conversation) return false
+        const now = seen.thread.queue
+        // Whatever the server has takes the place of what was shown.
+        if (now) change({ queue: { ...now, rev: -1 } })
+        show({
+          queueProblem:
+            error instanceof AgentProblem &&
+            error.status === 404 &&
+            error.reason === null
+              ? UPDATING
+              : wordsOf(error),
+        })
+        connectAgain()
+        return false
+      }
+  }
 
   return {
     /** Connects, until `close`. React does this twice when it looks for mistakes. */
@@ -257,23 +370,53 @@ export function openLink({
       return () => void hearers.delete(hear)
     },
 
-    async send(text: string): Promise<void> {
+    /** Begins at once, or waits while an answer runs. `isNow` interrupts that answer. */
+    async send(text: string, isNow = false): Promise<void> {
       const message = text.trim()
-      if (message === "" || isAnswering(seen.thread)) return
-      change({ pending: { id: newId(), text: message } })
-      await deliverNext()
+      if (message === "") return
+      const one: Pending = { id: newId(), text: message }
+      const { thread } = seen
+      if (!isAnswering(thread)) change({ pending: one })
+      else {
+        // After Stop it is not one of those that wait.
+        const isStopping = thread.running === stopped
+        const when = isNow ? "now" : isStopping ? undefined : "queued"
+        change({
+          outbox: [...(thread.outbox ?? []), { ...one, ...(when && { when }) }],
+        })
+      }
+      await deliverNext(one.id)
     },
     /** The same message once more, which the server may have. */
-    async sendAgain(): Promise<void> {
-      if (seen.thread.pending?.problem !== undefined) await deliverNext()
+    async sendAgain(id = seen.thread.pending?.id): Promise<void> {
+      if (id !== undefined && sentOf(id)?.problem !== undefined)
+        await deliverNext(id)
     },
-    /** The only thing on this page that ends an answer. */
+    /** Gives up a message that did not arrive. The server may have it all the same. */
+    async drop(id: string): Promise<void> {
+      show({ thread: withoutSent(seen.thread, (one) => one === id) })
+      if (seen.thread.place) await arrange({ kind: "remove", id })
+    },
+    /** Changes the messages that wait, one step after the other. */
+    arrange(step: QueueStep): Promise<boolean> {
+      const next = arranging.then(() => arrange(step))
+      arranging = next
+      return next
+    },
+    /** Ends the answer, and nothing that waits goes out until the owner wants it. */
     async stop(): Promise<void> {
+      const own = ++orders
       // A message on its way has to arrive first, or there is nothing to stop.
       if (seen.thread.running === undefined) await sending
-      const { id: conversation, running, pending } = seen.thread
+      const { id: conversation, running, pending, outbox } = seen.thread
       const turn = running ?? pending?.id
       if (turn === undefined || pending?.problem !== undefined) return
+      stopped = turn
+      // One that was to interrupt and has not arrived waits as well.
+      if (outbox)
+        change({
+          outbox: outbox.map((one) => ({ ...one, when: "queued" as const })),
+        })
       for (let tries = 1; ; tries++)
         try {
           await ask(
@@ -282,6 +425,7 @@ export function openLink({
           )
           return show({ stopProblem: null })
         } catch (error) {
+          if (own !== orders) return
           if (!mayPass(error) || tries === STOP_TRIES)
             return show({
               stopProblem: `K Agent was not stopped. ${wordsOf(error)}`,
@@ -290,7 +434,10 @@ export function openLink({
         }
     },
     startNew(): void {
-      show({ thread: { id: newId(), items: [] }, stopProblem: null })
+      show({
+        thread: { id: newId(), items: [] },
+        ...{ stopProblem: null, queueProblem: null },
+      })
       connectAgain()
     },
     pick: (picked: Picked): void => change({ picked }),

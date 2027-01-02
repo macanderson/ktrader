@@ -31,6 +31,7 @@ import {
   chatsOf,
   type ChatTurn,
 } from "./chats"
+import { RESUME_WITHIN_MS } from "./queue"
 import { answerMessage, type CallBook, type Came, type Parts } from "./turn"
 import { listen, wake } from "./wake"
 
@@ -44,8 +45,6 @@ const GIVE_UP_MS = 30_000
 const STOP_LOOK_MS = 1_000
 /** An answer that kills its server would do so for ever. */
 export const MOST_RUNS = 5
-/** Nobody expects that a change they asked for earlier than this is made now. */
-export const RESUME_WITHIN_MS = 10 * 60_000
 /** What an answer still gets when its server has to stop. `docker stop` waits 120 seconds. */
 const GRACE_MS = 60_000
 
@@ -138,18 +137,22 @@ function closeCalls(answer: Answer): Answer {
   }
 }
 
-/** Takes the answer, or ends one that cannot go on. Null when there is nothing to do here. */
+/** Takes the answer, or ends one that cannot go on. Null when somebody else works on it. */
 async function claim(
   key: AnswerKey,
   chats: Chats,
   { tools }: Runner
-): Promise<{
-  chat: Chat
-  at: number
-  answer: Answer
-  etag: string
-  run: string
-} | null> {
+): Promise<
+  | {
+      chat: Chat
+      at: number
+      answer: Answer
+      etag: string
+      run: string
+    }
+  | "over"
+  | null
+> {
   const chat = await chats.loadChat(key.chat)
   const at = chat?.turns.findIndex(({ id }) => id === key.turn) ?? -1
   const asked = chat?.turns[at]
@@ -158,10 +161,7 @@ async function claim(
   for (;;) {
     const now = tools.now()
     const { value, etag } = await chats.loadAnswer(key)
-    if (value && value.state !== "running") {
-      await chats.notRunning(key)
-      return null
-    }
+    if (value && value.state !== "running") return "over"
     if (!isFree(value, now)) return null
     const mustLook =
       value === null || value.runs === 0
@@ -196,7 +196,8 @@ async function claim(
     const next: Answer = over
       ? {
           ...open,
-          aliveTs: now,
+          // It ended when its server did, and what waits behind it can be late for that.
+          aliveTs: lastTs,
           state: over.state,
           events: [...open.events, ...over.events],
         }
@@ -204,9 +205,7 @@ async function claim(
     const saved = await chats.replaceAnswer(key, next, etag)
     if (saved === null) continue
     wake(chats.wakeName(key.chat))
-    if (!over) return { chat, at, answer: next, etag: saved, run }
-    await chats.notRunning(key)
-    return null
+    return over ? "over" : { chat, at, answer: next, etag: saved, run }
   }
 }
 
@@ -226,8 +225,14 @@ async function historyBefore(
   )
   for (const [index, { id, message }] of turns.entries()) {
     thread = receive(thread, { type: "asked", id, text: message })
-    for (const event of answers[index]?.value?.events ?? [])
-      thread = receive(thread, event)
+    const answer = answers[index]?.value
+    for (const event of answer?.events ?? []) thread = receive(thread, event)
+    const broken = answer && brokenOff(answer, index === turns.length - 1)
+    if (broken)
+      thread = {
+        ...thread,
+        items: [...thread.items, { kind: "event", text: broken }],
+      }
   }
   return historyOf(thread)
 }
@@ -248,6 +253,36 @@ export const FROM_OUTSIDE: ReadonlySet<string> = new Set<CapabilityName>([
   "issue_read",
 ])
 
+/** One call and what came of it, for the model. `most` letters of the result, or none. */
+const told = ({ name, input, state, result }: Call, most: number): string =>
+  `- ${name} ${JSON.stringify(input)}: ${
+    state === "unknown"
+      ? "OUTCOME UNKNOWN. It may or may not have happened."
+      : `${state}. ${
+          FROM_OUTSIDE.has(name)
+            ? "Call it again if you still need what it said."
+            : (result ?? "").slice(0, most)
+        }`
+  }`
+
+/** How much of each result the next message is told after an answer that was stopped. */
+const TOLD_LETTERS = 1_500
+
+/**
+ * What an answer had done when it was stopped or broke off, for the messages after it. Its words
+ * stand in the conversation anyhow, and its calls do not. Null for one that came to its end.
+ */
+function brokenOff({ state, calls }: Answer, isLast: boolean): string | null {
+  if (state !== "stopped" && state !== "failed") return null
+  const why =
+    state === "stopped"
+      ? "The owner stopped your answer here, before it was finished."
+      : "Your answer broke off here."
+  if (calls.length === 0) return why
+  const list = calls.map((call) => told(call, isLast ? TOLD_LETTERS : 0))
+  return `${why} Until then you had called these, and what is done stays done:\n${list.join("\n")}`
+}
+
 /** Tells the model what the run before did. Null for the first run. */
 function soFarOf({ runs, calls, events }: Answer): string | null {
   if (runs <= 1) return null
@@ -261,18 +296,7 @@ function soFarOf({ runs, calls, events }: Answer): string | null {
     )
     .join("")
     .trim()
-  const list = calls.map(
-    ({ name, input, state, result }) =>
-      `- ${name} ${JSON.stringify(input)}: ${
-        state === "unknown"
-          ? "OUTCOME UNKNOWN. It may or may not have happened."
-          : `${state}. ${
-              FROM_OUTSIDE.has(name)
-                ? "Call it again if you still need what it said."
-                : (result ?? "")
-            }`
-      }`
-  )
+  const list = calls.map((call) => told(call, KEPT_LETTERS))
   return [
     "The server stopped in the middle of your answer to this message, and you go on with it now. Do not repeat what is done. A change whose outcome is unknown may have happened: read how things stand first, and only then decide whether it is still needed.",
     words && `You had written:\n${words}`,
@@ -315,13 +339,33 @@ const NOT_SAVED =
 
 class Lost extends Error {}
 
-/** Works on one answer until it is over, stopped or handed on. Does nothing while somebody else does. */
+/**
+ * Works on one answer until it is over, stopped or handed on, and then on those of the messages
+ * that waited for it. Does nothing while somebody else does.
+ */
 export async function runAnswer(key: AnswerKey, runner: Runner): Promise<void> {
+  const chats = chatsOf(runner.tools.store, runner.viewer)
+  let next: AnswerKey | null = key
+  while (next && !runner.stopping.aborted) {
+    const one: AnswerKey = next
+    if (!(await workOn(one, runner, chats))) return
+    const following = await chats.settle(one.chat, runner.tools.now())
+    // Until here the timer finds this one, and begins the next message when this server dies.
+    await chats.notRunning(one)
+    next = following?.turn === one.turn ? null : following
+  }
+}
+
+/** True when the answer is over. */
+async function workOn(
+  key: AnswerKey,
+  runner: Runner,
+  chats: Chats
+): Promise<boolean> {
   const { tools, viewer, stopping } = runner
-  if (stopping.aborted) return
-  const chats = chatsOf(tools.store, viewer)
   const claimed = await claim(key, chats, runner)
-  if (!claimed) return
+  if (claimed === "over") return true
+  if (!claimed) return false
   const { chat, at, run } = claimed
   const asked = chat.turns[at] as ChatTurn
   let { answer, etag } = claimed
@@ -562,20 +606,22 @@ export async function runAnswer(key: AnswerKey, runner: Runner): Promise<void> {
     stopping.removeEventListener("abort", leaveSoon)
   }
 
-  if (lost.signal.aborted) return
+  if (lost.signal.aborted) return false
   if (answer.state === "running") {
     if (answer.stop) {
+      // Every call that is saved has what came of it, also when the answer was cut in between.
+      answer = closeCalls(answer)
       send(endWith(false, "Stopped.", 0, true))
       change({ state: "stopped" })
     } else change({ run: null })
   }
-  const isOver = answer.state !== "running"
   try {
     await save()
-    if (isOver) await chats.notRunning(key)
+    return answer.state !== "running"
   } catch (error) {
     // The next one finds it as it was last saved, and makes no change again.
     if (!(error instanceof Lost))
       logError("saving the end of an answer of the agent", error)
+    return false
   }
 }
