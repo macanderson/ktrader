@@ -23,16 +23,29 @@ export interface TurnAsked {
   effort?: Effort
 }
 
+/** One call of a tool. What is optional is missing in a conversation from before it was sent. */
+export interface ToolStep {
+  id: string
+  title: string
+  state: "started" | "done" | "failed"
+  /** JSON, without secrets (`server/agent/shown.ts`). It comes with `started`. */
+  input?: string
+  /** JSON, without secrets: the answer, or why there is none. */
+  output?: string
+  /** The output was longer than what was sent. */
+  isCut?: boolean
+  ms?: number
+  /** It changes something, so the owner has to see when it fails. */
+  isChange?: boolean
+}
+
 export type TurnSent =
   /** A new answer begins. The text of this step so far is replaced when `again`. */
   | { type: "answer"; again: boolean }
   | { type: "text"; text: string }
-  | {
-      type: "tool"
-      id: string
-      title: string
-      state: "started" | "done" | "failed"
-    }
+  /** More of what the model thinks before it answers. Only some providers give that out. */
+  | { type: "thinking"; text: string }
+  | ({ type: "tool" } & ToolStep)
   | { type: "chart"; chart: Chart }
   /** A change that the agent made. */
   | { type: "approval"; approval: ApprovalCard }

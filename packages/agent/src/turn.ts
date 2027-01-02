@@ -24,17 +24,23 @@ export interface ToolAnswer {
   ok: boolean
   /** For the model. */
   text: string
+  /** For a page that shows the call. It comes back in the event and never reaches the model. */
+  shown?: string
 }
 
 export type TurnEvent =
   /** A new answer begins. What `text` brought before in this step is replaced when `again`. */
   | { type: "answer"; again: boolean }
   | { type: "text"; text: string }
+  /** More of what the model thinks, where its provider gives that out. */
+  | { type: "thinking"; text: string }
+  | { type: "tool"; id: string; name: string; state: "started"; input: unknown }
   | {
       type: "tool"
       id: string
       name: string
-      state: "started" | "done" | "failed"
+      state: "done" | "failed"
+      answer: ToolAnswer
     }
 
 export interface TurnEnd {
@@ -69,6 +75,8 @@ export interface TurnParts {
     signal: AbortSignal
   ) => Promise<ToolAnswer>
   emit: (event: TurnEvent) => void
+  /** Whether somebody reads what the model thinks. */
+  showsThinking?: boolean
   signal: AbortSignal
   /** Made anew for each turn. It says what the turn has spent, also when it fails. */
   purse: Purse
@@ -147,7 +155,7 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
       })
       return
     }
-    emit({ type: "tool", id: request, name, state: "started" })
+    emit({ type: "tool", id: request, name, state: "started", input })
     const call = callTool(name, input, signal)
     calls.push(call)
     const answer = await call
@@ -156,6 +164,7 @@ export async function runTurn(parts: TurnParts): Promise<TurnEnd> {
       id: request,
       name,
       state: answer.ok ? "done" : "failed",
+      answer,
     })
     await stella.answerTool(
       turn,
@@ -257,7 +266,7 @@ const usedBy = (
     : usedByLetters(request, text + JSON.stringify(calls))
 
 function createModel(
-  { askers, emit, purse }: TurnParts,
+  { askers, emit, purse, showsThinking = false }: TurnParts,
   signal: AbortSignal
 ): Model {
   const answered = new Set<string>()
@@ -284,6 +293,9 @@ function createModel(
               heard += text
               emit({ type: "text", text })
             },
+            ...(showsThinking && {
+              thinking: (text: string) => emit({ type: "thinking", text }),
+            }),
             signal,
           })
           answered.add(provider.model)

@@ -12,7 +12,7 @@ import {
   type ToolAnswer,
 } from "@ktrader/agent/turn"
 import type { Message } from "@ktrader/agent/wire"
-import type { Chart } from "@ktrader/capabilities/chart"
+import { type Chart, chartSummary } from "@ktrader/capabilities/chart"
 import {
   CAPABILITIES,
   isCapabilityName,
@@ -26,6 +26,7 @@ import { toJson } from "../secrets"
 
 import type { Said, TurnAsked, TurnSent } from "../../lib/agent/conversation"
 import { PROMPT } from "./prompt"
+import { shownOf } from "./shown"
 
 export interface Parts {
   stella: Stella
@@ -86,13 +87,23 @@ export async function answerMessage(
         send({ type: "approval", approval: outcome.approval })
       if (name === "chart_draw")
         send({ type: "chart", chart: outcome.value as Chart })
-      return { ok: true, text: forModel(name, outcome) }
+      const shown =
+        name === "chart_draw"
+          ? chartSummary(outcome.value as Chart)
+          : outcome.value
+      const { json, isCut } = shownOf(shown)
+      if (isCut) cut.add(json)
+      return { ok: true, text: forModel(name, outcome), shown: json }
     } catch (error) {
       logError(`answering the agent's ${name}`, error)
       return { ok: false, text: "The storage or Kalshi did not answer." }
     }
   }
 
+  /** When each call of a tool began, by its id. */
+  const began = new Map<string, number>()
+  /** The outputs that are shown in part. */
+  const cut = new Set<string>()
   const titles = (name: string): string =>
     isCapabilityName(name) ? CAPABILITIES[name].title : name
   const time = `It is ${NEW_YORK.format(context.tools.now())} in New York.`
@@ -113,9 +124,29 @@ export async function answerMessage(
       emit(event) {
         if (event.type === "tool") {
           const { id, name, state } = event
-          send({ type: "tool", id, title: titles(name), state })
+          const step = { type: "tool", id, title: titles(name), state } as const
+          const now = context.tools.now()
+          if (event.state === "started") {
+            began.set(id, now)
+            const isChange =
+              isCapabilityName(name) && CAPABILITIES[name].effect !== "read"
+            send({
+              ...step,
+              input: shownOf(event.input).json,
+              ...(isChange && { isChange }),
+            })
+            return
+          }
+          const { text, shown = shownOf(text).json } = event.answer
+          send({
+            ...step,
+            output: shown,
+            ...(cut.has(shown) && { isCut: true }),
+            ms: now - (began.get(id) ?? now),
+          })
         } else send(event)
       },
+      showsThinking: true,
       signal,
       purse: openPurse(limitUsd),
     })

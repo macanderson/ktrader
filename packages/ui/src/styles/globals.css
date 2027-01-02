@@ -2,7 +2,8 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 
-@custom-variant dark (&:is(.dark *));
+/* Not on paper, which is white in both themes: see below. */
+@custom-variant dark (&:is(.dark *):not(:where(.paper, .paper *)));
 @source "../**/*.{ts,tsx}";
 @source "../../../../apps/web/app/**/*.{ts,tsx}";
 @source "../../../../apps/web/components/**/*.{ts,tsx}";
@@ -26,8 +27,12 @@
  * - Order size: four steps of one blue, bigger is stronger.
  * - `line-1` to `line-4`: the lines after the first of a chart that the agent draws,
  *   always in this order.
+ *
+ * `paper` is a sheet that stays white with dark text in the dark theme too: the answers of
+ * K Agent and the box a message is written in. Everything on it takes the light colours.
  */
-:root {
+:root,
+.paper {
   color-scheme: light;
 
   --background: oklch(0.9716 0.0064 197.05);

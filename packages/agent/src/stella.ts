@@ -9,7 +9,7 @@ import { saidWithout } from "./refusal"
 import { readEvents } from "./sse"
 import type { CompletionResult, Frame, ToolOutput, TurnRequest } from "./wire"
 
-/** The panel shows its message, so the message says kAI, the name that people know (ADR 0010). */
+/** The panel shows its message, so the message says K Agent, the name that people know (ADR 0017). */
 export class StellaError extends Error {
   override readonly name = "StellaError"
   constructor(
@@ -72,12 +72,12 @@ export function connectStella({
       })
     } catch {
       signal?.throwIfAborted()
-      throw new StellaError("kAI could not be reached.", null)
+      throw new StellaError("K Agent could not be reached.", null)
     }
     if (answer.ok) return answer
     const said = await answer.text().catch(() => "")
     throw new StellaError(
-      `kAI answered ${answer.status}: ${saidWithout(token, said)}`,
+      `K Agent answered ${answer.status}: ${saidWithout(token, said)}`,
       answer.status
     )
   }
@@ -106,7 +106,7 @@ export function connectStella({
       const answer = await call("POST", "/v1/turns", turn, signal)
       const { turn_id: id } = (await answer.json()) as { turn_id?: unknown }
       if (typeof id !== "string")
-        throw new StellaError("kAI started a turn without an id.", 200)
+        throw new StellaError("K Agent started a turn without an id.", 200)
       return id
     },
 
@@ -120,12 +120,13 @@ export function connectStella({
             undefined,
             signal
           )
-          if (!answer.body) throw new StellaError("kAI sent no stream.", null)
+          if (!answer.body)
+            throw new StellaError("K Agent sent no stream.", null)
           for await (const { data } of readEvents(answer.body)) {
             const frame = JSON.parse(data) as
               Frame | { type: "replay_truncated" }
             if (frame.type === "replay_truncated")
-              throw new StellaError("kAI no longer has the turn.", 410)
+              throw new StellaError("K Agent no longer has the turn.", 410)
             if (frame.seq <= seen) continue
             seen = frame.seq
             failed = 0
@@ -139,7 +140,7 @@ export function connectStella({
           if (status !== null && status < 500 && status !== 409) throw error
         }
         if (++failed > RECONNECTS)
-          throw new StellaError("The connection to kAI was lost.", null)
+          throw new StellaError("The connection to K Agent was lost.", null)
         await sleep(200 * 2 ** failed, undefined, { signal })
       }
     },

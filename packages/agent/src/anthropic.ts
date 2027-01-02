@@ -64,7 +64,7 @@ export function askAnthropic({
 
   const askOnce = async (
     request: CompletionRequest,
-    { text, signal }: Parameters<AskModel>[1],
+    { text, thinking, signal }: Parameters<AskModel>[1],
     begins: () => void
   ): Promise<Anthropic.Message> => {
     const { system, messages } = conversation(request.messages, kept)
@@ -81,13 +81,23 @@ export function askAnthropic({
             input_schema: input_schema as Anthropic.Tool.InputSchema,
           })),
         }),
-        ...(thinks && { thinking: { type: "adaptive" } }),
+        ...(thinks && {
+          thinking: {
+            type: "adaptive",
+            // Some models leave the words out unless asked. Others who speak this API may not know the field.
+            ...(thinking &&
+              isAnthropic({ api: "anthropic", endpoint: where.endpoint }) && {
+                display: "summarized",
+              }),
+          },
+        }),
         ...(effort !== null && { output_config: { effort } }),
       },
       { signal }
     )
     stream.on("connect", begins)
     stream.on("text", text)
+    if (thinking) stream.on("thinking", (piece) => thinking(piece))
     return stream.finalMessage()
   }
 

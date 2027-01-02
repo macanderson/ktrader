@@ -1,7 +1,7 @@
 # The in-app agent
 
-The owner asks in plain words, in a panel on every page. People know the agent as kAI. Stella is the
-server behind it. The agent reads everything the
+The owner asks in plain words, in a panel on every page. People know the agent as K Agent
+(ADR 0017). Stella is the server behind it. The shepherd is another agent, with its own name. The agent reads everything the
 backend knows, draws charts, and does whatever the app can do, at once and without asking.
 One guard binds it: it cannot send money to anybody else.
 
@@ -456,6 +456,11 @@ answers again. A new key starts with the newest Opus at medium effort.
 What is logged, and what the page is sent of a turn, passes `withoutSecrets` in
 `apps/web/server/secrets.ts`. It knows a secret setting by its name, and `secrets.test.ts` fails when the
 code reads one that nobody sorted.
+
+What a provider gives out of the model's thinking, and the input and output of each call, go to the
+page as JSON (`shown.ts`): without the secrets of this server, without what looks like a key
+(`hide-secrets.ts`), and cut when it is long. The page shows each as one closed line. Answers are
+markdown, and `markdown.tsx` trusts nothing in them: no HTML, no pictures, only safe links.
 
 A conversation is kept in the browser's tab and nowhere else. Changes and what came of them are in the
 Blob store, below `agent/<account>/`.

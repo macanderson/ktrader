@@ -189,11 +189,11 @@ const end = (text: string): TurnSent => ({
   models: ["maker/small"],
 })
 const say = async (page: Page, text: string): Promise<void> => {
-  await page.getByLabel("Message to the agent", { exact: true }).fill(text)
+  await page.getByLabel("Message to K Agent", { exact: true }).fill(text)
   await page.getByRole("button", { name: "Send" }).click()
 }
 const openAgent = (page: Page) =>
-  page.getByRole("button", { name: "Agent" }).click()
+  page.getByRole("button", { name: "K Agent", exact: true }).click()
 
 test("shows what it did, and keeps the conversation", async ({ page }) => {
   const asked = await answers(page, [
@@ -217,6 +217,157 @@ test("shows what it did, and keeps the conversation", async ({ page }) => {
   await openAgent(page)
   await expect(page.getByText("It is on.")).toBeVisible()
   await expect(done).toHaveCount(1)
+})
+
+/** An answer with everything in it, as the page is sent it. */
+const worked = (): TurnSent[] => [
+  {
+    type: "thinking",
+    text: "The owner wants both bots, so I read the status.",
+  },
+  {
+    type: "tool",
+    id: "1",
+    title: "Read the journal",
+    state: "started",
+    input: JSON.stringify({ bot: "paper", days: 3 }),
+  },
+  {
+    type: "tool",
+    id: "1",
+    title: "Read the journal",
+    state: "done",
+    ms: 1_420,
+    output: JSON.stringify({
+      bot: "paper",
+      isOn: true,
+      trades: ["Bitcoin", "Ether", "Solana"].map((coin, index) => ({
+        coin,
+        price: 0.91 + index / 100,
+        result: 1.25 * (index - 1),
+      })),
+      note: "Long words. ".repeat(40),
+    }),
+  },
+  {
+    type: "tool",
+    id: "2",
+    title: "Start the bot",
+    state: "started",
+    input: JSON.stringify({ bot: "real" }),
+    isChange: true,
+  },
+  {
+    type: "tool",
+    id: "2",
+    title: "Start the bot",
+    state: "failed",
+    output: JSON.stringify("The bot has no strategy yet."),
+    ms: 210,
+  },
+  end(
+    [
+      "The **paper bot** made `3` trades. See [the journal](/journal) and <b>this</b>.",
+      "",
+      "- **Won**: 1",
+      "- **Lost**: 1",
+      "",
+      "| Coin | Result |",
+      "| --- | ---: |",
+      "| Bitcoin | -$1.25 |",
+      "| Solana | $1.25 |",
+    ].join("\n")
+  ),
+]
+
+for (const colorScheme of SCHEMES)
+  test(`writes on white, and keeps its steps closed until they are opened, ${colorScheme}`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme })
+    await settings(page, credential())
+    await answers(page, worked())
+    await openPractice(page, "/")
+    await openAgent(page)
+    await say(page, "How are the bots?")
+    const panel = page.getByRole("dialog", { name: "K Agent", exact: true })
+    const picture = async (name: string): Promise<void> => {
+      if (process.env.E2E_PICTURES)
+        await page.screenshot({
+          path: `${process.env.E2E_PICTURES}/${test.info().project.name}-${colorScheme}-${name}.png`,
+        })
+    }
+    const answer = panel.locator(".paper").filter({ hasText: "The paper bot" })
+    await expect(answer.getByRole("table")).toBeVisible()
+    await expect(answer.locator("strong").first()).toHaveText("paper bot")
+    await expect(answer).toContainText("<b>this</b>")
+    const input = page.getByLabel("Message to K Agent", { exact: true })
+    for (const box of [answer, panel.locator("form .paper")])
+      expect(
+        await box.evaluate((element) => {
+          const canvas = new OffscreenCanvas(1, 1).getContext("2d")
+          if (!canvas) return null
+          canvas.fillStyle = getComputedStyle(element).backgroundColor
+          canvas.fillRect(0, 0, 1, 1)
+          return [...canvas.getImageData(0, 0, 1, 1).data]
+        })
+      ).toEqual([255, 255, 255, 255])
+    // A change that failed says so without being opened.
+    await expect(panel.getByText("The bot has no strategy yet.")).toBeVisible()
+    const steps = panel.locator("button[aria-expanded]")
+    await expect(steps).toHaveCount(3)
+    for (const step of await steps.all())
+      await expect(step).toHaveAttribute("aria-expanded", "false")
+    await expect(panel.getByText("Long words.")).toHaveCount(0)
+    await input.fill("One line\nand another\nand a third")
+    expect(await accessibilityProblems(page)).toEqual([])
+    await picture("steps-closed")
+    const journal = panel.getByRole("button", { name: /^Read the journal/ })
+    await journal.focus()
+    await page.keyboard.press("Enter")
+    await expect(journal).toHaveAttribute("aria-expanded", "true")
+    const output = panel.getByRole("region", { name: "Output" })
+    await expect(output.getByRole("table")).toContainText("Solana")
+    await output.getByRole("button", { name: "Show all" }).click()
+    await expect(
+      output.getByRole("button", { name: "Show less" })
+    ).toBeVisible()
+    await output.getByRole("button", { name: "Show less" }).click()
+    await journal.scrollIntoViewIfNeeded()
+    expect(await accessibilityProblems(page)).toEqual([])
+    await picture("steps-open")
+    await output.getByRole("button", { name: "Raw JSON" }).click()
+    await expect(output.getByLabel("Output as raw JSON")).toContainText(
+      '"coin": "Solana"'
+    )
+    // Nothing is wider than the panel.
+    expect(
+      await panel
+        .getByRole("log")
+        .evaluate((log) => log.scrollWidth <= log.clientWidth)
+    ).toBe(true)
+  })
+
+test("opens a conversation that was saved before steps had an output", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    sessionStorage.setItem(
+      "ktrader-agent",
+      JSON.stringify({
+        id: "old",
+        items: [
+          { kind: "user", text: "Is it on?" },
+          { kind: "tool", id: "1", title: "Read the status", state: "done" },
+          { kind: "agent", text: "It is on." },
+        ],
+      })
+    )
+  )
+  await openPractice(page, "/")
+  await openAgent(page)
+  await expect(page.getByText("Read the status")).toBeVisible()
+  await expect(page.getByText("It is on.")).toBeVisible()
 })
 
 for (const colorScheme of SCHEMES)
@@ -450,15 +601,18 @@ for (const colorScheme of SCHEMES)
     }
     await openPractice(page, "/")
     const button = page.getByRole("button", {
-      name: "kAI, the agent",
+      name: "K Agent",
       exact: true,
     })
     const mark = await button.locator("svg:visible").boundingBox()
     const isPhone = (page.viewportSize()?.width ?? 0) < 640
     expect(mark?.height).toBeCloseTo(isPhone ? 20 : 16, 0)
-    expect(mark?.width).toBeCloseTo(isPhone ? 20 : 36, 0)
+    expect(mark?.width).toBeCloseTo(isPhone ? 20 : 16, 0)
     await button.click()
-    await expect(page.getByRole("img", { name: "kAI" })).toBeVisible()
+    const panel = page.getByRole("dialog", { name: "K Agent", exact: true })
+    await expect(panel.getByRole("heading", { name: "K Agent" })).toBeVisible()
+    await expect(panel).not.toHaveAttribute("aria-describedby")
+    await expect(panel).not.toContainText("It can look at everything")
     await picture("empty")
     await say(page, "How are both bots doing today?")
     await expect(page.getByText("Thinking")).toBeVisible()
