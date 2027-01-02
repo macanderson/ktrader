@@ -18,6 +18,7 @@ with its report.
 | `/api/cron/books`             | at 18 past every hour  | 800 s | Compares each finished day of all bots with Kalshi       |
 | `/api/cron/scores`            | at 27 and 57 past      | 800 s | Tests every strategy, and our setups, on the saved days  |
 | `/api/cron/track`             | at 31 past every hour  | 120 s | Writes down how each strategy does against its test      |
+| `/api/cron/bot-records`       | at 33 past every hour  | 300 s | Copies what the bots write down for the lake             |
 | `/api/cron/watch`             | at 4 and 34 past       | 800 s | Gives the signs of the watch the bots' rounds and days   |
 | `/api/cron/candidates`        | at 19 and 49 past      | 800 s | Judges the candidate rules on the days saved since       |
 | `/api/cron/shepherd`          | at 9, 24, 39, 54 past  | 800 s | Wakes the shepherd once a day and at every alarm         |
@@ -67,6 +68,7 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
   | shepherd          | the last wake ended without a report, until one ends with it                                     |
   | books             | the books with real money, those on paper or the cash could not be compared                      |
   | track             | the database or the store did not answer                                                         |
+  | bot-records       | the database or the store did not answer, or the list of the bots is damaged                     |
   | scores            | something went wrong before a single strategy or setup was tested                                |
   | watch             | a sign could not be fed, also when others were                                                   |
   | candidates        | the candidates or the saved days could not be read, or a day has waited too long for a part      |
@@ -135,12 +137,12 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
   job. A run that Vercel kills is in neither. Not counted are the
   live prices of a page and of the minute job's desk, the exchange's state and schedule that the
   news job reads, and the check of the key (`kalshi_check`).
-- **Neon.** Six jobs touch Neon by their schedule. The minute job does it through `flushJournal`,
+- **Neon.** Seven jobs touch Neon by their schedule. The minute job does it through `flushJournal`,
   which does something once per quarter of an hour. The repair job runs a minute
   after that, once an hour, the books job two minutes later, and the watch job four minutes after
   the copy, twice an hour, while Neon is still awake. The watch asks it only when a round of a bot
   has closed since. The track job reads the bots' runs and trades at minute 31 of every hour, a
-  minute after the copy of the half hour. The scores job reads which runs were deleted
+  minute after the copy of the half hour. The bot-records job asks which runs were deleted two minutes later. The scores job reads which runs were deleted
   (`book-offers.ts`), at minutes 27 and 57, but only when a test is due. Those are the minutes right
   before a copy. The shepherd can read it too while it is awake, through the capabilities.
 - **Waiting for a result.** Three hours, everywhere: `RESULT_WAIT_MS` in
@@ -883,6 +885,20 @@ There is one Blob store, so the archive is not a second copy of anything else.
 Kalshi's data is for the owner's own use: the store is private and nothing in it
 may be shown to anyone else.
 
+## The bot-records job
+
+`runBotRecords` in `jobs/bot-records.ts` copies each line of the bots' signal logs, what became of each turn and
+the notes for studies into hourly files, which the lake loads as `bot_log`, `bot_turns` and `bot_notes`
+(`apps/lake/README.md`). So a question can join an order with the order book of its moment.
+
+- **A copy.** The bots' own documents stay what counts, and no bot reads the copy. Remove `lake/bots.json` and the
+  next run makes every file again, the same.
+- **An hour late.** An hour is copied once it is over, and looked at again for two more hours. What a bot could
+  save only later goes into the first hour that is still open.
+- **Deleted runs.** They are left out, and taken out of files that hold them already ("Run data" in `AGENTS.md`). The
+  lake then loads those files again. So without the database nothing is copied.
+- **Sealed days.** Each record names its market, and the lake keeps it shut as it does any other row of that market.
+
 ## The underlying-values job
 
 `runUnderlyingValues` in `jobs/underlying-values.ts`. Kalshi settles its contracts on
@@ -1006,7 +1022,7 @@ interface JobsHealth {
 
 - A job is late when no run of it has ended well for 10 minutes (minute), 15 minutes
   (news), 30 minutes (record), an hour (history), two and a half hours (pack) or three
-  hours (archive, books, candidates, nights, repair, scores, shepherd, track, underlying-values, watch). Kalshi's weekly maintenance takes two hours. No odds can be
+  hours (archive, books, bot-records, candidates, nights, repair, scores, shepherd, track, underlying-values, watch). Kalshi's weekly maintenance takes two hours. No odds can be
   written down in it, so the minute job is late then.
 - It is also late when its runs end well and its work falls behind all the same:
   learning by more than six hours, the journal's copy by more than one, finished days
@@ -1101,6 +1117,8 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `strategies/<userId>/scores/offers.json`    | scores                   | What the best price offered at the newest signals of the bots, by series, each with its runs. Read it with `readOffers`                          |
 | `strategies/<userId>/deleted.json`          | the owner                | What the owner deleted from the lists. The Strategies page and two capabilities write it, no job reads it (`apps/web/app/strategies/deleted.ts`) |
 | `strategies/<userId>/track/<month>.json`    | track                    | `TrackMonth`: `{ lines }`, a `TrackLine` for each bot, strategy, series and day with a trade. Read it with `readTrack`                           |
+| `lake/v1/date=…/hour=…/stream=bots/*`       | bot-records              | One hour of all bots' records, zstd, in the recorders' line format. `apps/lake/sql/bot_frames.sql` reads it                                      |
+| `lake/bots.json`                            | bot-records              | How far the copy has come: `Copied` in `jobs/bot-records.ts`                                                                                     |
 | `news/latest.json`                          | news                     | `NewsDocument`: `{ ts, events, items, sources }`. A minute old at most                                                                           |
 | `jobs/news.json`                            | news                     | What the poller remembers between runs                                                                                                           |
 | `news/days/<yyyy-mm-dd>.json`               | news                     | `NewsDay`: `{ readings: { ts, events }[] }`, what the calendar said of the day and from when. Never removed                                      |

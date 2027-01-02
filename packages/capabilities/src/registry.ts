@@ -1717,6 +1717,7 @@ export const CAPABILITIES = {
         "books",
         "scores",
         "track",
+        "bot-records",
         "watch",
         "candidates",
         "shepherd",
