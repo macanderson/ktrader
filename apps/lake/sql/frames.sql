@@ -67,11 +67,11 @@ CREATE OR REPLACE FUNCTION lake_decimal6 AS (fields, name) ->
 
 -- An index value: text with as many decimals as its source likes ("68000.12"), so no column
 -- gives the text back. The column holds the number when it is equal to the text's: digits, at
--- most eight decimals that are not 0, no exponent. Otherwise NULL, never a cut number. The
--- text itself is in `body`.
-CREATE OR REPLACE FUNCTION lake_number8 AS (fields, name) ->
-    if(match(lake_unquoted(fields, name), '^-?[0-9]+(\\.[0-9]{1,8}0*)?$'),
-        toDecimal128OrNull(lake_unquoted(fields, name), 8), NULL);
+-- most 18 decimals that are not 0, no exponent. Otherwise NULL, never a cut number. The
+-- text itself is in `body`. The index of PEPE has eleven decimals: eight were too few.
+CREATE OR REPLACE FUNCTION lake_number18 AS (fields, name) ->
+    if(match(lake_unquoted(fields, name), '^-?[0-9]+(\\.[0-9]{1,18}0*)?$'),
+        toDecimal128OrNull(lake_unquoted(fields, name), 18), NULL);
 
 CREATE OR REPLACE FUNCTION lake_has AS (fields, name) -> arrayExists(f -> f.1 = name, fields);
 
@@ -112,8 +112,9 @@ CREATE OR REPLACE FUNCTION lake_extra_names AS (extra) ->
         arrayFilter(k -> k != '_frame', JSONExtractKeys(extra)),
         arrayMap(k -> concat('_frame.', k), JSONExtractKeys(extra, '_frame')));
 
+-- `ask` of a perpetual that nobody sells is the largest number of Kalshi's type. That is no price: the column is NULL.
 CREATE OR REPLACE FUNCTION lake_unknown AS (table_name, extra) ->
-    arrayFilter(k -> NOT has(map(
+    arrayFilter(k -> NOT (table_name = 'perp_quotes' AND k = 'ask' AND JSONExtractString(extra, 'ask') = '922337203685477.5807') AND NOT has(map(
         'book_changes', ['ts', 'client_order_id', 'subaccount'],
         -- `_frame.id`: a full book that answers the tape's hourly `get_snapshot` carries the command's id.
         'book_full', ['_frame.id'],

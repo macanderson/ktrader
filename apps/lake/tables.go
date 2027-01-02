@@ -20,6 +20,8 @@ import (
 	"embed"
 	"encoding/hex"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -260,8 +262,8 @@ func (l *loader) frames(ctx context.Context, database string, functions bool) er
 }
 
 // ensure makes every table and view that is not there, and the views anew. A fast table that is
-// there is never changed: when ../sql gives other columns than it has, ensure says so and
-// `lake rebuild` makes it anew from the bucket.
+// there is never changed but for a number that gets more decimals (`widened`): when ../sql gives other
+// columns than it has, ensure says so and `lake rebuild` makes it anew from the bucket.
 func (l *loader) ensure(ctx context.Context) error {
 	if err := l.prepare(ctx); err != nil {
 		return err
@@ -291,6 +293,12 @@ func (l *loader) ensure(ctx context.Context) error {
 	for _, one := range has {
 		table := strings.TrimSuffix(one.Table, "_fast")
 		if columns, mine := l.columns[table]; mine && table != one.Table && one.Columns != columns {
+			if wider := widened(one.Columns, columns); wider != nil {
+				if err := l.db.run(ctx, fmt.Sprintf("ALTER TABLE %s.%s MODIFY COLUMN %s", one.Database, one.Table, strings.Join(wider, ", MODIFY COLUMN "))); err != nil {
+					return err
+				}
+				continue
+			}
 			return fmt.Errorf("%s.%s has other columns than apps/lake/sql/%s.sql gives now. `lake rebuild` makes the table anew from the bucket", one.Database, one.Table, table)
 		}
 	}
@@ -306,6 +314,35 @@ func (l *loader) ensure(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+var decimalForm = regexp.MustCompile(`^(Nullable\()?Decimal\(38, (\d+)\)\)?$`)
+
+// widened gives the columns in which `want` has more decimals than `has`, when that is all that differs, and nil
+// otherwise. Every row keeps its number, so the table needs no rebuild. A Parquet of before is read with the new type.
+func widened(has, want string) (wider []string) {
+	old, now := strings.Split(has, ", `"), strings.Split(want, ", `")
+	if len(old) != len(now) {
+		return nil
+	}
+	for i := range now {
+		if old[i] == now[i] {
+			continue
+		}
+		oldName, oldType, _ := strings.Cut(strings.TrimPrefix(old[i], "`"), "` ")
+		nowName, nowType, _ := strings.Cut(strings.TrimPrefix(now[i], "`"), "` ")
+		from, to := decimalForm.FindStringSubmatch(oldType), decimalForm.FindStringSubmatch(nowType)
+		if oldName != nowName || from == nil || to == nil || from[1] != to[1] {
+			return nil
+		}
+		few, _ := strconv.Atoi(from[2])
+		more, _ := strconv.Atoi(to[2])
+		if more <= few {
+			return nil
+		}
+		wider = append(wider, "`"+nowName+"` "+nowType)
+	}
+	return wider
 }
 
 // mine fails when one of the loader's names is taken by something that it did not make: a
