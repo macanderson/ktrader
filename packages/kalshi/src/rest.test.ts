@@ -32,6 +32,7 @@ function connect(
       spent.push(cost)
       return Promise.resolve()
     },
+    tryTake: () => true,
     correct: () => undefined,
   }
   const rest = new KalshiRest({
@@ -406,6 +407,7 @@ describe("the token budget", () => {
     const corrected: number[] = []
     const budget: TokenBudget = {
       take: () => Promise.resolve(),
+      tryTake: () => true,
       correct: (remaining) => corrected.push(remaining),
     }
     const { rest } = connect(
@@ -423,6 +425,7 @@ describe("the token budget", () => {
     const taken: string[] = []
     const named = (name: string): TokenBudget => ({
       take: () => Promise.resolve(void taken.push(name)),
+      tryTake: () => true,
       correct: () => undefined,
     })
     const { rest } = connect(() => ({ body: {} }), {
