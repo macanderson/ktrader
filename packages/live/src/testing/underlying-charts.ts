@@ -7,11 +7,15 @@ import { KalshiError } from "@ktrader/kalshi/rest"
 import type { KalshiRest } from "@ktrader/kalshi/rest"
 import { UNDERLYING_CHARTS } from "@ktrader/kalshi/underlying-charts"
 import type { UnderlyingChart } from "@ktrader/kalshi/underlying-charts"
-import { chartEventsOf } from "@ktrader/kalshi/underlying-events"
+import {
+  chartEventsOf,
+  runningEventOf,
+} from "@ktrader/kalshi/underlying-events"
 import type { ChartEvent } from "@ktrader/kalshi/underlying-events"
 
 const SECOND = 1_000
 const MINUTE = 60 * SECOND
+const QUARTER = 15 * MINUTE
 const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
@@ -46,6 +50,21 @@ const eventOf = (
       seconds === series || minutes.ticker.split("-")[0] === series
   )
   if (!row) return null
+  if (runningEventOf(row, now) === ticker) {
+    const closeTs = (Math.floor(now / QUARTER) + 1) * QUARTER
+    const fromTs = closeTs - HOUR
+    return {
+      row,
+      event: {
+        ticker,
+        draws: "seconds",
+        fromTs,
+        closeTs,
+        readyTs: fromTs,
+        goneTs: Infinity,
+      },
+    }
+  }
   const today = Math.floor(now / DAY) * DAY
   for (let day = today + DAY; day > today - 100 * DAY; day -= DAY) {
     const event = chartEventsOf(row, day).find((one) => one.ticker === ticker)

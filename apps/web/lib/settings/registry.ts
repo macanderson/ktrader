@@ -12,6 +12,7 @@ import {
   TELLS_DOUBT_KEY,
   USUAL_FALSE_ALARMS,
 } from "@ktrader/core/watch/false-alarms"
+import type { Feature } from "@ktrader/db"
 import type { LucideIcon } from "lucide-react"
 import {
   BellIcon,
@@ -19,6 +20,7 @@ import {
   KeyRoundIcon,
   MessageSquareTextIcon,
   SunMoonIcon,
+  UsersIcon,
 } from "lucide-react"
 
 import type {
@@ -42,6 +44,8 @@ export interface SettingsPage<F extends Field = Field> {
   readonly description: string
   readonly icon: LucideIcon
   readonly sections: readonly SettingsSection<F>[]
+  /** What somebody has to be allowed to use to find the page at all. Left out when everybody may. */
+  readonly needs?: Feature
 }
 
 /** One subject. Its name stands above its pages in the sidebar. */
@@ -209,6 +213,19 @@ const LISTED = [
               },
             ],
           },
+          {
+            title: "Signed in",
+            fields: [
+              {
+                type: "custom",
+                key: "sign-out-everywhere",
+                label: "Every device",
+                help: "Ends every session of yours, on this device too. Use it when you lost a phone or a computer, or signed in on somebody else's.",
+                control: "sign_out_everywhere",
+                needs: null,
+              },
+            ],
+          },
         ],
       },
       {
@@ -277,6 +294,48 @@ const LISTED = [
       },
     ],
   },
+  {
+    id: "people",
+    title: "People",
+    pages: [
+      {
+        slug: "users",
+        title: "Users",
+        description:
+          "Who may use this ktrader beside you. Each has an account of their own, and nobody sees what is in another's.",
+        icon: UsersIcon,
+        needs: "system",
+        sections: [
+          {
+            title: "People you added",
+            fields: [
+              {
+                type: "custom",
+                key: "users",
+                label: "Users",
+                help: "Everybody signs in with a link that comes by mail.",
+                control: "users",
+                needs: "system",
+              },
+            ],
+          },
+          {
+            title: "You",
+            fields: [
+              {
+                type: "custom",
+                key: "own-address",
+                label: "Your email address",
+                help: "With it you can sign in by mail too. The access key goes on working.",
+                control: "own_address",
+                needs: "system",
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  },
 ] as const satisfies readonly SettingsDomain[]
 
 type ListedField =
@@ -316,6 +375,17 @@ export const SETTINGS_DOMAINS: readonly SettingsDomain<SettingsField>[] = LISTED
 
 export const SETTINGS_PAGES: readonly SettingsPage<SettingsField>[] =
   SETTINGS_DOMAINS.flatMap(({ pages }) => pages)
+
+/** The subjects with the pages that everybody finds, or with those that take a feature. None is left empty. */
+export const domainsFor = (
+  who: "everybody" | "super_user"
+): readonly SettingsDomain<SettingsField>[] =>
+  SETTINGS_DOMAINS.map((domain) => ({
+    ...domain,
+    pages: domain.pages.filter(
+      ({ needs }) => (needs === undefined) === (who === "everybody")
+    ),
+  })).filter(({ pages }) => pages.length > 0)
 
 export const fieldsOf = ({
   sections,

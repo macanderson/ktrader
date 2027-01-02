@@ -58,8 +58,10 @@ it("keeps the changes away from everything else", () => {
     "apps/web/server/capabilities/bot-list.ts",
     "apps/web/server/capabilities/handlers.ts",
   ])
-  expect(thatMatch(/import \{[^"]*from "[^"]*\/bot-list"/)).toEqual([
+  // `users/bots.ts` stops the bots of a user who is switched off, and notes the command in the list of bots.
+  expect(thatMatch(/import \{[^"]*from "[^"]*\/bot-list"/).sort()).toEqual([
     "apps/web/server/capabilities/handlers.ts",
+    "apps/web/server/users/bots.ts",
   ])
   expect(thatMatch(/from "[^"]*\/bot-changes"/)).toEqual([
     "apps/web/server/capabilities/changes.ts",

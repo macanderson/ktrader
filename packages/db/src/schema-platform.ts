@@ -123,6 +123,76 @@ export const userProfiles = ktrader.table(
 )
 
 /**
+ * How far a user has come with signing in. Apart from `user_profiles`, because a tenant may
+ * change what its users are called and nothing here. No row: nobody invited them, and every
+ * session of theirs counts.
+ */
+export const userAccess = ktrader.table(
+  "user_access",
+  {
+    accountId: accountId(),
+    userId: text("user_id").notNull(),
+    /** When the newest invitation was sent. */
+    invitedTs: moment("invited_ts"),
+    /** Null until they have signed in by email once. */
+    firstTs: moment("first_ts"),
+    lastTs: moment("last_ts"),
+    /** A session that began before this is over: signed out everywhere, or switched off. */
+    sessionsFromTs: moment("sessions_from_ts"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.accountId, t.userId] }),
+    foreignKey({
+      name: "user_access_member",
+      columns: [t.accountId, t.userId],
+      foreignColumns: [members.accountId, members.userId],
+    }).onDelete("cascade"),
+    ...ownedBy(t.accountId),
+  ]
+)
+
+/**
+ * The links that sign somebody in, one row for each mail. It holds hashes alone: whoever reads
+ * this table can sign nobody in. Only an operator writes one: `sign-in-links.ts` says how it is used.
+ */
+export const signInLinks = ktrader.table(
+  "sign_in_links",
+  {
+    accountId: accountId(),
+    /** SHA-256 of what the link holds, in hex. */
+    linkHash: text("link_hash").notNull(),
+    userId: text("user_id").notNull(),
+    /** SHA-256 of the cookie of the browser that asked for the mail. */
+    browserHash: text("browser_hash").notNull(),
+    createdTs: moment("created_ts").notNull(),
+    /** Of the link, and once it was opened elsewhere, of the code. */
+    expiresTs: moment("expires_ts").notNull(),
+    /** When the button behind the link was pressed. It works once. */
+    usedTs: moment("used_ts"),
+    /** Only after it was pressed in another browser: what the first one has to type. */
+    codeHash: text("code_hash"),
+    codeTries: integer("code_tries").notNull().default(0),
+    /** When somebody came in with it, or when it was called off. */
+    doneTs: moment("done_ts"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.accountId, t.linkHash] }),
+    foreignKey({
+      name: "sign_in_links_member",
+      columns: [t.accountId, t.userId],
+      foreignColumns: [members.accountId, members.userId],
+    }).onDelete("cascade"),
+    uniqueIndex("sign_in_links_hash").on(t.linkHash),
+    index("sign_in_links_browser").on(t.browserHash),
+    check(
+      "sign_in_links_hashes",
+      sql`${t.linkHash} ~ '^[0-9a-f]{64}$' and ${t.browserHash} ~ '^[0-9a-f]{64}$' and (${t.codeHash} is null or ${t.codeHash} ~ '^[0-9a-f]{64}$')`
+    ),
+    ...ownedBy(t.accountId),
+  ]
+)
+
+/**
  * Which version of a strategy the super user gave to which user. A tenant reads its own
  * rows, and only an operator writes one. No row means no: nothing is shared by itself.
  */

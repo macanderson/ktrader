@@ -436,6 +436,15 @@ const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
   "reports/statement/pdf": () => [{}, { query: DECEMBER }],
   "session/csp": () => [{ method: "POST", body: { "csp-report": {} } }],
   session: () => [{}],
+  // Without a way to send mail. `server/users/sign-in.test.ts` has all three with one.
+  "session/email": () => [
+    { method: "POST", body: { email: "anna@example.com" } },
+  ],
+  "session/link": () => [{ method: "POST", body: { token: "a".repeat(43) } }],
+  // A wrong code gets 401, like somebody who is not signed in.
+  "session/code": null,
+  // It ends what began before it. The sessions of this test begin later.
+  "session/everywhere": () => [{ method: "POST" }],
   "session/sign-out": () => [{ method: "POST" }],
   settings: () => [
     {},
@@ -468,6 +477,8 @@ const SYSTEM_ROUTES = [
   "kalshi/check",
   "recorder/health",
   "strategies/results",
+  "users",
+  "users/own-address",
 ]
 
 const MODULES = import.meta.glob<Record<string, Handler>>("./**/route.ts")
@@ -622,7 +633,7 @@ describe("every route", () => {
 /** What each reading is asked. One that is left out is asked for nothing. */
 const ASKED: Partial<Record<ReadingName, (ids: Ids) => unknown[]>> = {
   missing: () => [["storage"]],
-  settings: () => [["profile"], ["trading"]].flat(),
+  settings: () => ["profile", "trading", "users"],
   contract: () => ["crypto-15m", "updown-15"],
   strategy: (ids) => [`saved:${ids.rule}`, "version:above-98@1"],
   strategyRuns: (ids) => [`saved:${ids.rule}`, `run:${ids.run}`],

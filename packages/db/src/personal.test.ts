@@ -277,9 +277,14 @@ describe("every function", () => {
     // called and was given: see tenant-users.test.ts.
     .filter(
       (name) =>
-        !["members", "consents", "strategy_shares", "user_profiles"].includes(
-          name
-        )
+        ![
+          "members",
+          "consents",
+          "sign_in_links",
+          "strategy_shares",
+          "user_access",
+          "user_profiles",
+        ].includes(name)
     )
   type Rows = { user_id: string }[]
   /** Every row somebody owns, table by table. */

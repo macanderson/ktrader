@@ -57,10 +57,12 @@ export const test = watched.extend<{ problems: string[] }>({
       page.on("pageerror", (error) => problems.push(`script: ${error.message}`))
       page.on("requestfailed", (request) => {
         const error = request.failure()?.errorText ?? ""
-        // Next.js cancels the rest of a page answer that it no longer needs.
+        // Ended by the page itself. Next.js cancels the rest of a page answer that it no longer needs,
+        // and the chat ends its connection when it is closed (`close` in `lib/agent/link.ts`).
+        const { pathname, searchParams } = new URL(request.url())
         if (
           error === "net::ERR_ABORTED" &&
-          new URL(request.url()).searchParams.has("_rsc")
+          (searchParams.has("_rsc") || pathname === "/api/agent/chat")
         )
           return
         problems.push(`request failed: ${request.url()} ${error}`)
@@ -79,6 +81,21 @@ export const test = watched.extend<{ problems: string[] }>({
 /** Kept pages stay in the document, hidden, after moving on. Only what can be seen counts. */
 export const seen = (locator: Locator): Locator =>
   locator.filter({ visible: true })
+
+/**
+ * On the sign-in page: from the field for an address to the one for the access key. A click before the scripts have
+ * started does nothing.
+ */
+export async function showKey(page: Page): Promise<void> {
+  const key = page.getByLabel("Access key", { exact: true })
+  const mail = page.getByLabel("Email address", { exact: true })
+  const way = page.getByRole("button", { name: "Use the access key" })
+  await expect(key.or(mail)).toBeVisible()
+  await expect(async () => {
+    if (!(await key.isVisible())) await way.click({ timeout: 2_000 })
+    await expect(key).toBeVisible({ timeout: 2_000 })
+  }).toPass()
+}
 
 /** Every button that does something. The icons of `Explain` only say what a name means. */
 export const buttons = (within: Locator): Locator =>

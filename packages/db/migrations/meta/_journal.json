@@ -152,8 +152,15 @@
     {
       "idx": 21,
       "version": "7",
+      "when": 1798870107598,
+      "tag": "0021_sign_in",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
       "when": 1798870130207,
-      "tag": "0021_kalshi_key_facts",
+      "tag": "0022_kalshi_key_facts",
       "breakpoints": true
     }
   ]

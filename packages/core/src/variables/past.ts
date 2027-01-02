@@ -12,6 +12,26 @@ export const dayOf = (ts: number): number => Math.floor(ts / DAY_MS)
 export const hourOf = (ts: number): number =>
   Math.floor((ts % DAY_MS) / HOUR_MS)
 
+/**
+ * Which seconds of a market make up "usual": those in which somebody could trade it. An order that
+ * comes or goes and a trade show that. So a second counts once the market had one of them before it
+ * and has the next one after it (`Subject.waiting` in `seconds.ts`). The empty book of a window that
+ * waits for its opening has none before, the silence after the end has none after. A whole book, a
+ * gap and a `complete` are about the connection and not about the market: a new connection begins
+ * and ends nothing, and a busy market goes on counting with its next change.
+ *
+ * Limits, because nothing here knows when a market opens or closes:
+ * - Silence just before the close is left out like the silence after it. A book with one side empty
+ *   counts as long as the other side changes or trades. Once both are still, the rest is left out.
+ * - Orders that are cleared away after the close count the silence before them, as far as it was looked at.
+ * - What still waits at midnight (UTC) is left out: that day is finished.
+ * - A market that a reader joins in the middle counts from its first change or trade on.
+ *
+ * It is a part of `Registry.id`, so that no past mixes days counted in two ways. Another rule needs
+ * other words here.
+ */
+export const COUNTING = "from the first change or trade to the last"
+
 interface Mean {
   /** The sizes added up, without their signs. */
   sum: number
@@ -48,6 +68,18 @@ export function countValue(
   const mean = (means[variable] ??= { sum: 0, seconds: 0 })
   mean.sum += Math.abs(raw)
   mean.seconds += 1
+}
+
+/** Adds what another tally has counted of the same day, without its orders. */
+export function addValues(tally: DayTally, { hours }: DayTally): void {
+  for (const [hour, more] of Object.entries(hours)) {
+    const means = (tally.hours[Number(hour)] ??= {})
+    for (const [variable, { sum, seconds }] of Object.entries(more)) {
+      const mean = (means[variable] ??= { sum: 0, seconds: 0 })
+      mean.sum += sum
+      mean.seconds += seconds
+    }
+  }
 }
 
 /** Sizes are counted in bands 3% apart, as in `../flow/tiers.ts`, but from a cent up: the median order is small. */
