@@ -58,7 +58,7 @@ const seen = ({
   view?: Partial<MarketView>
 }): PredictionSeen => ({
   ...{ runId: "run", leg: null, rule: edge, use: "turn", outcome: "fair" },
-  ...{ decisionOf: [], view: { ...viewWith({}), ...view } },
+  ...{ turn: OPEN, decisionOf: [], view: { ...viewWith({}), ...view } },
   ...over,
 })
 const viewOf = (

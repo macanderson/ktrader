@@ -68,7 +68,7 @@ export type PredictionUse = "turn" | "order" | "cancel" | "sample"
 
 export interface PredictionRow {
   kind: "prediction"
-  /** One for each run, strategy, market and moment. */
+  /** One for each run, strategy, market, moment and use. */
   id: string
   runId: string
   /** The strategy of a run with several. */
@@ -78,11 +78,14 @@ export interface PredictionRow {
   series: string
   openTs: number
   closeTs: number
+  /** When the bot looked at what stands below. Of a turn that is the look it was decided at, which can be long before it was told. */
   madeAt: number
   use: PredictionUse
+  /** When the turn began, as in the ledger of the turns. Null for any other use. */
+  turn: number | null
   /** What a turn came to. Null for any other use. */
   outcome: TurnOutcome | null
-  /** The orders that this look placed in the market, by `clientId`. Empty when it placed none. */
+  /** The orders that this look placed in the market, by `clientId`. Empty when it placed none, and of a turn that was told at a later look. */
   decisionOf: string[]
   /** Which of the two odds the rule compares with the price. Null for a rule that goes by none. */
   goesBy: "model" | "blended" | null
@@ -124,9 +127,10 @@ export interface PredictionSeen {
   runId: string
   leg: string | null
   rule: Pick<Rule, "entry" | "market">
-  /** Nobody changes one. */
+  /** The look that it was decided at. Nobody changes one. */
   view: MarketView
   use: PredictionUse
+  turn: number | null
   outcome: TurnOutcome | null
   decisionOf: string[]
 }
@@ -226,7 +230,7 @@ function agesOf(
 type SeenView = MarketView & { nightTs?: number | null }
 
 export function predictionRow(seen: PredictionSeen): PredictionRow {
-  const { runId, leg, rule, use, outcome, decisionOf } = seen
+  const { runId, leg, rule, use, turn, outcome, decisionOf } = seen
   const view: SeenView = seen.view
   const { spec, ts, bid, ask, model: raw } = view
   const basis = view.basis ?? null
@@ -251,13 +255,13 @@ export function predictionRow(seen: PredictionSeen): PredictionRow {
         : null
   return {
     kind: "prediction",
-    id: [runId, leg ?? "", spec.ticker, ts].join("/"),
+    id: [runId, leg ?? "", spec.ticker, ts, use].join("/"),
     ...{ runId, leg },
     ticker: spec.ticker,
     event: spec.eventTicker,
     series: spec.seriesTicker,
     ...{ openTs: spec.openTs, closeTs: spec.closeTs, madeAt: ts },
-    ...{ use, outcome, decisionOf },
+    ...{ use, turn, outcome, decisionOf },
     goesBy: rule.entry.kind === "edge" ? rule.entry.odds : null,
     modelId: model.id,
     modelVersion: model.version,

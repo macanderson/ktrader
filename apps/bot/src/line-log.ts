@@ -14,10 +14,11 @@ const RETRY_MS = 60_000
 /** Lines that wait while the store does not answer. The oldest go first, and a line says how many. */
 export const MOST_LINES = 3_000
 
-/** A file on its way. It goes under the same name until it is there, so that no line is saved twice. */
+/** A file on its way. */
 interface Batch {
-  savedTs: number
   body: string
+  /** The name of the last try, as its moment. Null before the first. */
+  triedTs: number | null
 }
 
 export class LineLog<Line> {
@@ -79,22 +80,33 @@ export class LineLog<Line> {
     return this.saving
   }
 
+  /**
+   * The name of a file says when it was saved, and readers take it as proof of what nobody knew by then. So each try has
+   * the name of the moment it began, and none that of an earlier one. A try gives up after about ten seconds (`TIMEOUT_MS`
+   * of the stores), so a file is there that much later at most. One whose answer got lost can still have got through: that is
+   * asked before the next, so that no line is saved twice.
+   */
   private async save(now: number): Promise<void> {
     this.batch ??= this.take(now)
     const { batch } = this
-    const { store, fileOf } = this.options
-    const name = fileOf(batch.savedTs)
-    const etag = await store.compareAndSwap(name, batch.body, null)
-    if (etag === null) {
-      // The last try got through without an answer, or another process saved in the same millisecond.
-      const there = await store.read(name)
-      if (new TextDecoder().decode(there?.body) !== batch.body) {
-        this.batch = { ...batch, savedTs: batch.savedTs + 1 }
-        return
-      }
+    if (!(await this.isThere(batch))) {
+      // Later than the last try also when the clock was set back, or when another process has a file of this millisecond.
+      // By the clock of this moment: the question before it can have taken half a minute.
+      const { store, fileOf, now: clock } = this.options
+      batch.triedTs = Math.max(clock(), (batch.triedTs ?? -Infinity) + 1)
+      const name = fileOf(batch.triedTs)
+      const etag = await store.compareAndSwap(name, batch.body, null)
+      // The store's client repeats a request by itself, so that the file that was first can be this one.
+      if (etag === null && !(await this.isThere(batch))) return
     }
     this.batch = null
     if (this.lines.length === 0) this.dueTs = Infinity
+  }
+
+  private async isThere({ body, triedTs }: Batch): Promise<boolean> {
+    if (triedTs === null) return false
+    const there = await this.options.store.read(this.options.fileOf(triedTs))
+    return there !== null && new TextDecoder().decode(there.body) === body
   }
 
   private take(now: number): Batch {
@@ -105,6 +117,6 @@ export class LineLog<Line> {
     ]
     this.lines = []
     this.dropped = 0
-    return { savedTs: now, body: `${lines.join("\n")}\n` }
+    return { body: `${lines.join("\n")}\n`, triedTs: null }
   }
 }
