@@ -252,9 +252,19 @@ describe("all bots side by side", () => {
   })
 
   it("says what is missing without a database, and is for nobody without a bot", async () => {
+    const without = (openDb: BotTools["openDb"]) => read({ ...tools, openDb })
+    expect(await without(() => Promise.resolve(null))).toMatchObject({
+      ...{
+        bots: [],
+        problem: expect.stringContaining("No database") as string,
+      },
+    })
     expect(
-      await readComparedBots({ ...tools, openDb: () => Promise.resolve(null) })
-    ).toMatchObject({ status: 503, refusal: { reason: "no_database" } })
+      await without(() => Promise.reject(new Error("down")))
+    ).toMatchObject({
+      bots: [],
+      problem: expect.stringContaining("did not answer") as string,
+    })
     const viewer = {
       ...tools.viewer,
       role: "member" as const,

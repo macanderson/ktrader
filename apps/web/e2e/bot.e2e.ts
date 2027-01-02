@@ -1299,8 +1299,10 @@ test.describe("Bot", () => {
       await expect(panel(main, "Open trades")).toContainText(says)
       await looksRight(page, `kit-${name}`)
       await show(main, "History")
-      await expect(panel(main, "Looks and buys")).toContainText(
-        name === "bot" ? "1,248 looks, 37 buys." : "Nothing counted yet"
+      await expect(panel(main, "Checks and orders")).toContainText(
+        name === "bot"
+          ? "1,248 minutes checked, 37 cheap enough."
+          : "Nothing counted yet"
       )
       await expect(panel(main, "Signal log")).toContainText(
         "The chain check passed"

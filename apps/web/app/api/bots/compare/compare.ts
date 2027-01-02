@@ -19,6 +19,7 @@ import { type LedgerTrade, runLedger } from "@ktrader/core/records/run-ledger"
 import {
   type BotRun,
   can,
+  type Db,
   listNewestRuns,
   listRunFills,
   notedPayouts,
@@ -32,7 +33,7 @@ import { logError } from "../../../../server/log"
 import type { ComparedBot, ComparedBots } from "../../../bots/compare"
 import { isShownTo } from "../../../strategies/bot-readings"
 import type { Answer, BotTools } from "../../bot/service"
-import { NOT_ALLOWED, withDatabase } from "../runs"
+import { DATABASE_DOWN, NO_DATABASE, NOT_ALLOWED } from "../runs"
 
 const LIST_DOWN =
   "The list of your bots cannot be read right now, so only the first two are here. The margins are for all of them."
@@ -84,72 +85,86 @@ export async function readComparedBots(
   tools: BotTools,
   named?: string
 ): Promise<Answer<ComparedBots>> {
+  if (!can(tools.viewer, "practice_bot")) return NOT_ALLOWED
+  try {
+    const db = await tools.openDb()
+    const value = db ? await compareIn(tools, db, named) : nothing(NO_DATABASE)
+    return { ok: true, value: { now: tools.now(), ...value } }
+  } catch (error) {
+    logError("comparing the bots", error)
+    return { ok: true, value: { now: tools.now(), ...nothing(DATABASE_DOWN) } }
+  }
+}
+
+const nothing = (problem: string): Omit<ComparedBots, "now"> => ({
+  ...{ tries: 0, bots: [], leftOut: 0, problem },
+})
+
+async function compareIn(
+  tools: BotTools,
+  db: Db,
+  named: string | undefined
+): Promise<Omit<ComparedBots, "now">> {
   const { store, viewer, caller, now } = tools
-  if (!can(viewer, "practice_bot")) return NOT_ALLOWED
-  return withDatabase<ComparedBots>(tools, async (db) => {
-    const [list, runs, noted] = await Promise.all([
-      readBotList(store, viewer).catch((error: unknown) => {
-        logError("reading the list of bots", error)
-        return null
-      }),
-      listNewestRuns(db, viewer),
-      // Without the payouts that wait outside the database, a few trades stay open for longer.
-      notedPayouts(store).catch((error: unknown) => {
-        logError("reading what markets paid", error)
-        return undefined
-      }),
-    ])
-    const fills = await listRunFills(db, viewer, runs, noted)
-    const all = list?.bots ?? OLD_BOTS
-    const shown = all.filter(
-      (bot) =>
-        bot.id === named || (bot.archivedTs === null && isShownTo(caller, bot))
-    )
-    const time = now()
-    const read = await Promise.all(
-      runs.map(async (run) => {
-        const trades = runLedger({
-          ...{ runId: run.id, fills: fills.of(run.id), plans: fills.plans },
-          ...{ results: fills.results, signals: [] },
-        })
-        const bot = shown.find(({ id }) => id === botOfRun(run))
-        const status: Said = bot
-          ? await readBotStatus(store, ownerOfBot(viewer, bot)).catch(
-              (error: unknown) => {
-                logError("reading the status of a bot", error)
-                return null
-              }
-            )
-          : null
-        const until = run.endedTs ?? status?.heartbeatTs ?? time
-        return {
-          bot: botOfRun(run),
-          ...{ run, trades },
-          lastedMs: Math.max(0, until - run.startedTs),
-          worth: bot ? await worthOf(tools, bot, run, status, trades) : null,
-          tally: status?.runId === run.id ? (status.counts?.run ?? null) : null,
-        }
+  const [list, runs, noted] = await Promise.all([
+    readBotList(store, viewer).catch((error: unknown) => {
+      logError("reading the list of bots", error)
+      return null
+    }),
+    listNewestRuns(db, viewer),
+    // Without the payouts that wait outside the database, a few trades stay open for longer.
+    notedPayouts(store).catch((error: unknown) => {
+      logError("reading what markets paid", error)
+      return undefined
+    }),
+  ])
+  const fills = await listRunFills(db, viewer, runs, noted)
+  const all = list?.bots ?? OLD_BOTS
+  const shown = all.filter(
+    (bot) =>
+      bot.id === named || (bot.archivedTs === null && isShownTo(caller, bot))
+  )
+  const time = now()
+  const read = await Promise.all(
+    runs.map(async (run) => {
+      const trades = runLedger({
+        ...{ runId: run.id, fills: fills.of(run.id), plans: fills.plans },
+        ...{ results: fills.results, signals: [] },
       })
-    )
-    const { tries, runs: compared } = compareRuns(read)
-    const rows = shown.map((bot): ComparedBot => {
-      const one = read.find((run) => run.bot === bot.id)
-      const result = compared.find((run) => run.bot === bot.id)
-      return one && result
-        ? {
-            ...{ bot, standing: result.standing, result },
-            startedTs: one.run.startedTs,
-            did: activityOf(one.tally, one.trades),
-          }
-        : { bot, standing: "no_trades", result: null }
+      const bot = shown.find(({ id }) => id === botOfRun(run))
+      const status: Said = bot
+        ? await readBotStatus(store, ownerOfBot(viewer, bot)).catch(
+            (error: unknown) => {
+              logError("reading the status of a bot", error)
+              return null
+            }
+          )
+        : null
+      const until = run.endedTs ?? status?.heartbeatTs ?? time
+      return {
+        bot: botOfRun(run),
+        ...{ run, trades },
+        lastedMs: Math.max(0, until - run.startedTs),
+        worth: bot ? await worthOf(tools, bot, run, status, trades) : null,
+        tally: status?.runId === run.id ? (status.counts?.run ?? null) : null,
+      }
     })
-    return {
-      ok: true,
-      value: {
-        ...{ now: time, tries, bots: inTableOrder(rows) },
-        leftOut: inUse(all).filter((bot) => !shown.includes(bot)).length,
-        problem: list === null ? LIST_DOWN : null,
-      },
-    }
+  )
+  const { tries, runs: compared } = compareRuns(read)
+  const rows = shown.map((bot): ComparedBot => {
+    const one = read.find((run) => run.bot === bot.id)
+    const result = compared.find((run) => run.bot === bot.id)
+    return one && result
+      ? {
+          ...{ bot, standing: result.standing, result },
+          startedTs: one.run.startedTs,
+          did: activityOf(one.tally, one.trades),
+        }
+      : { bot, standing: "no_trades", result: null }
   })
+  return {
+    ...{ tries, bots: inTableOrder(rows) },
+    leftOut: inUse(all).filter((bot) => !shown.includes(bot)).length,
+    problem: list === null ? LIST_DOWN : null,
+  }
 }

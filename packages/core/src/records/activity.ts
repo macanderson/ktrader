@@ -9,7 +9,7 @@ import { sumsOf } from "./turn-counts"
 import type { Tally } from "./turn-counts"
 
 export interface Activity {
-  /** Looks at one market, once a minute for most rules. Null when the bot did not count this run. */
+  /** Looks at one market, once a minute for most rules. Of a rule without turns only those that sent an order. Null when the bot did not count this run. */
   checked: number | null
   /** Of those: the rule wanted to buy (`TallySums.cheap`). */
   cheap: number | null

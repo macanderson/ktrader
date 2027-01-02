@@ -51,7 +51,7 @@ export const ACTIVITY_WORDS = {
   checked: {
     label: "Minutes checked",
     explain:
-      "How often the bot checked a market. It checks each one every minute, so one minute of two markets counts twice. A strategy that follows every change of the price counts each check.",
+      "How often the bot checked a market. It checks each one every minute, so one minute of two markets counts twice. Of a strategy that may buy at any second, only the checks that led to an order are counted.",
   },
   cheap: {
     label: "Minutes cheap enough",

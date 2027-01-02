@@ -275,19 +275,19 @@ export function ComparePanel() {
         details={ABOUT}
         fact={value !== null && value.tries > 0 && factOf(value)}
       >
-        <Problems
-          problems={[value && problem, value?.problem ?? null].filter(
-            (one) => one !== null
-          )}
-        />
-        {value ? (
+        {value && value.bots.length > 0 && (
+          <Problems
+            problems={[problem, value.problem].filter((one) => one !== null)}
+          />
+        )}
+        {value && value.bots.length > 0 ? (
           <DataTable
             caption="All bots side by side"
             rows={value.bots}
             keyOf={({ bot }) => bot.id}
             columns={COLUMNS}
           />
-        ) : problem === null ? (
+        ) : value === null && problem === null ? (
           <div role="status" aria-label="Comparing the bots">
             <RowsSkeleton rows={4} />
           </div>
@@ -295,11 +295,11 @@ export function ComparePanel() {
           <EmptyState
             size="small"
             title="The bots could not be compared"
-            description={problem}
+            description={value?.problem ?? problem ?? undefined}
           />
         )}
       </Panel>
-      {value && (
+      {value && value.bots.length > 0 && (
         <Panel title="What each bot did" details={ABOUT_DID}>
           <DataTable
             caption="What each bot did"
