@@ -48,6 +48,9 @@ export function VerdictMark({
 /**
  * One number to watch: what it is now, its line over the period, and how it stands against
  * the period before. `value` and `change` are already formatted.
+ *
+ * It fits its own width: the line stands beside the number where there is room and below it
+ * where there is not, so a tile can be half a phone wide or half a page.
  */
 export function MetricTile({
   label,
@@ -56,6 +59,7 @@ export function MetricTile({
   verdict,
   change,
   against,
+  alone = "Nothing to compare with",
   line,
   className,
 }: {
@@ -70,25 +74,28 @@ export function MetricTile({
   change: string | null
   /** What it is held against: "the 7 days before". */
   against: string
+  /** What stands there without a verdict, when the page knows why: "Since the first trade". */
+  alone?: string
   /** The oldest first: `PulseMetric.line`. */
   line: readonly (number | null)[]
   className?: string
 }) {
   return (
+    // The term and its number each keep the tile's edge, because nothing may stand between them and the list.
     <div
       className={cn(
-        "@container/stat grid min-w-0 gap-2 rounded-xl border bg-card p-4",
+        "@container/stat grid min-w-0 content-start rounded-xl border bg-card",
         className
       )}
     >
-      <dt className="flex items-center gap-0.5 eyebrow text-muted-foreground">
+      <dt className="flex items-center gap-0.5 px-3 pt-3 eyebrow text-muted-foreground @[11rem]/stat:px-4 @[11rem]/stat:pt-4">
         <span className="truncate">{label}</span>
         {explain && <Explain about={label}>{explain}</Explain>}
       </dt>
-      <dd className="grid gap-2">
-        {/* Where the number leaves no room beside it, the line goes below it. */}
-        <span className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
-          <span className="text-2xl leading-none display whitespace-nowrap">
+      <dd className="grid gap-2 px-3 pt-2 pb-3 @[11rem]/stat:px-4 @[11rem]/stat:pb-4">
+        {/* Below the number in a narrow tile, beside it in a wide one, whatever the number's length: tiles of one row then look alike. */}
+        <span className="flex flex-col gap-x-3 gap-y-2 @[15rem]/stat:flex-row @[15rem]/stat:flex-wrap @[15rem]/stat:items-end @[15rem]/stat:justify-between">
+          <span className="text-xl leading-none whitespace-nowrap display @[11rem]/stat:text-2xl">
             {value ?? (
               <span className="text-faint">
                 <span aria-hidden="true">–</span>
@@ -96,11 +103,14 @@ export function MetricTile({
               </span>
             )}
           </span>
-          <Sparkline values={line} className="h-8 w-20 shrink-0" />
+          <Sparkline
+            values={line}
+            className="h-8 w-full max-w-44 shrink-0 @[15rem]/stat:w-auto @[15rem]/stat:min-w-16 @[15rem]/stat:flex-1"
+          />
         </span>
         <span className="flex min-h-5 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
           {verdict === null ? (
-            <span>Nothing to compare with</span>
+            <span>{alone}</span>
           ) : (
             <>
               <VerdictMark verdict={verdict} />
