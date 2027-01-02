@@ -62,6 +62,20 @@ describe("a kept decision", () => {
     expect(again).toEqual(then)
   })
 
+  it("leaves out what the odds were made from: the record of the prediction has that", () => {
+    const basis = {
+      mean: 1,
+      sd: 1,
+      market: 0.5,
+      share: 0,
+      error: 0,
+      liveliness: 1,
+    }
+    const kept = savedDecision(ENTRIES_BY_CHANGE, { ...view, basis }, made)
+    expect(kept).toEqual(savedDecision(ENTRIES_BY_CHANGE, view, made))
+    expect(kept.view).not.toHaveProperty("basis")
+  })
+
   it("keeps the prices of before that a rule of the movement asks for", () => {
     const rule: Rule = {
       ...ENTRIES_BY_CHANGE,

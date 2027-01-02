@@ -29,6 +29,7 @@ export const SHARED_AREAS = {
   underlyings: "The official values that contracts are settled by.",
   index: "The index of each coin.",
   trust: "How far the odds of each series were trusted, night by night.",
+  skill: "How the odds did against Kalshi's prices, day by day.",
 } as const
 
 /** Single documents for everybody in folders that are not, by their whole names. Only to read too. */

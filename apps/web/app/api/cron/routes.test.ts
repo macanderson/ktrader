@@ -8,8 +8,8 @@
  * 4. /api/cron/news
  * 5. /api/cron/repair
  * 6. /api/cron/books
- * 7. /api/cron/scores, /api/cron/track, /api/cron/bot-records, /api/cron/bench-moves and
- *    /api/cron/statements
+ * 7. /api/cron/scores, /api/cron/track, /api/cron/odds-skill, /api/cron/bot-records,
+ *    /api/cron/bench-moves and /api/cron/statements
  * 8. /api/cron/candidates
  * 9. /api/cron/watch
  * 10. /api/cron/shepherd
@@ -47,6 +47,7 @@ import type { WatchDid } from "@ktrader/live/jobs/watch"
 import { readCandidateTests } from "@ktrader/live/candidate-tests"
 import { readGapSigns } from "@ktrader/live/gap-signs"
 import type { Hub } from "@ktrader/live/hub"
+import type { OddsSkillDid } from "@ktrader/live/jobs/odds-skill"
 import type { SearchDid } from "@ktrader/live/search/loop"
 import { rememberNights } from "@ktrader/live/nights"
 import type * as OpenHubModule from "@ktrader/live/open-hub"
@@ -97,6 +98,7 @@ const ROUTES: Record<string, () => Promise<{ GET: Handler }>> = {
   archive: () => import("./archive/route"),
   scores: () => import("./scores/route"),
   track: () => import("./track/route"),
+  "odds-skill": () => import("./odds-skill/route"),
   "bot-records": () => import("./bot-records/route"),
   "bench-moves": () => import("./bench-moves/route"),
   statements: () => import("./statements/route"),
@@ -570,6 +572,7 @@ describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => 
       "nights",
       "scores",
       "track",
+      "odds-skill",
       "bot-records",
       "bench-moves",
       "watch",
@@ -581,6 +584,7 @@ describe("GET /api/cron/history, /api/cron/archive and /api/cron/nights", () => 
         | NightsDid
         | ScoreStrategiesDid
         | TrackDid
+        | OddsSkillDid
         | BotRecordsDid
         | BenchMovesDid
         | WatchDid
