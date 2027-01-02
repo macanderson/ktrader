@@ -55,6 +55,8 @@ import { GET as getKalshiCheck } from "./kalshi/check/route"
 import { POST as postMcp } from "./mcp/route"
 import { GET as getPage } from "./pages/[name]/route"
 import { GET as getHealth } from "./recorder/health/route"
+import { GET as getStatementPdf } from "./reports/statement/pdf/route"
+import { GET as getStatement } from "./reports/statement/route"
 import { GET as getSession } from "./session/route"
 import { GET as getSettings, POST as postSettings } from "./settings/route"
 import { GET as getStart } from "./start/route"
@@ -244,6 +246,14 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
       }),
   ],
   ["GET /api/recorder/health", () => getHealth()],
+  [
+    "GET /api/reports/statement",
+    () => getStatement(get("/api/reports/statement")),
+  ],
+  [
+    "GET /api/reports/statement/pdf",
+    () => getStatementPdf(get("/api/reports/statement/pdf")),
+  ],
   ["GET /api/start", () => getStart()],
   ["GET /api/stream", () => getStream(get("/api/stream"))],
   ["GET /api/session", () => getSession()],

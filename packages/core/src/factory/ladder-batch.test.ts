@@ -7,6 +7,11 @@ import { ThinDays, plantsFor, readBatch } from "./batch"
 import { ruleProgram } from "./rule-program"
 import { PROGRAM_BATCH } from "./settings"
 
+/**
+ * How long a test here may take. The first one is about 45 seconds of sums alone, and it
+ * ran out of 60 on a CI machine that ran the other files beside it (2 January 2027).
+ */
+const SLOW = 180_000
 const DAY = 86_400_000
 const DAYS = 28
 const FIRST = Date.UTC(2026, 0, 1)
@@ -50,7 +55,7 @@ it("reads a program on ladders that overlap for days, and finds its plants there
   expect(check).toMatchObject({
     ...{ canary: "quiet", fakesPassed: [], fakesBroken: [], plantsMissed: [] },
   })
-}, 60_000)
+}, SLOW)
 
 it("refuses one ladder a day before anybody has run: four weeks of it hold 28 results", () => {
   const one = ladders.filter(({ openTs }) => openTs % DAY === 0)
@@ -79,4 +84,4 @@ it("plants in the time since the settlement before, whether a contract lives for
   const pairs = (ladder: number): number =>
     Math.floor(ladder / 2) * 8 * HOUR + (ladder % 2) * 300_000
   expect(firstPlantAt(DAY, pairs)).toBe(3_240)
-}, 60_000)
+}, SLOW)
