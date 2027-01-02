@@ -1,3 +1,4 @@
+import { STRATEGIES } from "@ktrader/core/strategy/catalog"
 import type { Viewer } from "@ktrader/db"
 import type * as Db from "@ktrader/db"
 import { memoryStore } from "@ktrader/db"
@@ -101,12 +102,13 @@ it("answers the shepherd's page, also for a place in its list that is none", asy
   }
 })
 
-it("answers the Research pages, also without a database and for a place that is none", async () => {
+it("answers the experiments and the changes, also without a database and for a place that is none", async () => {
   const none = {
     ...{ text: null, subject: null, status: null, partOf: null },
     before: "nowhere",
   }
   for (const [name, asked, told] of [
+    ["labResults", { isUnusedWhole: false }, { ok: false }],
     ["experiments", none, { ok: false }],
     ["experiment", "sample-exit-65", { ok: false }],
     ["changes", { before: "nowhere" }, { problems: [] }],
@@ -118,6 +120,27 @@ it("answers the Research pages, also without a database and for a place that is 
   expect(
     (await ask("experiments", pack({ ...none, status: "finished" }))).status
   ).toBe(400)
+})
+
+it("answers the strategies of the Lab, also for one that the catalog does not have", async () => {
+  const told = async (name: string, asked: unknown): Promise<unknown> =>
+    unpack(await (await ask(name, pack(asked))).text())
+  expect(await told("labStrategies", null)).toMatchObject({
+    told: {
+      strategies: STRATEGIES.map(({ id }) => ({ id })),
+      problems: [],
+    },
+  })
+  expect(await told("labStrategy", "learned-odds")).toMatchObject({
+    told: { found: { id: "learned-odds" } },
+  })
+  expect(await told("labStrategy", "nobody")).toMatchObject({
+    told: { found: null },
+  })
+  // An account without bots gets none of it.
+  getViewer.mockResolvedValue({ userId: "someone", role: "member" })
+  expect(await told("labStrategies", null)).toEqual({ told: null })
+  expect(await told("labStrategy", "learned-odds")).toEqual({ told: null })
 })
 
 it("refuses a name that is no reading", async () => {

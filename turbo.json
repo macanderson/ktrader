@@ -74,7 +74,11 @@
     "@ktrader/db#test": {
       "dependsOn": ["transit"],
       "env": ["SIM_SEEDS"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/apps/web/vercel.json"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/web/vercel.json",
+        "$TURBO_ROOT$/terraform/live/data/buckets.tf"
+      ]
     },
     "web#test": {
       "dependsOn": ["transit"],
@@ -97,10 +101,6 @@
       "dependsOn": ["transit"],
       "cache": false
     },
-    "@ktrader/platform-tests#lint": {
-      "dependsOn": ["transit"],
-      "cache": false
-    },
     "@ktrader/platform-tests#test": {
       "dependsOn": ["transit"],
       "cache": false
@@ -115,6 +115,7 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/.github/workflows/ci.yml",
+        "$TURBO_ROOT$/apps/recorder/deploy/aws/ktrader-recorder.service",
         "$TURBO_ROOT$/apps/recorder/deploy/aws/stack.yaml",
         "$TURBO_ROOT$/scripts/tests-stay-here.mjs"
       ]

@@ -8,12 +8,16 @@
 //
 //	LAKE_SEALED         the list of the series that are kept shut, a file of macanderson/ktrader-data.
 //	                    Not named: /etc/ktrader/sealed.tsv. Without the file nothing runs but `health`
+//	LAKE_SINCE          the first UTC day of the recorders' files, 2026-12-30 unless set
+//	LAKE_PAST_SINCE     the first UTC day that past trades are looked for, 2021-06-30 unless set
+//	LAKE_LOCK           the file whose lock `load` and `rebuild` hold, so that one of them runs: lock.go
 //
 // Files: main.go the commands and settings. sources.go where raw files lie and which tables a
 // stream feeds. plan.go which node's files are loaded. seal.go which rows are kept shut.
+// twins.go the same for Polymarket's markets, by Kalshi's twins of them.
 // tables.go the databases, tables and views. window.go which days lie on the fast disk. load.go a file's way into the lake, step by step,
 // and what a start finds of a loader that was killed. pass.go what one round lists and does.
-// rebuild.go, check.go, health.go the other three commands. clickhouse.go the one way to
+// rebuild.go, check.go, health.go the other three commands. lock.go one writer at a time. clickhouse.go the one way to
 // ClickHouse. raw.go a file that a crash cut off.
 //
 // The loader holds no AWS key and reads no bucket itself: ClickHouse does, with the machine's
@@ -38,6 +42,11 @@
 //   - The loader notes from which day on each fast table holds its rows (window.go). A wider
 //     window is filled from the bucket before the views read from it. A narrower one is noted
 //     before its days leave the fast disk, and a window's day is taken from the clock once.
+//   - One loader for every recorder: what differs between them stands in sources.go and nowhere else.
+//     The SQL of all of them lies in ../sql, where this program embeds it, so each table is defined once.
+//   - A market of Polymarket is kept shut as its twins on Kalshi are, by the table `match`, and also
+//     while it has none there (twins.go). `match` comes from the raw stream `poly-match` of `tape poly`,
+//     because the lake can be made anew from raw files only when they say which twin was known when.
 //   - Every whole message of Kalshi, in `life` and in `notes`, is kept shut by each series that it
 //     names (seal.go).
 package main
@@ -50,6 +59,8 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -63,14 +74,17 @@ func (w wrongSetting) Error() string { return w.said }
 
 type settings struct {
 	clickhouseURL, user, password string
-	lakeBucket, tapeBucket        string
-	region                        string
+	// tapeBucket: where the tape and `reference` write. marketBucket: where `tape coins`, `tape poly`
+	// and `past` write (sources.go).
+	lakeBucket, tapeBucket, marketBucket string
+	region                               string
 	// Another S3 than Amazon's: `<address>/<bucket>/<key>`. The tests have one.
 	s3 string
 	// The recorders of the tape, as `TAPE_NODE` names them on their machines.
 	nodes []string
-	// The first UTC day of the tape.
-	since time.Time
+	// The first UTC day of the recorders, and the first one that the walk through Kalshi's past
+	// can have a file of: apps/lake/past.
+	since, pastSince time.Time
 	// Files that are converted at the same time.
 	workers int
 	// How many UTC days the fast tables hold, today included. Older rows are read from Parquet
@@ -83,6 +97,8 @@ type settings struct {
 	fastDays, fastBookDays int
 	// The file with the list of the series that are kept shut: seal.go.
 	sealed string
+	// The file whose lock `load` and `rebuild` hold: lock.go.
+	lock string
 }
 
 // url gives an object's address in the form that ClickHouse's settings tie the role to
@@ -93,6 +109,8 @@ func (s settings) url(bucket, key string) string {
 	}
 	return fmt.Sprintf("https://%s.s3.%s.amazonaws.com/%s", bucket, s.region, key)
 }
+
+var notInAName = regexp.MustCompile(`[^A-Za-z0-9]+`)
 
 func number(name string, fallback, least int) (int, error) {
 	value := os.Getenv(name)
@@ -106,10 +124,22 @@ func number(name string, fallback, least int) (int, error) {
 	return n, nil
 }
 
+func utcDay(name, fallback string) (time.Time, error) {
+	value := os.Getenv(name)
+	if value == "" {
+		value = fallback
+	}
+	day, err := time.Parse(time.DateOnly, value)
+	if err != nil {
+		return day, wrongSetting{fmt.Sprintf("%s is %q and has to be a UTC day like %s", name, value, fallback)}
+	}
+	return day, nil
+}
+
 func readSettings() (settings, error) {
 	set := settings{
 		clickhouseURL: os.Getenv("CLICKHOUSE_URL"), user: os.Getenv("CLICKHOUSE_USER"), password: os.Getenv("CLICKHOUSE_PASSWORD"),
-		lakeBucket: os.Getenv("LAKE_BUCKET"), tapeBucket: os.Getenv("TAPE_BUCKET"), region: os.Getenv("REGION"), s3: os.Getenv("LAKE_S3"),
+		lakeBucket: os.Getenv("LAKE_BUCKET"), tapeBucket: os.Getenv("TAPE_BUCKET"), marketBucket: os.Getenv("MARKET_BUCKET"), region: os.Getenv("REGION"), s3: os.Getenv("LAKE_S3"),
 	}
 	if set.clickhouseURL == "" {
 		set.clickhouseURL = "http://127.0.0.1:8123"
@@ -118,10 +148,14 @@ func readSettings() (settings, error) {
 		// Where the server has it: terraform/live/lake/README.md.
 		set.sealed = "/etc/ktrader/sealed.tsv"
 	}
+	if set.lock = os.Getenv("LAKE_LOCK"); set.lock == "" {
+		// One for each ClickHouse. The server names its own, because its units have a /tmp of their own.
+		set.lock = filepath.Join(os.TempDir(), "ktrader-lake-"+strings.Trim(notInAName.ReplaceAllString(set.clickhouseURL, "-"), "-")+".lock")
+	}
 	var missing []string
 	for name, value := range map[string]string{
 		"CLICKHOUSE_USER": set.user, "CLICKHOUSE_PASSWORD": set.password,
-		"LAKE_BUCKET": set.lakeBucket, "TAPE_BUCKET": set.tapeBucket, "REGION": set.region,
+		"LAKE_BUCKET": set.lakeBucket, "TAPE_BUCKET": set.tapeBucket, "MARKET_BUCKET": set.marketBucket, "REGION": set.region,
 	} {
 		if value == "" {
 			missing = append(missing, name)
@@ -140,14 +174,14 @@ func readSettings() (settings, error) {
 		}
 		set.nodes = append(set.nodes, node)
 	}
-	since := os.Getenv("LAKE_SINCE")
-	if since == "" {
-		// The tape's first day.
-		since = "2026-12-30"
-	}
 	var err error
-	if set.since, err = time.Parse(time.DateOnly, since); err != nil {
-		return set, wrongSetting{fmt.Sprintf("LAKE_SINCE is %q and has to be a UTC day like 2026-12-30", since)}
+	// The tape's first day.
+	if set.since, err = utcDay("LAKE_SINCE", "2026-12-30"); err != nil {
+		return set, err
+	}
+	// Kalshi opened in July 2021.
+	if set.pastSince, err = utcDay("LAKE_PAST_SINCE", "2021-06-30"); err != nil {
+		return set, err
 	}
 	if set.workers, err = number("LAKE_WORKERS", 4, 1); err != nil {
 		return set, err
@@ -193,6 +227,13 @@ func command(ctx context.Context, args []string, out io.Writer) error {
 		return problem
 	}
 	l.sealFile = set.sealed
+	if len(args) == 1 && (args[0] == "load" || args[0] == "rebuild") {
+		release, err := onlyOne(set.lock)
+		if err != nil {
+			return err
+		}
+		defer release()
+	}
 	switch {
 	case args[0] == "load" && len(args) == 1:
 		return l.run(ctx)
@@ -230,9 +271,10 @@ func main() {
 
 // exit gives the number that the program ends with, and what it says last.
 // 0 well, or stopped as asked. 1 the check differs, health is not well, or the command failed.
-// 2 a wrong command. 78 a wrong setting: systemd does not start the program again then.
+// 2 a wrong command. 75 another loader or rebuild runs. 78 a wrong setting: systemd does not start the program again then.
 func exit(ctx context.Context, err error) (code int, said string) {
 	var setting wrongSetting
+	var other busy
 	switch {
 	case err == nil, errors.Is(err, context.Canceled) && ctx.Err() != nil:
 		return 0, ""
@@ -240,6 +282,8 @@ func exit(ctx context.Context, err error) (code int, said string) {
 		return 2, err.Error()
 	case errors.As(err, &setting):
 		return 78, "lake: a wrong setting: " + setting.said
+	case errors.As(err, &other):
+		return 75, "lake: " + other.said
 	case errors.Is(err, differs), errors.Is(err, unwell):
 		return 1, ""
 	}

@@ -1,6 +1,7 @@
 import type { BookSide, Fill, Order, OrderRequest } from "@ktrader/core"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import { createBudget } from "./budget"
 import { upDownOf } from "./coins"
 import { KalshiGateway } from "./gateway"
 import type { GatewayOptions } from "./gateway"
@@ -880,6 +881,9 @@ describe("placing", () => {
     const elsewhere = await gateway.place(request({ ticker: B }))
     expect(elsewhere.status).toBe("resting")
     expect(gateway.reachOf(elsewhere.clientId)).toBe("answered")
+    expect(gateway.exchangeTsOf(elsewhere.clientId)).toBeGreaterThanOrEqual(
+      elsewhere.createdTs
+    )
     expect(latest(first.clientId)).toBeUndefined()
     expect((await answered).status).toBe("resting")
     expect((await second).status).toBe("resting")
@@ -910,9 +914,75 @@ describe("placing", () => {
   })
 })
 
+describe("the place in the line", () => {
+  const QUEUE = "GET /portfolio/orders/"
+  const asked = ({ requests }: MockExchange) =>
+    requests.filter(({ call }) => call.endsWith("/queue_position")).length
+
+  it("is what Kalshi says, in its own words, also of an order that is over", async () => {
+    const { gateway, request } = await setUp()
+    const order = await gateway.place(request())
+    const position = {
+      ...{ position: "10.00", error: null },
+      ...{ reach: "answered", isLimited: false },
+    }
+    expect(await gateway.queuePositionOf(order.orderId ?? "")).toEqual(position)
+    await gateway.cancel(order)
+    expect(await gateway.queuePositionOf(order.orderId ?? "")).toEqual(position)
+  })
+
+  it("is null with a reason when Kalshi has none, and never a zero", async () => {
+    const { gateway, exchange, request } = await setUp()
+    const missing = async () => {
+      const { orderId } = await gateway.place(request({ postOnly: true }))
+      return gateway.queuePositionOf(orderId ?? "")
+    }
+    expect(await gateway.queuePositionOf("unknown")).toEqual({
+      position: null,
+      error: "404 not_found",
+      reach: "answered",
+      isLimited: false,
+    })
+    exchange.trouble(QUEUE, { kind: "answer wrong", status: 200, body: {} })
+    expect(await missing()).toMatchObject({
+      position: null,
+      error: "The answer has no queue position.",
+    })
+    exchange.trouble(QUEUE, { kind: "request lost" })
+    expect(await missing()).toMatchObject({
+      position: null,
+      error: "The connection to Kalshi failed.",
+      reach: "sent",
+    })
+    exchange.trouble(QUEUE, { kind: "refused", status: 429, code: "too_many" })
+    expect(await missing()).toEqual({
+      position: null,
+      error: "429 too_many",
+      reach: "answered",
+      isLimited: true,
+    })
+    // From then on the next ones stay back until the budget has filled up again.
+    expect((await missing()).error).toBe("Not asked: the rate limit is near.")
+  })
+
+  it("is not asked for while the reads of trading need the rate limit, and is asked once at most", async () => {
+    const budget = createBudget({ capacity: 155, perSecond: 1 })
+    const { gateway, exchange, request } = await setUp({}, { budget })
+    const { orderId } = await gateway.place(request())
+    const before = asked(exchange)
+    expect(await gateway.queuePositionOf(orderId ?? "")).toEqual({
+      position: null,
+      error: "Not asked: the rate limit is near.",
+      reach: "kept",
+      isLimited: true,
+    })
+    expect(asked(exchange)).toBe(before)
+  })
+})
+
 describe("a lost answer", () => {
   it("is made up for by the socket", async () => {
-    const { gateway, exchange, request, entry, created } = await setUp()
+    const { gateway, exchange, request, entry, created, clock } = await setUp()
     exchange.trouble(CREATE, { kind: "answer lost" }, 2)
     const waiting = await gateway.place(request())
     expect(waiting).toMatchObject({ status: "resting", error: null })
@@ -920,6 +990,12 @@ describe("a lost answer", () => {
     const bought = await gateway.place(entry(200, { ticker: B }))
     expect(bought).toMatchObject({ status: "filled", filledQty: 200 })
     expect(created()).toBe(2)
+    // The stream says when Kalshi took them in, too.
+    for (const order of [waiting, bought]) {
+      const takenTs = gateway.exchangeTsOf(order.clientId) ?? 0
+      expect(takenTs).toBeGreaterThanOrEqual(order.createdTs)
+      expect(takenTs).toBeLessThanOrEqual(clock.now())
+    }
   })
 
   it("is made up for by the lists when the socket says nothing either", async () => {
@@ -967,6 +1043,8 @@ describe("a lost answer", () => {
     // What measures the delays has to tell these apart from what Kalshi answered.
     expect(gateway.reachOf(lost.clientId)).toBe("sent")
     expect(gateway.reachOf(next.clientId)).toBe("kept")
+    for (const { clientId } of [lost, next])
+      expect(gateway.exchangeTsOf(clientId)).toBeNull()
     const elsewhere = await gateway.place(request({ ticker: B }))
     expect(elsewhere.status).toBe("resting")
     // Getting out has to stay possible.

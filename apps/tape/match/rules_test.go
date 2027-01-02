@@ -86,6 +86,30 @@ func TestLevelPairsCoinMomentAndPrice(t *testing.T) {
 	}
 }
 
+// Polymarket asks about an hour in other words than about a day, and Kalshi lists every hour.
+func TestLevelPairsAnHourToo(t *testing.T) {
+	kalshi := Kalshi{
+		Ticker: "KXL-T1549.99", Title: "Ethereum price at Jan 2, 2027 at 5pm EST?", StrikeType: "greater", Floor: "1549.99",
+		Rules: "The average of CF Benchmarks' index.", Open: at("2027-01-01T21:00:00Z"), Close: at("2027-01-02T22:00:00Z"),
+	}
+	hour := yesNoPoly("0xh", "ethereum-above", "Ethereum above 1,550 on January 2, 5PM ET?", "2027-01-02T22:00:00Z")
+	hour.Description = `"Yes" if the "Close" price for the ETH/USDT 1 hour candle is higher. The source is Binance.`
+	other, later, stock := hour, hour, hour
+	other.ConditionID, other.Question = "0xo", "Ethereum above 1,560 on January 2, 5PM ET?"
+	later.ConditionID, later.End = "0xl", at("2027-01-02T23:00:00Z")
+	stock.ConditionID, stock.Question, stock.Description = "0xs", "Quillco above 1,550 on January 2, 4PM ET?", "The 1 hour candle of an exchange for stocks."
+	result := run(t, []Poly{hour, other, later, stock}, []Kalshi{kalshi})
+	if got, want := sides(result.Rows), []string{"0xh-no KXL-T1549.99 no", "0xh-yes KXL-T1549.99 yes"}; !equal(got, want) {
+		t.Fatalf("rows %v, want %v", got, want)
+	}
+	if row := result.Rows[0]; row.Kind != Near || row.Why != "ETH above 1550 at 2027-01-02T22:00:00Z" || !strings.Contains(row.Differs, "one-hour candle") {
+		t.Fatalf("%+v", row)
+	}
+	if _, _, ok := readPolyLevel(stock); ok {
+		t.Error("a stock is no coin's level: it goes to the candidates")
+	}
+}
+
 func tempKalshi(ticker, title, strikeType, floor, ceiling string) Kalshi {
 	return Kalshi{Ticker: ticker, Title: title, StrikeType: strikeType, Floor: floor, Cap: ceiling, City: "New York City", Close: at("2027-01-03T04:59:00Z")}
 }
@@ -437,5 +461,28 @@ func TestATeamNameThatFitsTwoTeamsOfTheOtherVenueTiesNothing(t *testing.T) {
 	// Without Kalshi's own name for it, the Hawks could be Kalshi's "Northfield", and nothing is guessed.
 	if rows := run(t, []Poly{game, hawks}, kalshis).Rows; len(rows) != 0 {
 		t.Fatalf("two teams that lead with the name: rows %v", sides(rows))
+	}
+}
+
+// The other way round: Polymarket's short name fits two teams that Kalshi lists.
+func TestAShortNameOfPolymarketThatFitsTwoTeamsOfKalshiTiesNothing(t *testing.T) {
+	kalshis := collegeGame("Northfield Upland vs Easton", "NUP vs EAS (Jan 4)", "KXC-27JAN04NUPEAS", "Northfield Upland", "Easton")
+	game := collegePoly("0xg", "cbb-nfld-eatn-2027-01-04", "Northfield", "Easton Tigers")
+	if rows := run(t, []Poly{game}, kalshis).Rows; len(rows) != 2 {
+		t.Fatalf("one team of that name: rows %v", sides(rows))
+	}
+	other := collegeGame("Northfield Harbour vs Marlow", "NHA vs MAR (Jan 7)", "KXC-27JAN07NHAMAR", "Northfield Harbour", "Marlow")
+	if rows := run(t, []Poly{game}, append(kalshis, other...)).Rows; len(rows) != 0 {
+		t.Fatalf("two teams of that name: rows %v", sides(rows))
+	}
+}
+
+// A word of otherSchool that both names have makes no other school, also when one venue writes it twice.
+func TestAWordThatBothNamesHaveMakesNoOtherSchool(t *testing.T) {
+	if !sameName("West Easton", "West Easton West Wolves") {
+		t.Error("both are West Easton")
+	}
+	if sameName("Easton", "Easton West Wolves") {
+		t.Error("Easton West is another school")
 	}
 }

@@ -287,6 +287,15 @@ describe("the pack job", () => {
     expect(one.calls.at(-1)).toBe("has the turn")
   })
 
+  it("waits for that as long as the run has time for the check afterwards", async () => {
+    const one = stage()
+    const { store } = one.options
+    // A day of charts takes another job that long while Kalshi refuses most requests.
+    await takeLease(store, KALSHI_LEASE, NOW, NOW + 8 * MINUTE)
+    await answer(one)
+    expect(one.calls.at(-1)).toBe("has the turn")
+  })
+
   it("keeps the place of the nightly check for the next run when its turn does not come", async () => {
     const one = stage()
     const { options, clock, calls } = one

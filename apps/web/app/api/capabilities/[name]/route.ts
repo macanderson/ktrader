@@ -1,3 +1,4 @@
+import { agentOfRequest } from "../../../../server/capabilities/agent-name"
 import { httpVia, logHttpStop } from "../../../../server/capabilities/door"
 import { invoke } from "../../../../server/capabilities/invoke"
 import { programsOften } from "../../../../server/capabilities/often"
@@ -25,5 +26,6 @@ export const POST = route(
       tools: openTools(viewer),
       via: httpVia(request),
       conversation: null,
+      ...agentOfRequest(request),
     })
 )

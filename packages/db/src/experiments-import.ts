@@ -5,6 +5,9 @@
  *
  * It only adds. Sent twice it changes nothing the second time, and it never touches an
  * experiment that was registered, nor the words of one that is there.
+ *
+ * What it brings in has no plan: nobody wrote one down before the result. It takes a plan,
+ * readings and steps afterwards like any other.
  */
 import {
   type Experiment,
@@ -16,7 +19,7 @@ import { and, eq, inArray, or } from "drizzle-orm"
 import type { Db } from "./client"
 import { type NoExperimentRegistry, orNoRegistry } from "./experiments"
 import { accountOf, ensureUser } from "./row-owner"
-import { experiments } from "./schema"
+import { experiments, experimentsWithoutPlan } from "./schema"
 import type { Viewer } from "./viewer"
 
 /** One of the old record, as it was written. */
@@ -170,7 +173,8 @@ export const importExperiments = (
       const { added, marked } = answer.plan
       if (added.length > 0) {
         await ensureUser(tx, viewer)
-        await tx.insert(experiments).values(
+        // Without the plan, so that it works before migration 0017 too.
+        await tx.insert(experimentsWithoutPlan()).values(
           added.map((one) => ({
             ...one,
             fingerprint: experimentFingerprint(one),

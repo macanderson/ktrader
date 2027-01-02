@@ -2,7 +2,10 @@
  * The experiment registry. That each function reaches its owner's rows only is in
  * `personal.test.ts`, with every other personal table.
  */
-import { experimentFingerprint } from "@ktrader/core/experiments"
+import {
+  experimentFingerprint,
+  NO_EXPERIMENT_PLAN,
+} from "@ktrader/core/experiments"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { checkSchema, type Db, ensureSchema, sqlState } from "./client"
@@ -53,6 +56,7 @@ describe("registerExperiment", () => {
     const { seen: _, ...told } = wish
     const experiment = {
       ...told,
+      ...NO_EXPERIMENT_PLAN,
       fingerprint: experimentFingerprint(wish),
       status: "planned",
       verdict: null,

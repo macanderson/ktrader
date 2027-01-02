@@ -19,7 +19,14 @@ import { SelectField, SwitchField, TextField } from "@ktrader/ui/kit/field"
 import { cn } from "@ktrader/ui/lib/utils"
 import * as React from "react"
 
-import { NotNow, Problem, type SendCommand, useSend, Words } from "./actions"
+import {
+  NotNow,
+  Problem,
+  type SendCommand,
+  useOpenedOn,
+  useSend,
+  Words,
+} from "./actions"
 import type { BotReading } from "./api"
 import { type AmountField, isLossShare, LIMIT_FIELDS, NO_LIMIT } from "./limits"
 import {
@@ -83,6 +90,7 @@ export function ChangeSettings({
     !hasAccount && hasMoveCash(reading.status, current.money)
   const rules = { hasAccount, mayBeOff, mayBeShare, mayMoveCash }
   const [isOpen, setOpen] = React.useState(false)
+  const { openedOn, noteOpened } = useOpenedOn(reading)
   const [typed, setTyped] = React.useState<MoneyTexts | null>(null)
   const [startsOver, setStartsOver] = React.useState(false)
   const [isChecked, setChecked] = React.useState(false)
@@ -119,6 +127,7 @@ export function ChangeSettings({
         onClick={() => {
           forget()
           setDone(null)
+          noteOpened()
           setTyped(null)
           setStartsOver(false)
           setChecked(false)
@@ -160,6 +169,7 @@ export function ChangeSettings({
                   money: parsed.money,
                   limits: parsed.limits,
                   newAccount: startsOver,
+                  ...openedOn,
                 })
             }}
             className="grid gap-6"

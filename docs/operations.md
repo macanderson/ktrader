@@ -6,19 +6,21 @@ owner does when an alarm goes off. The details of each part are in its own docum
 
 ## What runs where
 
-| Part               | Where                                  | What needs it                              |
-| ------------------ | -------------------------------------- | ------------------------------------------ |
-| The bot            | A small server on AWS, in a container  | Every trade                                |
-| The recorder       | The same server or one of its own      | Recordings for studies. No trade needs it  |
-| The web app        | Vercel                                 | The pages, the commands to the bot         |
-| The scheduled jobs | Vercel. `docs/jobs.md` lists them      | What was learned, the journal, the history |
-| The Blob store     | Vercel                                 | The bot's books, commands, status and log  |
-| The database       | Neon                                   | The journal and the bot's history          |
-| Prices and orders  | Kalshi. Kraken and Bitstamp for prices | Everything                                 |
+| Part               | Where                                            | What needs it                              |
+| ------------------ | ------------------------------------------------ | ------------------------------------------ |
+| The bot            | A small server on AWS, in a container            | Every trade                                |
+| The recorder       | The same server or one of its own                | Recordings for studies. No trade needs it  |
+| The web app        | Two servers on AWS. Vercel shows the pages       | The pages, the commands to the bot         |
+| The scheduled jobs | One of those servers. `docs/jobs.md` lists them  | What was learned, the journal, the history |
+| The documents      | A bucket in S3 (`terraform/live/data`)           | The bot's books, commands, status and log  |
+| The database       | Postgres on a server of its own, the same folder | The journal and the bot's history          |
+| Prices and orders  | Kalshi. Kraken and Bitstamp for prices           | Everything                                 |
 
-The bot needs the server, the Blob store and Kalshi to trade. It goes on without the
+The bot needs the server, the documents and Kalshi to trade. It goes on without the
 web app, without the database and without the jobs. When the jobs do not learn, its server
 does it for what the bots trade ("Learning in place of the web app" in `docs/bot.md`).
+
+When the database or documents are lost or damaged: `docs/restore.md`.
 
 ## What watches what
 
@@ -57,6 +59,7 @@ change of the stack or of the address.
 | An update in the middle of a market     | The new version starts next to the old one and takes over the books and the run                                                        |
 | An order gets no answer                 | It counts at its full size, and nothing else is sent to that market, until the exchange says what became of it                         |
 | The store does not answer               | Nothing is sent that could not be saved first. It tries again at every look                                                            |
+| The books are removed from the store    | The bot that runs writes them back with its next save. `docs/restore.md` has the rest                                                  |
 | The bot has lost its books              | It checks the signal log from the newest checkpoint on and goes on after its last line. "The signal log" in `docs/bot.md`              |
 | The database does not answer            | It trades on and saves the history later. It keeps up to 2,000 rows of each kind for that                                              |
 | The settings are wrong (exit code 78)   | It is not started again. `sudo ktrader-bot status` names the setting                                                                   |
@@ -143,10 +146,11 @@ be a wrong clock.
    what is wrong.
 5. The database fills up: see "What is stored where" in `docs/jobs.md`.
 
-**"The paper bot hears Kalshi late", or another bot does**
+**"The paper bot hears Kalshi late", or another bot or a thread of paper bots does**
 
 Up to ten bots on paper share a thread, and each bot with real money has its own. The mail about "the
-paper bot" speaks for the first thread of paper bots only. The message says for how
+paper bot" speaks for the thread of that bot only. One about "the thread paper-2 of paper bots" is about
+all bots that it names. The message says for how
 much of the time that thread had work and for how much it had a processor. `messagesFromKalshi` in
 `ktrader bot_status` has the same numbers and the longest pause of the thread in the last hour. They are about
 every connection of the thread, one for each series that its bots trade: one that is late is enough. A line that

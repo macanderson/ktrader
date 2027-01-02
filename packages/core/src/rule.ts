@@ -159,6 +159,40 @@ export type Sizing =
   /** The same as it was saved before there was a cap. `maxDollars` has always been used as the bankroll. */
   | { kind: "kelly"; fraction: number; maxDollars: number }
 
+/** The fewest orders and cancels a minute that leave room for a bid, its cancel, and what buys the rest with a cancel of its own. */
+export const FEWEST_A_MINUTE = 4
+
+/**
+ * How often a rule decides. `turn`: once in every turn (`Rule.every`), as the tests replay it.
+ * `change`: whenever the book, a trade or the index changes, by what is known then.
+ *
+ * Every bot can react to each change. The pace is part of the rule, because a rule earns what
+ * it earned at the pace that it was tested at: the same rule at another pace is another version.
+ *
+ * A turn stays one purchase at most at either pace, and `maxEntries` and `cooldown` count as
+ * before. With `entries: "change"` only the moment inside the turn is open: the first change
+ * that the rule wants to buy at takes the turn. So both paces put the same stake on a window.
+ */
+export interface Pace {
+  entries: "turn" | "change"
+  /**
+   * When it looks whether to sell at `exit.stopLine`, and whether to take back the first bid
+   * of a turn (`order.bidFirst`) because the signal is gone. At `turn` that bid waits for all
+   * of its time. Left out with the whole pace, the line acts at every look and the bid waits.
+   */
+  exits: "turn" | "change"
+  /**
+   * The most orders and cancels that the rule sends on one market in a minute. A new order goes
+   * only while there is room for it and for its cancel. What gets out of the market always goes.
+   */
+  perMinute: number
+  /**
+   * A waiting order goes up to the price that the rule would bid now once others bid this many
+   * cents more than it. Left out, it stays where it is. Only for an order of the kind `wait`.
+   */
+  moveBy?: number
+}
+
 export interface Rule {
   version: 1
   market: RuleMarket
@@ -180,7 +214,18 @@ export interface Rule {
    * or sells everything at `exit.stopLine` and is then done with that market.
    */
   every?: number
+  /**
+   * How often it decides. Left out, as in every rule from before 2 January 2027: once in every
+   * turn, and a rule without turns at every look of the bot. The field is then not written, so
+   * such a rule keeps every hash it had. With real money the bot refuses a rule that buys at
+   * every change until that pace has passed its test: `strategy/pace-gate.ts`.
+   */
+  pace?: Pace
 }
+
+/** Whether anything that this rule does follows each change, and not the turns alone. */
+export const followsChanges = ({ pace }: Pick<Rule, "pace">): boolean =>
+  pace !== undefined && (pace.entries === "change" || pace.exits === "change")
 
 /** Whether whatever this rule buys is held until its result comes. */
 export const holdsToResult = ({ exit }: Pick<Rule, "exit">): boolean =>

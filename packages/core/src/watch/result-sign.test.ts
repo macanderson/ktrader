@@ -66,6 +66,7 @@ const signal = (
     filledQty: 100,
     rounding: 0,
     after: { 60000: null, 180000: null, 300000: null },
+    after3m: "not_seen",
     gain3m: null,
     ...bought,
   },

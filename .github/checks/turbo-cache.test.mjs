@@ -175,15 +175,18 @@ describe("a test that reads outside its package", () => {
       "apps/web/server/secrets.test.ts",
       "apps/web/vitest.config.ts",
       "packages/db/src/migrate-live.test.ts",
+      "packages/db/src/restore-documents.test.ts",
       "packages/ui/src/unused.test.ts",
     ])
     assert.deepEqual(found.map(told), [
       'packages/db/src/migrate-live.test.ts reads apps/web/vercel.json. Add "$TURBO_ROOT$/apps/web/vercel.json" to the "inputs" of "@ktrader/db#test".',
+      'packages/db/src/restore-documents.test.ts reads terraform/live/data/buckets.tf. Add "$TURBO_ROOT$/terraform/live/data/buckets.tf" to the "inputs" of "@ktrader/db#test".',
       ...["app", "components", "lib", "worker"].map(
         (name) =>
           `packages/ui/src/unused.test.ts reads apps/web/${name}. Add "$TURBO_ROOT$/apps/web/${name}/**" to the "inputs" of "@ktrader/ui#test".`
       ),
       'apps/bot/deploy/aws/memory.test.mjs reads .github/workflows/ci.yml. Add "$TURBO_ROOT$/.github/workflows/ci.yml" to the "inputs" of "bot#test".',
+      'apps/bot/deploy/aws/memory.test.mjs reads apps/recorder/deploy/aws/ktrader-recorder.service. Add "$TURBO_ROOT$/apps/recorder/deploy/aws/ktrader-recorder.service" to the "inputs" of "bot#test".',
       'apps/bot/deploy/aws/memory.test.mjs reads apps/recorder/deploy/aws/stack.yaml. Add "$TURBO_ROOT$/apps/recorder/deploy/aws/stack.yaml" to the "inputs" of "bot#test".',
       'apps/bot/vitest.config.mjs reads scripts/tests-stay-here.mjs. Add "$TURBO_ROOT$/scripts/tests-stay-here.mjs" to the "inputs" of "bot#test".',
       'apps/web/app/api/bots/summary/summary.test.ts reads apps/widget/Tests/summary.json. Add "$TURBO_ROOT$/apps/widget/Tests/summary.json" to the "inputs" of "web#test".',

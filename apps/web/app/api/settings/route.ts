@@ -1,7 +1,10 @@
+import { randomUUID } from "node:crypto"
+
 import { getDb, getDocuments } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db"
 
 import { isObject, route } from "../../../server/http"
+import { recorded } from "../../../server/record/account"
 
 import { readAccount, saveAccount } from "./service"
 import type { SettingsTools } from "./service"
@@ -25,5 +28,14 @@ export const GET = route({ feature: "signed_in" }, ({ viewer }) =>
 /** Saves one or more of them. */
 export const POST = route(
   { feature: "signed_in", changes: true, body: isObject },
-  ({ viewer, body }) => saveAccount(toolsFor(viewer), body)
+  ({ viewer, body }) => {
+    const tools = toolsFor(viewer)
+    return recorded(
+      { ...tools, newId: randomUUID },
+      "page",
+      "settings_save",
+      { values: body.values },
+      () => saveAccount(tools, body)
+    )
+  }
 )

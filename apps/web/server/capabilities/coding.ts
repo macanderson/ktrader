@@ -9,15 +9,21 @@ import {
 } from "@ktrader/agent/sessions"
 import type { Effort } from "@ktrader/agent/provider"
 import { StellaError } from "@ktrader/agent/stella"
-import type { ChangeName, ReaderName } from "@ktrader/capabilities/registry"
+import type {
+  ChangeName,
+  InputOf,
+  ReaderName,
+} from "@ktrader/capabilities/registry"
 
 import { EFFORT_NAMES } from "../../lib/agent/provider"
 import { modelForCoding } from "../agent/provider"
 import { missingForAgent } from "../agent/settings"
 import type { Answer } from "../http"
 import { detail, plan } from "./change-words"
+import { beginWith, saidBefore, studyTask } from "./experiment-runs"
 import { type Changes, type Context, no, type Readers, yes } from "./handler"
 import { at } from "./plain"
+import { STUDY_REPOSITORY } from "./study-runs"
 
 /** Stella's server of this deployment. Null when none is set. */
 export function codingServer(
@@ -117,6 +123,24 @@ async function modelFor(
       )
 }
 
+/** What a session gets to do. With an experiment that is its plan, in the repository of the studies. */
+async function workOf(
+  input: InputOf<"coding_start">,
+  context: Context
+): Promise<Answer<{ title: string; repository: string; task: string }>> {
+  const { experiment, title = "", task = "" } = input
+  const { repository = "macanderson/ktrader" } = input
+  if (experiment === undefined) return yes({ title, repository, task })
+  const told = await studyTask(experiment, input.task, context)
+  return told.ok
+    ? yes({
+        title: input.title ?? `Experiment ${experiment}`,
+        repository: input.repository ?? STUDY_REPOSITORY,
+        task: told.value,
+      })
+    : told
+}
+
 export const codingChanges: Pick<
   Changes,
   Extract<ChangeName, `coding_${string}`>
@@ -128,27 +152,46 @@ export const codingChanges: Pick<
       const chosen = await modelFor(input, context)
       if (!chosen.ok) return chosen
       const { model, effort } = chosen.value
+      const work = await workOf(input, context)
+      if (!work.ok) return work
+      const { title, repository, task } = work.value
       return plan(
-        `Start a coding session: ${input.title}.`,
-        detail("Repository", input.repository),
+        `Start a coding session: ${title}.`,
+        detail("Repository", repository),
         detail("Starts from", input.base ?? "The default branch"),
         detail("Model", model),
         detail("Effort", effort === null ? "Not sent" : EFFORT_NAMES[effort]),
-        detail("Task", shortened(input.task))
+        detail("Task", shortened(task))
       )
     },
     async run(input, context) {
       const chosen = await modelFor(input, context)
       if (!chosen.ok) return chosen
-      const { title, repository, base, task } = input
+      const { base, experiment } = input
+      // Two sessions on one experiment would do the same work and add its numbers twice.
+      const before =
+        experiment === undefined
+          ? null
+          : await saidBefore(
+              "coding_start",
+              input,
+              context,
+              "To start another session on purpose, say in task what it does differently."
+            )
+      if (before !== null) return yes(before)
+      const work = await workOf(input, context)
+      if (!work.ok) return work
+      const { title, repository, task } = work.value
       const answer = await ask(context, (server) =>
         server.start({ title, repository, base, prompt: task, ...chosen.value })
       )
-      return answer.ok
-        ? yes(
-            `Started the session ${answer.value.id} on the branch ${answer.value.branch}.`
-          )
-        : answer
+      if (!answer.ok) return answer
+      const { id, branch } = answer.value
+      const missed =
+        experiment === undefined
+          ? ""
+          : await beginWith(experiment, `coding session ${id}`, context)
+      return yes(`Started the session ${id} on the branch ${branch}.${missed}`)
     },
   },
 

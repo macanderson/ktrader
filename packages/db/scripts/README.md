@@ -128,3 +128,18 @@ Do this in a quiet minute. Until step 5 nothing changes for the app.
 
 To go back, put the old connection string into both `DATABASE_URL` parameters again and restart both.
 It works until step 7.
+
+## On a real Postgres, before a merge
+
+Every test runs on PGlite, which has one session. CI's job `migrations` also runs
+`upgrade-check.ts` on a Postgres of the version of production, when a change touches this
+package: the database as the commit before left it, with rows and with both logins, takes the
+new migrations from two deploy steps at once. It fails with the name of the migration that does
+not apply. The top of the file says how to run it on a server of your own.
+
+A migration is only tried against the rows that are there, so every table has one in
+`sample-rows.ts`. A new table gets its row in the pull request that makes it:
+`src/upgrade-check.test.ts` fails with its name until then. The check takes each row from the
+commit before. So a new column is tried against the rows that are on main already, and a
+value that a migration has to survive (a word that a new rule refuses, say) is merged into
+`sample-rows.ts` before the migration: in the same pull request it is not used.

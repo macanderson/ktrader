@@ -42,7 +42,7 @@ async function BacktestBody({ searchParams }: Asked) {
     { route: "/backtest", method: "GET", requestId },
     () => pageReading("backtest", null)
   )
-  if (!read.ok) return <NoAnswer />
+  if (!read.ok) return <NoAnswer why={read.why} />
   if (!read.value)
     return (
       <BacktestView

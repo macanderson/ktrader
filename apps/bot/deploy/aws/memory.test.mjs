@@ -65,3 +65,13 @@ it("starts in CI with as much as on the server", async () => {
     /refuses\(\) \{([^}]*?ktrader-bot \\\n[^}]*?src\/main\.ts)/.exec(ci) ?? []
   expect(limitsIn(start)).toEqual([limit])
 })
+
+it("ends at once after a crash: no service keeps a copy of its memory", async () => {
+  // On 31 December 2026 the system's handler worked on such a copy until its limit of five
+  // minutes, and for so long the bot could not start again.
+  for (const service of [
+    "ktrader-bot@.service",
+    "../../../recorder/deploy/aws/ktrader-recorder.service",
+  ])
+    expect(await read(service)).toMatch(/docker run [^#]*--ulimit core=0 /)
+})

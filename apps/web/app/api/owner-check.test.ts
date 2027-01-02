@@ -341,13 +341,13 @@ describe("every file that reads the owner's data on the server", () => {
     expect(readings.size).toBeGreaterThanOrEqual(19)
     // These open the tools, which ask for the owner: see the list above.
     const FIRST =
-      /async \([^)]*\) => \{\s*(?:await requireOwnerPage\(\)|const viewer = await requireViewerPage\("\w+"\)|const bots = await bothBots\(\)|const tools = await botTools\("paper"\)|const found = await onList\(id, botTools\)|const context = await request(?:Wakes|Candidates|Research)\(\)|const tools = await backtestTools\(\)|const sources = await requestSources\(\))/
+      /async \([^)]*\) => \{\s*(?:await requireOwnerPage\(\)|const viewer = await requireViewerPage\("\w+"\)|const bots = await bothBots\(\)|const tools = await botTools\("paper"\)|const found = await onList\(id, botTools\)|const context = await request(?:Wakes|Candidates|Lab)\(\)|const tools = await backtestTools\(\)|const sources = await requestSources\(\))/
     for (const [name, reading] of readings) expect(reading, name).toMatch(FIRST)
   })
 
   it("is not a page or a component: those ask `pageReading`, which a frontend needs", async () => {
     const REACHES =
-      /\b(getDocuments|getDb|getViewer|getProfile|botTools|backtestTools|requestSources|requestWakes|requestCandidates|requestResearch|currentFlowHistory|missingSettings)\(/
+      /\b(getDocuments|getDb|getViewer|getProfile|botTools|backtestTools|requestSources|requestWakes|requestCandidates|requestLab|currentFlowHistory|missingSettings)\(/
     const shown = (
       await Promise.all(
         ["app", "components"].map((folder) => sourcesIn(path.join(WEB, folder)))

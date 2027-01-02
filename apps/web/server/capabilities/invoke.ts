@@ -5,7 +5,7 @@
  */
 import { type ApprovalCard, ask, cardOf } from "@ktrader/capabilities/approval"
 import { type Chart, chartSummary } from "@ktrader/capabilities/chart"
-import { inputProblems } from "@ktrader/capabilities/capability"
+import { botOf, inputProblems } from "@ktrader/capabilities/capability"
 import {
   CAPABILITIES,
   isCapabilityName,
@@ -17,7 +17,7 @@ import type { Answer } from "../http"
 import { logCall, logError, logRefusal } from "../log"
 
 import { mayUse } from "./access"
-import { carry } from "./carry"
+import { carry, UNKNOWN } from "./carry"
 import {
   type Change,
   type ChangeContext,
@@ -33,8 +33,6 @@ import { changeApprovals, fileOld } from "./store"
 export interface Asker extends ChangeContext {
   /** The conversation in the app, or the wake of the shepherd. Null for the other ways. */
   conversation: string | null
-  /** Fires once nobody waits for the answer any more. A change that has not begun by then does not begin. */
-  over?: AbortSignal
 }
 
 const TOO_LATE = no(
@@ -91,9 +89,12 @@ async function answerTo(
   const read = input.safeParse(sent ?? {})
   if (!read.success) return no(400, "bad_input", inputProblems(read.error))
 
-  const asked = read.data as { bot?: string }
+  const acted = botOf(CAPABILITIES[name])
+  const asked = acted === "named" ? (read.data as { bot: string }).bot : acted
   const bot =
-    asked.bot === undefined ? null : await asker.tools.listedBot(asked.bot)
+    asked === null || asked === "several"
+      ? null
+      : await asker.tools.listedBot(asked)
   if (bot?.ok === false) return bot
   const refused = agentProblem(name, bot?.value.viewer ?? null, asker)
   if (refused) return refused
@@ -145,13 +146,15 @@ async function answerTo(
   if (!one || state !== "done")
     return no(
       409,
-      "not_done",
+      outcome === UNKNOWN ? "outcome_unknown" : "not_done",
       outcome ??
         "This change was written down and then not made. Ask for it again."
     )
   return yes({
     kind: "done",
-    value: { done: outcome, summary, details },
+    value: change.next
+      ? { done: outcome, next: change.next(read.data as never, outcome ?? "") }
+      : { done: outcome, summary, details },
     approval: cardOf(one, asker.tools.now()),
   })
 }

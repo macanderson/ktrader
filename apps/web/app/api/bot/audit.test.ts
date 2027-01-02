@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest"
 
 import type { CommandEntry } from "../../bot/api"
 import {
-  commandsName,
+  commandRecord,
   readCommands,
   recordCommand,
   recordOutcome,
@@ -23,11 +23,62 @@ const entry = (id: string, ts: number): CommandEntry => ({
 })
 
 describe("the list of commands", () => {
-  it("keeps one document for every month, named after it", () => {
-    expect(commandsName(owner, DECEMBER)).toBe(
-      "bot/owner/commands/2026-12.json"
+  it("is a record in the folder of each bot", () => {
+    expect(commandRecord(owner)).toBe("bot/owner/command-record/")
+    expect(commandRecord({ ...owner, side: "real" })).toBe(
+      "bot/owner/real/command-record/"
     )
-    expect(commandsName(owner, JANUARY)).toBe("bot/owner/commands/2027-01.json")
+  })
+
+  it("reads the months from before the record unchanged, below the newer commands", async () => {
+    const store = memoryStore()
+    // As the web app of 31 December 2026 left them.
+    const november = [
+      {
+        id: "a",
+        ts: Date.UTC(2026, 10, 30),
+        userId: "owner",
+        command: { kind: "size", contracts: 5 },
+        outcome: null,
+      },
+    ]
+    const december = [
+      {
+        id: "b",
+        ts: DECEMBER,
+        userId: "owner",
+        by: "page",
+        command: { kind: "stop", sells: true },
+        outcome: { kind: "done", ts: DECEMBER + 400, revision: 7 },
+      },
+      {
+        id: "c",
+        ts: DECEMBER + 60_000,
+        userId: "owner",
+        by: "shepherd",
+        command: { kind: "assign", strategy: "version:learned-odds@2" },
+        outcome: { kind: "refused", ts: DECEMBER + 60_400, problem: "No." },
+      },
+    ]
+    const names = [
+      "bot/owner/commands/2026-11.json",
+      "bot/owner/commands/2026-12.json",
+    ]
+    const bodies = [november, december].map((entries) =>
+      JSON.stringify({ entries })
+    )
+    for (const [at, name] of names.entries())
+      await store.write(name, bodies[at] ?? "")
+    const newer = entry("d", JANUARY)
+    await recordCommand(store, owner, newer)
+    expect(await readCommands(store, owner, 20)).toEqual({
+      state: "ready",
+      entries: [newer, ...december.toReversed(), ...november],
+    })
+    for (const [at, name] of names.entries())
+      expect(new TextDecoder().decode((await store.read(name))?.body)).toBe(
+        bodies[at]
+      )
   })
 
   it("is empty before the first command", async () => {
@@ -186,20 +237,45 @@ describe("the list of commands", () => {
 
   it("never takes a damaged document for an empty one", async () => {
     const store = memoryStore()
-    const name = commandsName(owner, DECEMBER)
-    await store.write(name, '{"entries":[{"id":"a"}]}')
-    expect(await recordCommand(store, owner, entry("b", DECEMBER))).toBe(
-      "damaged"
+    const name = `${commandRecord(owner)}000000001.json`
+    const damaged = { state: "damaged", name }
+    await store.write(name, '{"lines":[{"id":"a"}]}')
+    expect(await recordCommand(store, owner, entry("b", DECEMBER))).toEqual(
+      damaged
     )
     expect(new TextDecoder().decode((await store.read(name))?.body)).toBe(
-      '{"entries":[{"id":"a"}]}'
+      '{"lines":[{"id":"a"}]}'
     )
-    expect(await readCommands(store, owner, 20)).toEqual({
+    expect(await readCommands(store, owner, 20)).toEqual(damaged)
+
+    const old = memoryStore()
+    const month = "bot/owner/commands/2026-12.json"
+    await old.write(month, '{"entries":[{"id":"a"}]}')
+    expect(await readCommands(old, owner, 20)).toEqual({
       state: "damaged",
-      name,
+      name: month,
     })
-    // Another month is another document.
-    expect(await recordCommand(store, owner, entry("c", JANUARY))).toBe("saved")
+  })
+
+  it("keeps the person or the agent that gave a command", async () => {
+    const store = memoryStore()
+    const all: CommandEntry[] = [
+      {
+        ...entry("a", DECEMBER),
+        by: "page",
+        caller: { kind: "person", userId: "owner" },
+      },
+      {
+        ...entry("b", DECEMBER + 1),
+        by: "mcp",
+        caller: { kind: "agent", agentId: "laptop", change: "change-1" },
+      },
+    ]
+    for (const one of all) await recordCommand(store, owner, one)
+    expect(await readCommands(store, owner, 20)).toEqual({
+      state: "ready",
+      entries: all.toReversed(),
+    })
   })
 
   it("loses no line when two commands are written at once", async () => {

@@ -192,6 +192,15 @@ leave() {
   sleep "$LEAVE_SECONDS"
 }
 
+# Takes the images of earlier versions off the disk, 1.5 GB each. An image stays for as long as it has a
+# name, and `docker pull` gives it one of its own (<commit>). `latest` and `before` hold the two that count.
+# It comes before the pull, so that a full disk gets its next version as well.
+tidy() {
+  docker image ls --format '{{.Repository}}:{{.Tag}}' "$IMAGES" | grep -v '<none>' |
+    xargs --no-run-if-empty docker rmi >/dev/null || true
+  docker image prune -f >/dev/null || true
+}
+
 # Changes to the image that CI made of a commit, and to the script, the unit and the timers in
 # it. The tables come first: a version whose migrations fail does not go live.
 # One that does not answer is taken back.
@@ -202,6 +211,7 @@ update() {
   image=$IMAGES:$commit
   exec 9>"$RUN/web-update.lock"
   flock --nonblock 9 || fail "another update is under way."
+  tidy
   docker pull --quiet "$image" >/dev/null
   [[ $(docker image inspect --format '{{index .Config.Labels "commit"}}' "$image") == "$commit" ]] ||
     fail "the image was made from another commit. Nothing was changed."

@@ -27,7 +27,8 @@ export const GET = cronJob("minute", maxDuration, async (tools) => {
   const [key, viewer] = await Promise.all([readKey(), getViewer()])
   return runMinute({
     ...tools,
-    openHub: () => openHub({ ...key, watchExchanges }),
+    openHub: (watch) => openHub({ ...key, watchExchanges: watch }),
+    watchExchanges,
     rest,
     load,
     history,

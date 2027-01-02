@@ -7,6 +7,7 @@ import type { BotPlan, BotStatusDetails, Rule } from "@ktrader/core"
 import { knowsGrowth, knowsSets } from "@ktrader/core"
 import type { PlanLeg, PlanMarket } from "@ktrader/core/plan-legs"
 import { freeLegId, setProblem, someGrow } from "@ktrader/core/plan-legs"
+import { versionOf } from "@ktrader/core/strategy/catalog"
 import { coinOfTicker } from "@ktrader/kalshi/coins"
 
 import type { BotTools } from "../../app/api/bot/service"
@@ -19,6 +20,7 @@ import {
   shareOf,
 } from "../../app/bot/plan-set"
 import { OLD_FOR_GROWTH, OLD_FOR_SETS } from "../../app/bot/plan-words"
+import type { BotSide } from "../../app/bot/side"
 import { isStrategyRef, ruleOf } from "../../app/strategies/names"
 import type { Answer } from "../http"
 
@@ -60,11 +62,21 @@ function legsOfWanted(wanted: Wanted, held: BotPlan | null): SetLeg[] {
   })
 }
 
-/** Why a rule cannot trade a series here. The Bot page offers only those that it was tested on, or that the plan has. */
+/**
+ * Series that a version may trade on paper beside those of `seriesFor`, by the id of the version.
+ * Its edge there is not proven, so a bot with real money is refused. The pages do not offer them.
+ */
+const ON_PAPER: Readonly<Record<string, readonly string[]>> = {
+  "above-98@2": ["KXDOGE15M"],
+  "above-98@3": ["KXDOGE15M"],
+}
+
+/** Why a rule cannot trade a series here: it is not offered (`seriesFor`), not open on paper, and not in the plan. */
 function seriesProblem(
   rule: Rule,
   { id, markets }: PlanLeg,
-  held: BotPlan | null
+  held: BotPlan | null,
+  side: BotSide
 ): string | null {
   const before =
     held?.kind === "set"
@@ -72,6 +84,7 @@ function seriesProblem(
       : undefined
   const fits = [
     ...seriesFor(rule.market),
+    ...(side === "paper" ? (ON_PAPER[versionOf(rule)?.id ?? ""] ?? []) : []),
     ...(before ?? []).map(({ series }) => series),
   ]
   const wrong = markets.find(({ series }) => !fits.includes(series))
@@ -84,6 +97,7 @@ function seriesProblem(
 export async function planOfWanted(
   wanted: Wanted,
   held: BotPlan | null,
+  side: BotSide,
   status: BotStatusDetails | null,
   tools: BotTools
 ): Promise<Answer<{ legs: SetLeg[]; plan: BotPlan }>> {
@@ -100,7 +114,7 @@ export async function planOfWanted(
   const problem =
     setProblem(found) ??
     found
-      .map((leg) => seriesProblem(leg.rule, leg, held))
+      .map((leg) => seriesProblem(leg.rule, leg, held, side))
       .find((one) => one !== null) ??
     null
   if (problem !== null) return no(409, "bad_plan", problem)

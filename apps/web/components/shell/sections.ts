@@ -8,7 +8,7 @@ import {
   LabIcon,
   MarketsIcon,
   NewsIcon,
-  ResearchIcon,
+  ReportsIcon,
   ShepherdIcon,
   StrategiesIcon,
 } from "@ktrader/ui/kit/icons"
@@ -27,8 +27,8 @@ export const SECTIONS: Section[] = [
   { href: "/bots", label: "Bots", icon: BotIcon },
   { href: "/strategies", label: "Strategies", icon: StrategiesIcon },
   { href: "/backtest", label: "Backtest", icon: BacktestIcon },
+  { href: "/reports", label: "Reports", icon: ReportsIcon },
   { href: "/journal", label: "Journal", icon: JournalIcon },
-  { href: "/research", label: "Research", icon: ResearchIcon },
   { href: "/shepherd", label: "Shepherd", icon: ShepherdIcon },
   { href: "/flow", label: "Flow", icon: FlowIcon },
   { href: "/news", label: "News", icon: NewsIcon },

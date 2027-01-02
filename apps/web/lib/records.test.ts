@@ -93,6 +93,7 @@ it("recognizes Kalshi's own line among those core reports", () => {
     capStrike: null,
     index: 50_010,
     indexSource: "estimate",
+    spot: null,
     bid: 5000,
     ask: 5200,
     model: 0.7,

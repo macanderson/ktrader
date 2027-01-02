@@ -121,7 +121,7 @@ export function connectStella({
             signal
           )
           if (!answer.body) throw new StellaError("kAI sent no stream.", null)
-          for await (const { data } of readEvents(answer.body)) {
+          for await (const { data } of readEvents(answer.body, signal)) {
             const frame = JSON.parse(data) as
               Frame | { type: "replay_truncated" }
             if (frame.type === "replay_truncated")

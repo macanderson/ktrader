@@ -52,6 +52,8 @@ export interface OrderRecord {
   missing: number
   /** The owner has been told that nobody can say what became of it. */
   isReported: boolean
+  /** When Kalshi says it took the order in. Only measured. Null until it has said so. */
+  exchangeTs: number | null
 }
 
 export interface LogListener {
@@ -148,6 +150,7 @@ export class OrderLog {
       isUnanswered: false,
       missing: 0,
       isReported: false,
+      exchangeTs: null,
     }
     this.records.set(request.clientId, record)
     return record

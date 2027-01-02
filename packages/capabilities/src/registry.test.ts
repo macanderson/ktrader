@@ -36,9 +36,20 @@ const CHANGES = [
   "experiment_register",
   "experiment_record_result",
   "experiment_import",
+  "experiment_plan_revise",
+  "experiment_reading_add",
+  "experiment_steps_set",
+  "experiment_run_start",
+  "strategy_register",
+  "strategy_version_add",
+  "strategy_version_publish",
+  "strategy_retire",
   "coding_start",
   "coding_send",
   "coding_stop",
+  "issue_create",
+  "issue_update",
+  "issue_comment",
 ]
 
 it("knows what changes something", () => {
@@ -62,9 +73,21 @@ const WITHOUT_WHY: Readonly<Record<string, string>> = {
   experiment_register: "has a hypothesis of its own",
   experiment_record_result: "is what came of a hypothesis",
   experiment_import: "copies an old record",
+  experiment_plan_revise: "the plan is the reason",
+  experiment_reading_add: "is what was measured",
+  experiment_steps_set: "a list of what is still to do",
+  experiment_run_start: "has the hypothesis of its experiment",
+  strategy_register: "has a thesis of its own",
+  strategy_version_add: "has a note, and the experiment that it came out of",
+  strategy_version_publish: "changes no bot",
+  strategy_retire: "has a field that says why",
   coding_start: "has a task of its own",
   coding_send: "belongs to a task",
   coding_stop: "belongs to a task",
+  issue_create:
+    "is a text for people and agents, and changes nothing that trades",
+  issue_update: "changes a text, and nothing that trades",
+  issue_comment: "is a text, and changes nothing that trades",
 }
 
 it("asks for the reason and the expected result of every change to a bot, a strategy or a setting", () => {
@@ -87,7 +110,7 @@ it("says in plain words that a reason is missing", () => {
     return read.success ? "" : inputProblems(read.error)
   }
   expect(problems({ expected: "Nothing." })).toBe(
-    "reason: Say why you make this change. The owner reads it on the Research page."
+    "reason: Say why you make this change. The owner reads it in the Lab."
   )
   expect(problems({ reason: "It loses.", expected: "  " })).toMatch(
     /^expected: Say what you expect of this change/

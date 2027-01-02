@@ -67,12 +67,15 @@ export {
 export {
   hourOfTurn,
   mergeTurns,
+  readFrames,
+  readDecisions,
   readTurns,
   type RunTurn,
   type SavedTurns,
   turnHourOf,
   turnsKeptSince,
 } from "./bot-turns"
+export { readStudyLog, studyFileOf } from "./bot-study-log"
 export { changeBotRelease, readBotRelease } from "./bot-release"
 export {
   appendSignals,
@@ -200,17 +203,21 @@ export {
   type ExperimentQuery,
   type ExperimentRecorded,
   type ExperimentRegistered,
+  type ExperimentRevised,
+  type ExperimentRevision,
   type ExperimentWish,
   countExperimentLines,
   countExperiments,
   findExperimentClash,
   listExperiments,
+  listExperimentSources,
   NO_EXPERIMENT_REGISTRY,
   type NoExperimentRegistry,
   noteExperimentRepeat,
   readExperiment,
   recordExperimentResult,
   registerExperiment,
+  reviseExperimentPlan,
   type SubjectCount,
 } from "./experiments"
 export {
@@ -220,6 +227,42 @@ export {
   type OldRecord,
   planImport,
 } from "./experiments-import"
+export {
+  addReading,
+  listReadings,
+  type ReadingAdded,
+  type ReadingProblem,
+  type ReadingWish,
+} from "./experiment-readings"
+export {
+  finishStep,
+  listSteps,
+  setSteps,
+  type StepFinished,
+  type StepsSet,
+  type StepWish,
+} from "./experiment-steps"
+export { type LabRecord, listLabRecords } from "./lab-records"
+export {
+  addStrategyVersion,
+  type ExperimentLinked,
+  linkExperimentStrategy,
+  listExperimentStrategies,
+  listStrategies,
+  NO_STRATEGY_STORE,
+  type NoStrategyStore,
+  publishStrategyVersion,
+  readStrategyRecord,
+  registerStrategy,
+  retireStrategy,
+  type StrategyRegistered,
+  type StrategyRetired,
+  type StrategyWish,
+  type VersionAdded,
+  type VersionPublished,
+  type VersionWithdrawn,
+  withdrawStrategyVersion,
+} from "./strategies"
 export {
   type AccountScope,
   type Operator,

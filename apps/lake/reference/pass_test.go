@@ -46,7 +46,7 @@ func exchange(t *testing.T) (*fakeKalshi, []string) {
 }
 
 // The proof of package S5: "every ticker in one day's trades has a row in ref_markets". The
-// tables are made of the lines by `sql/` (sql_test.go runs that on these very files), so here
+// tables are made of the lines by `../sql` (sql_test.go runs that on these very files), so here
 // every traded ticker must have a line that holds Kalshi's object byte for byte.
 func TestEveryTradedTickerHasItsMarket(t *testing.T) {
 	fake, traded := exchange(t)
@@ -373,6 +373,36 @@ func TestAnAnswerOfListAndCursorAloneGetsNoSuchLine(t *testing.T) {
 	}
 	if got := r.unlisted(); len(got) != 0 {
 		t.Fatalf("/health would name %v", got)
+	}
+}
+
+// Kalshi makes so many combos that a list of their changes may take hours. Nothing else waits for it.
+func TestTheChangesOfCombosAreAskedForInRoundsOfTheirOwn(t *testing.T) {
+	fake, _ := exchange(t)
+	dir, c := t.TempDir(), newClock()
+	r := start(t, fake, dir, c)
+	combo, plain := market(t, "KXMADEUPCOMBO-27JAN02-T1"), market(t, "KXMADEUP-27JAN02-T1")
+	combo.combo = true
+	combo.created, plain.created = c.now().Unix(), c.now().Unix()
+	fake.mu.Lock()
+	fake.markets = append(fake.markets, combo, plain)
+	fake.mu.Unlock()
+	if err := r.changeRound(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, asked := range fake.requests("/markets") {
+		if !strings.Contains(asked, "mve_filter=exclude") {
+			t.Errorf("the round of changes asked for combos too: %s", asked)
+		}
+	}
+	if have := marketLines(t, dir); len(have[plain.name]) != 1 || len(have[combo.name]) != 0 {
+		t.Fatalf("after the round of changes: %d lines of the market, %d of the combo", len(have[plain.name]), len(have[combo.name]))
+	}
+	if err := r.comboRound(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if have := marketLines(t, dir); len(have[combo.name]) != 1 {
+		t.Fatalf("after the round of the combos: %d lines of the combo", len(have[combo.name]))
 	}
 }
 

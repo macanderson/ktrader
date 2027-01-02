@@ -1,6 +1,7 @@
 /**
- * The weeks the research set aside for one test of the strategy: Bitcoin's 15-minute
- * windows that close after 6 December 2026, 00:00 UTC. The test is due on 17 January 2027.
+ * The weeks the research set aside for one test of the strategy: the markets on Bitcoin's price
+ * that run 15 minutes or less (`seal-series.ts`) and close after 6 December 2026, 00:00 UTC.
+ * The test is due on 17 January 2027.
  *
  * Who reads decides (`Caller`):
  * - **An agent** gets none of them until the test has run and its result is recorded in
@@ -19,6 +20,7 @@ import { seriesOf } from "@ktrader/kalshi/coins"
 import { closeOf } from "@ktrader/kalshi/tickers"
 
 import { JANUARY_TEST_RESULT } from "./seal-lifted"
+import { COVERED_ROWS, isShortMarket, saysOf } from "./seal-series"
 
 const DAY = 24 * 60 * 60_000
 
@@ -31,28 +33,34 @@ export type Caller = "agent" | "person" | "job"
 /** The day the owner opened them on the pages. From then on they are data like any other there. */
 export const SEALED_UNTIL = Date.UTC(2026, 11, 28)
 
-const SEALED_FROM: Readonly<Record<string, number>> = {
-  KXBTC15M: Date.UTC(2026, 11, 6),
-}
+const SEALED_AFTER = Date.UTC(2026, 11, 6)
+const SEALED_FROM: Readonly<Record<string, number>> = Object.fromEntries(
+  COVERED_ROWS.map((series) => [series, SEALED_AFTER])
+)
+
+/** Whether anything is sealed for the caller. Nothing is for agents once the result of the test is recorded. */
+export const isSealedFor = (caller: Caller): boolean =>
+  caller === "agent" && JANUARY_TEST_RESULT === null
 
 /**
- * What no agent may read: by series, the moment after which its markets are sealed. Empty for
- * everybody else, and for agents once the result of the test is recorded.
+ * What no agent may read, by series: the moment after which its markets are sealed. Empty for
+ * everybody else. It has the series that the app knows, for a query. Whoever has a series at
+ * hand asks `sealedAfter`, which covers the others too.
  */
 export const sealedFor = (caller: Caller): Readonly<Record<string, number>> =>
-  caller === "agent" && JANUARY_TEST_RESULT === null ? SEALED_FROM : {}
+  isSealedFor(caller) ? SEALED_FROM : {}
 
-/** `sealedFor` of one series. Infinity when none of its markets is sealed. */
+/** The moment after which the markets of any series of Kalshi's are sealed. Infinity when none is. */
 export const sealedAfter = (series: string, caller: Caller): number =>
-  sealedFor(caller)[series] ?? Infinity
+  isSealedFor(caller) && saysOf(series) === "covered" ? SEALED_AFTER : Infinity
 
 /** What an agent is told in place of what rests on sealed markets. */
 export const SEALED_WORDS =
-  "Bitcoin's 15-minute markets that closed after 6 December 2026, 00:00 UTC, are kept unseen for agents until the January test has run and its result is recorded."
+  "Markets on Bitcoin's price that run 15 minutes or less and closed after 6 December 2026, 00:00 UTC, are kept unseen for agents until the January test has run and its result is recorded."
 
 /** The same as a field of an answer that leaves them out. Nothing once the seal is lifted. */
 export const sealedNote = (): { sealed?: string } =>
-  Object.keys(sealedFor("agent")).length > 0 ? { sealed: SEALED_WORDS } : {}
+  isSealedFor("agent") ? { sealed: SEALED_WORDS } : {}
 
 /**
  * What is sealed at `now`: every series with sealed markets, each with the
@@ -74,7 +82,11 @@ export const sealedFrom = (
   series: string,
   now: number,
   caller: Caller
-): number => sealedSeries(now, caller)[series] ?? Infinity
+): number =>
+  Math.min(
+    sealedSeries(now, caller)[series] ?? Infinity,
+    sealedAfter(series, caller)
+  )
 
 /** Whether a market of this series that closes at `closeTs` is sealed at `now`. */
 export const isSealedMarket = (
@@ -101,6 +113,26 @@ export const isSealedTicker = (
     (closeTs === null || (closeTs > sealed && closeTs <= now))
   )
 }
+
+/** Whether only the market itself can tell if it is sealed for an agent: the name of its series says nothing. */
+export const needsSpec = (ticker: string): boolean =>
+  isSealedFor("agent") && saysOf(seriesOf(ticker)) === "unsaid"
+
+/**
+ * The same for a market itself, whose series need not say what it is about or how long it
+ * runs: one that says neither and was open for 15 minutes or less is kept from the caller too.
+ */
+export const isSealedSpec = (
+  { ticker, ...times }: { ticker: string; openTs: number; closeTs: number },
+  now: number,
+  caller: Caller
+): boolean =>
+  isSealedTicker(ticker, now, caller) ||
+  (isSealedFor(caller) &&
+    saysOf(seriesOf(ticker)) === "unsaid" &&
+    isShortMarket(times) &&
+    times.closeTs > SEALED_AFTER &&
+    times.closeTs <= now)
 
 /** Whether the UTC day "2026-12-20" of a series holds markets that are sealed at `now`. */
 export const isSealedDay = (

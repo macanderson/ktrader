@@ -62,9 +62,24 @@ export interface Model {
   askers: readonly [ModelAsker, ...ModelAsker[]]
 }
 
+/**
+ * Nobody looks on while it is awake, so there is nobody to draw for. The open web stays with the
+ * chat, where the owner reads along, and so do GitHub issues, where strangers can write: `runTurn`
+ * refuses a tool that is not on the list.
+ */
+const NOT_FOR_IT: readonly string[] = [
+  "chart_draw",
+  "web_search",
+  "web_read",
+  "issues_list",
+  "issue_read",
+  "issue_create",
+  "issue_update",
+  "issue_comment",
+]
+
 const TOOLS: readonly Tool[] = listAll()
-  // Nobody looks on while it is awake, so there is nobody to draw for.
-  .filter(({ name }) => name !== "chart_draw")
+  .filter(({ name }) => !NOT_FOR_IT.includes(name))
   .map(({ name, description, input, effect }) => ({
     name,
     description,

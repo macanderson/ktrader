@@ -43,7 +43,7 @@ Public prices for us-east-2. Check them on the day you start.
 | -------------------- | ------------------------------------------------ |
 | Server, `c8g.xlarge` | About $116                                       |
 | Public IPv4 address  | About $3.65                                      |
-| Disk, 20 GB `gp3`    | About $1.60                                      |
+| Disk, 20 GB `gp3`    | About $1.60. The recorder's server has 230 GB    |
 | The alarm            | At most about $0.83, less within AWS's free tier |
 
 The alarm is one custom metric ($0.30), one alarm ($0.10) and about 43,000
@@ -69,12 +69,12 @@ aws sts get-caller-identity --profile ktrader --query Account --output text
 In the AWS console, region **us-east-2**: Systems Manager, Parameter Store,
 Create parameter. Type **SecureString**, the key `alias/aws/ssm`. Make these:
 
-| Name                                 | Value                                                                              |
-| ------------------------------------ | ---------------------------------------------------------------------------------- |
-| `/ktrader/bot/KALSHI_API_KEY_ID`     | The ID of the Kalshi key. Real money needs one that may trade                      |
-| `/ktrader/bot/KALSHI_PRIVATE_KEY`    | The whole content of that key's file                                               |
-| `/ktrader/bot/BLOB_READ_WRITE_TOKEN` | The read-write token of the web app's Blob store, `ktrader-state`                  |
-| `/ktrader/bot/DATABASE_URL`          | The connection string of the web app's database, `ktrader-journal`, without quotes |
+| Name                                 | Value                                                                                                                                             |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/ktrader/bot/KALSHI_API_KEY_ID`     | The ID of the Kalshi key. Real money needs one that may trade                                                                                     |
+| `/ktrader/bot/KALSHI_PRIVATE_KEY`    | The whole content of that key's file                                                                                                              |
+| `/ktrader/bot/BLOB_READ_WRITE_TOKEN` | The read-write token of the web app's Blob store, `ktrader-state`                                                                                 |
+| `/ktrader/bot/DATABASE_URL`          | The address of the app's Postgres with the login `ktrader_runtime`, which cannot change a table (`packages/db/scripts/README.md`), without quotes |
 
 Use the console and not a command, so that no key ends up in a shell's history.
 
@@ -175,6 +175,13 @@ that trades goes on. Then look at `free -m`: a server that the bot shares needs 
 "On the recorder's server". When memory runs out, the process that learns is the first to go,
 and no bot. The status of every bot then has `learnerOutOfMemoryTs`, the live log of the paper
 bots says "Its process ran out of memory", and the server sends a message, once a day at most.
+
+When the heap of the bot itself is full, Node ends the process, and systemd starts it again within
+seconds. Both services pass `--ulimit core=0` for that: without it the system's crash handler
+(`systemd-coredump`) works on a copy of the memory for up to five minutes, and the container can
+neither end nor start again before. `journalctl -u 'ktrader-bot@*' | grep 'heap out of memory'`
+shows whether it happened. Messages from Kalshi that come later and later before it are the sign of
+a heap that is nearly full.
 
 ## On the recorder's server
 
@@ -282,8 +289,9 @@ setting the bot saves in the Blob store first, as on any other computer.
 - The lease stays in the Blob store. The bot opens nothing new unless the store has
   confirmed a lease that holds for at least 35 seconds more. With less than that, every
   save waits for the store.
-- An order that only closes a position needs a confirmed lease that still holds. The time
-  is measured on a steady clock too, so setting the computer's clock back gains nothing.
+- An order that only closes a position needs a confirmed lease that still holds. But its
+  books are saved first, so a new one waits for the store as above. The time is measured on a
+  steady clock too, so setting the computer's clock back gains nothing.
 - When the store shows another holder, the bot stops opening and writes nothing there.
 - After a crash the next process reads the last holder's file, if that is newer than the
   copy. Both places, a and b, share the folder.
@@ -348,7 +356,8 @@ Once a minute the server reads what the bots say about themselves and compares i
 the minute before. It sends an e-mail to `AlarmEmail` for each thing that is new, one for
 each event. It watches the two bots that are always there and every other one with real
 money (`watchedBots` in `apps/bot/deploy/aws/heartbeat.mjs`). The other paper bots send no
-messages: the Bot page shows how they are. Each message names the bot.
+messages: the Bot page shows how they are. Only when Kalshi's messages come late to one of their
+threads does a message say so (`paperThreads` in the same file). Each message names the bot or the thread.
 
 | Subject                                                       | What it means                                                                                                                          | What to do                                                                                          |
 | ------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
@@ -362,7 +371,7 @@ messages: the Bot page shows how they are. Each message names the bot.
 | may trade for less than a day                                 | The permission to trade ends soon. One that lasts until you stop the bot has no end, and no such message                               | Start the bot again on the Bot page to let it go on                                                 |
 | may no longer trade                                           | The permission has ended                                                                                                               | Start the bot again on the Bot page                                                                 |
 | has no money where it trades                                  | All of the account's cash is on another of Kalshi's exchanges, and the bot does not move it. The message has the reason                | Move it on the page that the message names, or put the reason right. The bot goes on by itself      |
-| hears Kalshi late                                             | Kalshi's messages came too late for more than a minute in all, so the bot may miss trades. The paper bot speaks for its thread only    | "What to do when an alarm goes off" in `docs/operations.md`                                         |
+| hears Kalshi late                                             | Kalshi's messages came too late for more than a minute in all, so the bot may miss trades. Each further paper thread has its own       | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | hears Kalshi in time again                                    | None came late for an hour                                                                                                             | Nothing                                                                                             |
 | the bots were started again                                   | The process ended without being told to, and the server started it again. If it keeps ending, the next one comes after a quiet hour    | Nothing. If it repeats, `sudo ktrader-bot status`                                                   |
 | the bot's server has started again                            | The whole server has started again, and the bots with it                                                                               | Nothing                                                                                             |

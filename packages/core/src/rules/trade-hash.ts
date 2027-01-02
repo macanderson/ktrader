@@ -18,7 +18,7 @@ import type {
   Rule,
   Sizing,
 } from "../rule"
-import { turnPause } from "../rule"
+import { FEWEST_A_MINUTE, turnPause } from "../rule"
 import { priceFromCents, priceToCents } from "../units"
 import { hashOf } from "./hash"
 import { kellyMoney } from "./size"
@@ -47,9 +47,11 @@ export const backtestHash = (
 
 /** The rule without what no backtest does (`waitsForMinute`), and without what this data cannot answer for. */
 function asTested(rule: Rule, ignored: readonly IgnoredInput[]): Rule {
-  const { entry, filters } = rule
+  const { entry, filters, pace } = rule
   return {
     ...rule,
+    // Nothing counts orders there, so another cap is no other test.
+    ...(pace && { pace: { ...pace, perMinute: FEWEST_A_MINUTE } }),
     entry: entry.kind === "edge" ? withoutWait(entry) : entry,
     filters: {
       ...filters,
@@ -98,13 +100,15 @@ function plainPause({ every, cooldown }: Rule): number {
 
 /**
  * A rule that buys in turns does nothing between them, so its times count from the
- * first turn to the last. With one turn left, the time between two says nothing.
+ * first turn to the last. With one turn left, the time between two says nothing. One that
+ * buys at every change has every second in its window, so there both stay as they are.
  */
 function plainTurns(
-  { every }: Rule,
+  { every, pace }: Rule,
   filters: Filters
 ): Pick<Rule, "filters" | "every"> {
   if (every === undefined) return { filters }
+  if (pace?.entries === "change") return { filters, every }
   const { min, max } = filters.secondsLeft
   const first = Math.floor(max / every) * every
   // There is no turn at the close itself.
@@ -123,13 +127,15 @@ function mostEntries({
   maxEntries,
   cooldown,
   every,
+  pace,
 }: Rule): number {
   const { min, max } = filters.secondsLeft
-  if (every !== undefined)
-    return Math.min(
-      maxEntries,
-      Math.max(1, Math.floor((max - min) / turnPause(every, cooldown)) + 1)
-    )
+  if (every !== undefined) {
+    // At every change a part of a turn at either end of the window can buy as well.
+    const turns = pace?.entries === "change" ? 2 : 1
+    const pauses = Math.floor((max - min) / turnPause(every, cooldown))
+    return Math.min(maxEntries, Math.max(1, pauses + turns))
+  }
   // Two quotes can end a trade without any plan to get out, and start the next one.
   if (entry.kind === "always" && entry.side === "both") return maxEntries
   const pause = shortestTrade(exit) + cooldown

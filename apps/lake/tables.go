@@ -79,8 +79,8 @@ func (l *loader) today() time.Time { return l.now().UTC().Truncate(24 * time.Hou
 // repeat in every row of a file, so they are kept as a number for each row and the text once.
 func (l *loader) columnsOf(ctx context.Context, t table) ([]column, error) {
 	var columns []column
-	if err := l.db.rows(ctx, ownDB, "DESCRIBE (SELECT * FROM (\n"+sqlOf(t.name+".sql")+"\n))", &columns); err != nil {
-		return nil, fmt.Errorf("the columns of %s: %w", t.name, err)
+	if err := l.db.rows(ctx, ownDB, "DESCRIBE (SELECT * FROM (\n"+sqlOf(t.file()+".sql")+"\n))", &columns); err != nil {
+		return nil, fmt.Errorf("the columns of %s: %w", t.file(), err)
 	}
 	for i, c := range columns {
 		if (c.Name == "src_key" || c.Name == "node") && c.Type == "String" {
@@ -140,6 +140,7 @@ var ownTables = []string{
 	// What a count of a raw file found: plan.go picks the node by `breaks`.
 	`CREATE TABLE IF NOT EXISTS lake_load.seen (src_key String, etag String, lines UInt64, blank UInt64, breaks UInt64) ENGINE = MergeTree PARTITION BY ` + dayOfKey + ` ORDER BY src_key`,
 	fastFromTable,
+	marketsTable,
 	// The columns that ../sql gives, by the SQL's hash and ClickHouse's version: asking for
 	// them takes a second, and a start is wanted fast.
 	`CREATE TABLE IF NOT EXISTS lake_load.shape (sql String, server String, name String, columns String) ENGINE = MergeTree ORDER BY (sql, server, name)`,
@@ -152,7 +153,7 @@ const passTable = `CREATE TABLE IF NOT EXISTS lake_load.pass (at_ms Int64, newes
 func workDB(worker int) string { return fmt.Sprintf("lake_w%d", worker) }
 
 // prepare makes what every command needs before it can read a table's columns: the databases,
-// the functions and the view `frames` of ../sql over an empty `raw_lines`.
+// the functions and the views of ../sql over an empty `raw_lines`.
 func (l *loader) prepare(ctx context.Context) error {
 	for _, database := range []string{open.database, sealed.database, ownDB} {
 		if err := l.db.run(ctx, "CREATE DATABASE IF NOT EXISTS "+database); err != nil {
@@ -194,22 +195,28 @@ func (l *loader) shape(ctx context.Context) error {
 	if err := l.db.rows(ctx, "", "SELECT name, columns FROM lake_load.shape WHERE "+where, &known); err != nil {
 		return err
 	}
-	l.columns = map[string]string{}
+	// By the file of ../sql: two sources can fill one table, each by its own.
+	gives := map[string]string{}
 	for _, one := range known {
-		l.columns[one.Name] = one.Columns
+		gives[one.Name] = one.Columns
 	}
+	l.columns = map[string]string{}
+	from := map[string]string{}
 	var asked []string
 	for _, s := range l.sources {
 		for _, t := range s.tables {
-			if l.columns[t.name] != "" {
-				continue
+			if gives[t.file()] == "" {
+				columns, err := l.columnsOf(ctx, t)
+				if err != nil {
+					return err
+				}
+				gives[t.file()] = structure(columns)
+				asked = append(asked, fmt.Sprintf("(%s, version(), %s, %s)", text(sqlHash()), text(t.file()), text(gives[t.file()])))
 			}
-			columns, err := l.columnsOf(ctx, t)
-			if err != nil {
-				return err
+			if columns, there := l.columns[t.name]; there && columns != gives[t.file()] {
+				return fmt.Errorf("sql/%s.sql and sql/%s.sql fill the table %s and give other columns, in name, type or order", from[t.name], t.file(), t.name)
 			}
-			l.columns[t.name] = structure(columns)
-			asked = append(asked, fmt.Sprintf("(%s, version(), %s, %s)", text(sqlHash()), text(t.name), text(l.columns[t.name])))
+			l.columns[t.name], from[t.name] = gives[t.file()], t.file()
 		}
 	}
 	if len(asked) == 0 {
@@ -218,19 +225,26 @@ func (l *loader) shape(ctx context.Context) error {
 	return l.db.run(ctx, "INSERT INTO lake_load.shape VALUES "+strings.Join(asked, ", "))
 }
 
-// frames makes `raw_lines` and the view `frames` in a database. The functions of ../sql belong
+// frames makes `raw_lines` and each source's views over it in a database. The functions of ../sql belong
 // to the whole server: `functions` says whether to make them too.
 func (l *loader) frames(ctx context.Context, database string, functions bool) error {
 	if err := l.db.run(ctx, "CREATE TABLE IF NOT EXISTS "+database+".raw_lines (src_key String, src_line UInt32, node String, line String) ENGINE = Memory"); err != nil {
 		return err
 	}
+	done := map[string]bool{}
 	for _, s := range l.sources {
-		for _, statement := range statements(sqlOf(s.frames)) {
-			if !functions && strings.Contains(statement, " FUNCTION ") && !strings.Contains(statement, " VIEW ") {
+		for _, file := range s.frames {
+			if done[file] {
 				continue
 			}
-			if err := l.db.runIn(ctx, database, statement); err != nil {
-				return fmt.Errorf("%s: %w", s.frames, err)
+			done[file] = true
+			for _, statement := range statements(sqlOf(file + ".sql")) {
+				if !functions && strings.Contains(statement, " FUNCTION ") && !strings.Contains(statement, " VIEW ") {
+					continue
+				}
+				if err := l.db.runIn(ctx, database, statement); err != nil {
+					return fmt.Errorf("%s: %w", file, err)
+				}
 			}
 		}
 	}
@@ -250,12 +264,10 @@ func (l *loader) ensure(ctx context.Context) error {
 	if err := l.db.run(ctx, fastTable(open.database, "loaded_fast", loadedColumns, "src_key")); err != nil {
 		return err
 	}
-	for _, s := range l.sources {
-		for _, t := range s.tables {
-			for _, k := range kinds {
-				if err := l.db.run(ctx, fastTable(k.database, t.name+"_fast", l.columns[t.name], t.order)); err != nil {
-					return err
-				}
+	for _, t := range l.tables() {
+		for _, k := range kinds {
+			if err := l.db.run(ctx, fastTable(k.database, t.name+"_fast", l.columns[t.name], t.order)); err != nil {
+				return err
 			}
 		}
 	}
@@ -301,12 +313,10 @@ func (l *loader) mine(ctx context.Context) error {
 		return err
 	}
 	wanted := map[string]string{"loaded": "View", "loaded_fast": "MergeTree", "loaded_older": "S3"}
-	for _, s := range l.sources {
-		for _, t := range s.tables {
-			wanted[t.name], wanted[t.name+"_fast"], wanted[t.name+"_older"] = "View", "MergeTree", "S3"
-			if t.same != "" {
-				wanted[t.name+heard] = "View"
-			}
+	for _, t := range l.tables() {
+		wanted[t.name], wanted[t.name+"_fast"], wanted[t.name+"_older"] = "View", "MergeTree", "S3"
+		if t.same != "" {
+			wanted[t.name+heard] = "View"
 		}
 	}
 	for _, one := range there {
@@ -327,12 +337,10 @@ func (l *loader) views(ctx context.Context) error {
 		// Every file's row is small and the check needs all of them: `loaded` never leaves the fast disk.
 		"CREATE OR REPLACE VIEW lake.loaded SQL SECURITY INVOKER AS SELECT * FROM lake.loaded_fast",
 	}
-	for _, s := range l.sources {
-		for _, t := range s.tables {
-			for _, k := range kinds {
-				statements = append(statements, l.olderTable(k, t.name, l.columns[t.name]))
-				statements = append(statements, viewsOf(k, t, l.firstFast(t))...)
-			}
+	for _, t := range l.tables() {
+		for _, k := range kinds {
+			statements = append(statements, l.olderTable(k, t.name, l.columns[t.name]))
+			statements = append(statements, viewsOf(k, t, l.firstFast(t))...)
 		}
 	}
 	for _, statement := range statements {
