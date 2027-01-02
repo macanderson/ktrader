@@ -500,15 +500,6 @@ counts as a server that is down.
 A problem that lasts is also written to the log, once, and so is the moment
 everything is fine again.
 
-The clock is a problem in three cases. It does not stop the recording.
-
-- It follows no time source.
-- Nobody could say for three minutes how far it is off: three measurements in a row.
-- Offset and error together are above 10 ms. Usual is below 1 ms. Kalshi's messages take
-  0 to 3 ms to get here and those of the exchanges 20 to 60, so from about 10 ms on the
-  tape can show the wrong one first. Time servers on the internet, which chronyd falls back
-  to, are good to about 5 ms and do not ring.
-
 When the disk is nearly full (`RECORDER_MIN_FREE_MB`), the recorder stops
 recording and says so in the log and in health. It does not write half a line.
 Free some space and it starts again by itself, with a `disk full` gap and fresh
@@ -517,6 +508,15 @@ order books.
 During Kalshi's weekly maintenance (Thursdays, 3:00 to 5:00 AM in New York) the
 connection is down. Health says that this is expected, and the gap's cause is
 `maintenance`.
+
+The clock is a problem in three cases. It does not stop the recording.
+
+- It follows no time source.
+- Nobody could say for three minutes how far it is off: three measurements in a row.
+- Offset and error together are above 10 ms. Usual is below 1 ms. Kalshi's messages take
+  0 to 3 ms to get here and those of the exchanges 20 to 60, so from about 10 ms on the
+  tape can show the wrong one first. Time servers on the internet, which chronyd falls back
+  to, are good to about 5 ms and do not ring.
 
 ## How to read a recorded hour
 

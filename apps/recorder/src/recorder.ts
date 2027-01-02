@@ -174,7 +174,6 @@ export class Recorder {
       this.resolveStopped = resolve
     })
     this.streams = [...options.config.families, INDEX_STREAM, SPOT_STREAM]
-    this.startedTs = this.now()
     this.clockWatch =
       options.clockSource === undefined
         ? null
@@ -187,6 +186,7 @@ export class Recorder {
               this.write(stream, { t: "clock", ...stamp, ...reading })
             return true
           })
+    this.startedTs = this.now()
   }
 
   /**
@@ -416,7 +416,7 @@ export class Recorder {
     const spot = this.spot.status()
     const copies = this.archive.status()
     const clock = this.clockWatch?.status()
-    const problems: string[] = []
+    const problems: string[] = [...(clock?.problems ?? [])]
     if (this.stopping.signal.aborted) problems.push("The recorder is stopping.")
     if (this.paused === "disk full")
       problems.push(
@@ -436,7 +436,7 @@ export class Recorder {
       .map(([key]) => key.replace(":", " "))
     if (late.length > 0)
       problems.push(`No prices are arriving from ${late.join(", ")}.`)
-    problems.push(...copies.problems, ...(clock?.problems ?? []))
+    problems.push(...copies.problems)
     return {
       ok: problems.length === 0,
       ts: now,
@@ -449,6 +449,7 @@ export class Recorder {
           : []),
         ...index.notes,
       ],
+      ...(clock && { clock: clock.health }),
       kalshi: {
         connected: kalshi.isOpen,
         markets: kalshi.markets,
@@ -457,7 +458,6 @@ export class Recorder {
       },
       index: index.lastTs,
       spot,
-      ...(clock && { clock: clock.health }),
       disk: { freeMb: this.freeMb },
       copies,
       nightly: this.nightly,

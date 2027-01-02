@@ -29,6 +29,8 @@ export interface Health {
   problems: string[]
   /** What is unusual but no fault here: Kalshi's weekly maintenance, or an index that it does not send. */
   notes: string[]
+  /** How far this machine's clock is off. Left out where nobody asks. */
+  clock?: ClockHealth
   kalshi: {
     connected: boolean
     /** Markets being recorded. */
@@ -40,8 +42,6 @@ export interface Health {
   index: Record<string, number | null>
   /** When each exchange's prices last arrived, by "exchange:coin". */
   spot: Record<string, number | null>
-  /** How far this machine's clock is off. Left out where nobody asks. */
-  clock?: ClockHealth
   disk: { freeMb: number | null }
   copies: ArchiveStatus
   /** The last nightly line. */

@@ -43,6 +43,34 @@ export interface NightlyFacts {
   posted: boolean | null
 }
 
+/** What a recorder on a server last said about itself. It writes this once a minute. */
+export interface ServerFacts {
+  ts: number
+  startedTs: number
+  ok: boolean
+  recording: boolean
+  problems: string[]
+  notes: string[]
+  /** A recorder from before this does not say. */
+  clock?: ClockFacts
+  kalshi: {
+    connected: boolean
+    markets: number
+    lastTs: number | null
+    delayMs: number | null
+  }
+  index: Record<string, number | null>
+  spot: Record<string, number | null>
+  disk: { freeMb: number | null }
+  copies: {
+    waiting: { primary: number; second: number }
+    unpacked: number
+    problems: string[]
+  }
+  nightly: { day: string; line: string } | null
+  secondCopy: boolean
+}
+
 /**
  * How far the clock of the server is off. `ClockHealth` in apps/recorder/src/clock/watch.ts
  * says what each one means. An offset above zero: the server's clock is ahead.
@@ -56,34 +84,6 @@ export interface ClockFacts {
   synchronised: boolean | null
   unknown: string | null
   lastStep: { ts: number; stepUs: number } | null
-}
-
-/** What a recorder on a server last said about itself. It writes this once a minute. */
-export interface ServerFacts {
-  ts: number
-  startedTs: number
-  ok: boolean
-  recording: boolean
-  problems: string[]
-  notes: string[]
-  kalshi: {
-    connected: boolean
-    markets: number
-    lastTs: number | null
-    delayMs: number | null
-  }
-  index: Record<string, number | null>
-  spot: Record<string, number | null>
-  /** A recorder from before this does not say. */
-  clock?: ClockFacts
-  disk: { freeMb: number | null }
-  copies: {
-    waiting: { primary: number; second: number }
-    unpacked: number
-    problems: string[]
-  }
-  nightly: { day: string; line: string } | null
-  secondCopy: boolean
 }
 
 /** What `readHealth` of the recorder finds in the store. */
