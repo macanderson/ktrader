@@ -171,7 +171,9 @@ test("reads ten more rows at a time, from the server", async ({ page }) => {
   const older = rowOf(page, "An older talk")
   const before = await older.count()
   expect(before).toBeGreaterThan(0)
-  const more = list(page).getByRole("button", { name: /^Read more of/ })
+  const more = list(page).getByRole("button", {
+    name: /^Read more, \d+ left in /,
+  })
   await more.click()
   await expect(older).toHaveCount(before + 10)
   expect(fake.asked.some((one) => one.includes("cursor="))).toBe(true)

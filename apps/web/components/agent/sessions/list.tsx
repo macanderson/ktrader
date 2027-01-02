@@ -59,7 +59,7 @@ export function SessionList({
       aria-label="Sessions"
       className="absolute inset-0 flex flex-col bg-inherit"
     >
-      <header className="flex shrink-0 items-center gap-2 border-b py-2 pr-14 pl-2">
+      <header className="flex h-13 shrink-0 items-center gap-2 border-b pr-14 pl-2">
         <Button
           ref={back}
           variant="ghost"
@@ -240,7 +240,9 @@ function Group({
 }) {
   const isOpen = rows.length > 0
   const headingId = React.useId()
-  const left = count - rows.length
+  const moreWords = isLoading
+    ? "Loading"
+    : `Read more, ${count - rows.length} left`
   return (
     <section aria-labelledby={headingId} className="pt-1">
       <h3 id={headingId}>
@@ -293,11 +295,11 @@ function Group({
           variant="ghost"
           size="sm"
           disabled={isLoading}
-          aria-label={`Read more of ${title}`}
+          aria-label={`${moreWords} in ${title}`}
           className="ml-6 text-muted-foreground touch-target"
           onClick={onMore}
         >
-          {isLoading ? "Loading" : `Read more, ${left} left`}
+          {moreWords}
         </Button>
       )}
     </section>

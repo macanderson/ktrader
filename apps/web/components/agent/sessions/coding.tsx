@@ -118,7 +118,7 @@ export function CodingView({
       aria-label="Coding session"
       className="absolute inset-0 flex flex-col bg-inherit"
     >
-      <header className="flex shrink-0 items-start gap-2 border-b py-2 pr-14 pl-2">
+      <header className="flex shrink-0 items-start gap-2 border-b py-2 pr-14 pl-2 pointer-coarse:pt-1">
         <Button
           ref={back}
           variant="ghost"
