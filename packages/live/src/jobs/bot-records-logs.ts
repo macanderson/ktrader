@@ -6,11 +6,11 @@
  * `signals-<time>/` and begins a new log at line 1 (`docs/bot.md`, "When the log was changed under the
  * bot"). So the number of a line does not say which line it is. `Place` says which log it is of, by the
  * moment at which the log before it was put aside. A log that was replaced without being put aside, by
- * hand for example, is told by its last copied line and its first one.
+ * hand for example, is told by its last copied line and its first one: `isStillHere`.
  */
 import { createHash } from "node:crypto"
 
-import type { SignalEntry, SignalHead } from "@ktrader/core"
+import type { SignalEntry, SignalHead, SignalLine } from "@ktrader/core"
 import {
   botFolder,
   botIdOf,
@@ -42,19 +42,33 @@ export interface Kept {
   msg: unknown
 }
 
-/** Which log a line number is of. */
-export interface Place {
+/** What is known of a log that was read, to tell later whether it still stands there. */
+export interface Spot {
   /** The moment at which the log before this one was put aside. 0: this is the first one. */
   after: number
   /** The hash of its line 1. Null while nobody could read that line. */
   first: string | null
-  /** The last line of it that was copied. Null when none was. */
+  /** The last line of it that was read. Null when none was. */
   last: SignalHead | null
+}
+
+export const isHead = (value: unknown): value is SignalHead =>
+  typeof value === "object" &&
+  value !== null &&
+  "seq" in value &&
+  Number.isSafeInteger(value.seq) &&
+  "hash" in value &&
+  typeof value.hash === "string"
+
+/** Which log a line number is of. */
+export interface Place extends Spot {
+  /** The logs after it that were read as well, oldest first. They begin in an hour that is not settled. */
+  later: Spot[]
   /** The newest moment at which a log was put aside that a report has named already. */
   named: number
 }
 
-/** A log that came to its end, and after which a new one begins at line 1. */
+/** A log that came to its end. The next one begins at line 1. */
 export interface NewLog {
   bot: string
   /** The folder with the old log. Null when it is nowhere: what was not copied of it is lost. */
@@ -70,8 +84,10 @@ export interface BotLines {
   lines: { hour: number; kept: Kept }[]
   /** Lines that are no lines. */
   damaged: number
-  /** `markOf` every line that was read, also of those that are left out. */
+  /** `markOf` every line that was read, also of those that are left out. Older lines are not in it. */
   read: Set<string>
+  /** `markOf` every line of all its logs. It reads them whole, the first time it is asked. */
+  all: () => Promise<Set<string>>
   newLogs: NewLog[]
   /** Where the next run begins when every hour before `from` is settled. */
   goesOnAt: (from: number) => { next: number; place: Place }
@@ -155,10 +171,24 @@ function storeOf(
   }
 }
 
-const lineOne = async (
+const lineAt = async (
   store: DocumentStore,
-  owner: BotOwner
-): Promise<unknown> => (await readSignalLines(store, owner, 1, 1))[0]
+  owner: BotOwner,
+  seq: number
+): Promise<unknown> => (await readSignalLines(store, owner, seq, seq))[0]
+
+const lineOne = (store: DocumentStore, owner: BotOwner): Promise<unknown> =>
+  lineAt(store, owner, 1)
+
+/** Whether the line that `head` names is in the log. */
+const holds = async (
+  store: DocumentStore,
+  owner: BotOwner,
+  head: SignalHead
+): Promise<boolean> => {
+  const line = await lineAt(store, owner, head.seq)
+  return isSignalEntry(line) && line.hash === head.hash
+}
 
 const firstHash = async (
   store: DocumentStore,
@@ -235,122 +265,138 @@ export async function firstLineTs(
 export const markOf = (msg: unknown): string =>
   createHash("sha256").update(JSON.stringify(msg)).digest("base64")
 
-/**
- * The lines of a bot's logs from line `next` of the log at `place` on, without those of the runs in
- * `gone`. None goes into an hour before `from`. `place` is missing until the job has been there once.
- */
+export interface From {
+  /** The first line that is not copied into a settled hour. */
+  next: number
+  /** The log that it is in. Missing until the job has been there once: then it begins with the first one. */
+  place: Place | undefined
+  /** The first hour that is not settled. No line goes into one before it. */
+  from: number
+}
+
+/** The lines of a bot's logs from `From` on, without those of the runs in `gone`. */
 export async function readLogs(
   store: DocumentStore,
   owner: BotOwner,
-  { next, place }: { next: number; place: Place | undefined },
-  from: number,
+  saved: From,
   gone: readonly string[]
 ): Promise<BotLines> {
+  const after = saved.place?.after
+  const { found, newest } = await withLogs(store, owner, after, (logs) =>
+    linesOfAll(logs, owner, saved, gone)
+  )
+  let all: Promise<Set<string>> | undefined
+  return {
+    ...found,
+    all: () =>
+      (all ??= withLogs(store, owner, newest, async (logs) => {
+        const marks = new Set<string>()
+        for (const log of logs)
+          for (const line of await readSignalLines(log.store, owner))
+            marks.add(markOf(line))
+        return marks
+      }).then(({ found }) => found)),
+  }
+}
+
+/**
+ * What `read` finds in all logs of a bot, oldest first. `after` is the `Spot.after` of a log that the job
+ * was in already. When a log is put aside meanwhile, it reads again: lines can be missing that are in a folder by now.
+ */
+async function withLogs<Found>(
+  store: DocumentStore,
+  owner: BotOwner,
+  after: number | undefined,
+  read: (logs: readonly OneLog[]) => Promise<Found>
+): Promise<{ found: Found; newest: number }> {
   for (let tries = 0; tries < TRIES; tries++) {
     const times = await timesAside(store, owner)
-    const inNewest = place !== undefined && place.after === times.at(-1)
+    const inNewest = after !== undefined && after >= (times.at(-1) ?? 0)
     const logs = await logsOf(store, owner, times, inNewest)
-    const lines = await linesOfAll(logs, owner, { next, place }, from, gone)
-    // When files went meanwhile, lines can be missing that are in a folder by now.
-    if (String(await timesAside(store, owner)) === String(times)) return lines
+    const found = await read(logs)
+    if (String(await timesAside(store, owner)) === String(times))
+      return { found, newest: logs.at(-1)?.after ?? 0 }
   }
   throw new Error(
     `The signal log of the bot ${botIdOf(owner)} was put aside while it was read.`
   )
 }
 
-/** Which of the logs the job is in. */
-async function whereIn(
-  logs: readonly OneLog[],
-  owner: BotOwner,
-  next: number,
-  place: Place | undefined
-): Promise<number> {
-  const newest = logs.length - 1
-  if (place) {
-    const at = logs.findIndex(({ after }) => after === place.after)
-    // Somebody removed a folder. What its lines say decides then: `isReplaced`.
-    return at < 0 ? newest : at
-  }
-  if (next <= 1) return 0
-  // Before the job wrote down its place: the newest log that is as long.
-  for (let at = newest; at >= 0; at--) {
-    const log = logs[at]
-    if (
-      log &&
-      (await readSignalLines(log.store, owner, next - 1, next - 1)).length > 0
-    )
-      return at
-  }
-  return newest
-}
-
-/** Whether another log stands where the one of `place` was: neither its last copied line is there nor its first. */
-async function isReplaced(
+/** Whether the log of `spot` is the one that stands here now. */
+async function isStillHere(
   { store }: OneLog,
   owner: BotOwner,
-  { first, last }: Place,
-  read: readonly unknown[]
+  { first, last }: Spot
 ): Promise<boolean> {
-  if (last === null) return false
-  const isThere = read.some(
-    (line) =>
-      isSignalEntry(line) && line.seq === last.seq && line.hash === last.hash
-  )
-  if (isThere) return false
-  // Only the last line was changed, or the files are gone and no new log has begun.
+  if (last === null || (await holds(store, owner, last))) return true
+  // Only its last line was changed, or the files are gone and no new log has begun.
   const now = await firstHash(store, owner)
-  return now !== null && now !== first
+  return now === null || now === first
 }
 
 async function linesOfAll(
   logs: readonly OneLog[],
   owner: BotOwner,
-  saved: { next: number; place: Place | undefined },
-  from: number,
+  { next, place, from }: From,
   gone: readonly string[]
-): Promise<BotLines> {
+): Promise<Omit<BotLines, "all">> {
   const bot = botIdOf(owner)
-  const named = Math.max(saved.place?.named ?? 0, logs.at(-1)?.after ?? 0)
+  const named = Math.max(place?.named ?? 0, logs.at(-1)?.after ?? 0)
   const newLogs: NewLog[] = logs
-    .filter(({ after }) => after > (saved.place?.named ?? 0))
+    .filter(({ after }) => after > (place?.named ?? 0))
     .map(({ after }) => ({ bot, old: oldFolder(owner, after) }))
   const found: (BotLines["lines"][number] & { seq: number; log: LogRead })[] =
     []
   const read = new Set<string>()
+  const logsRead: LogRead[] = []
   let damaged = 0
   let hour = from
-  let log: LogRead | undefined
-  const start = await whereIn(logs, owner, saved.next, saved.place)
+  const spots: Spot[] = place ? [place, ...place.later] : []
+  /** Where the log of a spot is: the first one that was put aside after it began. So a folder that somebody removed shifts nothing. */
+  const indexOf = ({ after }: Spot): number =>
+    logs.findIndex((_, at) => (logs[at + 1]?.after ?? Infinity) > after)
+  const start = place ? indexOf(place) : 0
   for (const [at, one] of logs.entries()) {
     if (at < start) continue
-    const before = logs[at - 1]
-    let place = at === start ? saved.place : undefined
-    let first = at === start ? saved.next : 1
-    let lines = await readSignalLines(one.store, owner, first - BEFORE)
-    if (place && (await isReplaced(one, owner, place, lines))) {
+    /** The log that was here the last time, when it still is. */
+    let here: Spot | undefined
+    for (const spot of spots.filter((spot) => indexOf(spot) === at)) {
+      if (await isStillHere(one, owner, spot)) {
+        here = spot
+        break
+      }
       newLogs.push({ bot, old: null })
-      place = undefined
-      first = 1
-      lines = await readSignalLines(one.store, owner)
     }
-    log = await readLog(one, before, owner, lines, first, hour, gone)
-    log.first = place?.first ?? (await firstHash(one.store, owner))
-    log.last ??= place?.last ?? null
+    const first = here && here === place ? next : 1
+    const lines = await readSignalLines(one.store, owner, first - BEFORE)
+    const log = await readLog(
+      one,
+      logs[at - 1],
+      owner,
+      lines,
+      first,
+      hour,
+      gone
+    )
+    log.first = here?.first ?? (await firstHash(one.store, owner))
+    log.last ??= here?.last ?? null
+    logsRead.push(log)
     for (const line of lines) read.add(markOf(line))
     damaged += log.damaged
     hour = log.hour
     for (const line of log.lines) found.push({ ...line, log })
   }
-  if (!log) throw new Error(`The bot ${bot} has no signal log.`)
-  const end = { seq: log.next, log }
+  const newest = logsRead.at(-1)
+  if (!newest) throw new Error(`The bot ${bot} has no signal log.`)
+  const end = { seq: newest.next, log: newest }
   return {
     ...{ bot, lines: found, damaged, read, newLogs },
     goesOnAt(settled) {
-      const { seq, log: there } =
-        found.find((line) => line.hour >= settled) ?? end
-      const { after, first, last } = there
-      return { next: seq, place: { after, first, last, named } }
+      const { seq, log } = found.find((line) => line.hour >= settled) ?? end
+      const [spot, ...later] = logsRead
+        .slice(logsRead.indexOf(log))
+        .map(({ after, first, last }) => ({ after, first, last }))
+      return { next: seq, place: { ...(spot ?? log), later, named } }
     },
   }
 }
@@ -385,24 +431,34 @@ async function readLog(
       signals.set(seq, { run: line.runId, ticker: line.ticker })
   }
   sound.forEach(note)
+  /**
+   * The signal `seq` of the log before, which `line` speaks of. Null when that log is gone, so that
+   * the one before this is an older one: its signal of that number has nothing to do with the line.
+   */
+  const oldSignalOf = async (line: SignalLine, seq: number) => {
+    if (!before) return null
+    const old = await lineAt(before.store, owner, seq)
+    if (!isSignalEntry(old) || old.line.kind !== "signal") return null
+    if ("clientId" in line)
+      return old.line.order?.clientId === line.clientId ? old.line : null
+    // A price names no order. Then line 1 tells: it says how the log before ended.
+    const one = await lineOne(store, owner)
+    const end =
+      isSignalEntry(one) && "previous" in one.line && one.line.previous
+    return isHead(end) && (await holds(before.store, owner, end))
+      ? old.line
+      : null
+  }
   /** What a line belongs to. An order can rest for longer than the lines before it reach back. */
   const aboutOf = async ({ line }: SignalEntry) => {
     if ("runId" in line)
       return { run: line.runId, ticker: "ticker" in line ? line.ticker : "" }
-    const ticker = "ticker" in line ? line.ticker : ""
     // The signal is in the log before: `renumbered` in `apps/bot/src/signal-chain.ts`.
     if ("oldSignal" in line && typeof line.oldSignal === "number") {
-      const [old] = before
-        ? await readSignalLines(
-            before.store,
-            owner,
-            line.oldSignal,
-            line.oldSignal
-          )
-        : []
-      return isSignalEntry(old) && old.line.kind === "signal"
-        ? { run: old.line.runId, ticker: old.line.ticker }
-        : { run: "", ticker }
+      const old = await oldSignalOf(line, line.oldSignal)
+      return old
+        ? { run: old.runId, ticker: old.ticker }
+        : { run: "", ticker: "ticker" in line ? line.ticker : "" }
     }
     if (!signals.has(line.signal))
       (await readSignalLines(store, owner, line.signal, line.signal))

@@ -1,13 +1,14 @@
 /** When a bot's signal log ends and a new one begins at line 1, the lake gets the lines of both, each once. */
-import { zstdDecompressSync } from "node:zlib"
+import { zstdCompressSync, zstdDecompressSync } from "node:zlib"
 
-import type { SignalLine } from "@ktrader/core"
+import type { SignalHead, SignalLine } from "@ktrader/core"
 import {
   appendSignals,
   chainSignal,
   deleteWholeRun,
   type DocumentStore,
   NO_SIGNALS,
+  readSignals,
   saveBotHistory,
 } from "@ktrader/db"
 import { ensureSchema } from "@ktrader/db/client"
@@ -16,7 +17,7 @@ import {
   type TestDatabase,
 } from "@ktrader/db/testing/database"
 import { run } from "@ktrader/db/testing/samples"
-import { afterAll, beforeAll, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { systemClock } from "../clock"
 import { addSignals, OWNER, windowTicker } from "../testing/bot-log"
@@ -36,10 +37,14 @@ beforeAll(async () => {
 })
 afterAll(() => test.close())
 
-const copy = async (store: DocumentStore, now: number) => {
+const copy = async (
+  store: DocumentStore,
+  now: number,
+  clock: () => number = () => now
+) => {
   const { did } = await runBotRecords({
     ...{ store, viewer: OWNER, deadline: now + HOUR },
-    clock: { ...systemClock, now: () => now },
+    clock: { ...systemClock, now: clock },
     openDb: () => Promise.resolve(test.db),
   })
   expect(did.problem).toBeNull()
@@ -81,6 +86,14 @@ async function copied(store: DocumentStore, ...hours: readonly number[]) {
   return lines
     .filter(({ type }) => type === "signal_log")
     .map(({ run, seq }) => `${run} ${seq}`)
+}
+/** Makes `lake/bots.json` one from before 2 January 2027, which does not name its logs. */
+async function asOlder(store: DocumentStore) {
+  const name = "lake/bots.json"
+  const text = new TextDecoder().decode((await store.read(name))?.body)
+  const { logs, ...older } = JSON.parse(text) as Record<string, unknown>
+  expect(logs).toBeDefined()
+  await store.write(name, JSON.stringify(older))
 }
 const threeOf = (runId: string, from: number) =>
   [0, 1, 2].map((more) => `${runId} ${from + more}`)
@@ -236,15 +249,11 @@ it("reads the logs again when files went while it read them", async () => {
   ])
 })
 
-it("finds the log that it was in from a document that does not name it", async () => {
+it("begins again after a document that does not name its logs", async () => {
   const store = blobLike()
   await bought(store, 20, "y-1", "y-2")
   await copy(store, FIRST + 5 * HOUR)
-  const name = "lake/bots.json"
-  const text = new TextDecoder().decode((await store.read(name))?.body)
-  const { logs, ...older } = JSON.parse(text) as Record<string, unknown>
-  expect(logs).toBeDefined()
-  await store.write(name, JSON.stringify(older))
+  await asOlder(store)
   await bought(store, 5 * 60 + 10, "y-3")
   await putAside(store, FIRST + 5 * HOUR + 20 * MINUTE)
   await bought(store, 5 * 60 + 30, "z-1")
@@ -269,22 +278,271 @@ it("goes on in the same log when somebody changed its last line", async () => {
   expect(did).toMatchObject({ newLogs: [], lines: 0 })
 })
 
-it("knows the market of a line about a signal in the log before", async () => {
+describe("a document that does not name its logs, when the old log is gone without a copy", () => {
+  const LOST = [{ bot: "paper", old: null }]
+  const later = [1, 2, 3, 4, 5, 6, 7, 8, 9]
+
+  // The new log is shorter than the old one, as long, or longer by the time of the next run.
+  it.each([1, 2, 3])("begins a new log of %i signals at line 1", async (n) => {
+    const store = blobLike()
+    await bought(store, 20, "old-5", "old-6")
+    await copy(store, FIRST + 5 * HOUR)
+    await asOlder(store)
+    await store.remove([LINE_ONE])
+    const runs = Array.from({ length: n }, (_, index) => `new-${index}`)
+    await bought(store, 5 * 60 + 10, ...runs)
+    const did = await copy(store, FIRST + 6 * HOUR)
+    expect(did.newLogs).toEqual(LOST)
+    await bought(store, 6 * 60 + 10, "more")
+    expect((await copy(store, FIRST + 7 * HOUR)).newLogs).toEqual([])
+    expect(await copied(store, ...later)).toEqual(
+      [...runs, "more"].flatMap((id, index) => threeOf(id, 3 * index + 1))
+    )
+  })
+
+  it("finds the new log also when it begins only after the next run", async () => {
+    const store = blobLike()
+    await bought(store, 20, "old-7", "old-8")
+    await copy(store, FIRST + 5 * HOUR)
+    await asOlder(store)
+    await store.remove([LINE_ONE])
+    expect((await copy(store, FIRST + 6 * HOUR)).newLogs).toEqual(LOST)
+    await bought(store, 6 * 60 + 10, "new-7")
+    expect((await copy(store, FIRST + 7 * HOUR)).newLogs).toEqual([])
+    expect(await copied(store, ...later)).toEqual(threeOf("new-7", 1))
+  })
+
+  it("copies the lines that the job before this one passed over", async () => {
+    const store = blobLike()
+    await bought(store, 20, "old-9", "old-10")
+    await copy(store, FIRST + 5 * HOUR)
+    await store.remove([LINE_ONE])
+    await bought(store, 5 * 60 + 10, "new-9", "new-10")
+    await bought(store, 6 * 60 + 10, "new-11")
+    await copy(store, FIRST + 12 * HOUR)
+    // What the old job left: only the lines from number 7 on, in settled hours.
+    for (const hour of [5, 6]) {
+      const name = botRecordsFile(FIRST + hour * HOUR)
+      const text = zstdDecompressSync((await store.read(name))?.body ?? "")
+      const lines = text.toString().split("\n")
+      await store.write(
+        name,
+        zstdCompressSync(
+          lines.filter((line) => !/"seq":[1-6],"msg"/.test(line)).join("\n")
+        )
+      )
+    }
+    expect(await copied(store, ...later)).toEqual(threeOf("new-11", 7))
+    await asOlder(store)
+    expect((await copy(store, FIRST + 13 * HOUR)).newLogs).toEqual(LOST)
+    expect(await copied(store, 0)).toEqual([
+      ...threeOf("old-9", 1),
+      ...threeOf("old-10", 4),
+    ])
+    expect(await copied(store, ...later)).toEqual([
+      ...threeOf("new-9", 1),
+      ...threeOf("new-10", 4),
+      ...threeOf("new-11", 7),
+    ])
+  })
+
+  it("names the log also when none of its hours was settled", async () => {
+    const store = blobLike()
+    await bought(store, 20, "old-11")
+    await copy(store, FIRST + 80 * MINUTE)
+    await asOlder(store)
+    await store.remove([LINE_ONE])
+    await bought(store, 40, "new-11")
+    expect((await copy(store, FIRST + 90 * MINUTE)).newLogs).toEqual(LOST)
+    expect((await copy(store, FIRST + 95 * MINUTE)).newLogs).toEqual([])
+    expect(await copied(store, 0)).toEqual([
+      ...threeOf("old-11", 1),
+      ...threeOf("new-11", 1),
+    ])
+  })
+
+  it("doubles no line of a log that somebody only cut short", async () => {
+    const store = blobLike()
+    await bought(store, 20, "old-12", "old-13")
+    await copy(store, FIRST + 5 * HOUR)
+    await asOlder(store)
+    const log = new TextDecoder().decode((await store.read(LINE_ONE))?.body)
+    await store.write(LINE_ONE, log.split("\n").slice(0, 3).join("\n") + "\n")
+    expect((await copy(store, FIRST + 6 * HOUR)).newLogs).toEqual([])
+    const all = [...threeOf("old-12", 1), ...threeOf("old-13", 4)]
+    expect((await copied(store, 0)).sort()).toEqual(all)
+    // The bot finds that out with its next line.
+    await putAside(store, FIRST + 6 * HOUR + MINUTE)
+    await bought(store, 6 * 60 + 10, "new-12")
+    expect((await copy(store, FIRST + 7 * HOUR)).newLogs).toHaveLength(1)
+    expect((await copied(store, 0)).sort()).toEqual(all)
+    expect(await copied(store, ...later)).toEqual(threeOf("new-12", 1))
+  })
+})
+
+it("names a log that is gone without a copy while its place is in the log before it", async () => {
   const store = blobLike()
-  await bought(store, 20, "v-1")
+  await bought(store, 20, "a-4")
   await putAside(store, FIRST + 21 * MINUTE)
-  const line: SignalLine & { oldSignal: number } = {
-    ...{ kind: "order", ts: FIRST + 22 * MINUTE, clientId: "v-1-1" },
-    ...{ signal: 0, oldSignal: 1, status: "filled", filledQty: 1, error: null },
-  }
-  await appendSignals(store, OWNER, [chainSignal(NO_SIGNALS, line)])
+  await bought(store, 30, "b-4")
   await copy(store, FIRST + 80 * MINUTE)
-  const found = await store.read(botRecordsFile(FIRST))
-  const last = zstdDecompressSync(found?.body ?? "")
-    .toString()
-    .split("\n")
-    .at(-3)
-  expect(last).toContain(
-    `"run":"v-1","ticker":"${windowTicker("KXETH15M", FIRST + 25 * MINUTE)}"`
+  await store.remove([LINE_ONE])
+  // Not before a new one has begun.
+  expect((await copy(store, FIRST + 81 * MINUTE)).newLogs).toEqual([])
+  await bought(store, 90, "c-4")
+  expect((await copy(store, FIRST + 130 * MINUTE)).newLogs).toEqual([
+    { bot: "paper", old: null },
+  ])
+  expect((await copy(store, FIRST + 190 * MINUTE)).newLogs).toEqual([])
+  expect((await copied(store, 0)).sort()).toEqual([
+    ...threeOf("a-4", 1),
+    ...threeOf("b-4", 1),
+  ])
+  expect(await copied(store, 1, 2)).toEqual(threeOf("c-4", 1))
+})
+
+it("goes on in the right log when somebody removed the folder before it", async () => {
+  const store = blobLike()
+  await bought(store, 20, "a-5")
+  await putAside(store, FIRST + 21 * MINUTE)
+  await bought(store, 30, "b-5")
+  await copy(store, FIRST + 5 * HOUR)
+  await bought(store, 5 * 60 + 10, "b-6")
+  await putAside(store, FIRST + 5 * HOUR + 11 * MINUTE)
+  await bought(store, 5 * 60 + 20, "c-5")
+  await store.remove([
+    `bot/owner/signals-${FIRST + 21 * MINUTE}/0000000001.jsonl`,
+  ])
+  expect((await copy(store, FIRST + 6 * HOUR)).newLogs).toHaveLength(1)
+  expect(await copied(store, 1, 2, 3, 4, 5)).toEqual([
+    ...threeOf("b-6", 4),
+    ...threeOf("c-5", 1),
+  ])
+})
+
+it.each([false, true])(
+  "doubles no late line when it begins again and its time is over (put aside: %s)",
+  async (isAside) => {
+    const store = blobLike()
+    await bought(store, 5, "early")
+    await copy(store, FIRST + 4 * HOUR)
+    // More lines than it reads before its place, written down hours after their time.
+    const late = (hour: number) =>
+      Array.from({ length: 200 }, (_, index) => `late-${hour}-${index}`)
+    await bought(store, 25, ...late(0))
+    await bought(store, 75, ...late(1))
+    await bought(store, 130, "last")
+    await copy(store, FIRST + 5 * HOUR)
+    if (isAside) {
+      await putAside(store, FIRST + 5 * HOUR + MINUTE)
+      await bought(store, 5 * 60 + 10, "new")
+    }
+    const hours = [0, 1, 2, 3, 4, 5, 6]
+    const want = isAside ? 1_209 : 1_206
+    await store.remove(["lake/bots.json"])
+    const now = FIRST + 6 * HOUR
+    // The first question is for the start of the run, and then one comes for each hour.
+    let asked = 0
+    const first = await copy(store, now, () => (asked++ < 3 ? now : now + HOUR))
+    expect(first.state).toBe("behind")
+    for (const minutes of [0, 5, 60, 120, 180])
+      await copy(store, now + minutes * MINUTE)
+    const all = await copied(store, ...hours)
+    expect(new Set(all).size).toBe(want)
+    expect(all).toHaveLength(want)
+  }
+)
+
+describe("a line about a signal in the log before", () => {
+  const TICKER = windowTicker("KXETH15M", FIRST + 25 * MINUTE)
+  type Moved = SignalLine & { oldSignal: number; previous?: SignalHead }
+  const order = (clientId: string): Moved => ({
+    ...{ kind: "order", ts: FIRST + 22 * MINUTE, clientId },
+    ...{ signal: 0, oldSignal: 1, status: "filled", filledQty: 1, error: null },
+  })
+  const price = (previous: SignalHead): Moved => ({
+    ...{ kind: "quote", ts: FIRST + 22 * MINUTE, ticker: TICKER, previous },
+    ...{ signal: 0, oldSignal: 1, afterMs: 60_000, quote: null, why: "Test" },
+  })
+  const last = async (store: DocumentStore): Promise<SignalHead> => {
+    const { seq = 0, hash = "" } =
+      (await readSignals(store, OWNER)).at(-1) ?? {}
+    return { seq, hash }
+  }
+  /** What the lake gets for `line`, which begins the log. */
+  const begin = async (store: DocumentStore, line: Moved) => {
+    await appendSignals(store, OWNER, [chainSignal(NO_SIGNALS, line)])
+    await copy(store, FIRST + 80 * MINUTE)
+    const found = await store.read(botRecordsFile(FIRST))
+    const text = zstdDecompressSync(found?.body ?? "")
+      .toString()
+      .split("\n")
+      .at(-3)
+    const { run, ticker } = JSON.parse(text?.split("\t")[1] ?? "") as Line
+    return { run, ticker }
+  }
+
+  it("has the run and the market of that signal", async () => {
+    const store = blobLike()
+    await bought(store, 20, "v-1")
+    const end = await last(store)
+    await putAside(store, FIRST + 21 * MINUTE)
+    const want = { run: "v-1", ticker: TICKER }
+    expect(await begin(store, order("v-1-1"))).toEqual(want)
+    await store.remove([LINE_ONE, "lake/bots.json"])
+    expect(await begin(store, price(end))).toEqual(want)
+  })
+
+  it("has no run of an older log when the one it speaks of is gone", async () => {
+    const store = blobLike()
+    await bought(store, 20, "a-6")
+    await putAside(store, FIRST + 21 * MINUTE)
+    await bought(store, 20, "b-6")
+    const end = await last(store)
+    await store.remove([LINE_ONE])
+    const none = { run: "", ticker: "" }
+    expect(await begin(store, order("b-6-1"))).toEqual(none)
+    await store.remove([LINE_ONE, "lake/bots.json"])
+    // A price names its market itself.
+    expect(await begin(store, price(end))).toEqual({ ...none, ticker: TICKER })
+  })
+
+  it("goes with its run when that is deleted, although nobody can tell the run by its signal", async () => {
+    const store = blobLike()
+    await begin(store, order("gone-9-1"))
+    await copy(store, FIRST + 6 * HOUR)
+    expect(await copied(store, 0)).toEqual([" 1"])
+    await saveBotHistory(test.db, OWNER, {
+      run: run({
+        ...{ id: "gone-9", mode: "paper" },
+        ...{ startedTs: FIRST, endedTs: FIRST + HOUR },
+      }),
+      ...{ orders: [], fills: [], equity: [] },
+    })
+    await deleteWholeRun(test.db, OWNER, "gone-9")
+    expect((await copy(store, FIRST + 7 * HOUR)).cleared).toBe(1)
+    expect(await copied(store, 0)).toEqual([])
+  })
+})
+
+it("keeps the lines of a bot that is no longer in the list when it begins again", async () => {
+  const store = blobLike()
+  await bought(store, 20, "stays-9")
+  const second = (FIRST + 5 * MINUTE) / 1_000
+  await store.write(
+    "bot/owner/turns/2027-01-01T10.json",
+    JSON.stringify({ runs: { r: { "": { T: { [second]: "no_edge" } } } } })
   )
+  await copy(store, FIRST + 5 * HOUR)
+  const name = botRecordsFile(FIRST)
+  const before = zstdDecompressSync((await store.read(name))?.body ?? "")
+    .toString()
+    .replaceAll('"bot":"paper"', '"bot":"former"')
+  await store.write(name, zstdCompressSync(before))
+  await store.remove(["lake/bots.json"])
+  await copy(store, FIRST + 6 * HOUR)
+  const after = zstdDecompressSync((await store.read(name))?.body ?? "")
+  // The four of each bot and the note at the end.
+  expect(after.toString().trim().split("\n")).toHaveLength(9)
+  expect(after.toString().split('"bot":"former"')).toHaveLength(5)
 })

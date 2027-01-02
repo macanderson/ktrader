@@ -939,14 +939,15 @@ may be shown to anyone else.
 the notes for studies into hourly files, which the lake loads as its table `bot_log` (`apps/lake/sql/bot_log.sql`). So a question can join an order with the order book of its moment.
 
 - **A copy.** The bots' own documents stay what counts, and no bot reads the copy. Remove `lake/bots.json` and the
-  next run makes every file again, the same.
+  next run makes every file again, the same. A `lake/bots.json` without `logs`, from before 2 January 2027, counts as removed:
+  the first run after that makes every file again by itself. When its time is over, the next one goes on.
 - **An hour late.** An hour is copied once it is over, and looked at again for two more hours. What a bot could
   save only later goes into the first hour that is still open.
 - **A new signal log.** When a log was changed under a bot, the bot puts it aside and begins a new one at line 1
   (`docs/bot.md`). The job reads the old one to its end, then the new one from line 1 on (`jobs/bot-records-logs.ts`), and its
-  report names it once in `newLogs`: `{ bot, old }`, with the old folder. `old: null` means that the old log is nowhere. Its
-  lines stay in the files that have them, and those after the last copy are lost. Remove `lake/bots.json` when lines of
-  a log that was put aside before 2 January 2027 are missing in the lake.
+  report names the old one once in `newLogs`: `{ bot, old }`, with its folder. `old: null` means that the old log is nowhere,
+  because somebody removed it. Its lines stay in the files that have them, and those after the last copy are lost. A job that
+  begins again names every old log again.
 - **Deleted runs.** They are left out, and taken out of files that hold them already ("Run data" in `AGENTS.md`). The
   lake then loads those files again. So without the database nothing is copied.
 - **Sealed days.** Each record names its market, and the lake keeps it shut as it does any other row of that market.

@@ -43,11 +43,13 @@ import {
   type BotLines,
   firstLineTs,
   hourOf,
+  isHead,
   type Kept,
   markOf,
   type NewLog,
   type Place,
   readLogs,
+  type Spot,
 } from "./bot-records-logs"
 import { sentenceOf } from "./learn"
 import type { JobReport, JobTools } from "./report"
@@ -58,6 +60,8 @@ const HOUR = 3_600_000
 const SETTLED_MS = 2 * HOUR
 /** How long after its end a run can still have lines. */
 const LATE_MS = 24 * HOUR
+/** For how long the job can have stood still when it begins again. `health.ts` reports it after three hours. */
+const UNCOPIED_MS = 48 * HOUR
 /** To save the hour that is being written. */
 const RESERVE_MS = 15_000
 /** Documents that are read at the same time. */
@@ -77,7 +81,7 @@ export interface BotRecordsDid {
   lines: number
   /** Lines of a signal log that are no lines. They are copied as they are. */
   damaged: number
-  /** Where a new signal log began since the last run, and where the old one is. Each is named once. */
+  /** The signal logs that ended since the last run, and where they are. Each is named once, and again when the job begins again. */
   newLogs: NewLog[]
   /** Older files that a deleted run was taken out of. */
   cleared: number
@@ -90,8 +94,8 @@ interface Copied {
   from: number
   /** By bot: the number of its first line that lies in no settled hour. */
   next: Record<string, number>
-  /** By bot: which of its logs `next` counts in. Missing in a document from before 2 January 2027. */
-  logs?: Record<string, Place>
+  /** By bot: which of its logs `next` counts in. */
+  logs: Record<string, Place>
   /** By hour that is not settled: the hash of its text. */
   written: Record<string, string>
   /** The deleted runs that are in no file any more. */
@@ -101,24 +105,30 @@ interface Copied {
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
-const isPlace = (value: unknown): value is Place =>
+const isSpot = (value: unknown): value is Spot =>
   isRecord(value) &&
   Number.isSafeInteger(value.after) &&
-  Number.isSafeInteger(value.named) &&
   (value.first === null || typeof value.first === "string") &&
-  (value.last === null ||
-    (isRecord(value.last) &&
-      Number.isSafeInteger(value.last.seq) &&
-      typeof value.last.hash === "string"))
+  (value.last === null || isHead(value.last))
 
-/** Null for a damaged one. The job then begins at the first record again, which gives the same files. */
+const isPlace = (value: unknown): value is Place =>
+  isRecord(value) &&
+  Number.isSafeInteger(value.named) &&
+  Array.isArray(value.later) &&
+  value.later.every(isSpot) &&
+  isSpot(value)
+
+/**
+ * Null for a damaged one, and for one from before 2 January 2027: without `logs` nobody can tell whether the
+ * job had passed over lines of a new log. The job then begins at the first record again, which gives the same files.
+ */
 const copiedDocument = jsonDocument<Copied>("lake/bots.json", (saved) =>
   isRecord(saved) &&
   saved.version === 1 &&
   Number.isSafeInteger(saved.from) &&
   isRecord(saved.next) &&
-  (saved.logs === undefined ||
-    (isRecord(saved.logs) && Object.values(saved.logs).every(isPlace))) &&
+  isRecord(saved.logs) &&
+  Object.values(saved.logs).every(isPlace) &&
   isRecord(saved.written) &&
   Array.isArray(saved.cleared)
     ? (saved as unknown as Copied)
@@ -160,7 +170,7 @@ const recordsIn = (body: Uint8Array): string[] =>
 const fieldsOf = (line: string) =>
   JSON.parse(line.slice(line.indexOf("\t") + 1)) as Pick<
     Kept,
-    "type" | "run" | "msg"
+    "type" | "bot" | "run" | "seq" | "msg"
   >
 
 const writeText = (store: DocumentStore, hour: number, text: string) =>
@@ -210,25 +220,32 @@ export async function runBotRecords(
     const gone = deleted.map(({ runId }) => runId)
     const logs = await inTurns(bots, (bot) => {
       const id = botIdOf(bot)
-      const at = { next: before.next[id] ?? 1, place: before.logs?.[id] }
-      return readLogs(store, bot, at, before.from, gone)
+      const { next, logs, from } = before
+      const at = { next: next[id] ?? 1, place: logs[id], from }
+      return readLogs(store, bot, at, gone)
     })
     did.damaged = logs.reduce((sum, log) => sum + log.damaged, 0)
 
     const now = hourOf(startedTs)
     const hashes = { ...before.written }
+    const unnamed: NewLog[] = []
     let hour = before.from
     for (; hour < now; hour += HOUR) {
       if (clock.now() > request.deadline - RESERVE_MS) break
-      const kept = logs.flatMap(({ lines }) =>
+      const copied = logs.flatMap(({ lines }) =>
         lines.filter((line) => line.hour === hour).map(({ kept }) => kept)
       )
       const others = await inTurns(bots, (bot) =>
         readHour(store, bot, hour, gone)
       )
-      let lines = [...kept, ...others.flat()].map(lineOf)
+      let lines = [...copied, ...others.flat()].map(lineOf)
       if (hashes[hour] === hashOf(textOf(hour, lines))) continue
-      lines = [...(await linesOfGoneLogs(store, hour, logs, gone)), ...lines]
+      const kept = await linesOfGoneLogs(store, hour, logs, gone)
+      lines = [...kept, ...lines]
+      // The job began again, and nothing else tells that there was this log.
+      if (hashes[hour] === undefined)
+        for (const { bot, seq } of kept.map(fieldsOf))
+          if (seq === 1) unnamed.push({ bot, old: null })
       const text = textOf(hour, lines)
       const hash = hashOf(text)
       if (hashes[hour] === hash) continue
@@ -253,7 +270,7 @@ export async function runBotRecords(
       },
       etag
     )
-    did.newLogs = logs.flatMap(({ newLogs }) => newLogs)
+    did.newLogs = [...logs.flatMap(({ newLogs }) => newLogs), ...unnamed]
     if (hour >= now) return done()
     did.state = "behind"
     return done(
@@ -267,7 +284,7 @@ export async function runBotRecords(
 }
 
 /**
- * The lines in an hour's file that are in no signal log any more, because somebody removed the log or
+ * The lines in an hour's file that nothing else has any more. They are of a bot that is not in the list, or in no signal log, because somebody removed the log or
  * changed it. The file is the only place that still has them, so it keeps them when it is written again.
  */
 async function linesOfGoneLogs(
@@ -277,13 +294,19 @@ async function linesOfGoneLogs(
   gone: readonly string[]
 ): Promise<string[]> {
   const found = await store.read(botRecordsFile(hour))
-  if (!found) return []
-  return recordsIn(found.body).filter((line) => {
-    const { type, run, msg } = fieldsOf(line)
-    if (type !== "signal_log" || gone.includes(run)) return false
+  const kept: string[] = []
+  for (const line of found ? recordsIn(found.body) : []) {
+    const { type, bot, run, msg } = fieldsOf(line)
+    // None when the bot is no longer in the list. Then nothing of it is read, so all its lines stay.
+    const log = logs.find((log) => log.bot === bot)
+    if (log && type !== "signal_log") continue
+    if (gone.includes(run) || isOfAny(msg, gone)) continue
     const mark = markOf(msg)
-    return !logs.some(({ read }) => read.has(mark))
-  })
+    // A line can be in a log and not in `read`: that leaves out what is before the place of the job.
+    if (log && (log.read.has(mark) || (await log.all()).has(mark))) continue
+    kept.push(line)
+  }
+  return kept
 }
 
 /** `AT_ONCE` of them at a time, and the answers in order. */
@@ -297,7 +320,7 @@ async function inTurns<A, B>(
   return answers
 }
 
-/** Nothing was copied yet: the hour of the first record of any bot. */
+/** Nothing was copied yet, or nobody knows what was: the hour of the first record of any bot, or of the first file. */
 async function atTheStart(
   store: DocumentStore,
   bots: readonly BotOwner[],
@@ -312,8 +335,11 @@ async function atTheStart(
       ...(turns === null ? [] : [turns - HOUR]),
     ]
   })
-  const from = Math.min(hourOf(now), ...firsts.flat())
-  return { version: 1, from, next: {}, written: {}, cleared: [] }
+  let from = Math.min(hourOf(now), ...firsts.flat())
+  // Files from before it have the lines of logs that are gone. They follow each other, up to the last run.
+  for (let hour = from - HOUR; hour >= from - UNCOPIED_MS; hour -= HOUR)
+    if (await store.read(botRecordsFile(hour))) from = hour
+  return { version: 1, from, next: {}, logs: {}, written: {}, cleared: [] }
 }
 
 /** The turns, the samples of the reaction time and the notes for studies that a bot saved in an hour. */
@@ -398,9 +424,13 @@ async function readStudy(
   })
 }
 
-/** Whether it is about an order of one of these runs. The note of an order that ended after its run has no `runId`. */
+/**
+ * Whether it is about an order of one of these runs. The note of an order that ended after its run has no
+ * `runId`, and a line of a signal log has no run when the log with its signal is gone.
+ */
 const isOfAny = (msg: unknown, runs: Iterable<string>): boolean => {
-  const id = isRecord(msg) ? msg.clientId : undefined
+  const about = isRecord(msg) && isRecord(msg.line) ? msg.line : msg
+  const id = isRecord(about) ? about.clientId : undefined
   return typeof id === "string" && [...runs].some((run) => isOrderOf(id, run))
 }
 

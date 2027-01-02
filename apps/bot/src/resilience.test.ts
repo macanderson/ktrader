@@ -1548,8 +1548,8 @@ describe("a signal log that is put aside", () => {
     }
     await appendSignals(store, OWNER, [chainSignal(NO_SIGNALS, line)])
     await putSignalsAside(store, OWNER, 7)
-    const place = { next: 1, place: undefined }
-    const { lines, newLogs } = await readLogs(store, OWNER, place, 0, [])
+    const start = { next: 1, place: undefined, from: 0 }
+    const { lines, newLogs } = await readLogs(store, OWNER, start, [])
     expect(lines.map(({ kept }) => kept.ts)).toEqual([NOON])
     expect(newLogs.map(({ old }) => old)).toEqual([oldSignalsFolder(OWNER, 7)])
   })
