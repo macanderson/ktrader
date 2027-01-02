@@ -30,7 +30,7 @@ export async function LabStrategyDetail({
   const { id } = await params
   const practice = isPractice(await searchParams)
   const read = await pageReading("labStrategy", id)
-  if (!read.ok) return <NoAnswer />
+  if (!read.ok) return <NoAnswer why={read.why} />
   if (!read.value) return <StrategiesLocked />
   const { sample, found, problems } = read.value
   if (!found) notFound()

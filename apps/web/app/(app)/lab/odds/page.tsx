@@ -25,7 +25,7 @@ export default function LabOddsPage() {
 async function LabBody() {
   await connection()
   const answer = await pageReading("lab", null)
-  if (!answer.ok) return <NoAnswer />
+  if (!answer.ok) return <NoAnswer why={answer.why} />
   if (!answer.value)
     return (
       <EmptyState
