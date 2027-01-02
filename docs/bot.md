@@ -392,7 +392,8 @@ after the press. The press names the plan of each bot that gets one (`moveTo` in
 `apps/web/app/bot/release.ts`), and the server refuses it as above, for both bots at once. The move
 keeps those names (`BotMove.onPlan`), and the new version compares them again at the end
 (`assignPicks` in `apps/bot/src/release.ts`). A bot that has another plan by then keeps it, the move
-still ends well, and the Bot page says which strategy was not assigned and why.
+still ends well, and the Bot page says which strategy was not assigned and why. An agent reads the same
+in `versions.lastMove.problem` of `bot_status`.
 
 Two commands name no plan, both on paper, because they replace everything on purpose:
 `start_over`, and `paper_run`, which puts its frozen rule, its limits and a new account in place

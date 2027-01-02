@@ -8,6 +8,7 @@ import {
   REAL_LIMITS,
   REAL_MONEY,
 } from "@ktrader/core/money"
+import { afterMove, MOVE_ASK_MS } from "@ktrader/core/release"
 import { BEST_SETUPS } from "@ktrader/core/strategy/catalog"
 import {
   changeBotControl,
@@ -676,12 +677,17 @@ describe("the bot with real money", () => {
       move: null,
       problem: null,
     }))
-    const planName = async () => {
+    const status = async () => {
       const read = await invoke("bot_status", { bot: "real" }, asker)
       if (!read.ok || read.value.kind !== "done")
         throw new Error(`No status: ${JSON.stringify(read)}`)
-      return (read.value.value as { planName: string }).planName
+      return read.value.value as {
+        planName: string
+        versions: { trades: string; problem: string | null; lastMove: unknown }
+      }
     }
+    const planName = async () => (await status()).planName
+    expect((await status()).versions.lastMove).toBe(null)
     const onPlan = { real: await planName() }
     expect(onPlan).toEqual({ real: "none" })
     const move = { commit: READY, real: PICK }
@@ -698,6 +704,47 @@ describe("the bot with real money", () => {
     expect((await readBotRelease(tools.store, OWNER))?.move).toMatchObject({
       strategies: { paper: null, real: PICK },
       onPlan: named,
+    })
+    const asked = {
+      ...{ commit: READY, strategies: { paper: null, real: PICK } },
+      askedAt: new Date(NOW).toISOString(),
+    }
+    expect((await status()).versions).toMatchObject({
+      trades: CURRENT,
+      lastMove: { ...asked, state: "asked", isUnderWay: true, problem: null },
+    })
+    // The bot's server ends the move, and the bot keeps a plan that is newer still.
+    const problem = "It was not assigned, because its strategies have changed."
+    await changeBotRelease(tools.store, OWNER, (saved) => {
+      if (!saved?.move) throw new Error("No move was asked for.")
+      const move = { ...saved.move, state: "moving" as const }
+      const end = { ok: true, problem }
+      return afterMove({ ...saved, move }, move.id, end, NOW)
+    })
+    expect((await status()).versions).toMatchObject({
+      ...{ trades: READY, problem: null },
+      lastMove: { ...asked, state: "done", isUnderWay: false, problem },
+    })
+  })
+
+  it("does not call a move under way that the bot's server never picked up", async () => {
+    const commit = "c".repeat(40)
+    const askedTs = NOW - MOVE_ASK_MS - 1
+    await changeBotRelease(tools.store, OWNER, () => ({
+      checkedTs: NOW,
+      current: { commit: "b".repeat(40), ts: NOW - 2_000 },
+      ...{ ready: null, previous: null, strategies: {}, problem: null },
+      move: {
+        ...{ id: "late", commit, strategies: { paper: null, real: null } },
+        ...{ askedTs, state: "asked", ts: askedTs, problem: null },
+      },
+    }))
+    expect(await invoke("bot_status", { bot: "real" }, asker)).toMatchObject({
+      value: {
+        value: {
+          versions: { lastMove: { commit, state: "asked", isUnderWay: false } },
+        },
+      },
     })
   })
 
