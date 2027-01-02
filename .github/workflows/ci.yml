@@ -1,5 +1,18 @@
 name: CI
 
+# The jobs, in their order. .github/ci/plan.mjs decides what is due and on how many machines.
+#   plan            what this run has to do
+#   rules           what is checked in every run: formatting, new keys, new packages, the order of
+#                   the migrations
+#   part            lint, types and tests of every workspace, and what lies outside the workspaces:
+#                   the recorder and the lake in Go, Terraform, the Python of research, Swift
+#   browser         the browser tests
+#   images          the images of the servers, on the processor that the servers have
+#   check           "Lint, type-check, test, build": all of it except the browser tests
+#   browser-tests   "Browser tests"
+#   keep            on main only: what the next run does not have to do again
+#   release         on main only: hands the images to the servers
+
 on:
   push:
     branches: [main]
@@ -15,41 +28,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  part:
-    # Each part has a machine of its own. On one machine the packages took the time from each other,
-    # and tests ran out of theirs. "The rest" is every workspace that no other part names, so a new
-    # workspace is tested without a change here. .github/checks/ci-parts.test.mjs asks turbo what
-    # each part runs, and fails when something runs in none.
-    name: ${{ matrix.part }}
+  plan:
+    # Every other job waits for this one, so it does nothing else and has only what turbo needs.
+    name: What is due
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - part: Tests of the bot, 1 of 2
-            run: test --filter=bot
-            files: --shard=1/2
-          - part: Tests of the bot, 2 of 2
-            run: test --filter=bot
-            files: --shard=2/2
-          - part: Tests of the jobs and the live data
-            run: test --filter=@ktrader/live
-          - part: Tests of the recorder and the database
-            run: test --filter=recorder --filter=@ktrader/db
-          - part: Tests of the rest
-            run: test --filter=!bot --filter=!@ktrader/live --filter=!recorder --filter=!@ktrader/db
-          - part: Lint and types
-            run: lint typecheck
+    timeout-minutes: 5
+    outputs:
+      kept: ${{ steps.kept.outputs.name }}
+      rules: ${{ steps.plan.outputs.rules }}
+      build: ${{ steps.plan.outputs.build }}
+      parts: ${{ steps.plan.outputs.parts }}
+      browser: ${{ steps.plan.outputs.browser }}
+      images: ${{ steps.plan.outputs.images }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Reads the pnpm version from the "packageManager" field of package.json.
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/setup
         with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+          only: ktrader
       # turbo-cache: turbo's results of earlier runs, so that a task is not run again while the
       # files that turbo counts for it are the same. .github/checks/turbo-cache.test.mjs says
       # which files those are, and tests these steps. Only main writes results, and a branch
@@ -57,250 +52,35 @@ jobs:
       # so the name of what is kept holds both.
       - name: turbo-cache, the name of what is kept
         id: kept
-        run: echo "name=turbo-$RUNNER_OS-$RUNNER_ARCH-node-$(node --version)-part-${{ strategy.job-index }}-" >> "$GITHUB_OUTPUT"
+        run: echo "name=turbo-$RUNNER_OS-$RUNNER_ARCH-node-$(node --version)-all-" >> "$GITHUB_OUTPUT"
       - name: turbo-cache, read
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
           key: ${{ steps.kept.outputs.name }}${{ github.sha }}
           restore-keys: ${{ steps.kept.outputs.name }}
-      # One package that fails does not end the others, so that one run names every red test.
-      - run: pnpm exec turbo run ${{ matrix.run }} --ui=stream --continue=dependencies-successful -- ${{ matrix.files }}
-      # Without this, each run would hand on every result of every run before it.
-      - name: turbo-cache, keep only what this run used
+      - name: Plan
+        id: plan
+        run: node .github/ci/plan.mjs "$RUNNER_TEMP/kept"
+      # Only what this run uses: else each run would hand on every result of every run before it.
+      - name: turbo-cache, hand on what is still right
         if: github.event_name == 'push'
-        # Named, because only then a command that fails inside a pipe ends the step.
-        shell: bash
-        run: |
-          pnpm exec turbo run ${{ matrix.run }} --dry=json -- ${{ matrix.files }} | jq -r '.tasks[].hash' > "$RUNNER_TEMP/used"
-          test -s "$RUNNER_TEMP/used"
-          find .turbo/cache -type f | { grep -v -F -f "$RUNNER_TEMP/used" || true; } | xargs -r rm
-      - name: turbo-cache, write
+        uses: ./.github/actions/hand-on
+        with:
+          name: kept
+          path: ${{ runner.temp }}/kept
+      - name: What pnpm knows of this lockfile
         if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: .turbo/cache
-          key: ${{ steps.kept.outputs.name }}${{ github.sha }}
+          path: ~/.cache/pnpm/lockfile-verified.jsonl
+          key: pnpm-verified-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
 
-  build:
-    name: Build, format, and the rules of the repository
+  rules:
+    name: The rules of the repository, new keys and new packages
+    needs: plan
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # A pull request is checked out as its merge with main. The commit before
-          # that is main, which says which files the pull request changes. The order
-          # of the migrations is compared with the branch itself, so all of it is here.
-          fetch-depth: 0
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: pnpm
-      - name: New migrations come after those of main
-        if: github.event_name == 'pull_request' && hashFiles('packages/db/scripts/check-order.ts') != ''
-        run: node packages/db/scripts/check-order.ts "origin/$GITHUB_BASE_REF"
-      # Numbers are reserved, and a record on main is superseded, never changed or deleted.
-      - name: The decision records are in order
-        if: github.event_name == 'pull_request'
-        run: node scripts/adr.mjs check origin/main
-      - run: pnpm install --frozen-lockfile
-      - run: node --test ".github/checks/*.test.mjs"
-      - name: The files that a pull request changes are formatted
-        if: github.event_name == 'pull_request'
-        run: |
-          git diff --name-only --diff-filter=d -z HEAD^1 HEAD > changed.txt
-          xargs -0 -r pnpm exec prettier --check --ignore-unknown < changed.txt && exit 0
-          # The check names a file alone. Print the change that it asks for: `git apply` takes it.
-          xargs -0 -r pnpm exec prettier --write --log-level error --ignore-unknown < changed.txt
-          git --no-pager diff
-          exit 1
-      - run: pnpm exec turbo run build --ui=stream
-
-  research:
-    # The Python in research/ is no workspace, so no part runs its tests. They use made-up
-    # data alone and need no network. The versions are those of the Study workflow.
-    name: Tests of the research programs
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: pipx install uv==0.13.10
-      - run: |
-          uv run -q --no-project --python 3.13 --with httpx==0.29.0 --with pandas==3.1.2 --with pyarrow==27.0.0 \
-            --with scipy==1.18.1 --with numpy==2.6.0 --with pytest==9.2.0 pytest research
-
-  migrations:
-    # Every other test of the database runs on PGlite, which has one session. This one runs on
-    # a real Postgres of the version of production: packages/db/scripts/upgrade-check.ts. The
-    # job always runs, because the check below needs its result, but does nothing when a
-    # change leaves the database alone.
-    name: Migrations on a real Postgres
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    services:
-      postgres:
-        # To renew the hash: docker buildx imagetools inspect postgres:18
-        image: postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
-        env:
-          POSTGRES_PASSWORD: made-up
-        ports:
-          - 127.0.0.1:5432:5432
-        options: >-
-          --health-cmd "pg_isready --host 127.0.0.1 --username postgres"
-          --health-interval 2s --health-retries 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # HEAD^1 is main without this change: the base of a pull request's merge, or
-          # the commit before on main.
-          fetch-depth: 2
-      - name: Does this change the database?
-        id: db
-        run: |
-          changed=$(git diff --name-only HEAD^1 HEAD -- packages/db .github/workflows/ci.yml)
-          echo "changed=${changed:+yes}" >> "$GITHUB_OUTPUT"
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: steps.db.outputs.changed == 'yes'
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: steps.db.outputs.changed == 'yes'
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile --filter "@ktrader/db..."
-        if: steps.db.outputs.changed == 'yes'
-      - name: The database of the commit before takes the new migrations
-        if: steps.db.outputs.changed == 'yes'
-        run: >-
-          pnpm --filter @ktrader/db exec tsx scripts/upgrade-check.ts
-          HEAD^1 postgres://postgres:made-up@127.0.0.1:5432/postgres
-
-  check:
-    # One name for the parts, the build, the research tests and the migrations, so that main can require it however many parts there are.
-    name: Lint, type-check, test, build
-    needs: [part, build, research, migrations]
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - run: test "$PARTS $BUILD $RESEARCH $MIGRATIONS" = "success success success success"
-        env:
-          PARTS: ${{ needs.part.result }}
-          BUILD: ${{ needs.build.result }}
-          RESEARCH: ${{ needs.research.result }}
-          MIGRATIONS: ${{ needs.migrations.result }}
-
-  browser:
-    # The production build in a real browser. Each part builds and starts its own
-    # servers: see apps/web/playwright.config.ts. No key and no network is needed.
-    name: Browser tests, part ${{ matrix.part }} of 4
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 22
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Which browser belongs to this version of Playwright
-        id: playwright
-        run: echo "version=$(pnpm --filter web exec playwright --version | grep -oE '[0-9.]+$')" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: browser
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
-      - name: Download the browser
-        if: steps.browser.outputs.cache-hit != 'true'
-        run: pnpm --filter web exec playwright install --only-shell chromium
-      # Saved here and not at the end, so that a failing test does not lose it.
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: steps.browser.outputs.cache-hit != 'true' && matrix.part == 1
-        with:
-          path: ~/.cache/ms-playwright
-          key: ${{ steps.browser.outputs.cache-primary-key }}
-      - run: pnpm --filter web exec playwright install-deps chromium
-      # One test at a time. Four servers run next to the browser, and the tests that look
-      # for a jump in the layout need a machine that is not busy with a second browser.
-      - run: pnpm --filter web exec playwright test --forbid-only --workers=1 --shard=${{ matrix.part }}/4
-      # What the Lab looks like, in light and dark, for whoever reviews a change. All of it is made-up data.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: success()
-        with:
-          name: lab-pictures-${{ matrix.part }}
-          path: apps/web/test-results/screens/*/lab-*.png
-          retention-days: 7
-          if-no-files-found: ignore
-      # What the browser did in a test that failed. All of it is made-up data.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: failure()
-        with:
-          name: browser-tests-${{ matrix.part }}
-          path: apps/web/test-results
-          retention-days: 7
-          if-no-files-found: ignore
-
-  browser-tests:
-    # One name for all parts, so that main can require it however many parts there are.
-    name: Browser tests
-    needs: browser
-    if: always()
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - run: test "$RESULT" = success
-        env:
-          RESULT: ${{ needs.browser.result }}
-
-  aws-templates:
-    name: The AWS templates
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: pipx install cfn-lint==1.64.0
-      - run: cfn-lint --regions us-east-2 --template apps/bot/deploy/aws/stack.yaml apps/recorder/deploy/aws/stack.yaml
-      - name: Own parameters only, and an alarm when the bot is silent
-        run: '"$(pipx environment --value PIPX_LOCAL_VENVS)/cfn-lint/bin/python" .github/checks/stacks.py'
-
-  dependencies:
-    name: New dependencies
-    # Compares a pull request with main, so there is nothing to do on main itself.
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      # GitHub answers this only when the dependency graph is on in the settings.
-      - name: Is the dependency graph on?
-        id: graph
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RANGE: ${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}
-        run: |
-          status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
-            --header "Authorization: Bearer $GH_TOKEN" \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/dependency-graph/compare/$RANGE")
-          case $status in
-          200) echo "on=true" >> "$GITHUB_OUTPUT" ;;
-          403 | 404) echo "::warning::New dependencies are not checked: the dependency graph is off. See .github/required-checks.md." ;;
-          *) echo "GitHub answered $status." && exit 1 ;;
-          esac
-      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
-        if: steps.graph.outputs.on == 'true'
-        with:
-          fail-on-severity: high
-
-  secrets:
-    name: No secrets
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 30
     env:
       # v8.30.1
       GITLEAKS: ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
@@ -309,6 +89,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # A pull request is checked out as its merge with main. The commit before
+          # that is main, which says which files the pull request changes. The order
+          # of the migrations is compared with the branch itself, so all of it is here.
           fetch-depth: 0
       - name: The scanner finds a key that was made for this
         run: |
@@ -323,331 +106,217 @@ jobs:
         run: |
           git log --oneline "$NEW" | wc -l
           docker run --rm --network none --volume "$PWD:/repo:ro" "$GITLEAKS" git /repo --log-opts="$NEW" --redact --no-banner --verbose
-
-  recorder-image:
-    name: The recorder's image
-    # The server in AWS has the same processor.
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: shellcheck apps/recorder/deploy/build.sh apps/recorder/deploy/aws/*.sh .github/checks/recorder-*.sh
-      - run: pipx run cfn-lint==1.64.0 apps/recorder/deploy/aws/stack.yaml
-      # As the administrator, because it installs the script and the units like on the server.
-      - name: A new version starts by itself in a quiet minute, and the old one comes back when it does not record
-        run: sudo bash .github/checks/recorder-releases.sh
-      - run: bash apps/recorder/deploy/build.sh ktrader-recorder
-      - name: The image says from which commit it was made and what it runs
+      # GitHub answers this only when the dependency graph is on in the settings. It compares a
+      # pull request with main, so there is nothing to do on main itself.
+      - name: New packages, is the dependency graph on?
+        id: graph
+        if: github.event_name == 'pull_request' && !cancelled()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RANGE: ${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}
         run: |
-          label() { docker image inspect --format "{{index .Config.Labels \"$1\"}}" ktrader-recorder; }
-          test "$(label commit)" = "$GITHUB_SHA"
-          label code | grep -xE '[0-9a-f]{16}'
-      # Started like on the server, but without a key. It must list what is
-      # missing and end with 78, before it connects to anything.
-      - name: Starts, reads its settings and refuses to run without a key
-        run: |
-          echo "RECORDER_FAMILIES=KXBTC15M" > recorder.env
-          code=0
-          docker run --rm --network none --read-only --tmpfs /tmp \
-            --cap-drop ALL --security-opt no-new-privileges --memory 1g \
-            --env AWS_REGION=us-east-2 \
-            --env RECORDER_PRIMARY=s3:a-bucket/trial \
-            --env RECORDER_SECOND_COPY=none \
-            --volume "$PWD/recorder.env:/run/ktrader/recorder.env:ro" \
-            ktrader-recorder \
-            node --env-file=/run/ktrader/recorder.env --import tsx src/main.ts \
-            > out.txt 2>&1 || code=$?
-          cat out.txt
-          test "$code" = 78
-          grep -q KALSHI_API_KEY_ID out.txt
-          # The S3 setting itself must be understood.
-          if grep -q RECORDER_PRIMARY out.txt; then exit 1; fi
-      # The server asks this before it stops the version that runs. The key is made up here.
-      - name: Says whether it accepts the settings, and records nothing
-        run: |
-          {
-            echo "KALSHI_API_KEY_ID=made-up"
-            echo "KALSHI_PRIVATE_KEY=$(openssl genrsa 2048 | base64 -w0)"
-          } > recorder.env
-          docker run --rm --network none --read-only --tmpfs /tmp \
-            --cap-drop ALL --security-opt no-new-privileges --memory 512m \
-            --env AWS_REGION=us-east-2 \
-            --env RECORDER_PRIMARY=s3:a-bucket/trial \
-            --env RECORDER_SECOND_COPY=none \
-            --mount "type=bind,source=$PWD/recorder.env,target=/run/ktrader/recorder.env,readonly" \
-            ktrader-recorder \
-            node --env-file=/run/ktrader/recorder.env --import tsx src/main.ts --check \
-            | tee out.txt
-          grep -q "Nothing was recorded" out.txt
-      # The image that was tested here is the one that the server runs. It is not built again.
-      - name: Keep the image until every other check has passed
-        if: github.event_name == 'push'
-        run: docker save ktrader-recorder | zstd -3 -T0 -o ktrader-recorder.tar.zst
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'push'
+          status=$(curl --silent --output /dev/null --write-out '%{http_code}' \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/dependency-graph/compare/$RANGE")
+          case $status in
+          200) echo "on=true" >> "$GITHUB_OUTPUT" ;;
+          403 | 404) echo "::warning::New dependencies are not checked: the dependency graph is off. See .github/required-checks.md." ;;
+          *) echo "GitHub answered $status." && exit 1 ;;
+          esac
+      - name: No new package has a known serious hole
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        if: steps.graph.outputs.on == 'true' && !cancelled()
         with:
-          name: ktrader-recorder
-          path: ktrader-recorder.tar.zst
-          compression-level: 0
-          retention-days: 1
+          fail-on-severity: high
+      - uses: ./.github/actions/setup
+        id: setup
+        if: ${{ !cancelled() }}
+      # One step that fails does not hide the others.
+      - name: New migrations come after those of main
+        if: github.event_name == 'pull_request' && hashFiles('packages/db/scripts/check-order.ts') != '' && !cancelled()
+        run: node packages/db/scripts/check-order.ts "origin/$GITHUB_BASE_REF"
+      # Numbers are reserved, and a record on main is superseded, never changed or deleted.
+      - name: The decision records are in order
+        if: github.event_name == 'pull_request' && !cancelled()
+        run: node scripts/adr.mjs check origin/main
+      - name: The files that a pull request changes are formatted
+        if: github.event_name == 'pull_request' && !cancelled() && steps.setup.outcome == 'success'
+        run: |
+          git diff --name-only --diff-filter=d -z HEAD^1 HEAD > "$RUNNER_TEMP/changed"
+          xargs -0 -r pnpm exec prettier --check --ignore-unknown < "$RUNNER_TEMP/changed" && exit 0
+          # The check names a file alone. Print the change that it asks for: `git apply` takes it.
+          xargs -0 -r pnpm exec prettier --write --log-level error --ignore-unknown < "$RUNNER_TEMP/changed"
+          git --no-pager diff
+          exit 1
+      - name: The checks in .github/checks
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: node --test ".github/checks/*.test.mjs"
+      - name: The scripts of CI
+        if: ${{ !cancelled() }}
+        run: shellcheck .github/checks/*.sh .github/ci/*.sh
+      # Tasks of turbo that are too small for a machine of their own.
+      - name: What else is due
+        if: ${{ needs.plan.outputs.rules != '' && !cancelled() && steps.setup.outcome == 'success' }}
+        env:
+          RUN: ${{ needs.plan.outputs.rules }}
+        run: pnpm exec turbo run --ui=stream --concurrency=2 --continue=dependencies-successful --summarize=true $RUN
+      # After the one before, because the types of the web app are written to the same folder.
+      - name: The build
+        if: ${{ needs.plan.outputs.build != '' && !cancelled() && steps.setup.outcome == 'success' }}
+        env:
+          RUN: ${{ needs.plan.outputs.build }}
+        run: pnpm exec turbo run --ui=stream --summarize=true $RUN
+      - name: How long each task took
+        if: ${{ !cancelled() }}
+        run: bash .github/ci/task-seconds.sh
+      - name: turbo-cache, hand on what passed
+        if: github.event_name == 'push' && !cancelled()
+        uses: ./.github/actions/hand-on
+        with:
+          name: rules
 
-  tape:
-    name: The recorder of every market
+  part:
+    # Each has a machine of its own. .github/checks/ci-parts.test.mjs shows that nothing is in none.
+    name: ${{ matrix.part.name }}
+    needs: plan
+    if: needs.plan.outputs.parts != '[]'
+    runs-on: ${{ matrix.part.os }}
+    # The tests of the lake's loader take half of it.
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The migrations start from the tables of the commit before.
+          fetch-depth: 2
+      - uses: ./.github/actions/setup
+        with:
+          only: ${{ matrix.part.only }}
+      # One package that fails does not end the others, so that one run names every red test.
+      # Two tasks at once. Each vitest takes all processors: beside two others tests reached their time limit.
+      - name: Run
+        env:
+          RUN: ${{ matrix.part.run }}
+        run: pnpm exec turbo run --ui=stream --concurrency=2 --continue=dependencies-successful --summarize=true $RUN
+      - name: How long each task took
+        if: ${{ !cancelled() }}
+        run: bash .github/ci/task-seconds.sh
+      - name: turbo-cache, hand on what passed
+        if: github.event_name == 'push' && !cancelled()
+        uses: ./.github/actions/hand-on
+        with:
+          name: part-${{ strategy.job-index }}
+
+  browser:
+    # The production build in a real browser: apps/web/e2e/part.mjs. Each part builds the app
+    # itself. One job that builds it for all would save machines and make the run 40 seconds
+    # longer, because no part could begin before that. No key and no network is needed.
+    name: ${{ matrix.part.name }}
+    needs: plan
+    if: needs.plan.outputs.browser != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # go.mod names the version of Go, and the installed one fetches it.
-      - name: Formatted, vetted, tested
-        working-directory: apps/tape
-        run: |
-          test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
-          go mod verify
-          go vet ./...
-          go test -race ./...
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /dev/null .
-      - name: Its Terraform is formatted and valid, and plans what it should
-        run: |
-          tf() { docker run --rm -v "$PWD:/repo:ro" -v "$PWD/terraform:/repo/terraform" -w "/repo/terraform/$1" hashicorp/terraform:1.17.2 "${@:2}"; }
-          tf . fmt -check -recursive -diff
-          for root in live/platform live/stella live/data live/market live/backend live/frontend live/lake live/studies live/cost live/past; do
-            tf "$root" init -backend=false -input=false -lockfile=readonly
-            tf "$root" validate
-            tf "$root" test
-          done
-      - run: shellcheck terraform/run.sh terraform/live/platform/*.sh apps/stella/deploy/*.sh terraform/live/data/server/*.sh terraform/live/data/tests/*.sh terraform/live/cost/*.sh terraform/live/lake/*.sh terraform/live/lake/server/*.sh terraform/live/lake/tests/*.sh terraform/live/studies/machine/*.sh terraform/live/past/*.sh terraform/live/past/tests/*.sh apps/lake/door/*.sh apps/lake/ask/*.sh apps/lake/ask/lake .github/checks/tape-*.sh .github/checks/database-commit.sh
-      - name: The owner hears of a recorder that stops
-        run: bash .github/checks/tape-alarm.sh
-      - name: The walks through Kalshi's past wait, and tell how they are
-        run: bash terraform/live/past/tests/scripts.sh
-      - name: The recorder of the coins that the machine builds knows its settings
-        run: bash .github/checks/tape-coins-commit.sh
-
-  database-restore:
-    name: The database comes back from its backups
-    # The server in AWS has the same processor.
-    runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.browser) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: A new server installs what is tried here
-        run: bash .github/checks/database-commit.sh
-      # Lost rows, a lost table, a lost machine and a lost disk, with the real Postgres and pgBackRest, no AWS.
-      - run: bash terraform/live/data/tests/restore.sh
+      - uses: ./.github/actions/setup
+      - name: Which browser belongs to this version of Playwright
+        id: playwright
+        run: echo "version=$(pnpm --filter web exec playwright --version | grep -oE '[0-9.]+$')" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: browser
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}
+      - name: Download the browser
+        if: steps.browser.outputs.cache-hit != 'true'
+        run: pnpm --filter web exec playwright install --only-shell chromium
+      # Saved here and not at the end, so that a failing test does not lose it.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.browser.outputs.cache-hit != 'true' && strategy.job-index == 0
+        with:
+          path: ~/.cache/ms-playwright
+          key: ${{ steps.browser.outputs.cache-primary-key }}
+      - name: Build the app, and beside that install the fonts and libraries of the browser
+        # With the settings of `FIRST` in apps/web/e2e/servers.ts.
+        env:
+          E2E_NO_TYPES: "1"
+          CONTENT_POLICY: block
+          KTRADER_SAMPLE_RECORDS: "1"
+          OWNER_LOCK: "off"
+        run: |
+          pnpm --filter web exec playwright install-deps chromium > "$RUNNER_TEMP/deps.txt" 2>&1 & deps=$!
+          pnpm --filter web build
+          wait "$deps" || { cat "$RUNNER_TEMP/deps.txt"; exit 1; }
+      - name: Test
+        env:
+          E2E_BUILT: "1"
+          # One part builds the frontend as well.
+          E2E_NO_TYPES: "1"
+          RUN: ${{ matrix.part.run }}
+        run: pnpm exec turbo run --ui=stream $RUN
+      # What the Lab looks like, in light and dark, for whoever reviews a change. All of it is made-up data.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success()
+        with:
+          name: lab-pictures-${{ strategy.job-index }}
+          path: apps/web/test-results/screens/*/lab-*.png
+          retention-days: 7
+          if-no-files-found: ignore
+          overwrite: true
+      # What the browser did in a test that failed. All of it is made-up data.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: browser-tests-${{ strategy.job-index }}
+          overwrite: true
+          path: apps/web/test-results
+          retention-days: 7
+          if-no-files-found: ignore
+      - name: turbo-cache, hand on what passed
+        if: github.event_name == 'push' && !cancelled()
+        uses: ./.github/actions/hand-on
+        with:
+          name: browser-${{ strategy.job-index }}
 
-  lake-server:
-    name: The lake's server boots from an empty disk
-    # The server in AWS has the same processor.
+  images:
+    name: The images of the servers
+    needs: plan
+    if: needs.plan.outputs.images != ''
+    # The servers in AWS have the same processor.
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Amazon Linux with systemd in a container, a file as the disk, the real ClickHouse, no AWS.
-      - run: bash terraform/live/lake/tests/boot.sh
-
-  widgets:
-    # Swift, for iPhone and Mac (apps/widget). Nothing is signed here: that needs the owner's Apple Account.
-    name: The widgets
-    runs-on: macos-26
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: The Mac app builds, and the tests pass
-        working-directory: apps/widget
-        run: xcodebuild test -project ktrader.xcodeproj -scheme ktrader -destination platform=macOS CODE_SIGNING_ALLOWED=NO
-      - name: The iPhone app builds
-        working-directory: apps/widget
-        run: xcodebuild build -project ktrader.xcodeproj -scheme ktrader -destination "generic/platform=iOS Simulator" CODE_SIGNING_ALLOWED=NO
-
-  lake-reference:
-    name: The recorder of Kalshi's reference data
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      # The tests of apps/lake/reference run in a real ClickHouse of this version.
-      CLICKHOUSE_VERSION: 26.12.13.5
-      CLICKHOUSE_SHA512: b2667c708fda384fe01ca5def8c2a8f42820dc09a2aa1d57ea968fe5baac2e149597bc03bb8bc6f1ee48a1f1a72b145f01aa15d91b3eafa83daa3b5703dd388b
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: ClickHouse, from its official packages
-        run: |
-          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/clickhouse.tgz" \
-            "https://packages.clickhouse.com/tgz/stable/clickhouse-common-static-$CLICKHOUSE_VERSION-amd64.tgz"
-          echo "$CLICKHOUSE_SHA512  $RUNNER_TEMP/clickhouse.tgz" | sha512sum --check
-          tar --extract --gzip --file "$RUNNER_TEMP/clickhouse.tgz" --directory "$RUNNER_TEMP"
-          echo "CLICKHOUSE=$RUNNER_TEMP/clickhouse-common-static-$CLICKHOUSE_VERSION/usr/bin/clickhouse" >> "$GITHUB_ENV"
-      # go.mod names the version of Go, and the installed one fetches it.
-      - name: Formatted, vetted, tested
-        working-directory: apps/lake/reference
-        run: |
-          test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
-          go mod verify
-          go vet ./...
-          go test -race ./...
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /dev/null .
-
-  lake-past:
-    name: The walk through Kalshi's past trades and candles
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      # The tests of apps/lake/past run in a real ClickHouse of this version.
-      CLICKHOUSE_VERSION: 26.12.13.5
-      CLICKHOUSE_SHA512: b2667c708fda384fe01ca5def8c2a8f42820dc09a2aa1d57ea968fe5baac2e149597bc03bb8bc6f1ee48a1f1a72b145f01aa15d91b3eafa83daa3b5703dd388b
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: ClickHouse, from its official packages
-        run: |
-          curl --fail --silent --show-error --location --retry 3 --output "$RUNNER_TEMP/clickhouse.tgz" \
-            "https://packages.clickhouse.com/tgz/stable/clickhouse-common-static-$CLICKHOUSE_VERSION-amd64.tgz"
-          echo "$CLICKHOUSE_SHA512  $RUNNER_TEMP/clickhouse.tgz" | sha512sum --check
-          tar --extract --gzip --file "$RUNNER_TEMP/clickhouse.tgz" --directory "$RUNNER_TEMP"
-          echo "CLICKHOUSE=$RUNNER_TEMP/clickhouse-common-static-$CLICKHOUSE_VERSION/usr/bin/clickhouse" >> "$GITHUB_ENV"
-      # go.mod names the version of Go, and the installed one fetches it.
-      - name: Formatted, vetted, tested
-        working-directory: apps/lake/past
-        run: |
-          test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
-          go mod verify
-          go vet ./...
-          go test -race ./...
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /dev/null ./cmd/past
-
-  lake:
-    name: The lake turns every recorded line into a row and back
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: ./.github/actions/setup
         with:
-          node-version: 22
-      # One version of ClickHouse for the test and the server: clickhouse-version.txt
-      # names it, and the hash of its file from ClickHouse's own packages.
-      - name: ClickHouse, the version that the lake names
+          only: ktrader
+      # Each is a script: .github/checks/bot-image.sh and so on. One after the other, because the
+      # first two install the scripts of their server on this machine.
+      - name: Build and test each one
+        env:
+          IMAGES: ${{ needs.plan.outputs.images }}
+          # Only the web app's image that is handed to its server may change the tables.
+          BRANCH: ${{ github.event_name == 'push' && github.ref_name || '' }}
         run: |
-          read -r version hash < apps/lake/sql/clickhouse-version.txt
-          file="clickhouse-common-static-$version-amd64.tgz"
-          curl --fail --silent --show-error --location --retry 3 \
-            --output "$RUNNER_TEMP/$file" "https://packages.clickhouse.com/tgz/stable/$file"
-          echo "$hash  $RUNNER_TEMP/$file" | sha512sum --check --quiet
-          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP"
-          echo "CLICKHOUSE=$RUNNER_TEMP/clickhouse-common-static-$version/usr/bin/clickhouse" >> "$GITHUB_ENV"
-      - run: node --test "apps/lake/sql/*.test.mjs"
-      - run: node --test "apps/lake/door/*.test.mjs"
-      # The eleven questions of apps/lake/README.md run here too, on made-up rows.
-      - run: node --test "apps/lake/ask/*.test.mjs"
-      # The one command that switches the lake on, with a made-up aws and terraform.
-      - run: node --test "terraform/live/lake/tests/*.test.mjs"
-
-  lake-loader:
-    name: The lake's loader ends with the same rows wherever it is killed
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # The same ClickHouse as the job "lake": clickhouse-version.txt names it.
-      - name: ClickHouse, the version that the lake names
-        run: |
-          read -r version hash < apps/lake/sql/clickhouse-version.txt
-          file="clickhouse-common-static-$version-amd64.tgz"
-          curl --fail --silent --show-error --location --retry 3 \
-            --output "$RUNNER_TEMP/$file" "https://packages.clickhouse.com/tgz/stable/$file"
-          echo "$hash  $RUNNER_TEMP/$file" | sha512sum --check --quiet
-          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP"
-          echo "CLICKHOUSE=$RUNNER_TEMP/clickhouse-common-static-$version/usr/bin/clickhouse" >> "$GITHUB_ENV"
-      # go.mod names the version of Go, and the installed one fetches it. apps/lake/past and
-      # apps/lake/reference are programs of their own, with their own jobs.
-      - name: Formatted, vetted, tested
-        working-directory: apps/lake
-        run: |
-          test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
-          go mod verify
-          go vet ./...
-          go test -race -timeout 40m ./...
-          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /dev/null .
-
-  bot-image:
-    name: The bot's image
-    # The server in AWS has the same processor.
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: shellcheck apps/bot/deploy/aws/*.sh .github/checks/bot-*.sh
-      - name: An update only with a whole commit, and only on the bot's server
-        run: bash .github/checks/bot-update.sh
-      - name: A sign of life only from a bot that shows one
-        run: |
-          sudo mkdir -p /etc/ktrader
-          echo "REGION=us-east-2" | sudo tee /etc/ktrader/aws.conf
-          bash .github/checks/bot-heartbeat.sh
-      # As the administrator, because it installs the script and the units like on the server.
-      - name: A new version is fetched by itself, and moved to only when the owner asks
-        run: sudo bash .github/checks/bot-releases.sh
-      - run: |
-          docker build -f apps/bot/deploy/Dockerfile -t ktrader-bot \
-            --label "commit=$GITHUB_SHA" \
-            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" .
-      # Started like on the server, but without its keys. It must say what is
-      # missing and end with 78, before it connects to anything.
-      - name: Starts, reads its settings and refuses to run without its keys
-        run: |
-          refuses() {
-            code=0
-            docker run --rm --network none --read-only --tmpfs /tmp \
-              --cap-drop ALL --security-opt no-new-privileges --memory 2560m \
-              --volume "$PWD/bot.env:/run/ktrader/bot.env:ro" \
-              ktrader-bot \
-              node --env-file=/run/ktrader/bot.env --import tsx src/main.ts \
-              > out.txt 2>&1 || code=$?
-            cat out.txt
-            test "$code" = 78
-            grep -q "$1" out.txt
-          }
-          # A wrong value is named only when the file is read and the bot still has this setting.
-          echo "BOT_SHIFT_MINUTES=soon" > bot.env
-          refuses BOT_SHIFT_MINUTES
-          echo "BOT_SHIFT_MINUTES=60" > bot.env
-          refuses BLOB_READ_WRITE_TOKEN
-          cp bot.env blob.env
-          echo "DOCUMENTS_BUCKET=not-a-real-bucket" >> bot.env
-          refuses AWS_REGION
-          echo "AWS_REGION=us-east-2" >> bot.env
-          refuses KALSHI_PRIVATE_KEY
-          mv blob.env bot.env
-          echo "BLOB_READ_WRITE_TOKEN=not-a-real-token" >> bot.env
-          refuses KALSHI_PRIVATE_KEY
-      # The check that the server runs once a minute, in the same image. Without a
-      # network it cannot read the bot's status, so it must not call the bot alive.
-      - name: The sign of life runs in this image
-        run: |
-          code=0
-          docker run --rm --network none --read-only --tmpfs /tmp \
-            --cap-drop ALL --security-opt no-new-privileges --memory 256m \
-            --mount "type=bind,source=$PWD/bot.env,target=/run/ktrader/bot.env,readonly" \
-            ktrader-bot \
-            node --env-file=/run/ktrader/bot.env --import tsx deploy/aws/heartbeat.mjs \
-            > out.txt 2>&1 || code=$?
-          cat out.txt
-          test "$code" = 1
-          grep -q "The status could not be read" out.txt
-      - name: What the server says about its versions runs in this image
-        run: |
-          code=0
-          docker run --rm --network none --read-only --tmpfs /tmp \
-            --cap-drop ALL --security-opt no-new-privileges --memory 256m \
-            --mount "type=bind,source=$PWD/bot.env,target=/run/ktrader/bot.env,readonly" \
-            ktrader-bot \
-            node --env-file=/run/ktrader/bot.env --import tsx src/release.ts finish some-id \
-            > out.txt 2>&1 || code=$?
-          cat out.txt
-          test "$code" = 1
-          grep -q "The versions could not be written down" out.txt
-      # The image that was tested here is the one that the server runs. It is not built again.
-      - name: Keep the image until every other check has passed
+          failed=""
+          for image in $IMAGES; do
+            pnpm exec turbo run --ui=stream "$image" || failed="$failed $image"
+          done
+          test -z "$failed" || { echo "::error::Failed:$failed"; exit 1; }
+      # The images that were tested here are the ones that the servers run. They are not built again.
+      - name: Keep the images until every other check has passed
         if: github.event_name == 'push'
-        run: docker save ktrader-bot | zstd -3 -T0 -o ktrader-bot.tar.zst
+        run: |
+          for app in bot recorder web; do
+            docker save "ktrader-$app" | zstd -3 -T0 -o "ktrader-$app.tar.zst"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'push'
         with:
@@ -655,30 +324,92 @@ jobs:
           path: ktrader-bot.tar.zst
           compression-level: 0
           retention-days: 1
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push'
+        with:
+          name: ktrader-recorder
+          path: ktrader-recorder.tar.zst
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push'
+        with:
+          name: ktrader-web
+          path: ktrader-web.tar.zst
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+      - name: turbo-cache, hand on what passed
+        if: github.event_name == 'push' && !cancelled()
+        uses: ./.github/actions/hand-on
+        with:
+          name: images
+
+  check:
+    # One name for everything but the browser tests, so that main can require it however many
+    # parts there are. A part that was not started counts only when the plan says that there is none.
+    name: Lint, type-check, test, build
+    needs: [plan, rules, part, images]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$PLAN $RULES" = "success success" && [[ $PART == success || $PART-$PARTS == "skipped-[]" ]] && [[ $IMAGE == success || $IMAGE-$IMAGES == skipped- ]]
+        env:
+          PLAN: ${{ needs.plan.result }}
+          RULES: ${{ needs.rules.result }}
+          PART: ${{ needs.part.result }}
+          PARTS: ${{ needs.plan.outputs.parts }}
+          IMAGE: ${{ needs.images.result }}
+          IMAGES: ${{ needs.plan.outputs.images }}
+
+  browser-tests:
+    # The same for the parts of the browser tests.
+    name: Browser tests
+    needs: [plan, browser]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$PLAN" = success && [[ $PART == success || $PART-$PARTS == "skipped-[]" ]]
+        env:
+          PLAN: ${{ needs.plan.result }}
+          PART: ${{ needs.browser.result }}
+          PARTS: ${{ needs.plan.outputs.browser }}
+
+  keep:
+    # Turbo's results of all machines together, for the job `plan` of the next runs. Those of a
+    # task that failed are not among them, so the next run does it again.
+    name: Keep the results for the next run
+    if: github.event_name == 'push' && needs.plan.result == 'success' && !cancelled()
+    needs: [plan, rules, part, browser, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: turbo-*
+          path: .turbo/cache
+          merge-multiple: true
+      - name: turbo-cache, write
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .turbo/cache
+          # A key cannot be written twice, and a job that is run again has more results than before.
+          key: ${{ needs.plan.outputs.kept }}${{ github.sha }}-${{ github.run_attempt }}
 
   release:
     name: Hand the ${{ matrix.app }}'s image to its server
     # An image with the name of a commit is the server's proof that the commit passed
     # every check. So this needs all of them, and it only runs on main.
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs:
-      - check
-      - browser-tests
-      - aws-templates
-      - database-restore
-      - secrets
-      - recorder-image
-      - tape
-      - widgets
-      - lake-server
-      - lake-reference
-      - lake-past
-      - lake
-      - lake-loader
-      - bot-image
-      - engine-image
-      - stream-image
-      - web-image
+    # The results are named, because a job with nothing to do (`part`, `browser`) is skipped, and
+    # GitHub then skips by itself whatever comes after it, however far.
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+      && needs.check.result == 'success' && needs.browser-tests.result == 'success'
+    needs: [check, browser-tests]
     strategy:
       fail-fast: false
       matrix:
@@ -715,138 +446,3 @@ jobs:
         run: |
           docker manifest inspect "$IMAGE:$GITHUB_SHA" > /dev/null ||
             echo "::warning::The package is private, so the server cannot fetch it. Make it public once: the package $NAME, Package settings, Change visibility."
-
-  engine-image:
-    name: The engine's image
-    # The servers in AWS have the same processor.
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: docker build -f apps/engine/deploy/Dockerfile -t ktrader-engine .
-      # Started like in AWS, but without its settings. It must list everything that
-      # is missing and end with 78, before it connects to anything.
-      - name: Starts, reads its settings and refuses to run without them
-        run: |
-          refuses() {
-            code=0
-            docker run --rm --network none --read-only --tmpfs /tmp \
-              --cap-drop ALL --security-opt no-new-privileges --memory 1g \
-              "$@" ktrader-engine > out.txt 2>&1 || code=$?
-            cat out.txt
-            test "$code" = 78
-            for name in DATABASE_URL VALKEY_URL VALKEY_AUTH_TOKEN KALSHI_API_KEY_ID KALSHI_PRIVATE_KEY; do
-              grep -q "$name" out.txt
-            done
-          }
-          refuses
-          grep -q "CONTRACT_PACKAGES is not set" out.txt
-          # The sample is in the image. ktrader's own package is not.
-          refuses --env CONTRACT_PACKAGES=@ktrader/contracts/sample
-          if grep -q CONTRACT_PACKAGES out.txt; then exit 1; fi
-          refuses --env CONTRACT_PACKAGES=@macanderson/ktrader-contracts
-          grep -q "@macanderson/ktrader-contracts, which is not installed here" out.txt
-
-  web-image:
-    name: The web app's image
-    # The servers in AWS have the same processor.
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Only the image that is handed to the server says "main", the word with which it may
-      # change the tables: packages/db/scripts/migrate-live.ts.
-      - env:
-          BRANCH: ${{ github.event_name == 'push' && github.ref_name || '' }}
-        run: |
-          docker build -f apps/web/deploy/Dockerfile -t ktrader-web \
-            --build-arg COMMIT="$GITHUB_SHA" --build-arg BRANCH="$BRANCH" .
-      # Started like in AWS, with a made-up key, no network and no store.
-      - name: Starts, stays locked, runs no job and ends cleanly
-        run: |
-          docker run --detach --name web --network none --read-only --tmpfs /tmp \
-            --tmpfs /app/apps/web/.next/cache:uid=1000,gid=1000 \
-            --cap-drop ALL --security-opt no-new-privileges --memory 3g \
-            --env OWNER_ACCESS_KEY=made-up-key-for-this-check-0123456789 \
-            --env CRON_SECRET=made-up-secret-for-this-check ktrader-web
-          ask() {
-            docker exec web node -e '
-              const [path, secret] = process.argv.slice(1)
-              fetch(`http://127.0.0.1:3000${path}`, {
-                redirect: "manual",
-                headers: secret ? { authorization: `Bearer ${secret}` } : {},
-              }).then(async (answer) => console.log(answer.status, (await answer.text()).slice(0, 300)),
-                () => process.exit(1))' "$@"
-          }
-          for _ in $(seq 30); do ask /sign-in > /dev/null && break; sleep 1; done
-          ask /sign-in | grep '^200 '
-          ask /api/bot | grep '^401 '
-          ask /api/cron/news made-up-secret-for-this-check | grep '^503 .*not_here'
-          docker stop --time 60 web
-          docker logs web
-          # 143 is how Next.js ends after SIGTERM. 137 would mean that it had to be killed.
-          test "$(docker inspect --format '{{.State.ExitCode}}' web)" = 143
-      # It runs from the same image, and 78 tells systemd not to start it again and again.
-      - name: The gap scanner in it asks for its key
-        run: |
-          docker run --rm --entrypoint cat ktrader-web deploy/aws/gap-scan.version | grep -E '^[0-9a-f]{16}$'
-          code=0
-          docker run --rm --network none --read-only --tmpfs /tmp --workdir /app/apps/gap-scan \
-            ktrader-web node --import tsx src/main.ts > out.txt || code=$?
-          cat out.txt
-          test "$code" = 78
-          grep -q "KALSHI_API_KEY_ID and KALSHI_PRIVATE_KEY are not set" out.txt
-      # The image that was tested here is the one that the server runs. It is not built again.
-      - name: Keep the image until every other check has passed
-        if: github.event_name == 'push'
-        run: docker save ktrader-web | zstd -3 -T0 -o ktrader-web.tar.zst
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'push'
-        with:
-          name: ktrader-web
-          path: ktrader-web.tar.zst
-          compression-level: 0
-          retention-days: 1
-
-  stream-image:
-    name: The stream's image
-    # The servers in AWS have the same processor.
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: docker build -f apps/stream/deploy/Dockerfile -t ktrader-stream .
-      # Started like in AWS, but without its settings. It must list everything that
-      # is missing and end with 78, before it connects to anything.
-      - name: Starts, reads its settings and refuses to run without them
-        run: |
-          code=0
-          docker run --rm --network none --read-only --tmpfs /tmp \
-            --cap-drop ALL --security-opt no-new-privileges --memory 512m \
-            ktrader-stream > out.txt 2>&1 || code=$?
-          cat out.txt
-          test "$code" = 78
-          for name in DATABASE_URL VALKEY_URL VALKEY_AUTH_TOKEN STREAM_TOKEN_PUBLIC_KEY; do
-            grep -q "$name" out.txt
-          done
-      # Nothing that only the web app needs, and no model or strategy.
-      - name: Holds its own packages and nothing else
-        run: |
-          docker run --rm --network none ktrader-stream node -e '
-            const { readdirSync, readFileSync } = require("node:fs")
-            const read = (path) =>
-              JSON.parse(readFileSync(`/app/${path}/package.json`, "utf8")).dependencies
-            const own = { ...read("apps/stream"), ...read("packages/core"), ...read("packages/db") }
-            const inStore = readdirSync("/app/node_modules/.pnpm")
-            const web = Object.keys({ ...read("apps/web"), ...read("packages/ui") })
-              .filter((name) => !(name in own))
-              .filter((name) =>
-                inStore.some((one) => one.startsWith(`${name.replace("/", "+")}@`)))
-            const sources = ["apps", "packages"].flatMap((folder) =>
-              readdirSync(`/app/${folder}`)
-                .filter((name) => readdirSync(`/app/${folder}/${name}`).length > 1)
-                .map((name) => `${folder}/${name}`))
-            console.log({ web, sources })
-            const allowed = ["apps/stream", "packages/core", "packages/db"]
-            process.exit(web.length === 0 && sources.join() === allowed.join() ? 0 : 1)
-          '

@@ -52,6 +52,13 @@ Lint enforces these tables from `packages/eslint-config/boundaries.js`, and a te
 it with every row of both. `EXCEPTIONS` in it lists the imports that still break them: the web app
 may import the recorder only in the files named there.
 
+`packages/core` is one package on purpose, although a change of it runs nearly every test again. The bot
+loads all of it but the folders `capture`, `charts`, `factory`, `platform`, `variables` and `watch`, and its
+other folders import each other in a circle. Those six as packages of their own would save next to nothing:
+`packages/live` and `packages/db`, which the bot depends on, import five of them, and a commit that changes
+one mostly changes the rest as well. The count is in
+[issue 310](https://github.com/macanderson/ktrader/issues/310).
+
 `packages/kalshi`, `packages/live` and `packages/db` have server-only modules.
 `packages/kalshi` and `packages/db` close theirs to a browser in `package.json`, where their entry
 under `exports` is `null` for the `browser` condition. A build that imports one in a client component

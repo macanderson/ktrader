@@ -208,8 +208,8 @@ build folder. Before the first browser test, install its browser:
 pnpm --filter web exec playwright install chromium
 ```
 
-Every pull request runs lint, type checks, unit tests and the build in
-[CI](.github/workflows/ci.yml).
+[CI](.github/workflows/ci.yml) runs lint, type checks, all tests and the build for a pull request,
+as far as its files can change their result: `node .github/ci/plan.mjs` says what is due.
 
 ## House rules
 

@@ -29,8 +29,8 @@ const versionOf = (id: string) => {
 const EVERY_MINUTE = versionOf("learned-odds@2").rule
 
 /**
- * Rules that decide once a turn and buy at once. `parity-differences.test.ts` has the
- * others: those that may buy at any moment, and those that wait at the bid first.
+ * Rules that decide once a turn and buy at once. `parity-differences.test.ts` has those
+ * that may buy at any moment, and `parity-bids-first.test.ts` those that wait at the bid first.
  */
 // `above-98.test.ts` holds the one that buys above 98¢: on these days nothing costs that much.
 // `parity-ladder.test.ts` holds the one that trades whole hours. A rule that follows every change has

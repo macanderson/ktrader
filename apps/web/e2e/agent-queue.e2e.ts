@@ -190,7 +190,7 @@ test("lets messages wait, changes them, and sends them one after the other", asy
   await write(page, "Second", "Third", "Fourth")
   await expect(rows(page)).toHaveCount(3)
   await expect(input(page)).toHaveValue("")
-  // A message that waits is shown before it is sent, one after the other.
+  // A row is there before its request is.
   await expect
     .poll(() => agent.asked.map(({ when }) => when))
     .toEqual([undefined, "queued", "queued", "queued"])
@@ -229,7 +229,9 @@ test("lets messages wait, changes them, and sends them one after the other", asy
   await expect(waiting(page)).toHaveCount(0)
   agent.end("Three.")
   await expect(page.getByText("Three.")).toBeVisible()
-  expect(agent.sent).toEqual(["First", "Second, but better", "Third"])
+  await expect
+    .poll(() => agent.sent)
+    .toEqual(["First", "Second, but better", "Third"])
 })
 
 test("interrupts with a message that waits, with a button and with the keyboard", async ({
@@ -297,7 +299,7 @@ test("takes a double click for one, also where the buttons change places", async
     .dblclick()
   await expect.poll(() => agent.sent).toEqual(["First", "Fourth"])
   await expect(rows(page)).toHaveCount(1)
-  expect(agent.asked).toHaveLength(4)
+  await expect.poll(() => agent.asked).toHaveLength(4)
   expect(agent.stops).toBe(0)
 })
 
@@ -312,7 +314,7 @@ test("stops with Escape and sends nothing until Resume", async ({ page }) => {
   await input(page).press("Escape")
   await expect(waiting(page)).toContainText("Paused.")
   await expect(page.getByRole("button", { name: "Stop" })).toHaveCount(0)
-  expect(agent.stops).toBe(1)
+  await expect.poll(() => agent.stops).toBe(1)
   expect(agent.sent).toEqual(["First"])
   await page.getByRole("button", { name: "Resume" }).click()
   await expect.poll(() => agent.sent).toEqual(["First", "Second"])
@@ -348,6 +350,7 @@ test("loses nothing of an edit when another button or another page ends it", asy
 
   await page.getByRole("button", { name: "Edit: Look at Bitcoin" }).click()
   await edit.fill("Look at Ether")
+  await expect.poll(() => agent.asked).toHaveLength(3)
   const id = agent.asked.at(-1)?.id ?? ""
   agent.elsewhere({ kind: "remove", id })
   await expect(waiting(page)).toHaveCount(0)
