@@ -13,13 +13,15 @@
  * from an older way of scoring (`../scores.ts`) gives way to the new one, as soon as that is
  * there. One of an earlier day stays as it was written, and `readTrack` leaves it out for good.
  *
- * It is about the two bots from before the list of bots (`@ktrader/core/bots/list`), which
- * the pages show. Another paper bot can trade the same strategy on the same market at the
- * same time, and one line for both would count two trades as one.
+ * Every bot that ever traded has lines of its own, also one that was put away. Two paper bots can
+ * trade the same strategy on the same market at the same time, and one line for both would count
+ * two trades as one.
  *
  * It only reads what the bots wrote, and no bot reads what it writes.
  */
 import { type BotSide, newYorkDay, type RunMode } from "@ktrader/core"
+import { botOfRun } from "@ktrader/core/bots/run-id"
+import { groupBy } from "@ktrader/core/group-by"
 import { SCORING } from "@ktrader/core/sim/scoring"
 import { STRATEGIES } from "@ktrader/core/strategy/catalog"
 import { legRuns } from "@ktrader/core/strategy/run-legs"
@@ -186,24 +188,35 @@ async function readBots(
   { store, viewer, modes }: TrackRequest
 ): Promise<TradedDay[]> {
   const noted = await notedPayouts(store)
-  const readBot = async (side: BotSide) => {
+  const readSide = async (side: BotSide): Promise<TradedDay[]> => {
     const [runs, filled] = await Promise.all([
-      listEveryRun(db, viewer, { modes: modes[side], botId: side }),
+      listEveryRun(db, viewer, { modes: modes[side] }),
       Promise.all(
-        modes[side].map((mode) =>
-          listLegTallies(db, viewer, mode, { botId: side, noted })
+        modes[side].map(async (mode) =>
+          (await listLegTallies(db, viewer, mode, { noted })).map((tally) => ({
+            tally,
+            bot: botOfRun({ id: tally.runId, mode }),
+          }))
         )
       ),
     ])
-    const split = legRuns(runs, filled.flat())
-    return tradedDays(
-      side,
-      split.runs,
-      split.tallies,
-      (ticker) => factsOf(ticker).series
-    )
+    const runsOf = groupBy(runs, botOfRun)
+    const talliesOf = groupBy(filled.flat(), ({ bot }) => bot)
+    return [...runsOf].flatMap(([bot, own]) => {
+      const split = legRuns(
+        own,
+        (talliesOf.get(bot) ?? []).map(({ tally }) => tally)
+      )
+      return tradedDays(
+        side,
+        split.runs,
+        split.tallies,
+        (ticker) => factsOf(ticker).series,
+        bot
+      )
+    })
   }
-  return (await Promise.all([readBot("real"), readBot("paper")])).flat()
+  return (await Promise.all([readSide("real"), readSide("paper")])).flat()
 }
 
 /**

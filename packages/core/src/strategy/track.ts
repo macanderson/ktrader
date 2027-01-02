@@ -30,6 +30,11 @@ export type KnownTest = Pick<
 /** What one bot made with one strategy on one series, and nothing about a test. */
 export interface TradedDay {
   side: BotSide
+  /**
+   * The bot's id on the list. Left out for the two from before the list, whose id is their side: so
+   * their lines stay as they were written before every bot had its own. Read it with `botOfLine`.
+   */
+  bot?: string
   /** `bodyHash` of its rule. */
   strategy: string
   series: string
@@ -48,24 +53,26 @@ export interface TrackLine extends TradedDay {
   scoring?: number
 }
 
+/** The id on the list of the bot that a line is about. */
+export const botOfLine = ({ bot, side }: Pick<TradedDay, "bot" | "side">) =>
+  bot ?? side
+
 /** Tells a line from every other one. */
-export const trackKey = ({
-  side,
-  strategy,
-  series,
-  live: { day },
-}: TradedDay): string => `${day} ${side} ${strategy} ${series}`
+export const trackKey = (line: TradedDay): string =>
+  `${line.live.day} ${botOfLine(line)} ${line.strategy} ${line.series}`
 
 /**
  * What the runs of one bot made, a line for each strategy, series and day.
  *
  * @param runs Every strategy of a run as a run of its own (`legRuns`), and so are `tallies`.
+ * @param bot Its id on the list. Left out for the bot from before the list on that side.
  */
 export function tradedDays(
   side: BotSide,
   runs: readonly AccountRun[],
   tallies: readonly (TradeTally & { runId: string })[],
-  seriesOf: (ticker: string) => string
+  seriesOf: (ticker: string) => string,
+  bot: string = side
 ): TradedDay[] {
   const lines: TradedDay[] = []
   const accountOf = accountsOf(runs)
@@ -81,7 +88,9 @@ export function tradedDays(
       const runsOn = runsByDay(own)
       for (const live of liveDays(own, accountOf))
         lines.push({
-          ...{ side, strategy, series },
+          side,
+          ...(bot !== side && { bot }),
+          ...{ strategy, series },
           runs: [...(runsOn.get(live.day) ?? [])].sort(),
           live,
         })
@@ -132,6 +141,8 @@ export interface Against {
 /** All days of one strategy on one series with one bot. */
 export interface Track {
   side: BotSide
+  /** Its id on the list. */
+  bot: string
   strategy: string
   series: string
   live: BacktestStats
@@ -153,7 +164,7 @@ export function tracksOf(lines: readonly TrackLine[]): Track[] {
   for (const line of [...lines].sort((a, b) =>
     a.live.day < b.live.day ? -1 : 1
   )) {
-    const key = `${line.side} ${line.strategy} ${line.series}`
+    const key = `${botOfLine(line)} ${line.strategy} ${line.series}`
     groups.set(key, [...(groups.get(key) ?? []), line])
   }
   return Array.from(groups.values(), trackOf)
@@ -206,7 +217,7 @@ function trackOf(lines: readonly TrackLine[]): Track | null {
   }
   const end = curve.at(-1)
   return {
-    ...{ side, strategy, series, live, test, curve },
+    ...{ side, bot: botOfLine(first), strategy, series, live, test, curve },
     comparison: compareWithTest(live, test),
     against: end ? { made: end.made, promised: end.promised } : null,
     from: first.live.day,

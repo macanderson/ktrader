@@ -38,7 +38,7 @@ export interface StatementBot {
 
 /** What the trades made day by day, beside what their tests had promised before each day. */
 export interface AgainstTests {
-  /** The bot that has such a record. */
+  /** The one bot that it is about, by its id, or "real" and "paper" for several together. */
   bot: string
   /** Added up from the first day of the period on. */
   days: ({ day: string } & Against)[]

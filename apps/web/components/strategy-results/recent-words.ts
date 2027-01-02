@@ -18,9 +18,13 @@ import {
 import type { BotSide } from "@/app/bot/side"
 import type { StrategyRow } from "@/app/strategies/load"
 import { nameInSentence } from "@/app/strategies/markets"
-import type { Proposal } from "@/app/strategies/proposals"
+import {
+  botOfProposal,
+  type OfBot,
+  type Proposal,
+} from "@/app/strategies/proposals"
 
-import { BOT_NAMES } from "./words"
+import { botInSentence } from "./words"
 
 const counted = (count: number, one: string): string =>
   `${count.toLocaleString("en-US")} ${count === 1 ? one : `${one}s`}`
@@ -148,5 +152,5 @@ export const proposalSums = ({ coins }: Proposal): string[] =>
   })
 
 /** What the button of a proposal says. */
-export const moveWords = (side: BotSide): string =>
-  `Move the ${BOT_NAMES[side]}`
+export const moveWords = (proposal: OfBot): string =>
+  `Move ${botInSentence(botOfProposal(proposal))}`

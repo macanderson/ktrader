@@ -48,7 +48,10 @@ export function MarketsView({ first }: { first: Trading }) {
 export function MarketList({
   contracts,
 }: {
-  contracts: readonly Pick<ContractTrading, "facts" | "sides" | "strategies">[]
+  contracts: readonly Pick<
+    ContractTrading,
+    "facts" | "sides" | "strategies" | "others"
+  >[]
 }) {
   const [picked, setPicked] = React.useState<string>(ALL)
   const classes = byClass(contracts, ({ facts }) => facts).filter(
@@ -96,7 +99,7 @@ export function MarketList({
   )
 }
 
-type Listed = Pick<ContractTrading, "facts" | "sides" | "strategies">
+type Listed = Pick<ContractTrading, "facts" | "sides" | "strategies" | "others">
 
 function byAsset(
   members: readonly Listed[]
@@ -121,7 +124,7 @@ const testedWords = (count: number): string =>
 
 /** One contract type of an asset: what it asks, who trades it, and whether anything is worth buying this second. */
 function Kind({
-  contract: { facts, sides, strategies },
+  contract: { facts, sides, strategies, others = 0 },
 }: {
   contract: Listed
 }) {
@@ -145,6 +148,11 @@ function Kind({
               <span className="sr-only"> trades it now</span>
             </span>
           ))}
+          {others > 0 && (
+            <span>
+              {others} more paper {others === 1 ? "bot" : "bots"}
+            </span>
+          )}
           <span>{testedWords(strategies)}</span>
         </p>
       </div>

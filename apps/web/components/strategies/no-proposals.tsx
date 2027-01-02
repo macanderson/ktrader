@@ -1,11 +1,12 @@
+import { groupBy } from "@ktrader/core/group-by"
 import { Explain } from "@ktrader/ui/kit/explain"
 
-import type { BotSide } from "@/app/bot/side"
 import { strategyInSentence } from "@/app/bot/words"
 import type { StrategiesRead } from "@/app/strategies/load"
 import { nameInSentence } from "@/app/strategies/markets"
 import type { NoProposal, NoProposalReason } from "@/app/strategies/no-proposal"
-import { BOT_NAMES } from "@/components/strategy-results/words"
+import { botOfProposal, type ProposalBot } from "@/app/strategies/proposals"
+import { botInSentence } from "@/components/strategy-results/words"
 
 /** A reason in a few words, for a bot whose strategies have more than one. The number of strategies follows. */
 const SHORT: Record<NoProposalReason, string> = {
@@ -66,11 +67,11 @@ function linesOf(reasons: readonly NoProposal[]): string[] {
 
 /** What the line of a bot is about: all that it trades, or what has no suggestion while the rest has one. */
 function leadOf(
-  side: BotSide,
+  whose: ProposalBot,
   reasons: readonly NoProposal[],
   isRest: boolean
 ): string {
-  const bot = `the ${BOT_NAMES[side]}`
+  const bot = botInSentence(whose)
   const [first] = reasons
   if (!isRest || !first) return `No suggestion for ${bot}.`
   return reasons.length === 1
@@ -89,16 +90,17 @@ export function NoProposals({
   proposals,
 }: Pick<StrategiesRead, "proposals"> &
   Partial<Pick<StrategiesRead, "noProposals">>) {
-  const lines = (["real", "paper"] as const).flatMap((side: BotSide) => {
-    const reasons = noProposals.filter((one) => one.side === side)
+  const byBot = groupBy(noProposals, (one) => botOfProposal(one).id)
+  const lines = [...byBot].flatMap(([id, reasons]) => {
     const [first] = reasons
     if (!first) return []
-    const isRest = proposals.some((one) => one.side === side)
-    const lead = leadOf(side, reasons, isRest)
+    const bot = botOfProposal(first)
+    const isRest = proposals.some((one) => botOfProposal(one).id === id)
+    const lead = leadOf(bot, reasons, isRest)
     if (reasons.every(({ words }) => words === first.words))
       return [
         {
-          side,
+          bot,
           text: `${lead} ${first.words}`,
           // Which ones "the other strategies" are.
           details: isRest && reasons.length > 1 ? linesOf(reasons) : [],
@@ -107,7 +109,7 @@ export function NoProposals({
     const isToDo = ({ reason }: NoProposal) => reason === "bot_too_old"
     return [
       {
-        side,
+        bot,
         text: [lead, sumsOf(reasons), ...linesOf(reasons.filter(isToDo))].join(
           " "
         ),
@@ -121,14 +123,14 @@ export function NoProposals({
       aria-label="Bots without a suggestion"
       className="grid gap-1.5 text-ui text-soft"
     >
-      {lines.map(({ side, text, details }) => (
-        <li key={side} className="max-w-[75ch]">
+      {lines.map(({ bot, text, details }) => (
+        <li key={bot.id} className="max-w-[75ch]">
           {text}
           {details.length > 0 && (
             <>
               {" "}
               <Explain
-                about={`why nothing is suggested for the ${BOT_NAMES[side]}`}
+                about={`why nothing is suggested for ${botInSentence(bot)}`}
                 isLong
               >
                 {details.map((line) => (

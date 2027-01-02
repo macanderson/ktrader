@@ -1,7 +1,7 @@
 /**
  * Everything the Strategies page shows: what each strategy would have made on
  * Kalshi's prices, coin by coin, how its nightly tests and its backtests came out, what all bots made with
- * it on paper and with real money, and which of the two bots from before the list has it. A store that is missing or does not
+ * it on paper and with real money, and which bots have it. A store that is missing or does not
  * answer leaves its part out and says so in `problems`.
  *
  * The page lists every strategy but those that the owner deleted (`deleted.ts`).
@@ -9,7 +9,14 @@
 import type { BacktestStats, BotPlan, Rule } from "@ktrader/core"
 import { isBotSilent } from "@ktrader/core"
 import type { RunMoney } from "@ktrader/core/account"
+import {
+  countsForSide,
+  isOldBot,
+  type ListedBot,
+  OLD_BOTS,
+} from "@ktrader/core/bots/list"
 import { botOfRun } from "@ktrader/core/bots/run-id"
+import { groupBy } from "@ktrader/core/group-by"
 import {
   EVERY_SERIES,
   growsFrom,
@@ -48,7 +55,6 @@ import {
   listEveryRun,
   listLegTallies,
   listRules,
-  listRuns,
   listTrials,
   loadDataset,
   readNotedPayouts,
@@ -71,15 +77,17 @@ import {
   seriesOfMarket,
 } from "@ktrader/live/strategies"
 
-import { BOT_NAMES } from "../../components/strategy-results/words"
+import { nameOfBot } from "../../components/strategy-results/words"
 import { type BotTools, readBot } from "../api/bot/service"
 import { stakeWords } from "../bot/plan-words"
+import { isPlanUnknown } from "../bot/reading"
 import { type BotSide, MODES_OF } from "../bot/side"
 import type { BotReading, SetupTests } from "../bot/api"
 import { readSetupTests } from "../bot/setup-tests"
 import type { RunView } from "../../lib/backtest/api"
 import { readRecord } from "../../lib/backtest/server/record"
 import { logError } from "../../server/log"
+import { isShownTo, readListed } from "./bot-readings"
 import { type DeletedStrategy, readDeletedStrategies } from "./deleted"
 import { marketName } from "./markets"
 import { hashOf } from "./hash"
@@ -186,12 +194,12 @@ export interface StrategyRow {
    */
   neverTested?: string | null
   backtested: Backtested | null
-  /** The bots that trade it, or will from their next start on. */
+  /** Which of the two bots from before the list trade it, or will from their next start on. "Assign" is about these. */
   assigned: BotSide[]
-  /** The bots whose run under way trades it. */
+  /** Which of these two have a run under way that trades it. */
   trading: BotSide[]
-  /** The same for each contract type: where each bot trades it, or will from its next start on. */
-  duty: { side: BotSide; series: string; isRunning: boolean }[]
+  /** Where every bot in use trades it, or will from its next start on, contract type by contract type. `bot` is its id on the list. */
+  duty: { side: BotSide; bot: string; series: string; isRunning: boolean }[]
   /** Where the stakes of its parts that grow are now and where they began, a line each. */
   stakes: string[]
 }
@@ -222,9 +230,9 @@ export interface StrategiesRead {
   deleted: DeletedRow[]
   /** When the newest nightly test ran. Null while none has. */
   testedTs: number | null
-  /** What the last days propose for the two bots from before the list, real money first. Nothing moves a bot but a press. */
+  /** What the last days propose for every bot of `hasProposals`, real money first. Nothing moves a bot but a press. */
   proposals: Proposal[]
-  /** Why nothing is proposed, for every strategy without a proposal on these two bots, real money first. */
+  /** Why nothing is proposed, for every strategy without a proposal on these bots, real money first. */
   noProposals: NoProposal[]
   problems: string[]
 }
@@ -249,7 +257,7 @@ export const lacksResults = ({
 /** The bots in the order in which the page speaks of what the last days propose. */
 const REAL_FIRST = ["real", "paper"] as const
 
-/** Runs of all bots together that the pages look through. A reader that needs each of them asks for `everyRun`. */
+/** Runs of a side that the sums of all its bots look through. A reader that needs each of them asks for `everyRun`. */
 const NEWEST = 500
 const DAY = 86_400_000
 
@@ -265,12 +273,18 @@ interface FromDatabase {
   backtests: Map<string, Backtested>
   /** What every bot on a side traded, strategy by strategy. */
   runs: Record<BotSide, Runs[]>
-  /** The same of the two bots from before the list alone: Home and the market pages are about those. */
-  oldBots: Record<BotSide, Runs[]>
-  /** Every fill of those two, also those of a run whose strategy nobody can name. */
-  fills: Record<BotSide, LegTally[]>
+  /** The same for each bot by itself, by its id, for those that `isShownTo` shows. Home and the market pages are about these. */
+  byBot: Record<BotSide, Map<string, OneBot>>
   /** Whether the payouts that the database does not have yet could not be read, or not be used (`readNotedPayouts`). A trade on such a market then counts nowhere. */
   lacksPayouts: boolean
+}
+
+/** What one bot traded, in all of its runs. */
+interface OneBot {
+  /** By the `bodyHash` of each strategy. */
+  runs: Map<string, Runs>
+  /** Every fill, also those of a run whose strategy nobody can name. */
+  fills: LegTally[]
 }
 
 /** In place of the database where there is none or it does not answer: `Everything.lacks` knows it by that. */
@@ -278,8 +292,7 @@ const NOTHING: FromDatabase = {
   saved: [],
   backtests: new Map(),
   runs: { paper: [], real: [] },
-  oldBots: { paper: [], real: [] },
-  fills: { paper: [], real: [] },
+  byBot: { paper: new Map(), real: new Map() },
   lacksPayouts: false,
 }
 
@@ -321,7 +334,12 @@ function byStrategyOf(
 }
 
 async function readDatabase(
-  { viewer, openDb, store }: Pick<BotTools, "viewer" | "openDb" | "store">,
+  {
+    viewer,
+    openDb,
+    store,
+    caller,
+  }: Pick<BotTools, "viewer" | "openDb" | "store" | "caller">,
   now: number,
   everyRun: boolean
 ): Promise<FromDatabase> {
@@ -333,17 +351,11 @@ async function readDatabase(
   })
   const runsOf = async (
     side: BotSide
-  ): Promise<{ all: Runs[]; old: Runs[]; fills: LegTally[] }> => {
+  ): Promise<{ all: Runs[]; byBot: Map<string, OneBot> }> => {
     const modes = MODES_OF[side]
-    const [all, old, filled] = await Promise.all([
-      everyRun
-        ? listEveryRun(db, viewer, { modes })
-        : listRuns(db, viewer, { limit: NEWEST, modes }).then(
-            ({ rows }) => rows
-          ),
-      // `side` is the id of the bot from before the list.
+    const [every, filled] = await Promise.all([
       // All of them, as the track job reads them: with the newest alone, a page would say less than the record.
-      listEveryRun(db, viewer, { modes, botId: side }),
+      listEveryRun(db, viewer, { modes }),
       Promise.all(
         modes.map(async (mode) =>
           (
@@ -352,21 +364,33 @@ async function readDatabase(
             })
           ).map((tally) => ({
             tally,
-            isOld: botOfRun({ id: tally.runId, mode }) === side,
+            bot: botOfRun({ id: tally.runId, mode }),
           }))
         )
       ),
     ])
     const tallies = filled.flat()
-    const fills = tallies.flatMap(({ tally, isOld }) => (isOld ? [tally] : []))
+    const runsOfBots = groupBy(every, botOfRun)
+    const filledBy = groupBy(tallies, ({ bot }) => bot)
+    const shown = [
+      ...new Set([...runsOfBots.keys(), ...filledBy.keys()]),
+    ].filter((id) => isShownTo(caller, { id, side }))
     return {
       all: byStrategyOf(
-        all,
+        everyRun ? every : every.slice(0, NEWEST),
         tallies.map(({ tally }) => tally),
         now
       ),
-      old: byStrategyOf(old, fills, now),
-      fills,
+      byBot: new Map(
+        shown.map((id) => {
+          const fills = (filledBy.get(id) ?? []).map(({ tally }) => tally)
+          const runs = byStrategyOf(runsOfBots.get(id) ?? [], fills, now)
+          return [
+            id,
+            { fills, runs: new Map(runs.map((one) => [one.hash, one])) },
+          ]
+        })
+      ),
     }
   }
   const [saved, trials, paper, real] = await Promise.all([
@@ -402,8 +426,7 @@ async function readDatabase(
     saved,
     backtests,
     runs: { paper: paper.all, real: real.all },
-    oldBots: { paper: paper.old, real: real.old },
-    fills: { paper: paper.fills, real: real.fills },
+    byBot: { paper: paper.byBot, real: real.byBot },
     lacksPayouts: noted === null,
   }
 }
@@ -667,17 +690,20 @@ function tradedHashes(reading: BotReading | null): (string | null)[] {
 function stakeLines(
   hash: string | null,
   rule: Rule,
-  readings: Record<BotSide, BotReading | null>
+  bots: readonly EachBot[]
 ): string[] {
-  return (["paper", "real"] as const).flatMap((side) =>
-    (runningStatus(readings[side])?.legs ?? [])
+  return [
+    ...bots.filter(({ side }) => side === "paper"),
+    ...bots.filter(({ side }) => side === "real"),
+  ].flatMap((bot) =>
+    (runningStatus(bot.reading)?.legs ?? [])
       .filter(({ strategy }) => strategy === hash)
       .flatMap((leg) =>
         leg.markets
           .filter((market) => growsFrom(market) < 1)
           .map(
             (market) =>
-              `${stakeWords(market, leg)} (${BOT_NAMES[side]}, ${marketName(market.series, rule)})`
+              `${stakeWords(market, leg)} (${nameOfBot(bot)}, ${marketName(market.series, rule)})`
           )
       )
   )
@@ -694,25 +720,40 @@ export interface StrategyResult extends Pick<
   problems: string[]
 }
 
+/** One bot by itself: what it says, what it is on, and what it traded. */
+export interface EachBot extends Pick<ListedBot, "id" | "name" | "side"> {
+  /** What it says. Null for one that was put away, and when it may not be read. */
+  reading: BotReading | null
+  /** What it trades, or will from its next start on, contract type by contract type. */
+  onDuty: OnDuty[]
+  /** Every fill of it. */
+  fills: readonly LegTally[]
+  /** Every strategy that it traded, by `bodyHash`. */
+  strategies: readonly string[]
+  /**
+   * What it made with a strategy, series by series. `StrategyRow.coins` has all bots on its side
+   * in one sum, where what two of them trade on one market is one trade.
+   */
+  tradedBy: (hash: string) => ReadonlyMap<string, Traded>
+  /** The days of the same on one series. */
+  daysOf: (hash: string, series: string) => readonly DayTally[]
+}
+
 export interface Everything extends StrategiesRead {
   /** Every row by the `bodyHash` of its rule. A rule that is listed twice has its first row here. */
   byHash: Map<string, StrategyRow>
-  /** What each bot trades, or will from its next start on. */
+  /** What each of the two bots from before the list trades, or will from its next start on. */
   assigned: Record<BotSide, (string | null)[] | null>
-  /** The same, contract type by contract type. */
-  onDuty: Record<BotSide, OnDuty[]>
-  /** Every fill of each bot. */
-  fills: Record<BotSide, LegTally[]>
   /**
-   * What the old bot on that side made with a strategy, series by series. `StrategyRow.coins`
-   * has the trades of every other bot on that side in it too.
+   * Every bot that is in use or ever traded, real money first and the one from before the list
+   * first on each side. An agent gets those of `isShownTo` alone.
    */
-  tradedBy: (side: BotSide, hash: string) => ReadonlyMap<string, Traded>
-  /** The days of the same on one series. */
-  daysOf: (side: BotSide, hash: string, series: string) => readonly DayTally[]
+  bots: EachBot[]
+  /** Why the others of `bots` have no names and say nothing. Null when the list could be read. Apart from `problems`, because not every reader shows the bots. */
+  listProblem: string | null
   /** The `bodyHash` of each strategy that the owner deleted. */
   gone: string[]
-  /** What each bot says. Null when it may not be read. */
+  /** What each of the two bots from before the list says. Null when it may not be read. */
   readings: Record<BotSide, BotReading | null>
   /** The moment that all of this is about. */
   now: number
@@ -759,6 +800,7 @@ export async function readStrategiesPage(
     proposals,
     noProposals,
     problems,
+    listProblem,
     readings,
     gone,
   } = everything
@@ -773,8 +815,15 @@ export async function readStrategiesPage(
     testedTs,
     proposals,
     noProposals,
-    problems: problem === null ? problems : [...problems, problem],
-    ...{ tracks, setupTests, readings, gone },
+    problems: [...problems, listProblem, problem].filter((one) => one !== null),
+    // Only the sum of those that count is drawn. The days of each other bot would be most of the page.
+    tracks:
+      tracks?.map((track) =>
+        countsForSide({ id: track.bot, side: track.side })
+          ? track
+          : { ...track, curve: [] }
+      ) ?? null,
+    ...{ setupTests, readings, gone },
   }
 }
 
@@ -814,14 +863,77 @@ export async function readStrategyResults(
   })
 }
 
+/**
+ * False for a bot of the list that nobody gave a strategy, until it runs: its plan reads as the
+ * default one, and it may not even be allowed to trade that. True while nobody can tell.
+ */
+const hasStrategy = (id: string, reading: BotReading | null): boolean =>
+  isOldBot(id) ||
+  reading === null ||
+  isPlanUnknown(reading) ||
+  reading.control.plan !== null ||
+  runningStatus(reading) !== null
+
+/** What a bot is on. */
+const dutyOf = (id: string, reading: BotReading | null): OnDuty[] =>
+  hasStrategy(id, reading) ? onDutyOf(reading) : []
+
+/** Every bot of `listed` and every one that only the database knows, while the list cannot be read. */
+function eachBotOf(
+  listed: readonly ListedBot[],
+  byBot: FromDatabase["byBot"],
+  readingOf: (id: string) => BotReading | null
+): EachBot[] {
+  const old = OLD_BOTS.map(
+    (bot) => listed.find(({ id }) => id === bot.id) ?? bot
+  )
+  const all: Pick<ListedBot, "id" | "name" | "side">[] = [
+    ...old,
+    ...listed.filter(({ id }) => !isOldBot(id)),
+  ]
+  const known = new Set(all.map(({ id }) => id))
+  return REAL_FIRST.flatMap((side) => [
+    ...all.filter((bot) => bot.side === side),
+    ...[...byBot[side].keys()]
+      .filter((id) => !known.has(id))
+      .map((id) => ({ id, name: id, side })),
+  ]).map(({ id, name, side }) => {
+    const found = byBot[side].get(id)
+    const reading = readingOf(id)
+    return {
+      ...{ id, name, side, reading },
+      onDuty: dutyOf(id, reading),
+      fills: found?.fills ?? [],
+      strategies: [...(found?.runs.keys() ?? [])],
+      tradedBy: (hash) => found?.runs.get(hash)?.traded ?? new Map(),
+      daysOf: (hash, series) => found?.runs.get(hash)?.days.get(series) ?? [],
+    }
+  })
+}
+
+/**
+ * Whether the last days propose anything for a bot: not for one that was put away, not for one
+ * without a strategy, and not for a paper bot that was made for one strategy version. Another
+ * version would end what it is there for.
+ */
+const hasProposals = (
+  listed: readonly ListedBot[],
+  { id, reading }: Pick<EachBot, "id" | "reading">
+): boolean =>
+  isOldBot(id) ||
+  (hasStrategy(id, reading) &&
+    listed.some(
+      (bot) => bot.id === id && bot.archivedTs === null && bot.version === null
+    ))
+
 /** In place of the list of the deleted strategies when it cannot be read. */
 const DELETED_UNREAD: DeletedStrategy[] = []
 
 /**
  * What the pages take their parts from. `real` and `paper` are the tools of the two bots of one owner.
  *
- * @param everyRun Counts what every run of every bot traded, and not the newest `NEWEST` of a side
- *   alone. It costs one query more for each 500 runs, and no document.
+ * @param everyRun Counts what every run of every bot traded in `StrategyRow.coins`, and not the
+ *   newest `NEWEST` of a side alone.
  */
 export async function readEverything(
   bots: Record<BotSide, BotTools>,
@@ -844,6 +956,7 @@ export async function readEverything(
     gone,
     paper,
     real,
+    { listed: onList, readings: others, problem: listProblem },
   ] = await Promise.all([
     readDatabase(bots.paper, now, everyRun).catch(
       missing(DATABASE_PROBLEM, "reading what the strategies did", NOTHING)
@@ -871,6 +984,7 @@ export async function readEverything(
     ),
     readBot(bots.paper),
     readBot(bots.real),
+    readListed(bots.paper),
   ])
   const readings: Record<BotSide, BotReading | null> = {
     paper: paper.ok ? paper.value : null,
@@ -884,10 +998,10 @@ export async function readEverything(
     paper: tradedHashes(readings.paper),
     real: tradedHashes(readings.real),
   }
-  const onDuty = {
-    paper: onDutyOf(readings.paper),
-    real: onDutyOf(readings.real),
-  }
+  const eachBot = eachBotOf(onList, found.byBot, (id) =>
+    id === "paper" || id === "real" ? readings[id] : (others.get(id) ?? null)
+  )
+  const proposedTo = eachBot.filter((bot) => hasProposals(onList, bot))
   if (assigned.paper === null || assigned.real === null)
     problems.push(COMMANDS_PROBLEM)
   if (found.lacksPayouts) problems.push(PAYOUTS_PROBLEM)
@@ -931,12 +1045,12 @@ export async function readEverything(
       backtested: (hash !== null && backtests.get(hash)) || null,
       assigned: sidesOf(assigned),
       trading: sidesOf(trading),
-      duty: (["real", "paper"] as const).flatMap((side) =>
-        onDuty[side]
+      duty: eachBot.flatMap(({ id: bot, side, onDuty }) =>
+        onDuty
           .filter((one) => one.hash === hash)
-          .map(({ series, isRunning }) => ({ side, series, isRunning }))
+          .map(({ series, isRunning }) => ({ side, bot, series, isRunning }))
       ),
-      stakes: stakeLines(hash, base.rule, readings),
+      stakes: stakeLines(hash, base.rule, eachBot),
     }
   }
   const byHash = new Map<string, StrategyRow>()
@@ -988,8 +1102,9 @@ export async function readEverything(
     ...found.runs.real,
     ...found.runs.paper,
     // Those from before the newest runs of all bots.
-    ...found.oldBots.real,
-    ...found.oldBots.paper,
+    ...REAL_FIRST.flatMap((side) =>
+      [...found.byBot[side].values()].flatMap(({ runs }) => [...runs.values()])
+    ),
   ])
     unnamed(hash, `run:${newestRun}`, rule)
   for (const [hash, { id, rule }] of backtests)
@@ -1039,15 +1154,20 @@ export async function readEverything(
         (newest, { testedTs }) => Math.max(testedTs, newest ?? 0),
         null
       ),
-    proposals: REAL_FIRST.flatMap((side) =>
+    proposals: proposedTo.flatMap((bot) =>
       evidence === null
         ? []
-        : proposalsFor(side, readings[side], evidence, goneHashes)
+        : proposalsFor(bot, bot.reading, evidence, goneHashes).map(
+            (proposal) => ({
+              ...proposal,
+              paperRunEnds: heldBy(bot.reading).paperRunEnds,
+            })
+          )
     ),
-    noProposals: REAL_FIRST.flatMap((side) =>
+    noProposals: proposedTo.flatMap((bot) =>
       noProposalsFor(
-        side,
-        readings[side],
+        bot,
+        bot.reading,
         evidence,
         goneHashes,
         (hash) => byHash.get(hash)?.title
@@ -1057,13 +1177,7 @@ export async function readEverything(
     problems: [...new Set(problems)],
     byHash,
     assigned,
-    onDuty,
-    fills: found.fills,
-    tradedBy: (side, hash) =>
-      found.oldBots[side].find((one) => one.hash === hash)?.traded ?? new Map(),
-    daysOf: (side, hash, series) =>
-      found.oldBots[side].find((one) => one.hash === hash)?.days.get(series) ??
-      [],
+    ...{ bots: eachBot, listProblem },
     gone: [...goneHashes],
     readings,
     now,

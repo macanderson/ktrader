@@ -218,9 +218,9 @@ export const OpenThen = ({ ready }: { ready: ReadyStatement }) =>
     </Panel>
   )
 
-/** What the bot made beside what the tests of its strategies had promised. */
+/** What the bots made beside what the tests of its strategies had promised. */
 export const LiveAgainstTests = ({
-  ready: { tests },
+  ready: { tests, money },
 }: {
   ready: ReadyStatement
 }) =>
@@ -230,7 +230,7 @@ export const LiveAgainstTests = ({
       explain="What the trades made beside what the tests of their strategies had promised before each day, for the same contracts."
     >
       <AgainstTestChart
-        label={tests.bot === "real" ? "Real money" : "Paper money"}
+        label={money === "real" ? "Real money" : "Paper money"}
         points={tests.days.map(({ day, made, promised }) => ({
           ...{ ts: noonOf(day), made, promised },
         }))}

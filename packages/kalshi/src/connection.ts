@@ -32,8 +32,11 @@ export interface Channel {
   onMessage: (frame: Frame) => void
   /** Kalshi confirmed these markets. Happens again after every reconnect. */
   onOpen?: (tickers: string[]) => void
-  /** Messages went missing or the channel closed. What was built from them can no longer be trusted. */
-  onBreak?: () => void
+  /**
+   * Messages went missing or the channel closed. What was built from them can no longer be trusted.
+   * "unreadable": none is missing, but the last one that `onMessage` was given could not be read.
+   */
+  onBreak?: (why: "missing" | "unreadable") => void
 }
 
 export interface Timing {
@@ -683,7 +686,7 @@ export class Connection {
     for (const subscription of this.subscriptions.values()) {
       const { sid, channel } = subscription
       Object.assign(subscription, closedChannel())
-      if (sid !== null) channel.onBreak?.()
+      if (sid !== null) channel.onBreak?.("missing")
     }
     if (!this.running) return
 
@@ -1008,13 +1011,13 @@ export class Connection {
       if (owner.seq !== null && frame.seq <= owner.seq) return
       const skipped = owner.seq !== null && frame.seq !== owner.seq + 1
       owner.seq = frame.seq
-      if (skipped) owner.channel.onBreak?.()
+      if (skipped) owner.channel.onBreak?.("missing")
     }
     try {
       this.handle(frame, owner)
     } catch (error) {
       if (!(error instanceof WireError)) throw error
-      owner?.channel.onBreak?.()
+      owner?.channel.onBreak?.("unreadable")
     }
   }
 
@@ -1207,7 +1210,7 @@ export class Connection {
       unanswered,
       strays,
     })
-    subscription.channel.onBreak?.()
+    subscription.channel.onBreak?.("missing")
   }
 }
 

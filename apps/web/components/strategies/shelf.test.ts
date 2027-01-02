@@ -141,7 +141,14 @@ describe("the strategies by asset class", () => {
             ...row(
               "some",
               [waits],
-              [{ side: "paper", series: "KXETH15M", isRunning: true }]
+              [
+                {
+                  side: "paper",
+                  bot: "paper",
+                  series: "KXETH15M",
+                  isRunning: true,
+                },
+              ]
             ),
             ...more,
           },
@@ -218,15 +225,34 @@ describe("the strategies by asset class", () => {
     ])
   })
 
+  it("has a badge for real money and for the main paper bot, and none for the paper bot that every version has of its own", () => {
+    const badges = (side: "real" | "paper", bot?: string) => {
+      const duty = { side, bot, series: "KXBTC15M", isRunning: true }
+      const traded = row("one", [night("KXBTC15M", 40)], [
+        duty,
+      ] as StrategyRow["duty"])
+      return shelvesOf([traded], EVERY_CONTRACT)[0]?.rows[0]?.bots
+    }
+    expect(badges("paper", "b00001")).toEqual([])
+    expect(badges("paper", "paper")).toEqual([
+      { side: "paper", isRunning: true },
+    ])
+    expect(badges("real", "b00001")).toEqual([
+      { side: "real", isRunning: true },
+    ])
+    // A backend that is some minutes older names no bot.
+    expect(badges("paper")).toEqual([{ side: "paper", isRunning: true }])
+  })
+
   it("puts a strategy on every contract that a bot trades it on, and names the bot only there", () => {
     const traded = row(
       "traded",
       [night("KXBTC15M", 40), night("KXETH15M", 10)],
       [
-        { side: "real", series: "KXETH15M", isRunning: false },
-        { side: "paper", series: "KXETH15M", isRunning: true },
+        { side: "real", bot: "real", series: "KXETH15M", isRunning: false },
+        { side: "paper", bot: "paper", series: "KXETH15M", isRunning: true },
         // Nobody has tested it there, and it stands there all the same.
-        { side: "paper", series: "KXINXU", isRunning: true },
+        { side: "paper", bot: "paper", series: "KXINXU", isRunning: true },
       ]
     )
     const shelves = shelvesOf([traded], EVERY_CONTRACT)
