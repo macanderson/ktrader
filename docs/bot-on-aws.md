@@ -377,7 +377,7 @@ threads does a message say so (`paperThreads` in the same file). Each message na
 | hears Kalshi in time again                                    | None came late for an hour                                                                                                             | Nothing                                                                                             |
 | the bots were started again                                   | The process ended without being told to, and the server started it again. If it keeps ending, the next one comes after a quiet hour    | Nothing. If it repeats, `sudo ktrader-bot status`                                                   |
 | the bot's server has started again                            | The whole server has started again, and the bots with it                                                                               | Nothing                                                                                             |
-| a new version of the bot is ready                             | See "New versions". The message lists what changed                                                                                     | Press "Move both bots" on the Bot page when you want it                                             |
+| a new version of the bot is ready                             | See "New versions". Once a day at most, with what changed since the version that trades                                                | Press "Move both bots" on the Bot page when you want it                                             |
 | the bots were not moved to the other version                  | A move did not work. The message says why                                                                                              | Try it again on the Bot page                                                                        |
 | a scheduled job of the web app needs a look                   | A job is late, the database fills up, or the web app does not answer. See "The jobs and the recorder"                                  | "What to do when an alarm goes off" in `docs/operations.md`                                         |
 | the recorder needs a look                                     | It records nothing, or it names a problem                                                                                              | The same place                                                                                      |
@@ -466,6 +466,13 @@ New versions reach the server by themselves, and the bot moves when you say so.
    and then waits until both bots are seen trading in it. When one of them does not
    within three minutes, the old version is started again and the page says so. While file storage
    does not answer, nobody can tell, so the new version stays and the next look decides.
+
+A message says that a new version is ready, once a day at most (`newsOfVersion` in
+`apps/bot/deploy/aws/messages.mjs`). The first one is told at once. Those that come within a
+day after that message wait, and then one message names the newest, with what changed since
+the version that trades. It names each change, up to 300 (`facts` in `ktrader-bot.sh`), and
+the Bot page the newest 20. A commit that changes nothing the bot is made of (`PARTS` in
+`ktrader-bot.sh`) is no new version. No other message waits for this one.
 
 The page also shows which version trades, and can go back to the one before while its
 image is still on the server. While the bot with real money is told to leave cash where it
