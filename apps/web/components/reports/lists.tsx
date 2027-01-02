@@ -29,6 +29,7 @@ import {
 } from "@/app/reports/words"
 import { type Column, DataTable } from "@/components/data-table"
 import { Money } from "@/components/money"
+import { SwipeRow } from "@/components/swipe-row"
 import { tickerName } from "@/lib/records"
 
 /** As many lines as are shown at first, and with each press more. */
@@ -304,7 +305,7 @@ export function Lists({
       title="Every trade"
       explain="Trades: one line for each market, with all of its orders together. Confirmations: one line for each fill, as Kalshi reports it. Payments: what was paid in and out, of which only completed ones are in the balance. Cash: every line that moved money, with the balance after it."
     >
-      <div className="-mx-4 mb-4 overflow-x-auto px-4 md:mx-0 md:px-0">
+      <SwipeRow className="mb-4">
         <Segmented<List>
           label="Which list"
           className="w-max"
@@ -324,7 +325,7 @@ export function Lists({
                 ]),
           ]}
         />
-      </div>
+      </SwipeRow>
       {list === "trades" && (
         <Paged
           key="trades"
