@@ -607,7 +607,9 @@ export function onDutyOf(reading: BotReading | null): OnDuty[] {
 }
 
 /** What the bot says of its run while it is on one. Null else, and while the bot is silent. */
-export function runningStatus(reading: BotReading | null): BotReading["status"] {
+export function runningStatus(
+  reading: BotReading | null
+): BotReading["status"] {
   const status = reading?.status
   return reading &&
     status?.state === "running" &&

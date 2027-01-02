@@ -46,6 +46,7 @@ import { saveFirstDays } from "@ktrader/live/testing/candidate-days"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest"
 
+import { readLabBench } from "../../lib/lab/bench/load"
 import { invokeWithWhy as invoke } from "../testing/invoke"
 import {
   botStatus,
@@ -54,7 +55,7 @@ import {
   type TestTools,
   testTools,
 } from "../testing/tools"
-import { type StrategyBench, strategyBenchOf } from "./bench"
+import type { StrategyBench } from "./bench"
 import { type Asker, forModel } from "./invoke"
 
 /** The made-up results here lie in the sealed weeks, so the seal is lifted. A test that shuts it sets null. */
@@ -425,20 +426,47 @@ it("tells an agent nothing of a trial on sealed markets, and the owner all of it
   expect(legOf(owner, JUDGED, BITCOIN).state).toBe("ready")
 })
 
+it("shows the page of the Lab the same as an agent", async () => {
+  const { wren } = await makeBoth()
+  await writeDown(JUDGED, ETHER)
+  await judgeAt(2.5)
+  await tradesOf(test.db, ON_PAPER, SOLANA, {
+    ...{ mode: "paper", bot: wren, days: 3 },
+  })
+  expect(await asPerson()).toEqual(await bench())
+})
+
 /** As the page of the Lab asks: every leg, for a person. */
 async function asPerson(): Promise<StrategyBench> {
   const [paper, real] = await Promise.all([
     tools.bot("paper"),
     tools.bot("real"),
   ])
-  return strategyBenchOf(
-    {
-      paper: { ...paper, caller: "person" },
-      real: { ...real, caller: "person" },
-    },
-    { state: null, series: null, most: 500 }
-  )
+  const read = await readLabBench({
+    paper: { ...paper, caller: "person" },
+    real: { ...real, caller: "person" },
+  })
+  if (!read.ok) throw new Error(read.problem)
+  return read.value
 }
+
+it("gives an agent no test of sealed days, and the owner all of them", async () => {
+  await makeBot("Wren", ON_PAPER, BITCOIN, { money: "paper" })
+  await saveStrategies(tools.store, OWNER, BITCOIN, {
+    through: NOW,
+    versions: [
+      {
+        ...{ hash: ON_PAPER.hash, from: NOW - 5 * DAY },
+        days: sampleDays(NOW, 5, 20, 6_000, () => 13),
+      },
+    ],
+  })
+  seal.result = null
+  expect(legOf(await bench(), ON_PAPER, BITCOIN).expected).toBeNull()
+  expect(legOf(await asPerson(), ON_PAPER, BITCOIN).expected).toMatchObject({
+    ...{ trades: 100, days: 5 },
+  })
+})
 
 it("writes nothing, and no bot has other commands after it", async () => {
   await makeBoth()

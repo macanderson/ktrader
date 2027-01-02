@@ -129,6 +129,7 @@ test.describe("locked with a key", () => {
       "/lab/experiments/sample-early-exit",
       "/lab/strategies",
       "/lab/strategies/learned-odds",
+      "/lab/bench",
       "/lab/gaps",
       "/lab/odds",
       "/shepherd",

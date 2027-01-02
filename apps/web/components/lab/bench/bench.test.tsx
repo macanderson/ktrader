@@ -1,0 +1,129 @@
+/** The page of the bench with what the server told it. That it is what `bench_read` says: `server/capabilities/bench.test.ts`. */
+import { renderToStaticMarkup } from "react-dom/server"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+import { practiceBench } from "@/lib/lab/bench/practice"
+import { botWords, marginWords, needWords } from "@/lib/lab/bench/words"
+import type {
+  BenchBotTold,
+  BenchLegTold,
+  StrategyBench,
+} from "@/server/capabilities/bench"
+
+import { LabBench } from "./bench"
+import { StrategyBenchView } from "./view"
+
+const { pageReading } = vi.hoisted(() => ({
+  pageReading: vi.fn<(name: string, asked: unknown) => Promise<unknown>>(),
+}))
+vi.mock("@/server/pages/ask", () => ({ pageReading }))
+vi.mock("next/server", () => ({ connection: () => Promise.resolve() }))
+vi.mock("@ktrader/ui/kit/explain", () => import("@ktrader/ui/testing/explain"))
+beforeEach(() => {
+  pageReading.mockReset()
+})
+
+/** What a person reads, one piece after the other. */
+const textOf = (page: string): string =>
+  page
+    .replaceAll("<!-- -->", "")
+    .replaceAll(/<[^>]*>/g, "|")
+    .replaceAll(/\|+/g, "|")
+    .replaceAll("&#x27;", "'")
+    .replaceAll("&quot;", '"')
+const page = async (params: Record<string, string> = {}): Promise<string> =>
+  textOf(
+    renderToStaticMarkup(
+      await LabBench({ searchParams: Promise.resolve(params) })
+    )
+  )
+const told = (value: unknown) =>
+  pageReading.mockResolvedValue({ ok: true, value })
+const shown = (bench: StrategyBench): string =>
+  textOf(renderToStaticMarkup(<StrategyBenchView bench={bench} />))
+const rowsOf = (text: string): string =>
+  text.slice(text.indexOf("|All contracts|"))
+
+describe("the page", () => {
+  it("is the owner's, and shows made-up rows for practice", async () => {
+    told(null)
+    expect(await page()).toContain("The research is the owner")
+    told({ sample: null, bench: { ok: true, value: practiceBench() } })
+    const text = await page({ practice: "" })
+    for (const words of [
+      "made up for a test",
+      "|Live|1|",
+      "|Resting|1|",
+      "|Sample momentum 2, Sample coin A|Live|",
+      "|Test expects|+1.50¢ a contract|Give or take 0.90¢|600 trades on 30 days|About 20 trades a day|",
+      "|Real money|+0.40¢ a contract|Give or take 2.00¢|60 trades on 6 days|",
+      "|Evidence for the judge: 2.5 of 80|",
+      "|Stake in percent of a whole one: 5 of 10|",
+      "|1 running|",
+      "|4 planned|",
+    ])
+      expect(text).toContain(words)
+  })
+
+  it("says that the storage did not answer", async () => {
+    const problem = "The storage did not answer."
+    told({ sample: null, bench: { ok: false, problem } })
+    expect(await page()).toContain(problem)
+  })
+
+  it("shows ten rows, and then a button for the others", () => {
+    const bench = practiceBench()
+    const text = shown(bench)
+    expect(bench.legs.length).toBeGreaterThan(10)
+    expect(text).toContain(
+      `|Show ${(bench.legs.length - 10).toString()} more|10 of ${bench.legs.length.toString()}|`
+    )
+    const few = shown({ ...bench, legs: bench.legs.slice(0, 10) })
+    expect(few).not.toContain("|Show ")
+  })
+
+  it("says so when nothing is there", () => {
+    const bench = practiceBench()
+    const text = shown({ ...bench, found: 0, legs: [], experiments: null })
+    expect(text).toContain("|No strategy is on the bench yet|")
+    expect(text).toContain("|How many are planned or running is not known.|")
+  })
+})
+
+describe("what nobody knows", () => {
+  const bench = practiceBench()
+  const bare = bench.legs.find(
+    ({ expected, arrived }) => expected === null && arrived.paper === null
+  ) as BenchLegTold
+  const only = (problems: string[]) =>
+    rowsOf(shown({ ...bench, problems, legs: [bare] }))
+
+  it("is never a zero, and trades that could not be read are not none", () => {
+    expect(only([])).toContain("|Test expects|Not known|")
+    expect(only([])).toContain("|On paper|No trades|")
+    expect(only([])).not.toContain("0.00¢")
+    const text = only(["The trades could not be read."])
+    expect(text).toContain("|On paper|Not known|")
+    expect(text).not.toContain("No trades")
+  })
+
+  it("has words of its own in a need, a margin and a stake", () => {
+    const need = { text: "Orders filled", want: 80 }
+    expect(needWords({ ...need, have: null })).toBe(
+      "Orders filled: not known, needs 80"
+    )
+    expect(needWords({ ...need, have: 0 })).toBe("Orders filled: 0 of 80")
+    const day = { trades: 1, days: 1, centsAContractAfterFees: 2 }
+    expect(marginWords({ ...day, plusOrMinusCents: null })).toBe(
+      "One day cannot say how sure that is"
+    )
+    const bot: BenchBotTold = {
+      ...{ id: "b", name: "B", money: "real", isOn: false, isRunning: false },
+      ...{ stakePercent: null, stakeBeganAtPercent: 100, whyTheStake: null },
+    }
+    expect(botWords(bot)).toBe("B, real money: off, stake not known")
+    expect(
+      botWords({ ...bot, name: "Real money", isOn: true, stakePercent: 0 })
+    ).toBe("Real money: 0% of a whole stake")
+  })
+})

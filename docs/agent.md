@@ -490,6 +490,7 @@ the sealed weeks:
 | `/lab/changes`          | `changes_list`     | `readChangeLog`     |
 | `/lab/strategies`       | `strategy_catalog` | `readLabStrategies` |
 | `/lab/strategies/<id>`  | `strategy_catalog` | `readLabStrategy`   |
+| `/lab/bench`            | `bench_read`       | `strategyBenchOf`   |
 | `/lab/gaps`             | `gap_scan_read`    | `gapScanOf`         |
 
 The forms of the Lab ask for the same capabilities as an agent, by `/api/capabilities/<name>`, and the log of changes has them
@@ -499,10 +500,15 @@ person reads the line of `refusals.ts` with its reason. `lib/lab/experiments/edi
 has the fields, `commands.ts` beside it makes the input, and its test sends it to the real capabilities. So the seal binds the
 forms too: how an experiment on the sealed weeks ends cannot be written down there before the January test.
 
+`/lab/bench` shows every leg, a strategy version on one series, with its state, its evidence and what it needs for the next
+state. `packages/core/src/bench/leg-state.ts` has the rule and `apps/web/server/capabilities/bench-legs.ts` says where each fact
+comes from. The state is worked out as somebody asks: nothing stores it and no bot goes by it. What nobody works out is null and
+"not known", never 0. An agent hears nothing of how a trial on sealed markets stands.
+
 `/lab/gaps` shows the gap scanner, which trades on paper alone, and `gap_scan_switch` switches it on and off
 (docs/gap-scan.md). `system_health` tells under `jobs.gapScan` whether it does what its switch says.
 
-`lib/lab/experiments/load.ts`, `lib/lab/search/load.ts` and `lib/lab/gaps/load.ts` call them for the pages. `?practice` shows made-up data
+`lib/lab/experiments/load.ts`, `lib/lab/search/load.ts`, `lib/lab/bench/load.ts` and `lib/lab/gaps/load.ts` call them for the pages. `?practice` shows made-up data
 (`lib/lab/experiments/practice.ts`). The addresses below `/research` lead here for good (`next.config.ts`).
 
 **Why, and what was expected.** An agent gives `reason` and `expected` with every change to a bot, a

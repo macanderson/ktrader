@@ -10,6 +10,8 @@
  * What arrived is from the trades of every bot on a side (`readEverything`) and not from the
  * stored track (`@ktrader/live/track`): that one is written for the two bots from before the
  * list alone, and most legs are on a bot of their own.
+ *
+ * In this order: the bots, the judge, the versions, and `benchLegsOf`, which puts them together.
  */
 import type { BacktestStats, Rule } from "@ktrader/core"
 import type {

@@ -81,6 +81,7 @@ describe("the tabs", () => {
       ["/lab/changes", "Changes"],
       ["/lab/strategies", "Strategies"],
       ["/lab/strategies/learned-odds", "Strategies"],
+      ["/lab/bench", "Bench"],
       ["/lab/gaps", "Gaps"],
       ["/lab/odds", "Odds"],
     ] as const) {
@@ -97,6 +98,7 @@ describe("the tabs", () => {
       "/lab/search",
       "/lab/changes",
       "/lab/strategies",
+      "/lab/bench",
       "/lab/gaps",
       "/lab/odds",
     ])
@@ -106,6 +108,7 @@ describe("the tabs", () => {
       "/lab/search?practice=",
       "/lab/changes?practice=",
       "/lab/strategies?practice=",
+      "/lab/bench?practice=",
       "/lab/gaps?practice=",
       "/lab/odds",
     ])

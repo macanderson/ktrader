@@ -84,7 +84,7 @@ export interface BenchFact {
   text: string
 }
 
-/** What is missing for the next state: "3.2 of 98". */
+/** What is missing for the next state: "2.5 of 80". */
 export interface BenchNeed {
   text: string
   /** Null: nobody works it out for a leg yet, or it cannot be told now. Never 0 in its place. */

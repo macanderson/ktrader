@@ -99,6 +99,11 @@ const PAGES: Record<
     reader: "readSearch",
     loader: "lib/lab/search/load.ts",
   },
+  labBench: {
+    names: ["bench_read"],
+    reader: "strategyBenchOf",
+    loader: "lib/lab/bench/load.ts",
+  },
   labGaps: {
     names: ["gap_scan_read"],
     reader: "gapScanOf",
