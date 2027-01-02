@@ -1720,6 +1720,11 @@ later how good the odds were, and show that they can be made again.
   line of `kind: "predictions_lost"`. A bot with real money writes none.
 - _For readers_: `readPredictions` of `@ktrader/db` asks for a rule on what may be read. A row about a market under the
   test of January stays unread until then (`mayBeSealed` in `packages/live/src/jobs/seal.ts`).
+- _Checked and scored_: `packages/live/src/predictions/cli.ts` reads the rows of finished days. `check` says whether every turn
+  and purchase has its row, saved before the market closed, and makes 1,000 rows of each bot again. `score` compares the
+  odds with Kalshi's price by the slices of `@ktrader/core/learning/skill`. `delays` says whether orders leave later since
+  a bot has the log than in the days before. It needs a file with the bots under a blind test and reads nothing of them.
+  Whoever writes another reader leaves out the same bots.
 
 ## The demo exchange
 

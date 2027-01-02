@@ -16,6 +16,7 @@
     "news-day": "tsx src/news-days-cli.ts",
     "judge": "tsx src/factory/cli.ts",
     "variables": "tsx src/variables/cli.ts",
+    "predictions": "tsx src/predictions/cli.ts",
     "test": "vitest run --passWithNoTests --testTimeout 60000"
   },
   "dependencies": {
