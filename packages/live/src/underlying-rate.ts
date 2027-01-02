@@ -66,6 +66,8 @@ export interface UnderlyingRates {
    * older than `maxAgeMs` by then, or when nothing came yet.
    */
   reading(id: string, at: number, maxAgeMs: number): RateReading | null
+  /** Every second of the newest answer, oldest first: the hour before the close of the event that ran then. For a model that wants the way there too. */
+  values(id: string): readonly RateReading[]
   state(id: string): RateState
   stop(): void
 }
@@ -215,6 +217,7 @@ export function startUnderlyingRates({
       const found = values[from - 1]
       return found && at - found.ts <= maxAgeMs ? found : null
     },
+    values: (id) => need(id).values,
     state: (id) => need(id).state,
     stop: () => stopping.abort(),
   }

@@ -52,6 +52,11 @@ describe("the right to use a source", () => {
     expect(problem([right(), right({ source: "kraken" })], sources)).toBeNull()
   })
 
+  it("for Kalshi's own data does not cover the prices that it only relays", () => {
+    const sources: SourceId[] = ["kalshi", "pyth"]
+    expect(problem([right()], sources)).toMatch(/pyth/)
+  })
+
   it("is not there for a contract type that hides its sources", () => {
     expect(problem([right()], [])).toBe("Sample does not name its sources.")
   })

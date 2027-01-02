@@ -113,6 +113,9 @@ describe("the requests", () => {
     // The event that began at 17:00 also draws what came before it.
     const before = utc(3, 21, 59)
     expect(rates.reading("USDJPY", before, 0)?.ts).toBe(before)
+    const values = rates.values("USDJPY")
+    expect(values).toHaveLength(46 * 60)
+    expect(values.at(-1)?.ts).toBe(utc(3, 22, 1))
   })
 
   it("stop over the weekend after one at the close, and begin again with it", async () => {
