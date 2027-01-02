@@ -106,7 +106,8 @@ export async function fillLibrary(
     await saveVersion(
       { store, viewer },
       {
-        ...{ id: ids.artifact, number, conversation: ids.chat },
+        ...{ id: ids.artifact, conversation: ids.chat },
+        after: number === 1 ? null : 1,
         begins: `Wrote ${mark}`,
         artifact: {
           ...{ title: `Report ${mark}`, kind: "performance", period: null },

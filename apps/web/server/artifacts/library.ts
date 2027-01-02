@@ -46,6 +46,11 @@ export const NOT_THERE = no(
   "no_report",
   "There is no report with this id in your library."
 )
+const CHANGED = no(
+  409,
+  "changed",
+  "Somebody else changed or deleted this report in the meantime. Read it again."
+)
 
 export interface Maker extends Shelf {
   now(): number
@@ -79,11 +84,11 @@ export async function createArtifact(
     blocks: filled.value,
   }
   const id = maker.newId()
-  await saveVersion(maker, {
-    ...{ id, number: 1, artifact, conversation: maker.conversation },
+  const number = await saveVersion(maker, {
+    ...{ id, after: null, artifact, conversation: maker.conversation },
     begins: beginningOf(artifact.blocks),
   })
-  return yes(cardOf(id, 1, artifact))
+  return number === null ? CHANGED : yes(cardOf(id, number, artifact))
 }
 
 export async function reviseArtifact(
@@ -108,18 +113,12 @@ export async function reviseArtifact(
     madeTs: maker.now(),
     blocks: filled.value,
   }
-  const number = newest + 1
-  const isSaved = await saveVersion(maker, {
-    ...{ id, number, artifact, conversation: maker.conversation },
+  const number = await saveVersion(maker, {
+    ...{ id, after: newest, artifact, conversation: maker.conversation },
+    keepsTitle: asked.title === undefined,
     begins: beginningOf(artifact.blocks),
   })
-  return isSaved
-    ? yes(cardOf(id, number, artifact))
-    : no(
-        409,
-        "changed",
-        "Somebody else changed or deleted this report in the meantime. Read it again."
-      )
+  return number === null ? CHANGED : yes(cardOf(id, number, artifact))
 }
 
 export interface LibraryQuery {

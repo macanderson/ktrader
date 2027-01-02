@@ -3,7 +3,7 @@ import type { ArtifactCard } from "@ktrader/capabilities/artifact"
 import { tenantDocuments, type Viewer } from "@ktrader/db"
 import { beforeEach, describe, expect, it } from "vitest"
 
-import { readArtifact } from "../artifacts/library"
+import { readArtifact, renameArtifact } from "../artifacts/library"
 import { invokeWithWhy } from "../testing/invoke"
 import { NOW, OWNER, type TestTools, testTools } from "../testing/tools"
 
@@ -203,6 +203,60 @@ describe("a new version", () => {
     expect(artifact.blocks[1]).toEqual(before.artifact.blocks[1])
     expect(now).not.toEqual(was)
     expect(cards.at(-1)).toMatchObject({ id, version: 2 })
+  })
+
+  it("goes on after a save that broke off before the list named it, and writes over nothing", async () => {
+    const id = await make()
+    const name = (version: number) => `artifacts/owner/${id}/${version}.json`
+    const textOf = async (version: number) =>
+      new TextDecoder().decode((await tools.store.read(name(version)))?.body)
+    const first = await textOf(1)
+    await tools.store.write(name(2), new TextEncoder().encode(first))
+    await ask("artifact_revise", { id, period: "Half-saved before" })
+    expect(cards.at(-1)).toMatchObject({ id, version: 3 })
+    const { entry, artifact } = await read(id)
+    expect(entry.versions.map(({ version }) => version)).toEqual([1, 3])
+    expect(artifact.period).toBe("Half-saved before")
+    expect([await textOf(1), await textOf(2)]).toEqual([first, first])
+  })
+
+  it("keeps a name that the owner gave while it was being made", async () => {
+    const id = await make()
+    const { history } = tools
+    tools.history = async (ts) => {
+      await renameArtifact(
+        { id, title: "My own name" },
+        { store: tools.store, viewer: OWNER }
+      )
+      return history(ts)
+    }
+    await ask("artifact_revise", {
+      ...{ id, blocks: [{ type: "again", block: "b3" }] },
+    })
+    const { version, artifact } = await read(id)
+    expect([version, artifact.title]).toEqual([2, "My own name"])
+  })
+
+  it("is refused when another one was made from the same version meanwhile", async () => {
+    const id = await make()
+    const { history } = tools
+    let isFirst = true
+    tools.history = async (ts) => {
+      if (isFirst) {
+        isFirst = false
+        await ask("artifact_revise", { id, period: "The other one" })
+      }
+      return history(ts)
+    }
+    expect(
+      await ask("artifact_revise", {
+        ...{ id, blocks: [{ type: "again", block: "b3" }] },
+      })
+    ).toMatch(/changed or deleted this report/)
+    const { version, artifact } = await read(id)
+    expect([version, artifact.period]).toEqual([2, "The other one"])
+    const { documents } = await tools.store.list(`artifacts/owner/${id}/`)
+    expect(documents).toHaveLength(2)
   })
 
   it("says so when a block or a report is not there", async () => {

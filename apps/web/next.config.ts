@@ -1,7 +1,7 @@
 import type { NextConfig } from "next"
 
 import { backendAddress } from "./lib/backend/address"
-import { SECURITY_HEADERS } from "./server/headers"
+import { FRAME_HEADERS, SECURITY_HEADERS } from "./server/headers"
 
 /** Null unless this build is a frontend. A wrong `BACKEND_URL` ends the build here. */
 const backend = backendAddress()
@@ -41,6 +41,10 @@ const nextConfig: NextConfig = {
   headers: async () => [
     // Every page, every address under /api and every file.
     { source: "/:path*", headers: [...SECURITY_HEADERS] },
+    // Every page. An answer of /api can have a policy of its own: the picture of a report.
+    ...(FRAME_HEADERS.length === 0
+      ? []
+      : [{ source: "/((?!api/).*)", headers: [...FRAME_HEADERS] }]),
     // A browser must always ask for the newest service worker, never a kept copy.
     {
       source: "/sw.js",
