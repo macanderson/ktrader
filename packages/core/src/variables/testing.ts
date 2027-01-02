@@ -224,7 +224,7 @@ export function pastDay(
 }
 
 /** The time that decides whether a second may use an event: when it happened, for the stream it is of. */
-function timeOf(event: MarketEvent): [keyof Inputs, number] | null {
+export function timeOf(event: MarketEvent): [keyof Inputs, number] | null {
   switch (event.type) {
     case "book":
       return ["book", event.ts ?? event.seenTs]

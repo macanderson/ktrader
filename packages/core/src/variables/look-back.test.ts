@@ -21,6 +21,7 @@ import {
   NOON,
   pastDay,
   TICKER,
+  timeOf,
 } from "./testing"
 import { trade } from "./testing.by-hand"
 
@@ -107,21 +108,8 @@ const truth = new Map(MOMENTS.map((t) => [t, at(world, t)]))
 
 /** When an event of a stream happened. Null for one of another stream. */
 function timeIn(stream: Stream, event: MarketEvent): number | null {
-  switch (event.type) {
-    case "book":
-    case "change":
-      return stream === "book" ? (event.ts ?? event.seenTs) : null
-    case "print":
-      return stream === "trades" ? event.print.ts : null
-    case "index":
-      return stream === "index" ? event.ts : null
-    case "minute":
-      return stream === "minutes" ? event.bar.endTs : null
-    case "facts":
-      return stream === "facts" ? event.ts : null
-    default:
-      return null
-  }
+  const time = timeOf(event)
+  return time?.[0] === stream ? time[1] : null
 }
 
 /** A loud event of the stream, at this moment. */
@@ -253,7 +241,10 @@ describe("a column that reads", () => {
           without(stream, (ts) => ts <= edge + SECOND),
         ].flatMap((some) => differing(at(some, t), truth.get(t)))
         const [none, one] = withOneLeft(stream, edge).map((some) => at(some, t))
-        for (const column of [...shorter, ...differing(one ?? new Map(), none)])
+        for (const column of [
+          ...shorter,
+          ...differing(one ?? new Map<string, null>(), none),
+        ])
           found.add(column)
       }
       expect(of.filter((column) => !found.has(column))).toEqual([])

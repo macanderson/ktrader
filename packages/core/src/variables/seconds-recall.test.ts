@@ -31,6 +31,8 @@ const isReading = (event: MarketEvent): event is IndexReading =>
 
 const own = { openTs: NOON + 200_000, closeTs: NOON + 380_000 }
 const facts = madeUpFacts(NOON, own)
+if (facts.type !== "facts") throw new Error("These are no facts.")
+const FACTS = facts.facts
 const readings = madeUpMarket({ seed: 5, seconds: 700 }).filter(isReading)
 const END = NOON + 700 * SECOND
 /** It begins in the middle of a second. The facts of the market are told to it first, as they are to a bot. */
@@ -99,11 +101,8 @@ describe("a reader that began late", () => {
     const isHeard = (column: string, ts: number) => {
       const variable = reading.find((one) => columnOf(one) === column)
       const back = variable && looksBack(variable).index
-      const edge =
-        back && facts.type === "facts"
-          ? countsAfter(back, ts, facts.facts)
-          : null
-      return edge !== null && edge !== undefined && edge >= lost
+      const edge = back ? countsAfter(back, ts, FACTS) : null
+      return edge !== null && edge >= lost
     }
     expect(wrong.filter(({ column, ts }) => isHeard(column, ts))).toEqual([])
     // So every column has to wait for some time.
