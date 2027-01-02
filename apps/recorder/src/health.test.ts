@@ -17,6 +17,7 @@ const health = (change: Partial<Health> = {}): Health => ({
   startedTs: T - 60_000,
   recording: true,
   problems: [],
+  warnings: [],
   notes: [],
   kalshi: { connected: true, markets: 12, lastTs: T - 40, delayMs: 35 },
   index: { BTC: T - 500 },

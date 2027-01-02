@@ -22,6 +22,8 @@ export interface Feed {
   /** The contracts to receive. Called about once a second. */
   follow(markets: readonly MarketSpec[], now: number): void
   status(): SocketStatus
+  /** The whole order book of a contract at this moment. Null while it is not known exactly. Left out by a feed that has none. */
+  book?(ticker: string): Book | null
   stop(): void
 }
 

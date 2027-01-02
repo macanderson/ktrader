@@ -28,8 +28,9 @@ import { contentHash } from "./canonical"
  *    (`entry.waitsForMinute`).
  * 9: a rule can sell everything once the bid is at a line or below it (`exit.stopLine`),
  *    also a rule that buys in turns.
+ * 10: a rule can say how often it decides: in its turns, or at every change (`pace`).
  */
-export const ENGINE_VERSION = 9
+export const ENGINE_VERSION = 10
 
 /** What engines 1 to 3 can read. Never change these numbers: they are in the code of bots that run. */
 const MOST_BUYS_OF_ENGINE_3 = 100
@@ -54,7 +55,7 @@ function isSizeOfEngine3(size: Sizing): boolean {
 
 /** What decides which engine a rule needs. The body of a strategy version has no size. */
 type Asks = Pick<Rule, "entry" | "order"> &
-  Partial<Pick<Rule, "market" | "maxEntries" | "size" | "exit">>
+  Partial<Pick<Rule, "market" | "maxEntries" | "size" | "exit" | "pace">>
 
 /**
  * The lowest engine that trades these settings as they are written. An older one
@@ -70,7 +71,9 @@ export function engineNeeded({
   maxEntries = 1,
   size,
   exit,
+  pace,
 }: Asks): number {
+  if (pace !== undefined) return 10
   if (exit?.stopLine !== undefined) return 9
   if (entry.kind === "edge" && entry.waitsForMinute !== undefined) return 8
   if (order.kind === "take" && order.bidAt !== undefined) return 7

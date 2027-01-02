@@ -1,9 +1,10 @@
 /** One trade of a run in words: what was bought, and how it ended. The numbers come from `@ktrader/core/records/run-ledger`. */
 import type { LedgerSide, LedgerTrade } from "@ktrader/core/records/run-ledger"
 import { contractsText } from "@ktrader/core/orders"
-import { cents } from "@ktrader/ui/lib/format"
+import { bitcoin, cents, strike as levelWords } from "@ktrader/ui/lib/format"
 
-import { sideOn } from "../../lib/records"
+import { kindOf, sideOn } from "../../lib/records"
+import { gapWords, strikeLevel } from "../bot/position-rows"
 
 /** "10 at 54¢". */
 export const sideWords = ({ qty, price }: LedgerSide): string =>
@@ -47,5 +48,36 @@ export function endOf(trade: LedgerTrade, now: number): TradeEnd {
     sale,
     rest: sale === null ? rest : part,
     ts: isClosed ? closeTs : null,
+  }
+}
+
+export interface BuySpot {
+  /** What the coin cost when the bot bought: "$94,470.00". */
+  spot: string
+  /** How far that was from the strike: "+$470.00, +0.50% from $94,000.00". Null where nobody knows the strike. */
+  gap: string | null
+}
+
+/** A coin that costs less than this is priced to four decimals, as Kalshi settles it. */
+const CHEAP_COIN = 10
+
+/** Where the coin stood when the bot bought. Null where the signal log does not tell. */
+export function buySpot({
+  ticker,
+  spot,
+  strike,
+  gap,
+}: LedgerTrade): BuySpot | null {
+  if (spot === null) return null
+  const decimals = spot < CHEAP_COIN ? 4 : 2
+  const level = strike && strikeLevel(strike)
+  // A price to beat was read as it is. A level of a ladder is stored a step below the round price.
+  const words = kindOf(ticker) === "updown" ? bitcoin : levelWords
+  return {
+    spot: bitcoin(spot, decimals),
+    gap:
+      gap === null
+        ? null
+        : `${gapWords(gap, decimals)} from ${words(level ?? gap.level, decimals)}`,
   }
 }
