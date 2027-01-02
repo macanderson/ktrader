@@ -50,6 +50,9 @@ const ORDER_BEFORE_FILL_MS = 7 * DAY_MS
 /** A fill can come into Kalshi's list late, so the last days are read again each time. */
 const READ_AGAIN_MS = 2 * DAY_MS
 
+/** How often the lists are read anew when the cash moved meanwhile. An account that trades all the time has to end too. */
+const READ_LISTS_AGAIN = 2
+
 export interface LedgerSources {
   /** Signed with the read key. */
   account: ReadOnlyRest
@@ -152,8 +155,9 @@ async function readNew(
       return []
     })
   const last = Math.max(0, ...kept.fills.map(({ ts }) => ts))
-  const [fills, settlements, transfers, credits, moves, shifts, cash, booked] =
-    await Promise.all([
+  const readLists = () => {
+    unread.length = 0
+    return Promise.all([
       readFillsEver(
         account,
         signal,
@@ -167,9 +171,23 @@ async function readNew(
         "Moves between Kalshi's exchanges",
         readExchangeMoves(account, signal)
       ),
-      readAllCash(account, signal),
-      sources.bookedOrders(),
     ])
+  }
+  const readCash = async (): Promise<number> =>
+    (await readAllCash(account, signal)).reduce((sum, one) => sum + one.cash, 0)
+
+  // A market that pays while the lists are read is in one of them and not in the cash, or the other
+  // way round, and would look like money that nobody can explain. So the cash has to stand still.
+  let cash = await readCash()
+  let lists = await readLists()
+  for (let again = 0; again < READ_LISTS_AGAIN; again++) {
+    const before = cash
+    cash = await readCash()
+    if (cash === before) break
+    lists = await readLists()
+  }
+  const [fills, settlements, transfers, credits, moves, shifts] = lists
+  const booked = await sources.bookedOrders()
 
   const isNamed = (fill: (typeof fills)[number]): boolean =>
     fill.clientId !== null || Boolean(booked?.has(fill.orderId))
@@ -210,10 +228,7 @@ async function readNew(
         ...moves.map(moveOf),
         ...shifts.map(moveOf),
       ],
-      look: {
-        ts: now ?? 0,
-        cash: cash.reduce((sum, place) => sum + place.cash, 0),
-      },
+      look: { ts: now ?? 0, cash },
       ends: {},
       readTs: now ?? 0,
     },

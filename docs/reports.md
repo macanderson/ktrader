@@ -54,6 +54,12 @@ Credits and both lists of moves may fail: the statement then names the list and 
 interest. ktrader's own record adds which bot and which strategy placed an order (`names.ts`), and what the tests had
 promised.
 
+**Moves.** Kalshi keeps the cash of its prediction markets in several parts and that of its futures apart. A move between
+two parts of the prediction markets changes no balance here. One to or from the futures does, and it is in no other list.
+
+**The cash has to stand still.** A market that pays while the lists are read is in one of them and not in the cash. So the
+cash is read before and after, and the lists again when it moved.
+
 **Kept.** Kalshi takes old rows out of its lists. The job `statements` therefore keeps what is new every hour
 (`docs/jobs.md`), and a statement reads what is kept together with what Kalshi says now.
 
