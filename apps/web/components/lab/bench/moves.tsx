@@ -23,7 +23,7 @@ export function BenchMoves({
   return (
     <Panel
       title="Last moves"
-      explain="Once an hour a job looks where each strategy stands, and writes down what changed and why. So the time is when it looked, and the change came in the hour before. Seen first means that the log does not go back further, and is no move."
+      explain="Once an hour a job looks where each strategy stands, and writes down what changed and why. So the time is when it looked. The change came in the hour before, or earlier when the looks before could not tell. Seen first means that the log does not go back further, and is no move."
     >
       {moves === null ? (
         <p className="text-ui text-muted-foreground">
@@ -44,8 +44,9 @@ export function BenchMoves({
             aria-label="Last moves on the bench"
             className="divide-y divide-border border-y border-border"
           >
-            {moves.map((move) => (
-              <li key={`${move.at} ${move.name} ${move.series} ${move.to}`}>
+            {moves.map((move, index) => (
+              // Two rules without a name of their own can move at one time and in one way.
+              <li key={index}>
                 <Move move={move} isPractice={isPractice} />
               </li>
             ))}
@@ -63,9 +64,9 @@ function Move({
   move: BenchMoveTold
   isPractice: boolean
 }) {
-  const { at, ref, name, contracts, why, numbers, experiment } = move
+  const { at, ref, name, contracts, why, experiment } = move
   const title = `${name}, ${contracts}`
-  const evidence = moveEvidenceWords(numbers)
+  const evidence = moveEvidenceWords(move)
   return (
     <article className="grid gap-1 py-3 text-ui text-pretty">
       <header className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">

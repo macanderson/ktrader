@@ -1,4 +1,6 @@
 /** The page of the bench with what the server told it. That it is what `bench_read` says: `server/capabilities/bench.test.ts`. */
+import { benchLegState } from "@ktrader/core/bench/leg-state"
+import { isValidElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -17,10 +19,10 @@ import type {
   BenchLegTold,
   StrategyBench,
 } from "@/server/capabilities/bench"
-
 import type { BenchMoveTold } from "@/server/capabilities/bench-moves"
 
 import { LabBench, LabBenchSkeleton } from "./bench"
+import { BenchMoves } from "./moves"
 import { StrategyBenchView } from "./view"
 
 const { pageReading } = vi.hoisted(() => ({
@@ -100,6 +102,16 @@ describe("the page", () => {
   })
 })
 
+/** The keys of the items of the lists in what a component gives back. */
+function keysOf(node: ReactNode): (string | null)[] {
+  if (Array.isArray(node)) return node.flatMap(keysOf)
+  if (!isValidElement<{ children?: ReactNode }>(node)) return []
+  return [
+    ...(node.type === "li" ? [node.key] : []),
+    ...keysOf(node.props.children),
+  ]
+}
+
 describe("the log of moves", () => {
   const bench = practiceBench()
   const movesOf = (more: Partial<StrategyBench>): string => {
@@ -122,6 +134,8 @@ describe("the log of moves", () => {
       "|Sample, Sample coin A|Jan 2, 3:35 AM|Candidate, then ready|The judge said yes.|Evidence for the judge: 50 of 40|"
     )
     const text = shown(bench)
+    // A look that could not tell writes nothing, so the change may be older than an hour.
+    expect(text).toContain("came in the hour before, or earlier when")
     expect(text.indexOf("|Last moves|")).toBeGreaterThan(
       text.indexOf("|Strategies|")
     )
@@ -185,7 +199,48 @@ describe("the log of moves", () => {
     expect(moveWords({ from: "idle", to: "paper" })).toBe(
       "On no bot, then on paper"
     )
-    expect(moveEvidenceWords({ wealth: 2 })).toBeNull()
+  })
+
+  it("says the numbers of a trial once", () => {
+    const numbers = { wealth: 2.5, needs: 40 }
+    const candidate = { place: 1, standing: "running", why: null } as const
+    const why = benchLegState(
+      { bots: [], candidate: { ...candidate, ...numbers }, givenUp: null },
+      []
+    ).because.text
+    expect(why).toContain("2.5 of the 40")
+    const text = movesOf({
+      moves: [{ ...move, from: "paper", to: "candidate", why, numbers }],
+    })
+    expect(text).toContain("2.5 of the 40")
+    expect(text).not.toContain("Evidence for the judge")
+    // The yes of the judge has no number in its sentence.
+    expect(moveEvidenceWords({ to: "ready", numbers })).toBe(
+      "Evidence for the judge: 2.5 of 40"
+    )
+    expect(
+      moveEvidenceWords({ to: "ready", numbers: { wealth: 2 } })
+    ).toBeNull()
+  })
+
+  it("lists the newest first, as the log gives them", () => {
+    const older = { ...move, name: "Older", at: "2027-01-01T08:35:00.000Z" }
+    const text = movesOf({ moves: [move, older] })
+    expect(text.indexOf("|Sample, ")).toBeGreaterThan(0)
+    expect(text.indexOf("|Older, ")).toBeGreaterThan(text.indexOf("|Sample, "))
+    const times = (bench.moves ?? []).map(({ at }) => at)
+    expect(times).toEqual(times.toSorted().reverse())
+  })
+
+  it("tells two rules of one name apart that moved together", () => {
+    const own = { ...move, name: "A rule of your own" }
+    const keys = keysOf(
+      <ol>
+        {BenchMoves({ moves: [own, own], movesNote: null, isPractice: false })}
+      </ol>
+    )
+    expect(keys).toHaveLength(2)
+    expect(new Set(keys).size).toBe(2)
   })
 })
 

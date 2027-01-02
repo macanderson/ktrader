@@ -132,11 +132,15 @@ export const moveWords = ({
     : `${BENCH_STATE_WORDS[from].name}, then ${now}`
 }
 
-/** What the sentence of a move does not say: "Evidence for the judge: 50 of 40". Null when there is none. */
+/**
+ * What the sentence of a move does not say: "Evidence for the judge: 50 of 40" beside the yes of
+ * the judge. Null for every other move. That of a candidate on trial has both numbers in its
+ * sentence, and one that waits for the judge has no evidence yet.
+ */
 export const moveEvidenceWords = ({
-  wealth,
-  needs,
-}: BenchMoveTold["numbers"]): string | null =>
-  wealth === undefined || needs === undefined
+  to,
+  numbers: { wealth, needs },
+}: Pick<BenchMoveTold, "to" | "numbers">): string | null =>
+  to !== "ready" || wealth === undefined || needs === undefined
     ? null
     : needWords({ text: "Evidence for the judge", have: wealth, want: needs })
