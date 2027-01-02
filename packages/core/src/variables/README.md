@@ -4,20 +4,21 @@ A variable is one number about a market or an index for each second, read agains
 past. The same code works it out over recorded days and over live events. A variable is no strategy:
 nothing trades on one until a new strategy version reads it and somebody chooses that version.
 
-| File                                          | Job                                                                              |
-| --------------------------------------------- | -------------------------------------------------------------------------------- |
-| `registry.ts`                                 | The entries: name, version, inputs with their age, units, code. Start here       |
-| `trade-variables.ts`, `index-variables.ts`    | More entries: of public trades, of the official index                            |
-| `contract-variables.ts`, `clock-variables.ts` | And: of the contract's own facts and its strike against the index, of the clock  |
-| `minute-variables.ts`                         | And: of Kalshi's minute bars, for markets whose book nobody kept                 |
-| `settings.ts`                                 | The numbers behind them: ages, spans, bars, what is big. A file gives them       |
-| `view.ts`                                     | All that an entry may look at. Throws `TooFreshError` for what it did not state  |
-| `history.ts`, `past.ts`                       | One market's last minutes, and the tallies of the asset's past days              |
-| `seconds.ts`                                  | The runner: events in, one row out for each second in which a number changed     |
-| `events.ts`                                   | What it hears                                                                    |
-| `packages/kalshi/src/socket.ts`               | `onMarketEvent`: the bot's messages as these events. `openHub` passes it on      |
-| `packages/live/src/variables/`                | The lake's rows as the same events, the job that fills `second`, the parity test |
-| `nightly.ts`, `tallies.ts` there              | The tallies of finished days, made every night and read by a bot                 |
+| File                                          | Job                                                                                   |
+| --------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `registry.ts`                                 | The entries: name, version, inputs with their age, units, code. Start here            |
+| `trade-variables.ts`, `index-variables.ts`    | More entries: of public trades, of the official index                                 |
+| `contract-variables.ts`, `clock-variables.ts` | And: of the contract's own facts and its strike against the index, of the clock       |
+| `minute-variables.ts`                         | And: of Kalshi's minute bars, for markets whose book nobody kept                      |
+| `settings.ts`                                 | The numbers behind them: ages, spans, bars, what is big. A file gives them            |
+| `view.ts`                                     | All that an entry may look at. Throws `TooFreshError` for what it did not state       |
+| `history.ts`, `contract-history.ts`           | One market's and one index's last minutes, and a contract's own facts and minute bars |
+| `past.ts`                                     | The tallies of the asset's past days                                                  |
+| `seconds.ts`                                  | The runner: events in, one row out for each second in which a number changed          |
+| `events.ts`                                   | What it hears                                                                         |
+| `packages/kalshi/src/socket.ts`               | `onMarketEvent`: the bot's messages as these events. `openHub` passes it on           |
+| `packages/live/src/variables/`                | The lake's rows as the same events, the job that fills `second`, the parity test      |
+| `nightly.ts`, `tallies.ts` there              | The tallies of finished days, made every night and read by a bot                      |
 
 ## Add a variable
 

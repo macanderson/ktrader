@@ -109,7 +109,13 @@ describe("trades, counted by hand", () => {
   })
 
   it("blocks are counted once, apart from orders, also in a market that is quiet", () => {
-    const blocks = [block(7, 5_000), block(7, 5_000), block(8, 1_000, "other")]
+    const blocks = [
+      block(7, 5_000),
+      block(7, 5_000),
+      block(8, 1_000, "other"),
+      // Too fresh at second 10.
+      block(9.6, 77_700),
+    ]
     expect(valuesAt([...some, ...blocks], 10)).toMatchObject({
       block_contracts_per_s_5s: 60 / 5,
       buy_orders_per_s_5s: 2 / 5,

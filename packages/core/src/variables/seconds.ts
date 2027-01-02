@@ -5,14 +5,18 @@
  *
  * A row comes only when a number changed. A second without one is the same as the row before it.
  * The second in which a market closes is its last: then it is forgotten, and what still arrives of it says nothing.
+ *
+ * The parts, in this order:
+ * - `SecondRow`, `Arrivals`, `Seconds`, `SecondsOptions`: what comes out and what it needs. `Subject`: one market or index.
+ * - `createSeconds`: first how far back is remembered, then
+ *   - `pastFor`, `tallyFor`: the asset's past days, and what today adds to them
+ *   - `subjectOf`: makes a market or an index when it is first heard of
+ *   - `counterOf`, `countWaiting`: which seconds count for "usual"
+ *   - `freshOf`, `finish`, `advance`: the row of a second, and every second that has ended
+ *   - `arrived`, `markets`, `take`: one event in
  */
-import {
-  BookHistory,
-  FactsHistory,
-  IndexHistory,
-  MinuteHistory,
-  TradeHistory,
-} from "./history"
+import { FactsHistory, MinuteHistory } from "./contract-history"
+import { BookHistory, IndexHistory, TradeHistory } from "./history"
 import {
   addValues,
   countSize,

@@ -3,13 +3,15 @@
  * view refuses whatever is fresher than the age that the variable states for that input. So a
  * variable cannot read what a bot would not have had yet: it fails.
  */
+import type {
+  FactsHistory,
+  MinuteHistory,
+  PriceRange,
+} from "./contract-history"
 import type { MarketFacts, MinuteBar, Stream } from "./events"
 import type {
   BookHistory,
-  FactsHistory,
   IndexHistory,
-  MinuteHistory,
-  PriceRange,
   Top,
   TopFlow,
   TradeHistory,
@@ -293,8 +295,10 @@ export function viewsOf(seen: Seen): (name: string, inputs: Inputs) => View {
       },
       indexPath(from, to, step) {
         check("index", to)
-        const count = (from - to) / step + 1
-        return ownIndex()?.path(at(from), step * 1_000, count) ?? [null, null]
+        // In whole milliseconds: the ages are fractions, and one rounded up would add a reading fresher than `to`.
+        const [start, stepMs] = [at(from), Math.round(step * 1_000)]
+        const count = Math.floor((at(to) - start) / stepMs) + 1
+        return ownIndex()?.path(start, stepMs, count) ?? [null, null]
       },
       indexAge(ago) {
         check("index", ago)
