@@ -447,8 +447,15 @@ export const modelOn = (
 /** Where the numbers behind the odds come from. Undefined for the coin's fixed ones. */
 export type Numbers = "nightly" | undefined
 
+/**
+ * The same for a rule, whose odds can also come from a package of contract types. Nothing
+ * here makes or learns those: the bot asks the package (`package-odds.ts` in `apps/bot/src`),
+ * and no saved day has them.
+ */
+export type RuleNumbers = Numbers | "package"
+
 /** What a rule asks for. A rule that reads no odds of ours asks for nothing. */
-export const numbersOf = ({ entry }: Pick<Rule, "entry">): Numbers =>
+export const numbersOf = ({ entry }: Pick<Rule, "entry">): RuleNumbers =>
   entry.kind === "edge" ? entry.numbers : undefined
 
 /**
@@ -456,6 +463,9 @@ export const numbersOf = ({ entry }: Pick<Rule, "entry">): Numbers =>
  * lets the fixed numbers stand in (`nightTs` is null then). A rule that goes by the
  * nightly ones was never tested on them, so here it has no odds: it buys nothing and
  * takes back the bids that wait. What it holds it still sells at its prices.
+ *
+ * The engine has no odds of a package either, so a rule that goes by one sees none here.
+ * Whoever has asked the package puts its odds in place.
  */
 export const onNight = <
   View extends {
@@ -464,10 +474,10 @@ export const onNight = <
     blended: number | null
   },
 >(
-  numbers: Numbers,
+  numbers: RuleNumbers,
   seen: View
 ): View =>
-  numbers === "nightly" && seen.nightTs == null
+  numbers === "package" || (numbers === "nightly" && seen.nightTs == null)
     ? { ...seen, model: null, blended: null }
     : seen
 
@@ -497,7 +507,7 @@ export const hasNightlyOdds = ({
  * numbers would make it a test of another strategy.
  */
 export const marketsWith = (
-  numbers: Numbers,
+  numbers: RuleNumbers,
   markets: readonly MarketBars[]
 ): MarketBars[] =>
   markets.map((market) => {
@@ -510,6 +520,6 @@ export const marketsWith = (
       odds: new Uint16Array(bars.odds.length),
       expectedMove: null,
       lastWindowSd: null,
-      ...(numbers && { numbers }),
+      ...(numbers === "nightly" && { numbers }),
     }
   })

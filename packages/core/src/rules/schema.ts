@@ -31,6 +31,9 @@ const seconds = whole(1, 3_600)
 /** Hundredths of a percent. Bitcoin rarely moves 5% in an hour. */
 const move = between(0.1, 500)
 
+/** What a contract type calls its model: `modelVersion` in `platform/contract-type.ts`. Letters and signs, without a space. */
+const MODEL_VERSION = /^[\x21-\x7e]{1,80}$/
+
 const entry = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("edge"),
@@ -38,7 +41,17 @@ const entry = z.discriminatedUnion("kind", [
     maxEdge: between(0, 50).optional(),
     odds: z.enum(["blended", "model"]),
     numbers: z
-      .literal("nightly", 'Has to be "nightly", or left out.')
+      .enum(
+        ["nightly", "package"],
+        'Has to be "nightly" or "package", or left out.'
+      )
+      .optional(),
+    modelVersion: z
+      .string()
+      .regex(
+        MODEL_VERSION,
+        "Has to be the version of a model, such as sample-1, without a space."
+      )
       .optional(),
     waitsForMinute: z.literal(true, "Has to be true, or left out.").optional(),
   }),
@@ -250,6 +263,25 @@ function* contradictions({
       "entry.maxEdge",
       "The highest edge has to be above the lowest one. Pick a higher number, or leave this out.",
     ]
+  if (entry.kind === "edge") {
+    const isOfPackage = entry.numbers === "package"
+    // Another model gives other odds, and that is another strategy. So a rule names the one it was made for.
+    if (isOfPackage && entry.modelVersion === undefined)
+      yield [
+        "entry.modelVersion",
+        "Odds from a package of contract types come from one version of its model. Name the version that this rule was made for.",
+      ]
+    if (!isOfPackage && entry.modelVersion !== undefined)
+      yield [
+        "entry.modelVersion",
+        'Only odds from a package have the version of a model. Set the numbers to "package", or leave this out.',
+      ]
+    if (isOfPackage && market === "ladder")
+      yield [
+        "entry.numbers",
+        "A rule for all levels of an hour goes by ktrader's own odds with tails that no package has. Choose another market, or leave this out.",
+      ]
+  }
   if (entry.kind === "last_window" && market !== "updown")
     yield [
       "entry.kind",

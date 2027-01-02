@@ -34,8 +34,8 @@ export function ruleInWords(rule: Rule): RuleWords {
   const only = filterWords(filters)
   const more = only.map(({ words }) => words).join("")
   // What says where the numbers come from is set off on both sides.
-  const nightly = entry.kind === "edge" && entry.numbers !== undefined
-  const comma = nightly && more.startsWith(" ") ? "," : ""
+  const isSetOff = entry.kind === "edge" && entry.numbers !== undefined
+  const comma = isSetOff && more.startsWith(" ") ? "," : ""
   return {
     parts: [
       { label: "Market", text: MARKETS[market] },
@@ -125,16 +125,27 @@ function filterWords(filters: Filters): FilterWords[] {
     .filter((words) => words !== null)
 }
 
-/** What a rule says about odds that are not worked out with the fixed numbers. */
-const NIGHTLY =
-  ", worked out with the numbers that are learned again each night"
+/** What a rule says about odds that are not worked out with the fixed numbers. Nothing for those that are. */
+function sourceWords({
+  numbers,
+  modelVersion = "",
+}: Extract<Entry, { kind: "edge" }>): string {
+  switch (numbers) {
+    case undefined:
+      return ""
+    case "nightly":
+      return ", worked out with the numbers that are learned again each night"
+    case "package":
+      return `, worked out by the model ${modelVersion} of a package`
+  }
+}
 
 /* The parts */
 
 function entryPart(entry: Entry): string {
   switch (entry.kind) {
     case "edge":
-      return `${entry.odds === "blended" ? "The combined odds beat" : "ktrader's own odds beat"} the price by ${entry.maxEdge === undefined ? `${entry.minEdge}¢ or more` : `at least ${entry.minEdge}¢ and less than ${entry.maxEdge}¢`} after the fee${entry.numbers === undefined ? "" : NIGHTLY}`
+      return `${entry.odds === "blended" ? "The combined odds beat" : "ktrader's own odds beat"} the price by ${entry.maxEdge === undefined ? `${entry.minEdge}¢ or more` : `at least ${entry.minEdge}¢ and less than ${entry.maxEdge}¢`} after the fee${sourceWords(entry)}`
     case "price_move":
       return `The contract moved ${entry.move}¢ within ${span(entry.seconds)}: ${entry.stance === "follow" ? "go with it" : "bet that it snaps back"}`
     case "bitcoin_move":
@@ -269,7 +280,7 @@ function entryWords(entry: Entry, market: RuleMarket): string {
         entry.maxEdge === undefined
           ? ""
           : ` and less than ${cents(entry.maxEdge)}`
-      return `the side that ${odds} odds put at least ${cents(entry.minEdge)}${below} above its price after the fee${entry.numbers === undefined ? "" : NIGHTLY}`
+      return `the side that ${odds} odds put at least ${cents(entry.minEdge)}${below} above its price after the fee${sourceWords(entry)}`
     }
     case "price_move": {
       const went = entry.stance === "follow" ? "rose" : "fell"
