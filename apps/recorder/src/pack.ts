@@ -51,6 +51,19 @@ export interface HourStats {
   indexSeconds: Record<string, number>
   /** By "exchange:coin": lines, and the longest time without one. */
   spot: Record<string, { lines: number; longestQuietMs: number }>
+  /** How far the recorder's clock was off at worst. Left out of a file without `clock` lines: then nobody knows. */
+  clock?: ClockStat
+}
+
+/** Over the `clock` lines of an hour. */
+export interface ClockStat {
+  /** The offset that was furthest from zero, with its sign, and the largest error. Null when it was never known. */
+  worstOffsetUs: number | null
+  worstErrorUs: number | null
+  /** Lines that gave no offset. */
+  unknown: number
+  /** How often somebody set the clock. */
+  steps: number
 }
 
 /** Counts an hour line by line. */
@@ -107,6 +120,27 @@ export function hourCounter(hour: string) {
     entry.lines += 1
     entry.longestQuietMs = Math.max(entry.longestQuietMs, quiet)
     spotSeen.set(key, seenTs)
+  }
+
+  function addClock({
+    offsetUs,
+    errorUs,
+    stepUs,
+  }: Extract<Line, { t: "clock" }>): void {
+    const clock = (stats.clock ??= {
+      worstOffsetUs: null,
+      worstErrorUs: null,
+      unknown: 0,
+      steps: 0,
+    })
+    if (stepUs !== null && stepUs !== 0) clock.steps += 1
+    if (offsetUs === null || errorUs === null) {
+      clock.unknown += 1
+      return
+    }
+    if (Math.abs(offsetUs) >= Math.abs(clock.worstOffsetUs ?? 0))
+      clock.worstOffsetUs = offsetUs
+    clock.worstErrorUs = Math.max(clock.worstErrorUs ?? 0, errorUs)
   }
 
   return {
@@ -191,6 +225,9 @@ export function hourCounter(hour: string) {
           // The market's gaps end with it, and no `resume` line says so.
           for (const gap of gaps.values())
             if (gap.scope === line.ticker) gap.toTs ??= line.seenTs
+          return
+        case "clock":
+          addClock(line)
           return
         case "header":
         case "delta":

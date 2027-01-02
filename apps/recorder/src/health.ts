@@ -9,6 +9,7 @@ import type { Server } from "node:http"
 import type { AddressInfo } from "node:net"
 
 import type { ArchiveStatus } from "./archive"
+import type { ClockHealth } from "./clock/watch"
 import type { StoredHours } from "./stored-hours"
 
 /** The report as it lies in the store for health reports, under `SERVER_HEALTH`. */
@@ -49,15 +50,20 @@ export interface Health {
   startedTs: number
   /** False while the recorder has stopped writing, or is shutting down. */
   recording: boolean
-  /** What is wrong, one sentence each. Empty when `ok`. */
+  /**
+   * What is not recorded or copied as it should be, one sentence each. Empty when `ok`. Each one
+   * makes the server take an update back, so what another version cannot mend is a warning.
+   */
   problems: string[]
   /**
-   * What will go wrong if nobody acts, such as a disk that fills up. Recording is
-   * whole so far, so `ok` stays true and an update at the server is not taken back.
+   * What somebody has to look at while the recording is whole, such as a disk that fills
+   * up or a clock that is off. `ok` stays true, so an update at the server is not taken back.
    */
   warnings: string[]
   /** What is unusual but no fault here: Kalshi's weekly maintenance, or an index that it does not send. */
   notes: string[]
+  /** How far this machine's clock is off. Left out where nobody asks. */
+  clock?: ClockHealth
   kalshi: {
     connected: boolean
     /** Markets being recorded. */

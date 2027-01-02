@@ -185,6 +185,8 @@ export function brief(lines: readonly string[], from: number): string[] {
         return `${at} resume`
       case "stop":
         return `${at} stop`
+      case "clock":
+        return `${at} clock ${line.offsetUs ?? "unknown"}`
     }
   })
 }

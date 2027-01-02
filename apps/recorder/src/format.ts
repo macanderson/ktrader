@@ -61,6 +61,12 @@ interface Stamped {
   ts: number | null
   /** When it arrived here, epoch ms. */
   seenTs: number
+  /**
+   * The microseconds after `seenTs`, 0 to 999: it arrived at `seenTs * 1000 + seenUs`. Only on
+   * lines that came from outside. Missing in files of an older recorder, and where the
+   * clock could not be read that finely.
+   */
+  seenUs?: number
 }
 
 /** A message from Kalshi's socket. */
@@ -106,6 +112,14 @@ export type Line =
       bid: number
       ask: number
       last: number | null
+      /** The exchange's microseconds after `ts`, which is when these best prices were current. */
+      tsUs?: number
+      /**
+       * Only when a trade on Bitstamp brought this line: when that trade was, by the exchange.
+       * `ts` is older then, because a trade says nothing of the best prices.
+       */
+      tradeTs?: number
+      tradeUs?: number
     })
   /** The best prices of a fast feed with their sizes. `sentTs` is when the exchange sent the message, null when it does not say. */
   | (Stamped & {
@@ -161,6 +175,31 @@ export type Line =
       carried?: true
     })
   | (Stamped & { t: "resume"; id: string; toTs: number })
+  /**
+   * How far the clock behind every `seenTs` was off. README.md, "The clock". All `Us` are
+   * microseconds. Null is unknown, never zero, and `why` says the reason.
+   */
+  | (Stamped & {
+      t: "clock"
+      /** When it was measured: by the clock itself, since 1970, and by the monotonic clock, since the machine started. */
+      wallUs: number
+      monoUs: number
+      /** Our clock minus the true time. Above zero: ours is ahead, and the true time of a line is its time minus this. */
+      offsetUs: number | null
+      /** The true offset is within this of `offsetUs`: root dispersion plus half the root delay. */
+      errorUs: number | null
+      rootDelayUs: number | null
+      rootDispersionUs: number | null
+      /** The time server it follows, and how many steps we are from a reference clock. */
+      source: string | null
+      stratum: number | null
+      synchronised: boolean | null
+      /** When that server was last compared with, epoch ms. */
+      refTs: number | null
+      /** By how much somebody set the clock since the `clock` line before: 0 when nobody did. Null on the first line of a run. */
+      stepUs: number | null
+      why?: string
+    })
   /** The recorder was told to stop. */
   | (Stamped & { t: "stop"; reason: string })
   /** The hour is over. `lines` counts every line before this one. */

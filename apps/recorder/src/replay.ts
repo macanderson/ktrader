@@ -88,6 +88,7 @@ export function replayBooks(): BookReplay {
         case "halt":
         case "follow":
         case "resume":
+        case "clock":
         case "stop":
         case "end":
       }
