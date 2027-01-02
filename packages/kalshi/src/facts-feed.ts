@@ -13,6 +13,11 @@
  *   the series, which nobody announces here: `seriesFees`.
  * - `seriesSinceTs` is never known: no message says it.
  * - It says a fact once. A listener that forgot a market (`end`) does not get it again.
+ * - The listings of an event of n markets cost about n squared: 75 give 2,850 events (25 ms of processor), 200
+ *   give 20,100 (225 ms). Each listing changes `eventStrikes` of all before it, and no message says how many are
+ *   to come. Waiting for the last would take a clock or the order of arrival, and the bot and a reader of the
+ *   past would then differ. Rules with a model are for up-or-down contracts only at first, whose events have one
+ *   market. So a socket makes facts only when it is handed a feed.
  */
 import type { FeeSchedule, Side } from "@ktrader/core"
 import { STANDARD_FEES } from "@ktrader/core/risk/account"
