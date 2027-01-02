@@ -7,9 +7,10 @@ import { isChatId, LONGEST_MESSAGE } from "./conversation"
 
 /**
  * Why nothing is sent by itself. `stop`: somebody pressed Stop. `failed`: the answer before broke
- * off. `late`: ktrader was away, and nobody expects a change that was asked for long ago.
+ * off. `late`: ktrader was away, and nobody expects a change that was asked for long ago. `asked`:
+ * the agent asks something, and what was written before is no reply to that. The reply ends it.
  */
-export type Held = "stop" | "failed" | "late"
+export type Held = "stop" | "failed" | "late" | "asked"
 
 export interface QueuedShown {
   id: string

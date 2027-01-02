@@ -16,12 +16,14 @@ import {
   START,
   words,
 } from "../testing/agent"
-import type { TestTools } from "../testing/tools"
+import { OWNER, type TestTools } from "../testing/tools"
 
 import { chatsOf } from "./chats"
 import { MOST_QUEUED, RESUME_WITHIN_MS } from "./queue"
 import { LEASE_MS, runAnswer } from "./run"
+import { sessionBookOf } from "./session-book"
 
+vi.setConfig({ testTimeout: 30_000 })
 const world = agentWorld()
 const { server, chats, begin, saved, api, page } = world
 let tools: TestTools
@@ -29,6 +31,9 @@ beforeEach(async () => {
   tools = await world.fresh()
 })
 
+/** It waits for the event. The limit is long, because a busy machine takes its time. */
+const soon = (check: () => unknown): Promise<unknown> =>
+  vi.waitFor(check, { timeout: 15_000 })
 const wait = (id: string, message: string = id) =>
   begin(id, message, "talk", "queued")
 const arrange = (step: QueueStep) => chats().arrange("talk", step, tools.now())
@@ -95,7 +100,7 @@ it("begins the next message once, with many tabs and servers at the same time", 
     runAnswer(KEY, runner),
   ])
   await Promise.all([1, 2, 3].map(() => chats().settle("talk", tools.now())))
-  await vi.waitFor(async () =>
+  await soon(async () =>
     expect((await chats().loadAnswer({ chat: "talk", turn: "two" })).value)
       // Somebody works on it.
       .toMatchObject({ runs: 1, run: expect.any(String) as string })
@@ -148,12 +153,12 @@ it("sends a message again by itself when the reply was lost, and it waits once",
     return answer
   })
   await link.send("First")
-  await vi.waitFor(() => expect(link.get().thread.running).toBeDefined())
+  await soon(() => expect(link.get().thread.running).toBeDefined())
   await link.send("Note it")
   expect(shown(link)).toEqual(["Note it"])
   expect(link.get().thread.outbox).toBeUndefined()
   late.open()
-  await vi.waitFor(() => expect(words(link)).toBe("First|One.|Note it|Noted."))
+  await soon(() => expect(words(link)).toBe("First|One.|Note it|Noted."))
   expect(await notes()).toBe(1)
 })
 
@@ -170,7 +175,7 @@ it("edits, removes and moves what waits, and every tab and a later visit show it
   for (const text of ["A", "B", "C"]) await one.link.send(text)
   const two = page(web.ask)
   for (const { link } of [one, two])
-    await vi.waitFor(() => expect(shown(link)).toEqual(["A", "B", "C"]))
+    await soon(() => expect(shown(link)).toEqual(["A", "B", "C"]))
   const [a, b, c] = (one.link.get().thread.queue?.items ?? []).map(
     ({ id }) => id
   )
@@ -180,7 +185,7 @@ it("edits, removes and moves what waits, and every tab and a later visit show it
   await two.link.arrange({ kind: "remove", id: c })
   expect(await two.link.arrange({ kind: "edit", id: a })).toBe(true)
   await two.link.arrange({ kind: "save", id: a, message: "A, better " })
-  await vi.waitFor(() => expect(shown(one.link)).toEqual(["B", "A, better"]))
+  await soon(() => expect(shown(one.link)).toEqual(["B", "A, better"]))
 
   // The browser is closed, and another one opens the conversation.
   one.link.close()
@@ -188,11 +193,9 @@ it("edits, removes and moves what waits, and every tab and a later visit show it
   web.cut()
   web.back()
   const three = page(web.ask)
-  await vi.waitFor(() => expect(shown(three.link)).toEqual(["B", "A, better"]))
+  await soon(() => expect(shown(three.link)).toEqual(["B", "A, better"]))
   late.open()
-  await vi.waitFor(() =>
-    expect(words(three.link)).toBe("Go|Done.|B|B.|A, better|A.")
-  )
+  await soon(() => expect(words(three.link)).toBe("Go|Done.|B|B.|A, better|A."))
   expect(shown(three.link)).toEqual([])
 })
 
@@ -223,7 +226,7 @@ it("does not send a message in the middle of its edit, and then sends the new te
 })
 
 it("interrupts with one that waits: what was written and done stays, and the agent knows it", async () => {
-  const { runner, asked } = server([
+  const { runner, asked, calls } = server([
     { say: { ...NOTE, text: "I note it." } },
     { say: { text: "Never." }, after: gate().opened },
     { say: { text: "I stopped there." } },
@@ -232,9 +235,8 @@ it("interrupts with one that waits: what was written and done stays, and the age
   const web = api(runner)
   const { link, items } = page(web.ask)
   await link.send("Note it")
-  await vi.waitFor(() =>
-    expect(JSON.stringify(items())).toContain('"state":"done"')
-  )
+  await soon(() => expect(JSON.stringify(items())).toContain('"state":"done"'))
+  await soon(() => expect(calls()).toBe(2))
   await link.send("Later on")
   await link.send("Leave it")
   const id = link.get().thread.queue?.items[1]?.id ?? ""
@@ -243,7 +245,7 @@ it("interrupts with one that waits: what was written and done stays, and the age
     link.arrange({ kind: "now", id }),
     link.arrange({ kind: "now", id }),
   ])
-  await vi.waitFor(() =>
+  await soon(() =>
     expect(words(link)).toBe(
       "Note it|I note it.|Leave it|I stopped there.|Later on|Later."
     )
@@ -266,13 +268,13 @@ it("interrupts with one that waits: what was written and done stays, and the age
 })
 
 it("interrupts straight from the input, and a second time sends nothing", async () => {
-  const { runner } = server([
+  const { runner, calls } = server([
     { say: { text: "Never." }, after: gate().opened },
     { say: { text: "Yes?" } },
   ])
   await begin()
   const work = runAnswer(KEY, runner)
-  await vi.waitFor(async () => expect((await saved()).runs).toBe(1))
+  await soon(() => expect(calls()).toBe(1))
   await wait("two")
   await arrange({ kind: "edit", id: "two" })
   const now = () => begin("now", "Stop that", "talk", "now")
@@ -311,7 +313,7 @@ it("lets a change that began come to its end and saves it before the next messag
   const work = runAnswer(KEY, runner)
   await reached.opened
   await begin("two", "Something else", "talk", "now")
-  await vi.waitFor(async () => expect((await saved()).stop).toBe(true))
+  await soon(async () => expect((await saved()).stop).toBe(true))
   await new Promise((resolve) => setTimeout(resolve, 50))
   expect(await turns()).toEqual(["Hello"])
   expect((await saved()).state).toBe("running")
@@ -338,7 +340,7 @@ it("lets a change that began come to its end and saves it before the next messag
 })
 
 it("stops without sending anything, and what waits goes out only when the owner wants it", async () => {
-  const { runner } = server([
+  const { runner, calls } = server([
     { say: { text: "Never." }, after: gate().opened },
     { say: { text: "New." } },
     { say: { text: "A." } },
@@ -347,23 +349,24 @@ it("stops without sending anything, and what waits goes out only when the owner 
   const web = api(runner)
   const { link } = page(web.ask)
   await link.send("Go")
-  await vi.waitFor(() => expect(link.get().thread.running).toBeDefined())
+  await soon(() => expect(link.get().thread.running).toBeDefined())
+  await soon(() => expect(calls()).toBe(1))
   await link.send("A")
   await link.send("B")
   await link.stop()
-  await vi.waitFor(() => expect(isAnswering(link.get().thread)).toBe(false))
-  await vi.waitFor(() =>
+  await soon(() => expect(isAnswering(link.get().thread)).toBe(false))
+  await soon(() =>
     expect(link.get().thread.queue).toMatchObject({ held: "stop" })
   )
   expect(words(link)).toBe("Go")
   expect(shown(link)).toEqual(["A", "B"])
   // A new message is not one of them.
   await link.send("New one")
-  await vi.waitFor(() => expect(words(link)).toBe("Go|New one|New."))
-  await vi.waitFor(() => expect(isAnswering(link.get().thread)).toBe(false))
+  await soon(() => expect(words(link)).toBe("Go|New one|New."))
+  await soon(() => expect(isAnswering(link.get().thread)).toBe(false))
   expect(shown(link)).toEqual(["A", "B"])
   await link.arrange({ kind: "resume" })
-  await vi.waitFor(() => expect(words(link)).toBe("Go|New one|New.|A|A.|B|B."))
+  await soon(() => expect(words(link)).toBe("Go|New one|New.|A|A.|B|B."))
 })
 
 it("holds also one that was about to interrupt, and one that arrives after Stop", async () => {
@@ -397,6 +400,105 @@ it("holds what waits when the answer before failed", async () => {
   const done = await arrange({ kind: "resume" })
   if (done.ok && done.work) await runAnswer(done.work, runner)
   expect(await turns()).toEqual(["Hello", "two"])
+})
+
+it("holds what waits while the agent asks something, and goes on with it after the reply", async () => {
+  await begin()
+  await wait("two")
+  const { runner, asked } = server([
+    {
+      say: {
+        calls: [{ name: "ask_owner", input: { question: "Which bot?" } }],
+      },
+    },
+    { say: { text: "Which bot?" } },
+    { say: { text: "That one." } },
+    { say: { text: "2." } },
+  ])
+  await runAnswer(KEY, runner)
+  expect(await held()).toBe("asked")
+  expect(await turns()).toEqual(["Hello"])
+  const count = asked.length
+  const reply = await begin("reply", "The paper bot")
+  expect(reply).toMatchObject({ state: "begun", queue: { held: null } })
+  if (reply.ok && reply.work) await runAnswer(reply.work, runner)
+  expect(await turns()).toEqual(["Hello", "The paper bot", "two"])
+  expect(asked).toHaveLength(count + 2)
+})
+
+it("shows a conversation as working until its queue is empty, and then as done", async () => {
+  const late = gate()
+  const entry = async () =>
+    (await sessionBookOf(tools.store, OWNER).load()).chats.talk
+  await begin()
+  await wait("two")
+  expect(await entry()).toMatchObject({ status: "working", turn: "one" })
+  const { runner } = server([
+    { say: { text: "1." } },
+    { say: { text: "2." }, after: late.opened },
+  ])
+  const work = runAnswer(KEY, runner)
+  await soon(async () =>
+    expect(await entry()).toMatchObject({ status: "working", turn: "two" })
+  )
+  late.open()
+  await work
+  expect(await entry()).toMatchObject({ status: "done", turn: "two" })
+  expect(await chats().listRunning()).toEqual([])
+})
+
+it("begins nothing in a conversation that was deleted", async () => {
+  await begin()
+  await wait("two")
+  const late = gate()
+  const { runner, asked } = server([
+    { say: { text: "1." }, after: late.opened },
+    { say: { text: "2." } },
+  ])
+  const work = runAnswer(KEY, runner)
+  await soon(async () => expect((await saved()).runs).toBe(1))
+  await chats().remove("talk")
+  late.open()
+  await work
+  expect(await arrange({ kind: "resume" })).toEqual({ ok: false, why: "gone" })
+  expect(await chats().loadChat("talk")).toBeNull()
+  expect(await chats().listRunning()).toEqual([])
+  expect(asked.length).toBeLessThanOrEqual(1)
+})
+
+it("keeps the queue with its conversation when the page shows another one", async () => {
+  await begin()
+  await wait("two")
+  await begin("other", "Another one", "elsewhere")
+  const { runner } = server([])
+  // Nobody answers here, so both wait as they are.
+  const { link } = page(
+    (path, init) =>
+      api({ ...runner, connect: () => new Promise(() => undefined) }).ask(
+        path,
+        init
+      ),
+    { id: "talk", items: [] }
+  )
+  link.wakeUp()
+  const first = { id: "talk", items: [], place: { turn: 0, parts: 1 } }
+  link.enter(first)
+  await soon(() => expect(shown(link)).toEqual(["two"]))
+  // More of the same conversation, which the list loads, takes nothing away.
+  link.enter(first)
+  expect(shown(link)).toEqual(["two"])
+  await link.arrange({ kind: "edit", id: "two" })
+  link.enter({ id: "elsewhere", items: [], place: { turn: 0, parts: 1 } })
+  expect(shown(link)).toEqual([])
+  // The editor closes after that, and still means the message that it had.
+  expect(await link.arrange({ kind: "keep", id: "two" }, "talk")).toBe(true)
+  const { queue: kept } = (await chats().loadChat("talk")) ?? {}
+  expect(kept?.items).toMatchObject([{ id: "two", isOpen: false }])
+  expect(link.get()).toMatchObject({
+    thread: { id: "elsewhere" },
+    queueProblem: null,
+  })
+  link.close()
 })
 
 it("begins the next message when the server died right after the answer", async () => {

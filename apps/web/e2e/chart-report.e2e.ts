@@ -2,12 +2,14 @@
  * Charts inside an isolated report, as `packages/charts/README.md` says to embed them: a frame
  * of its own, without the app's styles, origin or network.
  */
-import { expect, test } from "@playwright/test"
+import { expect } from "@playwright/test"
 
 import { CHART_SCRIPT } from "@ktrader/charts/embed/script"
 import { chartHtml } from "@ktrader/charts/html"
 import { SAMPLES } from "@ktrader/charts/samples"
 import { CHART_CSS } from "@ktrader/charts/style"
+
+import { test } from "./support"
 
 const NO_NETWORK =
   "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data: blob:"

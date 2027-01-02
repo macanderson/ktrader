@@ -242,6 +242,8 @@ const hashOf = ({ sql: text }: Migration): string =>
  * `journal-queries.ts`), and those without odds are only in the archive.
  * 0019 makes what users are called and which strategies they were given. Until it is there
  * nobody but the owner has either, and nothing of the owner's asks for it.
+ * 0020 lets a tenant read what markets paid. Until it is there a member's record of a bot
+ * cannot be read. The owner's can: it is read without that role.
  */
 const CAN_WAIT: ReadonlySet<string> = new Set([
   "0001_allowed_values",
@@ -258,6 +260,7 @@ const CAN_WAIT: ReadonlySet<string> = new Set([
   "0017_lab_store",
   "0018_prediction_spot",
   "0019_tenants",
+  "0020_shared_market",
 ])
 
 /** Rejects unless the database has what this code needs. One query, and it only reads. */

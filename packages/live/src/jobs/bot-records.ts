@@ -396,8 +396,8 @@ async function readStudy(
         const msg = parsed(line)
         const text = (field: string): string =>
           isRecord(msg) && typeof msg[field] === "string" ? msg[field] : ""
-        const [run, clientId] = [text("runId"), text("clientId")]
-        return gone.some((id) => id === run || isOrderOf(clientId, id))
+        const run = text("runId")
+        return gone.includes(run) || isOfAny(msg, gone)
           ? []
           : [
               {
@@ -412,6 +412,12 @@ async function readStudy(
             ]
       })
   })
+}
+
+/** Whether it is about an order of one of these runs. The note of an order that ended after its run has no `runId`. */
+const isOfAny = (msg: unknown, runs: Iterable<string>): boolean => {
+  const id = isRecord(msg) ? msg.clientId : undefined
+  return typeof id === "string" && [...runs].some((run) => isOrderOf(id, run))
 }
 
 /** A line that is no JSON is kept as text. */
@@ -445,10 +451,11 @@ async function clear(
       // The last two are the note and the nothing after it.
       .slice(0, -2)
     const left = lines.filter((line) => {
-      const { run } = JSON.parse(line.slice(line.indexOf("\t") + 1)) as {
+      const { run, msg } = JSON.parse(line.slice(line.indexOf("\t") + 1)) as {
         run: string
+        msg?: unknown
       }
-      return !runs.has(run)
+      return !(runs.has(run) || isOfAny(msg, runs))
     })
     if (left.length === lines.length) return false
     await writeText(store, hour, textOf(hour, left))

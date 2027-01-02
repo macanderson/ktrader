@@ -39,7 +39,7 @@ import {
 } from "@ktrader/db/testing/samples"
 
 import { recordEnd, recordStart } from "../../lib/backtest/server/record"
-import { chatsOf } from "../agent/chats"
+import { type Answer, chatsOf } from "../agent/chats"
 import { saveAnswer } from "../capabilities/backtest-answers"
 import { changeApprovals } from "../capabilities/store"
 import { saveWake } from "../shepherd/store"
@@ -150,19 +150,16 @@ async function fillDocuments(
     },
     NOW
   )
-  await chats.replaceAnswer(
-    key,
-    {
-      ...chats.emptyAnswer(NOW),
-      state: "done",
-      events: [
-        { type: "text", text: `Said ${mark}` },
-        { type: "end", ok: true, text: "", costUsd: 0, models: [] },
-      ],
-    },
-    null
-  )
-  await chats.notRunning(key)
+  const answer = {
+    ...chats.emptyAnswer(NOW),
+    state: "done",
+    events: [
+      { type: "text", text: `Said ${mark}` },
+      { type: "end", ok: true, text: "", costUsd: 0, models: [] },
+    ],
+  } satisfies Answer
+  await chats.replaceAnswer(key, answer, null)
+  await chats.over(key, answer)
   const started = {
     ...{ id: ids.trial, ts: NOW, datasetVersion: mark, ruleHash: mark },
     ...{ rule: plan.rule, reaction: BOT_REACTION },

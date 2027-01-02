@@ -12,6 +12,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from "node:fs"
 import path from "node:path"
@@ -46,6 +47,8 @@ export interface Store {
   save(session: Saved): Saved
   log(id: string, ...entries: CodingEntry[]): void
   entries(id: string): readonly CodingEntry[]
+  /** Forgets a session and its log. */
+  remove(id: string): void
 }
 
 /** The most that is kept of one entry. Stella's own memory has the whole. */
@@ -63,6 +66,7 @@ export function openStore(dir: string): Store {
       const saved = {
         // Sessions from before this was written down.
         isCostReported: true,
+        question: null,
         ...(JSON.parse(
           readFileSync(file(id, "session.json"), "utf8")
         ) as Partial<Saved>),
@@ -101,6 +105,11 @@ export function openStore(dir: string): Store {
       const read = readLog(file(id, "log.jsonl"))
       logs.set(id, read)
       return read
+    },
+    remove(id) {
+      rmSync(path.join(root, id), { recursive: true, force: true })
+      sessions.delete(id)
+      logs.delete(id)
     },
   }
 }

@@ -61,7 +61,10 @@ export function followChat({
 
       const follow = async (): Promise<void> => {
         let chat = opened
-        let { turn, parts } = from ?? { turn: 0, parts: 0 }
+        // A place behind the end is from a conversation that was deleted and began anew.
+        const isKnown =
+          from !== null && from.turn < Math.max(chat.turns.length, 1)
+        let { turn, parts } = isKnown ? from : { turn: 0, parts: 0 }
         let isCaughtUp = false
         const rest = async (ms: number): Promise<void> => {
           if (!isCaughtUp) send({ type: "here" })
@@ -69,10 +72,13 @@ export function followChat({
           await ear.wait(ms, signal)
         }
         let readTs = now()
-        const readChat = async (): Promise<void> => {
+        /** False when it was deleted. */
+        const readChat = async (): Promise<boolean> => {
           queueEar.takeWoken()
           readTs = now()
-          chat = (await chats.loadChat(chat.id)) ?? chat
+          const found = await chats.loadChat(chat.id)
+          chat = found ?? chat
+          return found !== null
         }
         let rev: number | null = null
         /** Before the message that left it, so that no page shows that one twice. */
@@ -82,15 +88,19 @@ export function followChat({
           rev = queue.rev
           send({ type: "queue", ...queue })
         }
-        if (from === null)
-          send({ type: "chat", id: chat.id, before: chat.before })
+        if (!isKnown)
+          send({
+            ...{ type: "chat", id: chat.id, before: chat.before },
+            ...(chat.from && { from: chat.from }),
+          })
         while (!signal.aborted) {
           sendQueue()
           const asked = chat.turns[turn]
           if (!asked) {
             await rest(LOOK_IDLE_MS)
             if (signal.aborted) return
-            await readChat()
+            // It was deleted. The page connects again and hears that.
+            if (!(await readChat())) return
             const last = chat.turns.at(-1)
             // Whoever worked on the last answer died before the next message began.
             if (last && !chat.turns[turn] && isDue(queueOf(chat)))

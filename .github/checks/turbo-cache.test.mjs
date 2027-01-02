@@ -172,6 +172,7 @@ describe("a test that reads outside its package", () => {
       "apps/bot/vitest.config.mjs",
       "apps/cli/vitest.config.mjs",
       "apps/engine/vitest.config.mjs",
+      "apps/gap-scan/vitest.config.mjs",
       "apps/recorder/vitest.config.mjs",
       "apps/stella/vitest.config.mjs",
       "apps/stream/vitest.config.mjs",

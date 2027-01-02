@@ -74,7 +74,10 @@ export function agentWorld() {
   })
   afterAll(() => engine.close())
 
-  /** A server whose model answers as told, each answer once its gate is open. */
+  /**
+   * A server whose model answers as told, each answer once its gate is open. They are counted: wait
+   * for `calls()` before you stop an answer, or the next one gets what that one was to say.
+   */
   function server(
     answers: { say: Said; after?: Promise<void> }[],
     over: Partial<Runner> = {}
@@ -117,7 +120,7 @@ export function agentWorld() {
         ),
       ...over,
     }
-    return { runner, asked: router.asked }
+    return { runner, asked: router.asked, calls: () => count }
   }
 
   const chats = () => chatsOf(tools.store, OWNER)

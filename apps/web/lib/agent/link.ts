@@ -204,6 +204,9 @@ export function openLink({
       if (over.aborted) return
       if (isNudged) continue
       if (isMissing) {
+        // It was here and is gone: the owner deleted it on another page.
+        if (!isFresh && place && !seen.thread.pending && !seen.thread.outbox)
+          show({ thread: { id: newId(), items: [] }, queueProblem: null })
         // Nobody has written yet, or the message has not arrived.
         await pause(null, over)
         continue
@@ -309,8 +312,11 @@ export function openLink({
     (sending = sending.then(() => deliver(id)))
 
   /** Shows a step at once and brings it to the server. False when it was not made. */
-  async function arrange(step: QueueStep): Promise<boolean> {
-    const { id: conversation, queue } = seen.thread
+  async function arrange(
+    step: QueueStep,
+    conversation: string
+  ): Promise<boolean> {
+    const queue = seen.thread.id === conversation ? seen.thread.queue : null
     if (step.kind === "now" || step.kind === "resume") orders++
     const own = orders
     // Whether the editor may open is for the server to say: the message can be on its way out.
@@ -395,11 +401,12 @@ export function openLink({
     /** Gives up a message that did not arrive. The server may have it all the same. */
     async drop(id: string): Promise<void> {
       show({ thread: withoutSent(seen.thread, (one) => one === id) })
-      if (seen.thread.place) await arrange({ kind: "remove", id })
+      if (seen.thread.place)
+        await arrange({ kind: "remove", id }, seen.thread.id)
     },
     /** Changes the messages that wait, one step after the other. */
-    arrange(step: QueueStep): Promise<boolean> {
-      const next = arranging.then(() => arrange(step))
+    arrange(step: QueueStep, conversation = seen.thread.id): Promise<boolean> {
+      const next = arranging.then(() => arrange(step, conversation))
       arranging = next
       return next
     },
@@ -436,6 +443,21 @@ export function openLink({
     startNew(): void {
       show({
         thread: { id: newId(), items: [] },
+        ...{ stopProblem: null, queueProblem: null },
+      })
+      connectAgain()
+    },
+    /** Shows another conversation, or more of this one. The one before goes on by itself. */
+    enter(thread: Thread): void {
+      const { id, picked, pending, queue, outbox } = seen.thread
+      const own = id === thread.id && {
+        ...(picked && { picked }),
+        ...(pending && { pending }),
+        ...(queue && { queue }),
+        ...(outbox && { outbox }),
+      }
+      show({
+        thread: { ...thread, ...own },
         ...{ stopProblem: null, queueProblem: null },
       })
       connectAgain()

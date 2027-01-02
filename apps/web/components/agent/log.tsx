@@ -15,8 +15,8 @@ export function Log({
   children,
 }: {
   isBusy: boolean
-  /** How many messages the owner wrote. One more always leads to the end. */
-  asked: number
+  /** The conversation and its last message. Another one always leads to the end. */
+  asked: string
   /** Changes whenever more was said. */
   grown: string
   children: React.ReactNode

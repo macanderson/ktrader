@@ -11,6 +11,9 @@ import type { SocketConstructor } from "@ktrader/feeds/exchanges/socket"
 import type { Clock } from "@ktrader/live/clock"
 
 import { Archive } from "../archive"
+import { Arrivals } from "../clock/arrivals"
+import { ClockWatch } from "../clock/watch"
+import type { ClockSource } from "../clock/watch"
 import { isDiskFull } from "../disk"
 import { DAY, HOUR, hourOf, hourStart, MINUTE, SECOND } from "../format"
 import type { GapCause, Line } from "../format"
@@ -46,6 +49,8 @@ export interface FastRecorderOptions {
   minFreeBytes: number
   freeBytes: (dir: string) => Promise<number | null>
   clock: Clock
+  /** As in `RecorderOptions`. */
+  clockSource?: ClockSource
   random: () => number
   log: Log
   limits?: Partial<typeof LIMITS>
@@ -76,9 +81,10 @@ export class FastRecorder {
   private readonly limits: typeof LIMITS
   private readonly cancels: (() => void)[] = []
   private readonly feed: FastFeed
+  private readonly arrivals: Arrivals
+  private readonly clockWatch: ClockWatch | null
   private journal!: Journal
   private archive!: Archive
-  private lastNow = 0
   private stopped = false
   private paused: { cause: GapCause; untilTs: number } | null = null
   private hour = ""
@@ -97,11 +103,22 @@ export class FastRecorder {
     private readonly lock: Lock
   ) {
     this.limits = { ...LIMITS, ...options.limits }
+    const { clockSource } = options
+    this.arrivals = new Arrivals(options.clock, clockSource)
+    this.clockWatch = clockSource
+      ? new ClockWatch(clockSource, (reading) => {
+          if (this.paused || this.stopped) return false
+          this.write({ t: "clock", ts: null, seenTs: this.now(), ...reading })
+          return true
+        })
+      : null
     this.feed = new FastFeed({
       write: this.write,
       now: this.now,
       exchanges: options.exchanges,
-      WebSocket: options.WebSocket,
+      WebSocket: this.arrivals.socket(
+        options.WebSocket ?? globalThis.WebSocket
+      ),
     })
   }
 
@@ -119,10 +136,10 @@ export class FastRecorder {
   }
 
   /** The machine's clock, as in the recorder of Kalshi. It never runs backwards. */
-  private readonly now = (): number =>
-    (this.lastNow = Math.max(this.lastNow, this.options.clock.now()))
+  private readonly now = (): number => this.arrivals.now()
 
-  private readonly write = (line: Line): void => {
+  private readonly write = (unstamped: Line): void => {
+    const line = this.arrivals.stamped(unstamped)
     const bytes = JSON.stringify(line).length + 1
     this.total.lines += 1
     this.total.bytes += bytes
@@ -132,6 +149,8 @@ export class FastRecorder {
 
   private async begin(): Promise<void> {
     const { dir, primary, second, copyFrom, clock, random, log } = this.options
+    // Before there is a file, so that each one begins with it.
+    await this.clockWatch?.start()
     this.archive = await Archive.open({
       dir: join(dir, "spool"),
       primary,
@@ -157,6 +176,9 @@ export class FastRecorder {
     )
     this.journal = journal
     journal.add(FAST_STREAM, () => {
+      const reading = this.clockWatch?.repeated()
+      if (reading && !this.paused)
+        this.write({ t: "clock", ts: null, seenTs: this.now(), ...reading })
       this.feed.startHour()
     })
     journal.roll(this.now())
@@ -198,6 +220,7 @@ export class FastRecorder {
       this.hour = hourOf(now)
       this.hourBytes = 0
     }
+    this.clockWatch?.tick()
     if (this.journal.backlogBytes > this.limits.backlogBytes)
       this.pause("slow consumer", MINUTE)
     if (this.hourBytes > this.limits.hourBytes)

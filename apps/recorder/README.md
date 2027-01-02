@@ -207,6 +207,7 @@ microseconds after it. `ts` is the sender's own time. Where the sender has none 
 | `index`                                                   | `time` in the message. Without one, `sentTs`                                                      |
 | `spot`                                                    | The exchange's time of these best prices, with `tsUs`. A repeated line keeps it, so it can be old |
 | `spot` that a trade on Bitstamp brought                   | As above. The trade's own time is `tradeTs` and `tradeUs`. Kraken says no time for its last trade |
+| `quote`, `print`                                          | Coinbase's, with `tsUs`. Null for a whole book. The future also has `sentTs` with `sentUs`        |
 | `halt`                                                    | Null: neither exchange says when                                                                  |
 | `header`, `clock`, `follow`, `gap` and all others of ours | Null: nobody sent them                                                                            |
 

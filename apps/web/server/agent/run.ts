@@ -137,7 +137,7 @@ function closeCalls(answer: Answer): Answer {
   }
 }
 
-/** Takes the answer, or ends one that cannot go on. Null when somebody else works on it. */
+/** Takes the answer, or ends one that cannot go on (`over`). Null when somebody else works on it. */
 async function claim(
   key: AnswerKey,
   chats: Chats,
@@ -150,7 +150,7 @@ async function claim(
       etag: string
       run: string
     }
-  | "over"
+  | { over: Answer }
   | null
 > {
   const chat = await chats.loadChat(key.chat)
@@ -161,7 +161,7 @@ async function claim(
   for (;;) {
     const now = tools.now()
     const { value, etag } = await chats.loadAnswer(key)
-    if (value && value.state !== "running") return "over"
+    if (value && value.state !== "running") return { over: value }
     if (!isFree(value, now)) return null
     const mustLook =
       value === null || value.runs === 0
@@ -205,7 +205,7 @@ async function claim(
     const saved = await chats.replaceAnswer(key, next, etag)
     if (saved === null) continue
     wake(chats.wakeName(key.chat))
-    return over ? "over" : { chat, at, answer: next, etag: saved, run }
+    return over ? { over: next } : { chat, at, answer: next, etag: saved, run }
   }
 }
 
@@ -249,6 +249,8 @@ export const FROM_OUTSIDE: ReadonlySet<string> = new Set<CapabilityName>([
   "web_read",
   "coding_list",
   "coding_read",
+  "session_list",
+  "conversation_read",
   "issues_list",
   "issue_read",
 ])
@@ -292,7 +294,9 @@ function soFarOf({ runs, calls, events }: Answer): string | null {
         ? ["\n"]
         : event.type === "text"
           ? [event.text]
-          : []
+          : event.type === "question"
+            ? [`\nYou asked the owner: ${event.text}\n`]
+            : []
     )
     .join("")
     .trim()
@@ -330,6 +334,7 @@ const NO_LOOK: ReadonlySet<string> = new Set<CapabilityName>([
   "arxiv_search",
   "web_search",
   "web_read",
+  "conversation_read",
   "issues_list",
   "issue_read",
 ])
@@ -348,24 +353,25 @@ export async function runAnswer(key: AnswerKey, runner: Runner): Promise<void> {
   let next: AnswerKey | null = key
   while (next && !runner.stopping.aborted) {
     const one: AnswerKey = next
-    if (!(await workOn(one, runner, chats))) return
+    const over = await workOn(one, runner, chats)
+    if (!over) return
     const following = await chats.settle(one.chat, runner.tools.now())
     // Until here the timer finds this one, and begins the next message when this server dies.
-    await chats.notRunning(one)
+    await chats.over(one, over)
     next = following?.turn === one.turn ? null : following
   }
 }
 
-/** True when the answer is over. */
+/** The answer, when it is over. */
 async function workOn(
   key: AnswerKey,
   runner: Runner,
   chats: Chats
-): Promise<boolean> {
+): Promise<Answer | null> {
   const { tools, viewer, stopping } = runner
   const claimed = await claim(key, chats, runner)
-  if (claimed === "over") return true
-  if (!claimed) return false
+  if (!claimed) return null
+  if ("over" in claimed) return claimed.over
   const { chat, at, run } = claimed
   const asked = chat.turns[at] as ChatTurn
   let { answer, etag } = claimed
@@ -606,7 +612,7 @@ async function workOn(
     stopping.removeEventListener("abort", leaveSoon)
   }
 
-  if (lost.signal.aborted) return false
+  if (lost.signal.aborted) return null
   if (answer.state === "running") {
     if (answer.stop) {
       // Every call that is saved has what came of it, also when the answer was cut in between.
@@ -617,11 +623,12 @@ async function workOn(
   }
   try {
     await save()
-    return answer.state !== "running"
+    const end = { ...answer, aliveTs: savedTs }
+    return end.state === "running" ? null : end
   } catch (error) {
     // The next one finds it as it was last saved, and makes no change again.
     if (!(error instanceof Lost))
       logError("saving the end of an answer of the agent", error)
-    return false
+    return null
   }
 }

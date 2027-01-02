@@ -23,6 +23,7 @@ import { tenantDb } from "./tenant-db"
 import {
   NotYoursError,
   SHARED_AREAS,
+  SHARED_DOCUMENTS,
   TENANT_AREAS,
   type TenantArea,
   tenantDocuments,
@@ -117,7 +118,8 @@ describe("a tenant's documents", () => {
         )
     for (const area of [...shared, "jobs", "watch", "journal", "new-one"])
       await store.write(`${area}/x.json`, area)
-    await store.write("loose.json", "loose")
+    for (const name of ["loose.json", ...Object.keys(SHARED_DOCUMENTS)])
+      await store.write(name, "loose")
     return store
   }
   /** Everything that one can do with a name. Each has to be refused. */
@@ -204,6 +206,12 @@ describe("a tenant's documents", () => {
         NotYoursError
       )
       await expect(store.remove([name])).rejects.toThrow(NotYoursError)
+    }
+    for (const name of Object.keys(SHARED_DOCUMENTS)) {
+      const [read, ...others] = acts(store, name)
+      expect(await read, name).not.toBeNull()
+      for (const act of others)
+        await expect(act, name).rejects.toThrow(NotYoursError)
     }
     for (const name of [
       "jobs/x.json",
@@ -310,7 +318,6 @@ describe("a tenant's rows", () => {
     const db = tenantDb(test.db, one)
     for (const table of [
       "predictions",
-      "outcomes",
       "tier_results",
       "whale_orders",
       "billing_events",
@@ -321,6 +328,26 @@ describe("a tenant's rows", () => {
           .then(() => null, sqlState),
         table
       ).toBe("42501")
+  })
+
+  it("are read together with what markets paid, which no tenant changes", async () => {
+    const db = tenantDb(test.db, one)
+    for (const table of ["outcomes", "market_payouts"]) {
+      const name = sql`ktrader.${sql.identifier(table)}`
+      await db.execute(sql`select * from ${name}`)
+      for (const change of [
+        sql`delete from ${name}`,
+        sql`update ${name} set close_ts = now()`,
+        sql`insert into ${name} default values`,
+      ])
+        expect(await db.execute(change).then(() => null, sqlState), table).toBe(
+          "42501"
+        )
+    }
+    // The record of a bot joins its fills with the results.
+    expect(Array.isArray(await personal.listLegTallies(db, one, "paper"))).toBe(
+      true
+    )
   })
 
   it("leave the connection as they found it, also after a failure", async () => {

@@ -21,6 +21,8 @@ import type { Pending, Thread } from "@/lib/agent/thread"
 const WHY: Record<Held, string> = {
   stop: "Paused.",
   failed: "Paused, because the answer before broke off.",
+  asked:
+    "Paused, because K Agent asks you something. It goes on after your reply.",
   late: "Paused, because ktrader was away for a while.",
 }
 
@@ -43,12 +45,12 @@ export function Queue({
   /** An edited text whose message had gone out already. */
   onLost: (text: string) => void
 }) {
-  const { queue, outbox = [] } = thread
+  const { id: of, queue, outbox = [] } = thread
   const items = queue?.items ?? []
   const [editing, setEditing] = React.useState<Editing | null>(null)
   const list = React.useRef<HTMLOListElement>(null)
 
-  // Whoever closes the panel while editing lets the message go on as it was.
+  // Whoever closes the panel or opens another conversation while editing lets the message go on as it was.
   const open = React.useRef<string | null>(null)
   React.useEffect(() => {
     open.current = editing?.id ?? null
@@ -56,9 +58,9 @@ export function Queue({
   React.useEffect(
     () => () => {
       if (open.current !== null)
-        void chat.arrange({ kind: "keep", id: open.current })
+        void chat.arrange({ kind: "keep", id: open.current }, of)
     },
-    [chat]
+    [chat, of]
   )
 
   if (items.length === 0 && outbox.length === 0 && problem === null) return null

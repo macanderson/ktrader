@@ -38,6 +38,7 @@ flowchart LR
 | `apps/web`              | Pages, route handlers, the worker, scheduled jobs                                     | everything above, billing, vault                |
 | `apps/bot`              | The trading process                                                                   | core, kalshi, feeds, live, db, contracts, vault |
 | `apps/recorder`         | Order books, trades and the index, written down as they happen                        | core, kalshi, feeds, live, db                   |
+| `apps/gap-scan`         | Groups of contracts that pay more than they cost, watched and tried on paper          | core, kalshi, live, db                          |
 | `apps/cli`              | The `ktrader` command. Knows only the web app's address                               | nothing                                         |
 | `apps/stella`           | Stella's server: coding sessions, and the door to the engine of the in-app agent      | agent                                           |
 
@@ -848,6 +849,7 @@ names a series, except for the live odds that only Bitcoin's contracts have (`ha
 | `/lab/experiments`      | Every experiment of the registry, newest first, and each on `/lab/experiments/<id>`        |
 | `/lab/changes`          | Every change to the trading, with its reason and what came of it                           |
 | `/lab/strategies`       | The strategies of the code catalog, and the versions of each on `/lab/strategies/<id>`     |
+| `/lab/gaps`             | What the gap scanner finds on paper, and its switch (`docs/gap-scan.md`)                   |
 | `/lab/odds`             | How ktrader makes up its mind, and how good its odds have been                             |
 
 `contractPath` in `apps/web/app/trading/contracts.ts` makes the address, such as
@@ -1051,7 +1053,6 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `DATABASE_POOL_SIZE`, `KTRADER_*`                     | web      | Our own server in place of Vercel (`docs/web-on-aws.md`)            |
 | `BOT_SHIFT_MINUTES`                                   | bot      | A process that hands over after this long (`docs/bot.md`)           |
 | `BOT_JOURNAL_DIR`                                     | bot      | The journal on the server's own disk (`docs/bot-on-aws.md`)         |
-| `BOT_PAPER_BID_*`                                     | bot      | The paper bids, a program of its own (`docs/paper-bid.md`)          |
 | `BOT_PLACE`                                           | bot      | Set by the server's unit only, never by hand (`docs/bot-on-aws.md`) |
 
 Every one is optional but `OWNER_ACCESS_KEY` on a production build: without it

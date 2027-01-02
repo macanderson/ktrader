@@ -81,14 +81,11 @@ const MOST_LINES = 40
 /** Enough in `bot_status` to see who started, stopped or changed a bot last. `bot_history` has the others. */
 const NEWEST_COMMANDS = 5
 
-const sourcesOf = ({ tools, viewer }: Context) => ({
-  sample: null,
-  now: tools.now(),
-  viewer,
-  caller: "agent" as const,
-  store: tools.store,
-  openDb: tools.openDb,
-})
+const sourcesOf = async ({ tools, viewer }: Context) => {
+  const { store, openDb } = (await tools.signals()) ?? tools
+  const caller = "agent" as const
+  return { sample: null, now: tools.now(), viewer, caller, store, openDb }
+}
 
 const DEFAULTS_NOTE = `A setting that is not listed has its default: the watch aims at one false alarm a year, and sends no mail when a sign is only in doubt.`
 
@@ -149,7 +146,7 @@ export const recordReaders: Pick<
     const choice = askedContracts(asked)
     if (!choice.ok) return choice
     const { data, held, problems, older, ts, from } = await readJournal(
-      sourcesOf(context),
+      await sourcesOf(context),
       { show, before, most, choice: choice.value }
     )
     const entries = data?.entries ?? []
@@ -185,7 +182,7 @@ export const recordReaders: Pick<
 
   async lab_read(_, context) {
     const { scores, weights, held, problems } = await readLab(
-      sourcesOf(context)
+      await sourcesOf(context)
     )
     return yes({
       scores,

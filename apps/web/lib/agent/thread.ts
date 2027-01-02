@@ -14,12 +14,16 @@ import {
   type Place,
   type Said,
   type ToolStep,
+  type Transcript,
 } from "./conversation"
 import type { Picked } from "./provider"
 import type { QueueShown } from "./queue"
+import type { BranchPoint } from "./sessions"
 
 export type Item =
-  | { kind: "user" | "event" | "problem"; text: string }
+  /** `turn` is the id of the message. One from before the server kept conversations has none. */
+  | { kind: "user"; text: string; turn?: string }
+  | { kind: "event" | "problem" | "question"; text: string }
   | { kind: "agent"; text: string; thinking?: string }
   | ({ kind: "tool" } & ToolStep)
   | { kind: "chart"; chart: Chart }
@@ -44,6 +48,10 @@ export interface Thread {
   outbox?: Pending[]
   /** Nobody chose this one: the page shows the newest conversation of the account in its place. */
   isFresh?: boolean
+  /** The conversation that it was branched from. */
+  from?: NonNullable<Transcript["from"]>
+  /** How many older messages the server has that are not here. */
+  earlier?: number
 }
 
 export interface Pending {
@@ -56,7 +64,10 @@ export interface Pending {
   when?: "queued" | "now"
 }
 
-/** An answer runs, or a message is on its way. */
+/** A message is on its way. Until it has arrived, this page is the only one that knows of it. */
+export const isSending = ({ pending, outbox = [] }: Thread): boolean =>
+  [pending, ...outbox].some((one) => one && one.problem === undefined)
+/** An answer runs, or the message that begins one is on its way. */
 export const isAnswering = ({ running, pending }: Thread): boolean =>
   running !== undefined ||
   (pending !== undefined && pending.problem === undefined)
@@ -114,6 +125,7 @@ export function receive(thread: Thread, sent: ChatSent): Thread {
         id: sent.id,
         items: sent.before.map(({ role, text }) => ({ kind: role, text })),
         place: START,
+        ...(sent.from && { from: sent.from }),
         ...(thread.picked && { picked: thread.picked }),
         ...(thread.id === sent.id && {
           ...(thread.pending && { pending: thread.pending }),
@@ -124,7 +136,7 @@ export function receive(thread: Thread, sent: ChatSent): Thread {
       return withQueue(thread, sent)
     case "asked": {
       const { queue, ...rest } = withoutSent(
-        ask(thread, sent.text),
+        ask(thread, sent.text, sent.id),
         (id) => id === sent.id
       )
       return {
@@ -192,12 +204,16 @@ export function receive(thread: Thread, sent: ChatSent): Thread {
       return add(thread, { kind: "chart", chart: sent.chart })
     case "approval":
       return withCard(thread, sent.approval)
+    case "question":
+      return add(thread, { kind: "question", text: sent.text })
     case "end": {
       const { ok, text, costUsd, models, isStopped } = sent
       const { running: _, ...over } = thread
       const kept = finished(over)
       const last = kept.items.at(-1)
-      const isSaid = last?.kind === "agent" && last.text.trim() === text.trim()
+      const isSaid =
+        (last?.kind === "agent" || last?.kind === "question") &&
+        last.text.trim() === text.trim()
       return add(
         kept,
         ...(ok
@@ -212,6 +228,9 @@ export function receive(thread: Thread, sent: ChatSent): Thread {
           : [])
       )
     }
+    // A server that is newer than this page sent it. The page goes on without.
+    default:
+      return thread
   }
 }
 
@@ -249,8 +268,8 @@ export const finished = (thread: Thread): Thread => ({
   }),
 })
 
-export const ask = (thread: Thread, text: string): Thread =>
-  add(finished(thread), { kind: "user", text })
+export const ask = (thread: Thread, text: string, turn?: string): Thread =>
+  add(finished(thread), { kind: "user", text, ...(turn && { turn }) })
 
 /**
  * One thing that the server sent for a place. What this copy already has changes nothing, so two
@@ -269,10 +288,15 @@ export function arrive(
 }
 
 /** What was said so far, for the next message. The oldest words go first when it gets long. */
-export const historyOf = ({ items }: Thread): Said[] =>
+export const historyOf = (
+  { items }: Pick<Thread, "items">,
+  most = MOST_SAID
+): Said[] =>
   items
     .flatMap((item): Said[] => {
       switch (item.kind) {
+        case "question":
+          return [{ role: "agent", text: item.text.slice(0, LONGEST_SAID) }]
         case "user":
         case "agent":
         case "event":
@@ -310,20 +334,88 @@ export const historyOf = ({ items }: Thread): Said[] =>
           return []
       }
     })
-    .slice(-MOST_SAID)
+    .slice(-most)
+
+/**
+ * A conversation that was opened from the list. What a model or a tool said is shown again, and
+ * nothing runs again.
+ */
+export function threadOf({
+  id,
+  before,
+  turns,
+  from,
+  earlier,
+  place,
+}: Transcript): Thread {
+  let thread = receive({ id, items: [] }, { type: "chat", id, before })
+  for (const { id: turn, message, events } of turns) {
+    thread = receive(thread, { type: "asked", id: turn, text: message })
+    for (const event of events) thread = receive(thread, event)
+  }
+  return {
+    ...thread,
+    place,
+    ...(from && { from }),
+    ...(earlier > 0 && { earlier }),
+  }
+}
+
+/** An answer that is over: what can be copied, and where a branch from it ends. */
+export interface WholeAnswer {
+  text: string
+  after: BranchPoint
+}
+
+/** The whole answers, each by the place of its last words in `items`. */
+export function answersOf({
+  items,
+}: Pick<Thread, "items">): Map<number, WholeAnswer> {
+  const answers = new Map<number, WholeAnswer>()
+  let turn: string | undefined
+  let words: string[] = []
+  let at = -1
+  let said = 0
+  /** How much had been said when the last words of the answer were. */
+  let saidThen = 0
+  const close = (): void => {
+    if (at !== -1)
+      answers.set(at, {
+        text: words.join("\n\n"),
+        after: turn === undefined ? { said: saidThen } : { turn },
+      })
+    words = []
+    at = -1
+  }
+  items.forEach((item, index) => {
+    if (item.kind === "user") {
+      close()
+      turn = item.turn
+    }
+    // The same count as `historyOf`, which is how the server got what was said before.
+    if (historyOf({ items: [item] }).length === 0) return
+    said += 1
+    if (item.kind !== "agent" && item.kind !== "question") return
+    words.push(item.text.trim())
+    at = index
+    saidThen = said
+  })
+  close()
+  return answers
+}
 
 /** What was stored, or null when it is not a conversation of this version. */
 export function parseThread(text: string | null): Thread | null {
   if (text === null) return null
   try {
-    const saved = JSON.parse(text) as Partial<Thread>
-    const { id, items, picked, place, running, pending, isFresh } = saved
-    const { queue, outbox } = saved
+    const thread = JSON.parse(text) as Partial<Thread>
+    const { id, items, picked, place, running, pending } = thread
+    const { queue, outbox, isFresh, from, earlier } = thread
     if (typeof id !== "string" || id === "" || !Array.isArray(items))
       return null
     const read =
       place && parsePlace(`${String(place.turn)}.${String(place.parts)}`)
-    const thread: Thread = {
+    const kept: Thread = {
       id,
       items,
       ...(picked && { picked }),
@@ -333,9 +425,11 @@ export function parseThread(text: string | null): Thread | null {
       ...(queue && Array.isArray(queue.items) && { queue }),
       ...(Array.isArray(outbox) && { outbox }),
       ...(isFresh && { isFresh }),
+      ...(from && { from }),
+      ...(earlier && { earlier }),
     }
     // What still runs on the server is not over.
-    return thread.running === undefined ? finished(thread) : thread
+    return kept.running === undefined ? finished(kept) : kept
   } catch {
     return null
   }

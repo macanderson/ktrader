@@ -14,6 +14,7 @@ import {
 } from "../../lib/agent/queue"
 
 import type { Answer, Chat, ChatTurn } from "./chats"
+import { endingOf } from "./session-status"
 
 /** Nobody expects that a change they asked for earlier than this is made now. */
 export const RESUME_WITHIN_MS = 10 * 60_000
@@ -88,6 +89,8 @@ export function heldAfter(chat: Chat, last: Answer, now: number): Chat {
   if (!first || held !== null) return chat
   if (last.state === "failed" && !first.isNow)
     return withQueue(chat, { held: "failed" })
+  if (endingOf(last).status === "waiting" && !first.isNow)
+    return withQueue(chat, { held: "asked" })
   const isLate =
     !first.isOpen &&
     Math.max(last.aliveTs, first.askedTs) < now - RESUME_WITHIN_MS
@@ -122,8 +125,9 @@ export function withMessage(
     // The next one is about to go out by itself, so this one comes after it.
     if (when === undefined && isDue(queue)) return atTheEnd()
     const next = { ...chat, turns: [...chat.turns, turnOf(item, now)] }
-    // With nothing left to hold, the next queue is a new one.
-    return queue.held !== null && queue.items.length === 0
+    // With nothing left to hold, the next queue is a new one. And this is the reply to what was asked.
+    return queue.held === "asked" ||
+      (queue.held !== null && queue.items.length === 0)
       ? withQueue(next, { held: null })
       : next
   }

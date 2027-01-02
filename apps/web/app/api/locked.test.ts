@@ -23,6 +23,11 @@ import {
   OTHER_MADE_UP_KEY,
 } from "../../lib/owner/testing"
 
+import { GET as getSessionOf } from "./agent/sessions/[id]/route"
+import {
+  GET as getSessions,
+  POST as postSessions,
+} from "./agent/sessions/route"
 import {
   GET as getAgentSettings,
   POST as postAgentSettings,
@@ -63,6 +68,7 @@ import { GET as getStatement } from "./reports/statement/route"
 import { GET as getSession } from "./session/route"
 import { GET as getSettings, POST as postSettings } from "./settings/route"
 import { GET as getStart } from "./start/route"
+import { POST as postGapScan } from "./gap-scan/route"
 import { POST as postDeleteStrategy } from "./strategies/delete/route"
 import { POST as postRestoreStrategy } from "./strategies/restore/route"
 import { GET as getResults } from "./strategies/results/route"
@@ -212,6 +218,10 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
       ),
   ],
   [
+    "POST /api/gap-scan",
+    () => postGapScan(post("/api/gap-scan", { isOn: true }, SAME_SITE)),
+  ],
+  [
     "POST /api/strategies/restore",
     () =>
       postRestoreStrategy(
@@ -219,6 +229,18 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
       ),
   ],
   ["GET /api/trading", () => getTrading(get("/api/trading"))],
+  ["GET /api/agent/sessions", () => getSessions(get("/api/agent/sessions"))],
+  [
+    "POST /api/agent/sessions",
+    () => postSessions(post("/api/agent/sessions", {}, SAME_SITE)),
+  ],
+  [
+    "GET /api/agent/sessions/[id]",
+    () =>
+      getSessionOf(get("/api/agent/sessions/abc"), {
+        params: Promise.resolve({ id: "abc" }),
+      }),
+  ],
   ["GET /api/agent/settings", () => getAgentSettings()],
   [
     "POST /api/agent/settings",

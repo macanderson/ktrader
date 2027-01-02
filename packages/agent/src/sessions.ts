@@ -46,6 +46,11 @@ export interface CodingSession {
   /** False once an answer came without its cost: `costUsd` then holds a cautious price for it. */
   isCostReported: boolean
   pull: CodingPull | null
+  /**
+   * What only the owner can decide. The session sets it with `coding-session ask`, and the next message to it
+   * clears it. It rests then, so its state says `done`. Missing from a server before 2 January 2027.
+   */
+  question?: string | null
 }
 
 export interface CodingEntry {
@@ -60,6 +65,15 @@ export interface CodingRead {
   entries: CodingEntry[]
   /** Give this as `after` to get only what is newer. */
   next: number
+  /** How many entries come before these. Give it as `before` to get them. Missing from a server before 2 January 2027. */
+  from?: number
+}
+
+/** The end of a log that has no end: the last entries, or those before some that are known. */
+export interface CodingTail {
+  last: number
+  /** `from` of the answer before. Left out: from the newest entry on. */
+  before?: number | undefined
 }
 
 export interface CodingAsked {
@@ -80,10 +94,13 @@ export interface CodingList {
 
 export interface CodingServer {
   list(): Promise<CodingList>
-  read(id: string, after: number): Promise<CodingRead>
+  /** With `tail`, `after` does not count. An older server does not know it and answers what comes after `after`. */
+  read(id: string, after: number, tail?: CodingTail): Promise<CodingRead>
   start(asked: CodingAsked): Promise<CodingSession>
   send(id: string, text: string): Promise<CodingSession>
   stop(id: string): Promise<CodingSession>
+  /** Stops it and forgets it, with its checkout. Its branch and its pull request stay. An older server answers 404. */
+  remove(id: string): Promise<unknown>
 }
 
 const ANSWER_MS = 20_000
@@ -123,10 +140,16 @@ export function connectCoding({
   const at = (id: string): string => `/${encodeURIComponent(id)}`
   return {
     list: () => call(""),
-    read: (id, after) => call(`${at(id)}?after=${after}`),
+    read: (id, after, tail) =>
+      call(
+        `${at(id)}?after=${after}${tail ? `&last=${tail.last}` : ""}${
+          tail?.before === undefined ? "" : `&before=${tail.before}`
+        }`
+      ),
     start: (asked) => call("", asked),
     send: (id, text) => call(`${at(id)}/messages`, { text }),
     stop: (id) => call(`${at(id)}/stop`, {}),
+    remove: (id) => call(`${at(id)}/remove`, {}),
   }
 }
 

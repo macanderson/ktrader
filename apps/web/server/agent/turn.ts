@@ -75,16 +75,45 @@ export interface CallBook {
 const LOOK_FIRST =
   "It may or may not have happened: look before you ask for it again."
 
+/**
+ * The one way in which a conversation gets to wait for the owner (`session-status.ts`). Only the
+ * agent in the app has it: nobody reads the question of a program.
+ */
+const ASK_OWNER = "ask_owner"
+const LONGEST_QUESTION = 2_000
+
+const ASKING: Tool = {
+  name: ASK_OWNER,
+  description:
+    "Shows the owner a question and marks this conversation as waiting for the answer. Only for what you cannot go on without. Call it last, and end your answer after it in one sentence without asking again.",
+  input: {
+    type: "object",
+    properties: {
+      question: {
+        type: "string",
+        minLength: 1,
+        maxLength: LONGEST_QUESTION,
+        description: "The whole question, with the choices there are.",
+      },
+    },
+    required: ["question"],
+    additionalProperties: false,
+  },
+  readOnly: true,
+}
+
 /** What the agent of this tenant may use. `invoke` refuses it all the others. */
-const toolsOf = (viewer: Viewer): readonly Tool[] =>
-  listFor({ viewer, via: "app" }).map(
+const toolsOf = (viewer: Viewer): readonly Tool[] => [
+  ...listFor({ viewer, via: "app" }).map(
     ({ name, description, input, effect }) => ({
       name,
       description,
       input,
       readOnly: effect === "read",
     })
-  )
+  ),
+  ASKING,
+]
 
 const reported = (text: string): string => `[ktrader: ${text}]`
 
@@ -130,12 +159,36 @@ export async function answerMessage(
     conversation: asked.conversation,
   } as const
 
+  let question: string | null = null
+  /** A model often says nothing more after a question, which is no answer to Stella. Here it is the end. */
+  const unlessAsked = <E extends { ok: boolean; text: string }>(end: E): E =>
+    end.ok || question === null || signal.aborted
+      ? end
+      : { ...end, ok: true, text: question }
+
+  function askOwner(input: unknown): ToolAnswer {
+    const asks = (input ?? {}) as { question?: unknown }
+    const text =
+      typeof asks.question === "string"
+        ? asks.question.trim().slice(0, LONGEST_QUESTION)
+        : ""
+    if (text === "") return { ok: false, text: "question: Write the question." }
+    question = text
+    send({ type: "question", text })
+    return {
+      ok: true,
+      text: "The owner sees it. End your answer now with one short sentence.",
+    }
+  }
+
   async function callTool(
     name: string,
     input: unknown,
     over: AbortSignal,
     id: string
   ): Promise<ToolAnswer> {
+    // It reads and changes nothing, so the book has no use for it.
+    if (name === ASK_OWNER) return askOwner(input)
     const refused = await book.begin({
       id,
       name,
@@ -191,54 +244,63 @@ export async function answerMessage(
     isCapabilityName(name) ? CAPABILITIES[name].title : name
   const time = `It is ${NEW_YORK.format(context.tools.now())} in New York.`
   try {
-    const end = await runTurn({
-      stella,
-      askers,
-      messages: [
-        { role: "system", content: PROMPT },
-        ...asked.history.map(messageOf),
-        {
-          role: "user",
-          content: `${asked.message}\n\n${reported(time)}${soFar === null ? "" : `\n\n${reported(soFar)}`}`,
-        },
-      ],
-      tools: toolsOf(context.viewer),
-      callTool,
-      emit(event) {
-        if (event.type === "tool") {
-          const { id, name, state } = event
-          const step = { type: "tool", id, title: titles(name), state } as const
-          const now = context.tools.now()
-          if (event.state === "started") {
-            began.set(id, now)
-            const isChange =
-              isCapabilityName(name) && CAPABILITIES[name].effect !== "read"
-            const { json } = shownOf(event.input, room.letters)
-            room.take(json)
+    const end = unlessAsked(
+      await runTurn({
+        stella,
+        askers,
+        messages: [
+          { role: "system", content: PROMPT },
+          ...asked.history.map(messageOf),
+          {
+            role: "user",
+            content: `${asked.message}\n\n${reported(time)}${soFar === null ? "" : `\n\n${reported(soFar)}`}`,
+          },
+        ],
+        tools: toolsOf(context.viewer),
+        callTool,
+        emit(event) {
+          if (event.type === "tool") {
+            const { id, name, state } = event
+            // The question itself is shown.
+            if (name === ASK_OWNER) return
+            const step = {
+              type: "tool",
+              id,
+              title: titles(name),
+              state,
+            } as const
+            const now = context.tools.now()
+            if (event.state === "started") {
+              began.set(id, now)
+              const isChange =
+                isCapabilityName(name) && CAPABILITIES[name].effect !== "read"
+              const { json } = shownOf(event.input, room.letters)
+              room.take(json)
+              send({
+                ...step,
+                input: json,
+                ...(isChange && { isChange }),
+              })
+              return
+            }
+            const { text, shown = shownOf(text, room.letters).json } =
+              event.answer
+            room.take(shown)
             send({
               ...step,
-              input: json,
-              ...(isChange && { isChange }),
+              ...(unknown.has(id) && { state: "unknown" }),
+              output: shown,
+              ...(cut.has(shown) && { isCut: true }),
+              ms: now - (began.get(id) ?? now),
             })
-            return
-          }
-          const { text, shown = shownOf(text, room.letters).json } =
-            event.answer
-          room.take(shown)
-          send({
-            ...step,
-            ...(unknown.has(id) && { state: "unknown" }),
-            output: shown,
-            ...(cut.has(shown) && { isCut: true }),
-            ms: now - (began.get(id) ?? now),
-          })
-        } else if (event.type === "thinking") thoughts.add(event.text)
-        else send(event)
-      },
-      showsThinking: true,
-      signal,
-      purse,
-    })
+          } else if (event.type === "thinking") thoughts.add(event.text)
+          else send(event)
+        },
+        showsThinking: true,
+        signal,
+        purse,
+      })
+    )
     const { ok, costUsd, models } = end
     console.log(JSON.stringify({ event: "agent_turn", ok, costUsd, models }))
     send({ type: "end", ...end })
@@ -247,13 +309,15 @@ export async function answerMessage(
     logError("answering a message to the agent", error)
     send({
       type: "end",
-      ok: false,
-      text:
-        error instanceof StellaError || error instanceof ModelError
-          ? error.message
-          : "K Agent stopped in the middle. What it did until then is above.",
-      costUsd: 0,
-      models: [],
+      ...unlessAsked({
+        ok: false,
+        text:
+          error instanceof StellaError || error instanceof ModelError
+            ? error.message
+            : "K Agent stopped in the middle. What it did until then is above.",
+        costUsd: 0,
+        models: [],
+      }),
     })
   }
 }
