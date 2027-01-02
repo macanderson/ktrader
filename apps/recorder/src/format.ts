@@ -61,7 +61,7 @@ interface Stamped {
   seenTs: number
   /**
    * The microseconds after `seenTs`, 0 to 999: it arrived at `seenTs * 1000 + seenUs`. Only on
-   * lines that came from outside. Missing in files from before 2 January 2027, and where the
+   * lines that came from outside. Missing in files of an older recorder, and where the
    * clock could not be read that finely.
    */
   seenUs?: number

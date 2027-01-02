@@ -162,9 +162,11 @@ the recorder, once a minute, and within a second after somebody set the clock.
   longer holds. One below 1 ms is noticed some seconds later, and one below 0.05 ms not at all.
   Times on both sides of a step do not compare. `seenTs` itself never goes
   back: after a step back it stands still until the clock has caught up.
-- **No `clock` line in a file** means that nobody asked: files from before 2 January 2027 and
-  those that were joined from shifts on Vercel. Their error is unknown, and no number may be
-  filled in. The same for `seenUs`, `tsUs` and `tradeTs`.
+- **No `clock` line in a file** means that nobody asked: a file of an older recorder, or one
+  that was joined from shifts on Vercel. Nothing in it says the error, and no guess may be
+  filled in. Only chronyd's own log of that machine was measured at the time
+  (`/var/log/chrony/tracking.log`, one line for each look at its source, deleted after a
+  week). `seenUs`, `tsUs` and `tradeTs` are missing in older files too.
 - **Programs on the same server** use the same clock. So the lines hold for the times of the
   trading process too when it runs there: take the line with the nearest `wallUs` of any stream.
 - The manifest has the worst of each hour: `stats.clock`.
