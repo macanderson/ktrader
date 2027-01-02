@@ -170,9 +170,19 @@ export const wordsOf = (page: Page): Promise<string> =>
  * end. An animation that repeats for ever has no end and is not waited for.
  *
  * After a click on a link, Next sends the title of the new page after its content. The
- * checker would find a page without a title in between, so this waits for one.
+ * checker would find a page without a title in between, so this waits for one. A page
+ * that reads itself again loses its title for a moment too, and that can begin while the
+ * checker looks: then this waits for the title and looks a second time. A page that never
+ * gets one fails at that wait.
  */
 export async function accessibilityProblems(page: Page): Promise<string[]> {
+  const found = await lookOnce(page)
+  return found.some((each) => each.startsWith("document-title "))
+    ? lookOnce(page)
+    : found
+}
+
+async function lookOnce(page: Page): Promise<string[]> {
   await expect(page).toHaveTitle(/\S/)
   const still = await page.evaluateHandle(async () => {
     const sheet = new CSSStyleSheet()
