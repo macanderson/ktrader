@@ -472,13 +472,14 @@ func (l *loader) start(ctx context.Context) error {
 	if err := l.ensure(ctx); err != nil {
 		return err
 	}
-	if err := l.recover(ctx); err != nil {
-		return err
-	}
+	// Hidden first: `recover` can be refused, and what has to be shut stays shut meanwhile.
 	if err := l.recall(ctx); err != nil {
 		return err
 	}
 	if err := l.hide(ctx, l.sources...); err != nil {
+		return err
+	}
+	if err := l.recover(ctx); err != nil {
 		return err
 	}
 	// Every file that began has ended now, so the notes about them can go.

@@ -153,7 +153,7 @@ func TestANewLineOfTheListHidesItsRowsAtOnce(t *testing.T) {
 	old := w.seal
 	path := listFile(t, "series\tfrom\topens_when\tsource\nKXSHUT\t2030-01-01T00:07:30Z\twhen\twho\nKXMADE*\t2029-12-31T00:00:00Z\twhen\twho\n")
 	// A loader that runs, which dies before it sorts a file again.
-	again := func(statement string) bool { return strings.Contains(statement, "'began'") }
+	again := func(statement string) bool { return strings.HasPrefix(statement, "INSERT INTO lake_load.began") }
 	l := w.loader()
 	if err := l.start(context.Background()); err != nil {
 		t.Fatal(explain(err))
@@ -240,5 +240,170 @@ func TestWhichVersionsOfAFileAreHidden(t *testing.T) {
 		if got := l.shutsMore(f, c.version); got != c.want {
 			t.Errorf("%s: hidden %v, wanted %v", name, got, c.want)
 		}
+	}
+}
+
+// refusing gives a loader that started, and whose statements that begin so are refused `times` times after that.
+func (w *world) refusing(l *loader, begins string, times int) (left func() int) {
+	l.db.before = func(statement string) error {
+		if times > 0 && strings.HasPrefix(statement, begins) {
+			times--
+			return &refused{status: 500, text: "made up", id: "made-up"}
+		}
+		return nil
+	}
+	return func() int { return times }
+}
+
+const everySeries = "series\tfrom\topens_when\tsource\nKXSHUT\t2030-01-01T00:07:30Z\twhen\twho\n"
+
+// A file that was sorted again can be read, also when the one DELETE that says so was refused at first.
+func TestASortedFileIsReadAfterARefusedDelete(t *testing.T) {
+	for name, next := range map[string]func(w *world, l *loader) *loader{
+		"the same loader goes on": func(_ *world, l *loader) *loader { return l },
+		"another one starts": func(w *world, _ *loader) *loader {
+			l := w.loader()
+			if err := l.start(context.Background()); err != nil {
+				w.t.Fatal(explain(err))
+			}
+			return l
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t)
+			w.only = []string{"tape", "poly"}
+			w.clock = w.set.since.AddDate(0, 0, 4).Add(10 * time.Minute)
+			w.put("a", "trades", 10, madeUp(t, "trades", 10, 0))
+			w.putIn("poly", matchStream, 0, twinned(0, ofOpen, "KXMADEUP-30JAN01-T1", "same"))
+			w.putIn("poly", "poly-00", 10, []string{quoteOf(10, 0, ofOpen)})
+			w.load()
+			w.opens()
+			given := func() string {
+				return w.reads("judge", "SELECT (SELECT count() FROM lake.trades), (SELECT count() FROM lake.poly_quotes)")
+			}
+			all := given()
+			// A line that shuts none of these rows, which nobody knows before they are sorted again.
+			w.seal = append(slices.Clone(w.seal), sealLine{series: "KXNOBODY", from: w.set.since})
+			l := w.loader()
+			if err := l.start(context.Background()); err != nil {
+				t.Fatal(explain(err))
+			}
+			if got := given(); got != "0\t0" {
+				t.Fatalf("judge gets %q of files that wait to be sorted again", got)
+			}
+			left := w.refusing(l, "DELETE FROM lake_load.unsorted", 3)
+			for range 20 {
+				if _, err := l.round(context.Background()); err != nil && !errors.As(err, new(*refused)) {
+					t.Fatal(explain(err))
+				}
+				if left() == 0 {
+					break
+				}
+			}
+			if left() != 0 {
+				t.Fatal("the loader never took a file out of lake_load.unsorted")
+			}
+			l = next(w, l)
+			for range 6 {
+				w.clock = w.clock.Add(16 * time.Minute)
+				if _, err := l.round(context.Background()); err != nil {
+					t.Fatal(explain(err))
+				}
+			}
+			if got := given(); got != all {
+				t.Errorf("judge gets %q after every file was sorted again, wanted %q", got, all)
+			}
+			if got := w.number("SELECT count() FROM lake_load.unsorted"); got != 0 {
+				t.Errorf("%d files are hidden for good", got)
+			}
+		})
+	}
+}
+
+// Rows that a new line shuts are read by nobody while their file is half taken out, or about to be: whichever
+// step is refused, whatever the list gets meanwhile, and also for a loader that starts then.
+func TestAFileThatIsHalfTakenOutStaysHidden(t *testing.T) {
+	for _, begins := range []string{"DELETE FROM lake.`loaded_fast`", "DELETE FROM lake.`trades_fast`", "CREATE OR REPLACE TABLE lake_w0.gone"} {
+		t.Run(begins, func(t *testing.T) {
+			w := newWorld(t)
+			w.clock = w.set.since.AddDate(0, 0, 4).Add(10 * time.Minute)
+			w.put("a", "trades", 10, madeUp(t, "trades", 10, 0))
+			w.load()
+			w.opens()
+			given := func(when string) {
+				t.Helper()
+				for _, table := range []string{"trades", "trades_fast", "trades_older"} {
+					if got := w.reads("judge", "SELECT count() FROM lake."+table); got != "0" {
+						t.Errorf("%s judge reads %s rows of %s that the list keeps shut", when, got, table)
+					}
+				}
+			}
+			l := w.loader()
+			if err := l.start(context.Background()); err != nil {
+				t.Fatal(explain(err))
+			}
+			shut := everySeries + "KXMADE*\t2029-12-31T00:00:00Z\twhen\twho\n"
+			l.sealFile = listFile(t, shut)
+			left := w.refusing(l, begins, 1000)
+			turn := func(when string) {
+				t.Helper()
+				for range 8 {
+					if _, err := l.round(context.Background()); err != nil && !errors.As(err, new(*refused)) {
+						t.Fatal(explain(err))
+					}
+					given(when)
+				}
+			}
+			turn("after the refusal")
+			if left() == 1000 {
+				t.Fatal("the loader never came to the statement that is refused")
+			}
+			// One more line, of another series.
+			l.sealFile = listFile(t, shut+"KXZ\t2029-12-31T00:00:00Z\twhen\twho\n")
+			turn("after one more line")
+			var err error
+			if w.seal, err = readSeal(l.sealFile); err != nil {
+				t.Fatal(err)
+			}
+			l = w.loader()
+			w.refusing(l, begins, 1000)
+			if err := l.start(context.Background()); err != nil && !errors.As(err, new(*refused)) {
+				t.Fatal(explain(err))
+			}
+			given("after another start")
+			w.load()
+			given("after it was sorted")
+			if got := w.number("SELECT count() FROM lake_load.unsorted"); got != 0 {
+				t.Errorf("%d files are hidden after every file was sorted again", got)
+			}
+			if got := w.number("SELECT count() FROM lake_sealed.trades"); got == 0 {
+				t.Error("the rows are not where the shut ones lie")
+			}
+		})
+	}
+}
+
+// A file that never was hidden and failed on its way in: what it left is sorted by the list of before.
+func TestWhatAHalfLoadedFileLeftIsHiddenByANewLine(t *testing.T) {
+	w := newWorld(t)
+	w.clock = w.set.since.AddDate(0, 0, 4).Add(10 * time.Minute)
+	w.load()
+	w.opens()
+	l := w.loader()
+	if err := l.start(context.Background()); err != nil {
+		t.Fatal(explain(err))
+	}
+	w.put("a", "trades", 10, madeUp(t, "trades", 10, 0))
+	stopAfter{l, func(statement string) bool { return strings.HasPrefix(statement, "INSERT INTO lake.loaded_fast") }}.round(t)
+	if got := w.reads("judge", "SELECT count() FROM lake.trades"); got == "0" {
+		t.Fatal("the file left no row, so this test shows nothing")
+	}
+	l.sealFile = listFile(t, everySeries+"KXMADE*\t2029-12-31T00:00:00Z\twhen\twho\n")
+	w.refusing(l, "DELETE FROM lake.`loaded_fast`", 1000)
+	if _, err := l.round(context.Background()); err == nil {
+		t.Fatal("a round that could not take the rows away passed")
+	}
+	if got := w.reads("judge", "SELECT count() FROM lake.trades"); got != "0" {
+		t.Errorf("judge reads %s rows of a half loaded file that the list keeps shut", got)
 	}
 }

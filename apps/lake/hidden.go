@@ -7,7 +7,10 @@
 //     and `judge`, in the fast tables and in the bucket (door/door.sql);
 //   - the loader works out which files those are at each start, as soon as it reads another list, and after the
 //     match list changed, before it loads anything else (`hide`);
-//   - a file is taken out of the table once its row in `loaded` is written again (`show`).
+//   - a file is taken out of the table once its row in `loaded` is written again (`show`), or once none of its
+//     rows is left. Where that was refused, `recover` (load.go) does it in the next round;
+//   - a file that began and has no row in `loaded` may have rows anywhere, sorted by the list of before. It is
+//     hidden too, until `recover` has taken them away.
 //
 // Only what shuts more hides a file. When a line leaves the list, or a twin turns out to be open, the rows lie
 // shut until the file is converted, and nothing has to be hidden meanwhile. To tell the two apart the loader notes
@@ -102,7 +105,10 @@ WHERE (if(known.id = '', toInt64(%[2]d), known.shut_from) AS now) != named.shut_
 // hide brings `lake_load.unsorted` up to date for the files of the given sources: all of them at a start, which
 // also takes the empty name away.
 func (l *loader) hide(ctx context.Context, sources ...*source) error {
-	want := map[string]bool{}
+	want, began := map[string]bool{}, map[string]bool{}
+	if err := l.keys(ctx, beganSQL, began); err != nil {
+		return err
+	}
 	for _, s := range sources {
 		if !s.named() {
 			continue
@@ -122,7 +128,9 @@ func (l *loader) hide(ctx context.Context, sources ...*source) error {
 				}
 			}
 		}
+		whole := map[string]bool{}
 		for _, row := range loaded {
+			whole[row.Key] = true
 			f, isFile := s.parse(row.Key)
 			if !isFile || len(touching(l.seal, f)) == 0 {
 				continue
@@ -130,6 +138,11 @@ func (l *loader) hide(ctx context.Context, sources ...*source) error {
 			lost := s.twins() && !noted[row.Key] && !strings.HasSuffix(row.Version, "."+noList) && !strings.HasSuffix(row.Version, "."+noTwins)
 			if l.shutsMore(f, row.Version) || turned[row.Key] || lost {
 				want[row.Key] = true
+			}
+		}
+		for key := range began {
+			if f, isFile := s.parse(key); isFile && !whole[key] && len(touching(l.seal, f)) > 0 {
+				want[key] = true
 			}
 		}
 	}
@@ -170,7 +183,7 @@ func (l *loader) hide(ctx context.Context, sources ...*source) error {
 	return nil
 }
 
-// show lets everybody read a file again that was just sorted.
+// show lets everybody read a file again that was just sorted, or that has no row any more.
 func (l *loader) show(ctx context.Context, f rawFile) error {
 	l.mu.Lock()
 	hidden := l.hidden[f.key]

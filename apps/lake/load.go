@@ -147,12 +147,15 @@ func (l *loader) fileOf(key string) (rawFile, bool) {
 	return rawFile{}, false
 }
 
+// beganSQL is a SELECT of `src_key`: the files that began and did not end.
+const beganSQL = "SELECT src_key FROM lake_load.began GROUP BY src_key HAVING argMax(state, at) = 'began' ORDER BY src_key"
+
 // recover takes away what files left that began and did not end.
 func (l *loader) recover(ctx context.Context) error {
 	var began []struct {
 		Key string `json:"src_key"`
 	}
-	if err := l.db.rows(ctx, "", "SELECT src_key FROM lake_load.began GROUP BY src_key HAVING argMax(state, at) = 'began' ORDER BY src_key", &began); err != nil {
+	if err := l.db.rows(ctx, "", beganSQL, &began); err != nil {
 		return err
 	}
 	for _, one := range began {
@@ -160,16 +163,32 @@ func (l *loader) recover(ctx context.Context) error {
 		if !ok {
 			return fmt.Errorf("lake_load.began names %q, which is no raw file of any source: somebody has to look", one.Key)
 		}
-		var rows []struct {
-			Rows uint64 `json:"n"`
+		var loaded []struct {
+			Version string `json:"version"`
 		}
-		if err := l.db.rows(ctx, "", fmt.Sprintf("SELECT count() AS n FROM lake.loaded_fast WHERE _partition_id = %s AND src_key = %s", text(f.partition()), text(f.key)), &rows); err != nil {
+		if err := l.db.rows(ctx, "", fmt.Sprintf("SELECT version FROM lake.loaded_fast WHERE _partition_id = %s AND src_key = %s", text(f.partition()), text(f.key)), &loaded); err != nil {
 			return err
 		}
-		// With a row in `loaded` the file is whole: the loader died after step 8, or before step 2.
-		if rows[0].Rows == 0 {
+		// With a row in `loaded` the file is whole: the loader died or was refused after step 8, or before step 2.
+		// Only after step 8 it is sorted as it has to be today. Before step 2 it stays hidden if it was.
+		sorted := true
+		if len(loaded) == 0 {
 			log.Printf("%s began and did not end: its rows are taken away", f.key)
 			if err := l.clean(ctx, workDB(0), f); err != nil {
+				return err
+			}
+		} else {
+			var said map[string]string
+			if f.source.twins() {
+				var err error
+				if said, err = l.twinsOf(ctx, "src_key = "+text(f.key)); err != nil {
+					return err
+				}
+			}
+			sorted = loaded[0].Version == l.version(f, said)
+		}
+		if sorted {
+			if err := l.show(ctx, f); err != nil {
 				return err
 			}
 		}
