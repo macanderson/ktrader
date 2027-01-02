@@ -96,7 +96,7 @@ export const readOrderNamesEver = (
  * payment of those out of the fills and the market's result.
  *
  * A row's `fee_cost` is no charge of the settlement: it repeats the fees of the market's
- * fills (the same sum in all 393 markets of an account, 2 January 2027), so it is not read.
+ * fills (the same sum in every market of a real account, 2 January 2027), so it is not read.
  */
 export async function readSettlementsEver(
   rest: ReadOnlyRest,

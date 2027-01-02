@@ -63,8 +63,8 @@ export interface LedgerTransfer {
   amount: Micros
   /**
    * What the way of paying cost. A deposit arrives less its fee: with that, the cash of an
-   * account came out at zero at the same place day after day (119 deposits by card,
-   * 2 January 2027). No withdrawal with a fee was seen yet, so one is shown and not taken off.
+   * account came out at zero wherever the account was empty (deposits by card, 2 January
+   * 2027). No withdrawal with a fee was seen yet, so one is shown and not taken off.
    */
   fee: Micros
   /** The way of paying, or the reason of a credit. */
