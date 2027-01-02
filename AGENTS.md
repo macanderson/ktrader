@@ -69,6 +69,7 @@ customers' bots.
 | `packages/core`                 | The engine's math. Pure and deterministic: odds, fees, signals, flow, learning, rules, simulator, limits. `src/platform`: shared types, access, prices, profit share, allocation |
 | `packages/contracts`            | The registry and loader of contract types, with one sample contract type and one sample strategy                                                                                 |
 | `packages/capabilities`         | What the backend can do, one contract each, for the agent, MCP, the CLI and HTTP. The log of changes. `docs/agent.md`                                                            |
+| `packages/charts`               | Draws every chart of the agent: in a page, in an isolated report and on paper, with no library. `README.md` there says how to embed one                                          |
 | `packages/agent`                | One turn of the in-app agent: Stella, and the model of one provider                                                                                                              |
 | `packages/kalshi`               | Kalshi wire types and parsers, tickers, deep links, signing, REST and socket clients, order gateway                                                                              |
 | `packages/feeds`                | Exchange adapters, the index estimate, news and calendar sources                                                                                                                 |

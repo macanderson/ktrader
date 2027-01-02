@@ -272,6 +272,9 @@ test("has a chart that can be read, zoomed, thinned out and taken along", async 
   const band = figure.getByRole("button", { name: "Band, top" })
   await band.click()
   await expect(band).toHaveAttribute("aria-pressed", "false")
+  await plot.focus()
+  await page.keyboard.press("ArrowLeft")
+  await expect(figure.locator(".kc-tip")).toContainText("RSI, 14 bars")
   await expect(figure.locator(".kc-tip")).not.toContainText("Band, top")
 
   const reset = figure.getByRole("button", { name: "Show everything" })

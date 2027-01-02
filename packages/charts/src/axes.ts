@@ -184,7 +184,7 @@ export function axisMarks(
     if (!flipped)
       over.push({
         ...text(
-          `${level.label} ${onAxis(level.value, pane.unit, step / 10)}`,
+          `${level.label} ${onAxis(level.value, pane.unit, Number.isInteger(level.value) ? 1 : step / 10)}`,
           box.x + 4,
           at - box.y < 18 ? at + 13 : at - 5
         ),
