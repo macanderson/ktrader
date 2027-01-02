@@ -9,6 +9,8 @@ export const SOURCES = [
   "kalshi",
   /** The official index, as Kalshi relays it. */
   "cf-benchmarks",
+  /** The prices of currencies, metals, oil, yields and stock indexes, as Kalshi relays them. A right for Kalshi's own data does not cover them. */
+  "pyth",
   "kraken",
   "bitstamp",
 ] as const
