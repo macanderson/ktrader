@@ -7,6 +7,9 @@ import { ReportSkeleton, ReportView } from "@/components/library/report"
 
 type Props = PageProps<"/library/[id]">
 
+/** The build needs an address to make the frame of the page from. No report has this one. */
+export const generateStaticParams = () => [{ id: "a-report" }]
+
 /** Without the name of the report: whoever passes the address on shows nothing with it. */
 export const metadata: Metadata = { title: "Report" }
 
