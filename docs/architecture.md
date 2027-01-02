@@ -689,8 +689,8 @@ time and keeps nothing (`docs/reports.md`).
 
 The app is for one person: without a source right Kalshi's data may be shown to nobody but the account
 holder (`docs/platform.md`), and the Bot page gives commands to the owner's bot. So the app is locked
-with one secret, `OWNER_ACCESS_KEY`. It is a lock for one owner, not accounts
-for many people. There is no outside service and no table of users.
+with one secret, `OWNER_ACCESS_KEY`, which signs in the owner. A member has a session of another kind, and a tenant of
+their own: `docs/tenants.md`.
 
 **When it is locked.** `lockOf` in `apps/web/lib/owner/lock.ts` decides. The app
 is shut unless something says otherwise, and it does not have to recognise its
@@ -730,6 +730,8 @@ on `localhost`), `SameSite=Lax`, `Path=/`, 30 days. Its value is
 HMAC of a fixed label under the access key, so a new access key signs everybody
 out. Nothing is stored on the server. `POST /api/session/sign-out` ends the
 cookie. One session cannot be ended alone from elsewhere: only a new key does that, and it ends all of them.
+A member's session names them: `v2.<tenant>.<user>.<expiry>.<signature>`, signed under another label of the same key
+(`makeMemberSession`). Each request looks up whether that member still has an account.
 `GET /api/session` says whether the session still stands. The pure
 parts are in `apps/web/lib/owner/session.ts` and take the time as an argument.
 
@@ -766,13 +768,13 @@ export const GET = route({ feature: "live" }, async ({ viewer }) => ({
 // server/pages/readings.ts. The page: await connection(), then pageReading("news", null).
 news: reading(isNothing, async () => {
   const viewer = await requireViewerPage("live")
-  return viewer && readNews(getDocuments())
+  return viewer && readNews(storageOf(viewer).store)
 }),
 ```
 
 `apps/web/app/api/owner-check.test.ts` fails for a route or a file that reaches storage without
-asking. Some older ones ask only for the owner (`requireOwner`, `requireOwnerPage`): that test
-lists them, and a new one does not join them.
+asking. Some older ones ask without a feature (`requireOwner`, `requireUser`): that test
+lists them, and a new one does not join them. `app/api/tenants.test.ts` beside it asks each of them as two other people.
 
 **What needs no session:** the sign-in page, `/api/session` and
 `/api/session/sign-out`, Next's built files, the files listed in
@@ -797,15 +799,14 @@ afterwards (`apps/web/lib/owner/leave.ts`). When there is a lock, the account
 menu has "Sign out". Without JavaScript the menu cannot open, so a plain "Sign
 out" button stands in its place.
 
-`getViewer()` in `packages/db` is unchanged: it says who the owner is, for the
-jobs and the bot. The lock says whether the request at hand comes from them.
+`getViewer()` in `packages/db` says who the owner is, for the jobs and the bot. Who the request at hand comes from
+is for `app/owner.ts` to say, and their storage comes from `server/storage.ts`.
 
 ## Customers
 
-Everything in this document is for one owner. ktrader is becoming a paid product for many customers:
+Most of this document is about the owner's own account. ktrader is becoming a paid product for many customers:
 `docs/platform.md` has the design, the source rights and the launch gates that decide when a customer may see real data.
-Until then the seams for it are `getViewer()`, `can(viewer, feature)` and the `CredentialVault` in `packages/db/src/viewer.ts`:
-who is looking, what they may use and where their keys are is decided there and nowhere else.
+What belongs to whom, and how it is kept apart, is in `docs/tenants.md`.
 
 ## Screens and their frames
 

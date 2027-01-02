@@ -17,11 +17,12 @@ import {
   CAPABILITIES,
   isCapabilityName,
   isChange,
-  listAll,
 } from "@ktrader/capabilities/registry"
+import type { Viewer } from "@ktrader/db"
 
 import type { Context } from "../capabilities/handler"
 import { forModel, invoke } from "../capabilities/invoke"
+import { listFor } from "../capabilities/may-call"
 import { openVisit } from "../capabilities/web"
 import { logError } from "../log"
 import { toJson } from "../secrets"
@@ -72,14 +73,16 @@ export interface CallBook {
 const LOOK_FIRST =
   "It may or may not have happened: look before you ask for it again."
 
-const TOOLS: readonly Tool[] = listAll().map(
-  ({ name, description, input, effect }) => ({
-    name,
-    description,
-    input,
-    readOnly: effect === "read",
-  })
-)
+/** What the agent of this tenant may use. `invoke` refuses it all the others. */
+const toolsOf = (viewer: Viewer): readonly Tool[] =>
+  listFor({ viewer, via: "app" }).map(
+    ({ name, description, input, effect }) => ({
+      name,
+      description,
+      input,
+      readOnly: effect === "read",
+    })
+  )
 
 const reported = (text: string): string => `[ktrader: ${text}]`
 
@@ -174,7 +177,7 @@ export async function answerMessage(
           content: `${asked.message}\n\n${reported(time)}${soFar === null ? "" : `\n\n${reported(soFar)}`}`,
         },
       ],
-      tools: TOOLS,
+      tools: toolsOf(context.viewer),
       callTool,
       emit(event) {
         if (event.type === "tool") {

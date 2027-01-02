@@ -679,7 +679,9 @@ it("says plainly that an answer failed, and keeps what was there", async () => {
 
 it("gives nobody the conversation of somebody else", async () => {
   await begin()
-  const stranger = chatsOf(tools.store, { userId: "other", role: "member" })
+  const stranger = chatsOf(tools.store, {
+    ...{ accountId: "other", userId: "user-of-other", role: "member" },
+  })
   expect(await stranger.loadChat("talk")).toBeNull()
   expect(await stranger.latestChat()).toBeNull()
   expect(await stranger.listRunning()).toEqual([])
@@ -692,6 +694,9 @@ it("gives nobody the conversation of somebody else", async () => {
   )
   await expect(stranger.loadChat("talk")).rejects.toThrow("somebody else")
   await expect(stranger.loadChat("../owner/chats/talk")).rejects.toThrow("id")
+  // Whoever has no tenant has no conversation, and never gets the owner's.
+  const nobody = { userId: "other", role: "member" } as const
+  expect(() => chatsOf(tools.store, nobody)).toThrow("no tenant")
 })
 
 it("reads a place only as it writes it", () => {

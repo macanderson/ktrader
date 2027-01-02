@@ -49,7 +49,7 @@ const NOT_MOVED: Record<string, string> = {
 
 /** Made with the helper, with the feature written out where this test can read it. */
 const WITH_HELPER =
-  /^export const \w+(?:: \w+)? = route\(\s*\{\s*feature: "(?:live|journal|backtest|practice_bot|real_money|signed_in)",?\s/
+  /^export const \w+(?:: \w+)? = route\(\s*\{\s*feature: "(?:live|journal|backtest|practice_bot|real_money|signed_in|system)",?\s/
 const WITH_OPEN_HELPER = /^export const \w+(?:: \w+)? = openRoute\(/
 /** A handler that changes something says so. Otherwise the helper would not look at its sender. */
 const SAYS_CHANGES = /^[^]*?feature: "\w+",\s*changes: true,/
@@ -57,9 +57,12 @@ const SAYS_CHANGES = /^[^]*?feature: "\w+",\s*changes: true,/
 /** A scheduled job: Vercel calls it without a cookie, and `cronJob` refuses whoever lacks `CRON_SECRET`. */
 const JOB = /^export const GET = cronJob\(/
 
-/** The owner check as the first thing a handler does. Only `connection()` may come before it. */
+/**
+ * The check as the first thing a handler does: of the owner alone, or of whoever is signed in
+ * with their viewer. Only `connection()` may come before it.
+ */
 const OWNER_FIRST =
-  /^export async function \w+\([^)]*\): Promise<Response> \{\s*(?:await connection\(\)\s*)?(?:const stranger = await (?:requireOwner|requireOwnerOrJob)\(\)\s*if \(stranger\) return stranger\b|return \(?\s*\(await (?:requireOwner|requireOwnerOrJob)\(\)\) \?\?)/
+  /^export async function \w+\([^)]*\): Promise<Response> \{\s*(?:await connection\(\)\s*)?(?:const stranger = await (?:requireOwner|requireOwnerOrJob)\(\)\s*if \(stranger\) return stranger\b|const viewer = await requireUser\(\)\s*if \(viewer instanceof Response\) return viewer\b|return \(?\s*\(await (?:requireOwner|requireOwnerOrJob)\(\)\) \?\?)/
 
 async function routeFiles(folder: string): Promise<string[]> {
   const found: string[] = []
@@ -171,7 +174,9 @@ describe("every route under /api", () => {
       }
       if (NOT_MOVED[file] !== undefined && !WITH_HELPER.test(source)) {
         expect(source).toMatch(OWNER_FIRST)
-        expect(whole).toMatch(importOf("requireOwner(?:OrJob)?", "owner"))
+        expect(whole).toMatch(
+          importOf("require(?:Owner|OwnerOrJob|User)", "owner")
+        )
         return
       }
       expect(source).toMatch(WITH_HELPER)
@@ -247,11 +252,21 @@ describe("the check itself", () => {
     ).toBe(true)
   })
 
+  it("accepts a handler that asks who is signed in and keeps the viewer", () => {
+    expect(
+      first(
+        "  await connection()\n  const viewer = await requireUser()\n  if (viewer instanceof Response) return viewer\n  return answer()"
+      )
+    ).toBe(true)
+  })
+
   it("fails a handler that reads first, forgets the check or throws its answer away", () => {
     for (const body of [
       "  return answer()",
       "  const data = await read()\n  const stranger = await requireOwner()\n  if (stranger) return stranger",
       "  await requireOwner()\n  return answer()",
+      "  await requireUser()\n  return answer()",
+      "  const viewer = await requireUser()\n  return answer()",
       "  const stranger = await requireOwner()\n  return answer()",
       "  const stranger = requireOwner()\n  if (stranger) return stranger",
       "  // const stranger = await requireOwner()\n  return answer()",
@@ -310,12 +325,14 @@ describe("the check itself", () => {
 describe("every file that reads the owner's data on the server", () => {
   const WEB = path.resolve(API, "..", "..")
   /** What reaches the database, the file storage or the viewer. */
-  const READS = /\b(getDocuments|getDb|getViewer)\(/
+  const READS =
+    /\b(getDocuments|getDb|getViewer|storageOf|systemDocuments|systemStorage)\(/
   /** Asks for the person and names a feature. */
   const ASKS_FEATURE =
     /\bawait requireViewerPage\("\w+"\)|= route\(\s*\{\s*feature: "\w+"/
   /** Asks only for the person. */
-  const ASKS = /\bawait (requireOwner|requireOwnerOrJob|requireOwnerPage)\(\)/
+  const ASKS =
+    /\bawait (requireOwner|requireOwnerOrJob|requireUser|requireUserPage)\(\)/
 
   /** The files that ask only for the person, and where the feature is asked for instead. */
   const NO_FEATURE: Record<string, string> = {
@@ -375,13 +392,13 @@ describe("every file that reads the owner's data on the server", () => {
     expect(readings.size).toBeGreaterThanOrEqual(19)
     // These open the tools, which ask for the owner: see the list above.
     const FIRST =
-      /async \([^)]*\) => \{\s*(?:await requireOwnerPage\(\)|const viewer = await requireViewerPage\("\w+"\)|const bots = await bothBots\(\)|const tools = await botTools\("paper"\)|const found = await onList\(id, botTools\)|const context = await request(?:Wakes|Candidates|Lab)\(\)|const tools = await backtestTools\(\)|const sources = await requestSources\(\))/
+      /async \([^)]*\) => \{\s*(?:const viewer = await requireUserPage\(\)|const viewer = await requireViewerPage\("\w+"\)|const bots = await bothBots\(\)|const tools = await botTools\("paper"\)|const found = await onList\(id, botTools\)|const context = await request(?:Wakes|Candidates|Lab)\(\)|const tools = await backtestTools\(\)|const sources = await requestSources\(\))/
     for (const [name, reading] of readings) expect(reading, name).toMatch(FIRST)
   })
 
   it("is not a page or a component: those ask `pageReading`, which a frontend needs", async () => {
     const REACHES =
-      /\b(getDocuments|getDb|getViewer|getProfile|botTools|backtestTools|requestSources|requestWakes|requestCandidates|requestLab|currentFlowHistory|missingSettings)\(/
+      /\b(getDocuments|getDb|getViewer|getProfile|storageOf|systemStorage|botTools|backtestTools|requestSources|requestWakes|requestCandidates|requestLab|currentFlowHistory|missingSettings)\(/
     const shown = (
       await Promise.all(
         ["app", "components"].map((folder) => sourcesIn(path.join(WEB, folder)))
@@ -414,8 +431,11 @@ describe("every file that reads the owner's data on the server", () => {
       readers.push(file)
       // The jobs run without anybody at a browser, behind `CRON_SECRET`.
       if (file.startsWith("app/api/cron/")) continue
-      // The one place that looks the person up, for all who ask here.
-      if (file === "app/owner.ts") continue
+      // The one place that looks the person up, for all who ask here, and the one that opens the
+      // stores of their tenant. `tenants.test.ts` beside this holds both.
+      if (file === "app/owner.ts" || file === "server/storage.ts") continue
+      // What it keeps is the same for everybody, and `requestSources` asks before it is shown.
+      if (file === "app/journal/cached.ts") continue
       if (ASKS_FEATURE.test(source)) continue
       expect(NO_FEATURE[file], `${file} names no feature`).toBeDefined()
       // Takes the viewer from a route, and says so in its type.

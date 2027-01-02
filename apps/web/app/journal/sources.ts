@@ -6,18 +6,12 @@
  * `KTRADER_SAMPLE_RECORDS=1`, never on Vercel, and then only for a request
  * that asks for one by name in a cookie. Everything else reads the real stores.
  */
-import {
-  type Db,
-  type DocumentStore,
-  getDb,
-  getDocuments,
-  getViewer,
-  type Viewer,
-} from "@ktrader/db"
+import { type Db, type DocumentStore, type Viewer } from "@ktrader/db"
 import type { Caller } from "@ktrader/live/jobs/seal"
 import { cookies } from "next/headers"
 
-import { requireOwnerPage } from "../owner"
+import { storageOf } from "../../server/storage"
+import { requireUserPage } from "../owner"
 
 export interface Sources {
   /** The stand-in that is read, by name. Null for the deployment's own stores. */
@@ -40,16 +34,17 @@ export const samplesAllowed = (
   env: Readonly<Record<string, string | undefined>> = process.env
 ): boolean => env.KTRADER_SAMPLE_RECORDS === "1" && !env.VERCEL
 
-/** The stores by name: null for the deployment's own. */
-export async function openSources(sample: string | null): Promise<Sources> {
+/** The stores by name: null for the deployment's own, as far as they are `viewer`'s to read. */
+export async function openSources(
+  sample: string | null,
+  viewer: Viewer
+): Promise<Sources> {
   if (sample === null)
     return {
       sample,
       now: Date.now(),
-      viewer: await getViewer(),
       caller: "person",
-      store: getDocuments(),
-      openDb: getDb,
+      ...storageOf(viewer),
     }
   if (!samplesAllowed())
     throw new Error("This server does not read stand-in records.")
@@ -65,13 +60,16 @@ export async function openSources(sample: string | null): Promise<Sources> {
 export type Permanent = Pick<Sources, "store" | "openDb" | "caller">
 
 /**
- * The stores for the request at hand, for the owner only: anybody else is sent
+ * The stores for the request at hand, for whoever is signed in: anybody else is sent
  * to the sign-in page. Call `await connection()` first.
  */
 export async function requestSources(): Promise<Sources> {
-  await requireOwnerPage()
-  if (!samplesAllowed()) return openSources(null)
-  return openSources((await cookies()).get(SAMPLE_COOKIE)?.value ?? null)
+  const viewer = await requireUserPage()
+  if (!samplesAllowed()) return openSources(null, viewer)
+  return openSources(
+    (await cookies()).get(SAMPLE_COOKIE)?.value ?? null,
+    viewer
+  )
 }
 
 const QUARTER_HOUR = 15 * 60_000

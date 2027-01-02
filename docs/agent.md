@@ -39,15 +39,15 @@ flowchart LR
 then on `runAnswer` works the answer out to its end, whoever reads it or nobody. A page that is closed, a phone that
 sleeps or a network that is gone ends nothing. Only Stop, the limits of a message and a failure do.
 
-| File in `apps/web`                  | Its one job                                                                                          |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `server/agent/chats.ts`             | Where conversations lie, and the only place that decides whose they are (`ownerOf`)                  |
-| `server/agent/run.ts`               | Works one answer out, saves each part, hands it on, and holds "no change twice"                      |
-| `server/agent/follow.ts`            | Sends a page what is saved after its place, and then what is added                                   |
-| `server/agent/deployed.ts`          | The agent of this deployment, and the timer that finds answers whose server is gone                  |
-| `lib/agent/link.ts`                 | The page's end: connects again by itself, sends again by itself, stops                               |
-| `lib/agent/thread.ts`               | What a conversation looks like after each event. The server builds the model's history with it too   |
-| `app/api/agent/{message,chat,stop}` | The three doors. All three need the owner's session, and the two that change need ktrader's own page |
+| File in `apps/web`                  | Its one job                                                                                        |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `server/agent/chats.ts`             | Where conversations lie, and the only place that decides whose they are (`tenantOf`)               |
+| `server/agent/run.ts`               | Works one answer out, saves each part, hands it on, and holds "no change twice"                    |
+| `server/agent/follow.ts`            | Sends a page what is saved after its place, and then what is added                                 |
+| `server/agent/deployed.ts`          | The agent of this deployment, and the timer that finds answers whose server is gone                |
+| `lib/agent/link.ts`                 | The page's end: connects again by itself, sends again by itself, stops                             |
+| `lib/agent/thread.ts`               | What a conversation looks like after each event. The server builds the model's history with it too |
+| `app/api/agent/{message,chat,stop}` | The three doors. All three need a session, and the two that change need ktrader's own page         |
 
 - **The place.** Each saved event has a place, such as `2.14`: part 14 of message 2. A page asks for what comes after the
   place that it has, and drops what it has already. So nothing is missing and nothing is doubled, in two tabs as well.
@@ -65,7 +65,7 @@ sleeps or a network that is gone ends nothing. Only Stop, the limits of a messag
 - **Stop** is written into the answer, so it works from any page and any server. A change that began comes to its end first.
 - **An update of the server.** On SIGTERM an answer has 60 more seconds and is then handed on to the other server. On Vercel
   the same happens a minute before the function is cut off.
-- **Whose it is.** The owner comes from the session, never from the page. It is in the name of each document and in the document,
+- **Whose it is.** The tenant comes from the session, never from the page ([tenants.md](tenants.md)). It is in the name of each document and in the document,
   and is checked at each read and each new connection.
 
 `run.test.ts` has all of this with a page that loses its connection, two tabs, and a server that dies.
@@ -188,6 +188,8 @@ node apps/cli/bin/ktrader.mjs coding_list
 issues of `macanderson/ktrader` and `macanderson/ktrader-data`, and of no other repository (`ISSUE_REPOSITORIES` in
 `packages/agent/src/issues.ts`). Closing and opening again is `issue_update` with `state`.
 
+- **They are the super user's alone** (`needs: "system"`, [tenants.md](tenants.md)), like the coding sessions: one of the two
+  repositories is private, and a member has no part in either.
 - **The credential is Stella's GitHub App.** The web app holds no key of GitHub. It sends each request to `POST /issues` of
   Stella's server, which asks GitHub with a token for that one repository and its issues alone (`apps/stella/src/issues.ts`).
   Decided by an agent on 2 January 2027, no ADR number: cloud session. The other way, a token in the web app, is one more key
@@ -563,5 +565,5 @@ What is logged, and what the page is sent of a turn, passes `withoutSecrets` in
 `apps/web/server/secrets.ts`. It knows a secret setting by its name, and `secrets.test.ts` fails when the
 code reads one that nobody sorted.
 
-A conversation is kept in the browser's tab and nowhere else. Changes and what came of them are in the
-Blob store, below `agent/<account>/`.
+Conversations, changes and what came of them are in the Blob store, below `agent/<tenant>/`. The browser's tab has a
+copy of its conversation under the name of whoever is signed in (`chatKey` of `lib/settings/who.ts`), and nobody else's.

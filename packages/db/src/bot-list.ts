@@ -31,6 +31,7 @@ import {
   shape,
 } from "./check"
 import { type JsonDocument, jsonDocument, updateDocument } from "./documents"
+import { tenantFolder } from "./tenant-documents"
 import type { Viewer } from "./viewer"
 
 export interface SavedBotList {
@@ -64,9 +65,9 @@ const isList = shape<SavedBotList & { version: 1 }>({
   changed: recordOf(isInteger),
 })
 
-const documentOf = ({ userId }: Viewer): JsonDocument<SavedBotList> =>
+const documentOf = (viewer: Viewer): JsonDocument<SavedBotList> =>
   jsonDocument(
-    `bot/${userId}/bots.json`,
+    `${tenantFolder("bot", viewer)}bots.json`,
     (saved) => (isList(saved) ? saved : null),
     (list) => ({ ...list, version: 1 })
   )

@@ -32,8 +32,7 @@ import {
   type Thread,
 } from "@/lib/agent/thread"
 import { settingsPath } from "@/lib/settings/registry"
-
-const STORED = "ktrader-agent"
+import { accountHere, chatKey, keepOnly } from "@/lib/settings/who"
 
 const IDEAS = [
   "How are both bots doing today?",
@@ -49,22 +48,42 @@ const newThread = (): Thread => ({
   isFresh: true,
 })
 
+/** The copy of this tab for whoever the page was served for: nobody finds that of another who used the tab before. */
+function tabCopy(): { thread: Thread | null; keep(thread: Thread): void } {
+  const account = accountHere()
+  const place = account === null ? null : chatKey(account)
+  let thread: Thread | null = null
+  try {
+    keepOnly(sessionStorage, account)
+    if (place !== null) thread = parseThread(sessionStorage.getItem(place))
+  } catch {
+    // The tab's storage is shut. The server has the conversation.
+  }
+  return {
+    thread,
+    keep(next) {
+      // Somebody else can have signed in since, in another tab.
+      if (place === null || accountHere() !== account) return
+      try {
+        sessionStorage.setItem(place, JSON.stringify(next))
+      } catch {
+        // The tab's storage is full or shut. The server has the conversation.
+      }
+    },
+  }
+}
+
 /** The conversation of this tab, followed while the panel is open. The answer never depends on it. */
 function useChat(): ChatLink {
-  const [chat] = React.useState(() =>
-    openLink({
+  const [chat] = React.useState(() => {
+    const { thread, keep } = tabCopy()
+    return openLink({
       ask,
-      thread: parseThread(sessionStorage.getItem(STORED)) ?? newThread(),
-      keep(thread) {
-        try {
-          sessionStorage.setItem(STORED, JSON.stringify(thread))
-        } catch {
-          // The tab's storage is full or shut. The server has the conversation.
-        }
-      },
+      thread: thread ?? newThread(),
+      keep,
       newId: () => crypto.randomUUID(),
     })
-  )
+  })
   React.useEffect(() => {
     // A browser lets a hidden tab sleep, and cuts its connections.
     const wakeUp = (): void => {

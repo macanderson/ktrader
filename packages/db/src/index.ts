@@ -245,6 +245,13 @@ export {
   type StepWish,
 } from "./experiment-steps"
 export { type LabRecord, listLabRecords } from "./lab-records"
+export { isSameTenant, isSuperUser, NoTenantError, tenantOf } from "./tenant"
+export {
+  NotYoursError,
+  tenantDocuments,
+  tenantFolder,
+} from "./tenant-documents"
+export { type TenantStorage, tenantStorage } from "./tenant-storage"
 export {
   addStrategyVersion,
   type ExperimentLinked,

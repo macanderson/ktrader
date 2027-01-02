@@ -240,6 +240,8 @@ const hashOf = ({ sql: text }: Migration): string =>
  * 0018 adds the coin's price on an exchange to a prediction, and takes one without odds of our
  * own. Until it is there, predictions are copied and read without that price (`journal.ts`,
  * `journal-queries.ts`), and those without odds are only in the archive.
+ * 0019 makes what users are called and which strategies they were given. Until it is there
+ * nobody but the owner has either, and nothing of the owner's asks for it.
  */
 const CAN_WAIT: ReadonlySet<string> = new Set([
   "0001_allowed_values",
@@ -255,6 +257,7 @@ const CAN_WAIT: ReadonlySet<string> = new Set([
   "0016_experiment_origin",
   "0017_lab_store",
   "0018_prediction_spot",
+  "0019_tenants",
 ])
 
 /** Rejects unless the database has what this code needs. One query, and it only reads. */

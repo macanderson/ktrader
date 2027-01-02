@@ -375,7 +375,9 @@ describe("where the pages read from", () => {
       false
     )
     // This process was not: asking by name is refused.
-    await expect(openSources("sealed")).rejects.toThrow(/stand-in/)
+    await expect(
+      openSources("sealed", { userId: "owner", role: "owner" })
+    ).rejects.toThrow(/stand-in/)
     await expect(sampleSources("anything")).rejects.toThrow(/no stand-in/)
   })
 

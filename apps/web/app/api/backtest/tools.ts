@@ -5,15 +5,14 @@
  */
 import { randomUUID } from "node:crypto"
 
-import { getDb, getDocuments, getViewer } from "@ktrader/db"
-
 import type { Refusal } from "@/lib/backtest/api"
 import type { Answer, BacktestTools } from "@/lib/backtest/server/service"
 
 import { senderOf } from "../../../lib/owner/sender"
 import { inRequest, logError, whereOf } from "../../../server/log"
 
-import { requireOwnerPage } from "../../owner"
+import { storageOf } from "../../../server/storage"
+import { requireUserPage } from "../../owner"
 
 const HEADERS = { "Cache-Control": "no-store" }
 
@@ -33,13 +32,13 @@ export const refuseOtherSite = ({ headers }: Request): Response | null =>
     ? Response.json(OTHER_SITE, { status: 403, headers: HEADERS })
     : null
 
-/** The storage for the request at hand, for the owner only: anybody else is sent to the sign-in page. */
+/** The storage for the request at hand, for whoever is signed in: anybody else is sent to the sign-in page. */
 export async function backtestTools(): Promise<BacktestTools> {
-  await requireOwnerPage()
+  const { viewer, store, openDb } = storageOf(await requireUserPage())
   return {
-    store: getDocuments(),
-    database: getDb,
-    viewer: await getViewer(),
+    store,
+    database: openDb,
+    viewer,
     caller: "person",
     now: () => Date.now(),
     newId: randomUUID,

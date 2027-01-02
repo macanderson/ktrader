@@ -500,6 +500,8 @@ export type RefusalReason =
   | "no_such_bot"
   | "bad_bot"
   | "series_taken"
+  /** The bot's server runs no bots for this account. */
+  | "no_server"
 
 /** Why the server said no, in words for the person. */
 export interface Refusal {

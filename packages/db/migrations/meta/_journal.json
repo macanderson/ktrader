@@ -134,6 +134,13 @@
       "when": 1798839904471,
       "tag": "0018_prediction_spot",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798853877599,
+      "tag": "0019_tenants",
+      "breakpoints": true
     }
   ]
 }

@@ -15,7 +15,11 @@ vi.mock("@ktrader/db", async (original) => ({
 }))
 
 const owner: Viewer = { userId: "owner", role: "owner" }
-const member: Viewer = { userId: "someone", role: "member" }
+const member: Viewer = {
+  userId: "someone",
+  role: "member",
+  accountId: "someones",
+}
 const offline = vi.fn(() => Promise.reject(new Error("No network.")))
 
 beforeEach(() => {
