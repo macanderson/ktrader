@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs"
 import { sql } from "drizzle-orm"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { deploy } from "../scripts/migrate"
 import { checkSchema, ensureSchema, sqlState } from "./client"
 import { MIGRATIONS } from "./migrations"
 import { listRuns, saveBotHistory } from "./personal"
@@ -149,6 +150,66 @@ it("keeps the login of today working when it is done as README.md says, by a sup
     await postgres.exec(
       "insert into ktrader.settings select id, 'key', '1', now() from ktrader.users"
     )
+  } finally {
+    await own.close()
+  }
+})
+
+it("gives the roles of the tenants back to a database that was moved without them", async () => {
+  const own = await openTestDatabase()
+  try {
+    const { postgres, db } = own
+    const as = (login: string) =>
+      postgres.exec(`set session authorization ${login}`)
+    const said = async (): Promise<string> => {
+      const lines: string[] = []
+      await deploy(db, { onlyLook: true, say: (line) => lines.push(line) })
+      return lines.join("\n")
+    }
+    /** Whether the login of the app can work for a tenant, and for all of them. */
+    const canTake = async (): Promise<boolean[]> => {
+      await as("ktrader_runtime")
+      const can = []
+      for (const role of ["ktrader_app", "ktrader_operator"])
+        can.push(
+          await postgres.exec(`begin; set local role ${role}; rollback`).then(
+            () => true,
+            async () => {
+              await postgres.exec("rollback")
+              return false
+            }
+          )
+        )
+      await as("postgres")
+      return can
+    }
+    await ensureSchema(db)
+    await postgres.exec(LOGINS)
+    await postgres.exec("alter role ktrader_runtime login")
+    expect(await canTake()).toEqual([true, true])
+    expect(await said()).not.toContain("WARNING")
+
+    await postgres.exec(
+      "revoke ktrader_app, ktrader_operator from ktrader_runtime, ktrader_migrator"
+    )
+    expect(await canTake()).toEqual([false, false])
+    expect(await said()).toContain(
+      "WARNING: ktrader_runtime cannot take the role ktrader_app or ktrader_operator"
+    )
+
+    const [line, ...more] = statements(
+      HOW.split("**A database that was moved")[1] ?? "",
+      "GRANT ktrader_app"
+    )
+    expect(more).toEqual([])
+    for (const mending of [String(line), LOGINS]) {
+      await postgres.exec(
+        "revoke ktrader_app, ktrader_operator from ktrader_runtime, ktrader_migrator"
+      )
+      await postgres.exec(mending)
+      expect(await canTake()).toEqual([true, true])
+      expect(await said()).not.toContain("WARNING")
+    }
   } finally {
     await own.close()
   }
