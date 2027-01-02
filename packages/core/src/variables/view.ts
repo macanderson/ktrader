@@ -238,7 +238,10 @@ export function viewsOf(seen: Seen): (name: string, inputs: Inputs) => View {
         const key = `${from} ${to} ${step}`
         let path = paths.get(key)
         if (!path) {
-          path = index.path(at(from), step * 1_000, (from - to) / step + 1)
+          // In whole milliseconds: the ages are fractions, and one rounded up would add a reading fresher than `to`.
+          const [start, stepMs] = [at(from), Math.round(step * 1_000)]
+          const count = Math.floor((at(to) - start) / stepMs) + 1
+          path = index.path(start, stepMs, count)
           paths.set(key, path)
         }
         return path
