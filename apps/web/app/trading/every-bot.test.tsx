@@ -22,11 +22,19 @@ import {
   type TestDatabase,
 } from "@ktrader/db/testing/database"
 import { fill, outcome } from "@ktrader/db/testing/samples"
+import { EVERY_CONTRACT } from "@ktrader/kalshi/contract-choice"
 import { SERIES_FACTS } from "@ktrader/kalshi/contract-kinds"
 import { systemClock } from "@ktrader/live/clock"
 import { runTrack } from "@ktrader/live/jobs/track"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest"
+import { renderToStaticMarkup } from "react-dom/server"
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest"
+
+import { NoProposals } from "@/components/strategies/no-proposals"
+import { TrackRecord } from "@/components/strategies/record"
+import { ContractView } from "@/components/views/contract"
+import { HomeView } from "@/components/views/home"
+import { MarketList } from "@/components/views/markets"
 
 import { invoke } from "../../server/capabilities/invoke"
 import { NOW, OWNER, testTools } from "../../server/testing/tools"
@@ -35,6 +43,12 @@ import { type BotSide, MODES_OF } from "../bot/side"
 import { readEverything, readStrategiesPage } from "../strategies/load"
 import { readTracks } from "../strategies/tracks"
 import { readContract, readTrading } from "./load"
+
+vi.mock("@ktrader/ui/kit/explain", () => import("@ktrader/ui/testing/explain"))
+// The page keeps what it came with: nothing is asked again in a test.
+vi.mock("@/lib/fresh", () => ({
+  useFresh: <T,>(_: string, first: T) => ({ value: first, problem: null }),
+}))
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
@@ -289,4 +303,102 @@ it("proposes nothing to a paper bot that was made for one version, and keeps wha
     proposals: ["real", "b0000r", "paper"],
   })
   expect(page.noProposals.map(({ bot }) => bot?.id)).not.toContain("b0000p")
+})
+
+/** The words of a page, without what stands behind an icon. */
+const words = (page: React.ReactElement): string =>
+  renderToStaticMarkup(page)
+    .replace(/<div data-explain="[^"]*">.*?<\/div>/g, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+
+it("shows the other bots by name on the pages, and every page of a backend that names none", async () => {
+  const { tools, as } = await desk()
+  await runTrack({
+    ...{ store: tools.store, viewer: OWNER, modes: MODES_OF },
+    ...{ openDb: tools.openDb, deadline: NOW + 60_000 },
+    clock: { ...systemClock, now: tools.now },
+  })
+  const bots = await as("person")
+  const facts = factsOf(ETHER)
+  const [home, contract, page] = await Promise.all([
+    readTrading(bots),
+    readContract(bots, facts),
+    readStrategiesPage(bots),
+  ])
+  if (!contract) throw new Error("No contract.")
+  const pages = (
+    trading: typeof home,
+    one: typeof contract,
+    tracks: React.ComponentProps<typeof TrackRecord>["tracks"]
+  ) => ({
+    home: words(<HomeView first={trading} />),
+    contract: words(<ContractView first={one} facts={facts} live={null} />),
+    markets: words(<MarketList contracts={trading.contracts} />),
+    record: words(<TrackRecord tracks={tracks} choice={EVERY_CONTRACT} />),
+  })
+
+  const now = pages(
+    home,
+    contract,
+    page.tracks?.filter(({ side }) => side === "paper") ?? null
+  )
+  expect(now.home).toContain("0 of 2 bots trade")
+  expect(now.contract).toMatch(
+    /Also on paper: Heron assigned, [^·]+ in 1 trade · Egret assigned/
+  )
+  expect(now.contract).toContain("Paper, Heron ·")
+  expect(now.record).toContain("Bot: Heron")
+  expect(now.record).not.toContain("Bot: Paper")
+
+  // What a backend from before this change sends: two bots, and none of the new fields.
+  const two = ({ bot }: { bot?: string }) => bot === "real" || bot === "paper"
+  const without = <T extends object>(value: T, ...keys: string[]): T =>
+    Object.fromEntries(
+      Object.entries(value).filter(([key]) => !keys.includes(key))
+    ) as T
+  const older = <T extends (typeof home.contracts)[number]>(one: T): T => ({
+    ...without(one, "others"),
+    sides: {
+      real: without(one.sides.real, "bot", "isTrading"),
+      paper: without(one.sides.paper, "bot", "isTrading"),
+    },
+    lines: one.lines.filter(two).map((line) => without(line, "bot", "name")),
+  })
+  const both = {
+    real: without(home.bots.real, "bots", "trading"),
+    paper: without(home.bots.paper, "bots", "trading"),
+  }
+  const before = pages(
+    { ...home, bots: both, contracts: home.contracts.map(older) },
+    {
+      ...contract,
+      bots: both,
+      contract: older(contract.contract),
+      strategies: contract.strategies.map((one) => without(one, "others")),
+      trades: contract.trades
+        .filter(two)
+        .map((trade) => without(trade, "bot", "name")),
+    },
+    page.tracks
+      ?.filter((track) => track.bot === "paper")
+      .map((track) => without(track, "bot", "name")) ?? null
+  )
+  expect(before.home).not.toContain("bots trade")
+  expect(before.contract).toContain("Paper ·")
+  expect(before.contract).not.toContain("Also")
+  expect(before.record).toContain("Ethereum")
+  expect(before.record).not.toContain("Bot:")
+})
+
+it("says for which bot nothing is suggested, by its name", async () => {
+  // Nothing was tested, so no version can be compared with the one on duty.
+  const { tools, as } = await desk()
+  const { documents } = await tools.store.list("strategies/")
+  await tools.store.remove(documents.map(({ name }) => name))
+  const { noProposals } = await readStrategiesPage(await as("person"))
+  expect(inOrder(new Set(noProposals.map(({ bot }) => bot?.id)))).toEqual(ALL)
+  const text = words(<NoProposals noProposals={noProposals} proposals={[]} />)
+  for (const name of ["Solana", "Heron", "the real-money bot", "the paper bot"])
+    expect(text).toContain(name)
 })

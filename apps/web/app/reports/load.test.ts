@@ -1,8 +1,25 @@
 import { generateKeyPairSync } from "node:crypto"
 
-import type { Viewer } from "@ktrader/db"
+import { OLD_BOTS } from "@ktrader/core/bots/list"
+import { changeBotList, type Viewer } from "@ktrader/db"
 import { memoryStore } from "@ktrader/db/blob"
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { ensureSchema } from "@ktrader/db/client"
+import {
+  openTestDatabase,
+  type TestDatabase,
+} from "@ktrader/db/testing/database"
+import { sampleDays } from "@ktrader/live/testing/strategies"
+import { saveTrack } from "@ktrader/live/testing/track"
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 
 import { sampleLedger, samplePaperLedger } from "../../e2e/reports-samples"
 import { readKeyOf } from "../../server/read-key"
@@ -127,6 +144,52 @@ describe("the statement as the page and the agent read it", () => {
     expect((await readStatement(none, DEFAULT)).state).toBe("no_key")
     expect((await readStatement(none, DEFAULT)).state).toBe("no_key")
     expect(asked).toBe(2)
+  })
+})
+
+describe("what stands beside a statement from the tests", () => {
+  let test: TestDatabase
+  beforeAll(async () => {
+    test = await openTestDatabase()
+    await ensureSchema(test.db)
+  })
+  afterAll(() => test.close())
+
+  it("is of the main paper bot alone, unless another one is chosen", async () => {
+    const mine = tools({
+      sample: undefined,
+      openDb: () => Promise.resolve(test.db),
+    })
+    await changeBotList(mine.store, viewer, () => [
+      ...OLD_BOTS,
+      {
+        ...{ id: "b0000p", name: "Heron", side: "paper", series: null },
+        ...{ share: null, version: null, createdTs: 0, archivedTs: null },
+      },
+    ])
+    // Ten trades a day at 70¢, of which the main one won 8 and the other 7.
+    const lines = (wins: number, bot?: string) =>
+      sampleDays(NOW, 6, 10, 7_000, () => wins).map((live) => ({
+        ...{ side: "paper" as const, ...(bot !== undefined && { bot }) },
+        ...{ strategy: "s", series: "KXETH15M", runs: ["r1"] },
+        ...{ live, profit: null },
+        test: { trades: 900, days: 60, net: 300, margin: 100 },
+      }))
+    await saveTrack(mine.store, viewer, [...lines(8), ...lines(7, "b0000p")])
+    const besideOf = async (bots: string[] | null) => {
+      const answer = await readStatement(mine, {
+        ...{ ...DEFAULT, money: "paper", bots, from: "2026-12-01" },
+      })
+      if (answer.state !== "ready") throw new Error(answer.state)
+      const { tests } = answer
+      return [tests?.bot, tests?.days.at(-1)?.made]
+    }
+    const [main, other] = [await besideOf(null), await besideOf(["b0000p"])]
+    expect(main[0]).toBe("paper")
+    expect(other[0]).toBe("b0000p")
+    expect(main[1]).toBeGreaterThan(0)
+    expect(other[1]).toBeLessThan(0)
+    expect(await besideOf(["paper"])).toEqual(main)
   })
 })
 

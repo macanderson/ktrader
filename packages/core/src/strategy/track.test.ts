@@ -98,6 +98,43 @@ describe("the days that a bot traded", () => {
   })
 })
 
+describe("the lines of two bots that made the same trade", () => {
+  const linesOf = (bot?: string) =>
+    tradedDays(
+      "paper",
+      [{ id: "one", rule: LEARNED_ODDS, account: "paper" }],
+      [tally("one", "BTC-1")],
+      seriesOf,
+      bot
+    )
+
+  it("leave those of the bot from before the list as they always were", () => {
+    const [old] = linesOf()
+    expect(linesOf("paper")).toEqual([old])
+    expect(old).not.toHaveProperty("bot")
+    expect(old && trackKey(old)).toBe(
+      `2026-10-05 paper ${bodyHash(LEARNED_ODDS)} BTC`
+    )
+  })
+
+  it("stay apart by the bot's id", () => {
+    const [old, other] = [...linesOf(), ...linesOf("b00001")]
+    if (!old || !other) throw new Error("A line is missing.")
+    expect(other).toEqual({ ...old, bot: "b00001" })
+    expect(trackKey(other)).not.toBe(trackKey(old))
+    expect(
+      tracksOf(
+        [old, other].map((line) => ({ ...line, test: null, profit: null }))
+      )
+        .map(({ bot, side, live }) => [bot, side, live.trades])
+        .sort()
+    ).toEqual([
+      ["b00001", "paper", 1],
+      ["paper", "paper", 1],
+    ])
+  })
+})
+
 describe("what a test had shown before a day", () => {
   const days = [
     dayOf("2026-10-03", 10, 100),
