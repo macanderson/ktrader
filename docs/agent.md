@@ -85,10 +85,14 @@ sent now. Ctrl or Command with Enter, or "Send now", interrupts. Stop, and Escap
 - **Interrupting is Stop with a message in front.** There is one way to end an answer. A change that began comes to its end and is
   saved first, and only then the next message begins. No call goes to the provider without its result: the next message gets
   what the stopped answer wrote, and its calls in words (`brokenOff` in `run.ts`).
+  A message interrupts the answer that ran when it was written (`interrupts` in `queue.ts`) and no later one, so a click that
+  arrives twice stops nothing else. Two that interrupt go out in their order, the second one after the answer to the first.
 - **Held** is a queue from which nothing goes out by itself (`Held`): after Stop, when the answer before failed, when ktrader was
   away for ten minutes, and while the agent asks something, because what was written before is no reply to that.
-  The reply ends the last one. "Resume" ends each, and "Send now" sends that one message all the same.
+  One that was written while that answer ran and arrives just after its end is held as well. The reply ends the last one.
+  "Resume" ends each, and "Send now" sends that one message all the same. Once nothing waits, nothing is held any more.
 - **One that is being edited** does not go out, and those behind it wait too. An edit that was left open on another page ends with "Resume".
+  What was written is saved when another button ends the edit, and goes into the input when the message is gone.
 - **A step of the queue** shows at once and is made again when the connection fails. Each of them can arrive twice and is still one.
 - **Whose it is:** `chatsOf(store, viewer)`, as for the rest of a conversation, and nowhere else.
 

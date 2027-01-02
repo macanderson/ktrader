@@ -57,10 +57,12 @@ export const test = watched.extend<{ problems: string[] }>({
       page.on("pageerror", (error) => problems.push(`script: ${error.message}`))
       page.on("requestfailed", (request) => {
         const error = request.failure()?.errorText ?? ""
-        // Next.js cancels the rest of a page answer that it no longer needs.
+        // Next.js cancels the rest of a page answer that it no longer needs, and the chat its
+        // connection when it connects anew (`connectAgain` in `lib/agent/link.ts`).
+        const { pathname, searchParams } = new URL(request.url())
         if (
           error === "net::ERR_ABORTED" &&
-          new URL(request.url()).searchParams.has("_rsc")
+          (searchParams.has("_rsc") || pathname === "/api/agent/chat")
         )
           return
         problems.push(`request failed: ${request.url()} ${error}`)

@@ -438,8 +438,12 @@ export function chatsOf(store: DocumentStore, viewer: Viewer) {
     },
 
     /** An answer is over: begins the next message, if one may go out. Answers what there is to work on. */
-    settle: async (chat: string, now: number): Promise<AnswerKey | null> =>
-      (await update(chat, now, (found) => found)).work,
+    async settle(chat: string, now: number): Promise<AnswerKey | null> {
+      const { work, isBusy } = await update(chat, now, (found) => found)
+      // Whoever began that one may have died before it left the marker.
+      if (work && isBusy) await store.write(markerOf(work), "{}")
+      return work
+    },
 
     emptyAnswer,
 

@@ -615,6 +615,22 @@ it("begins the next message when the server died right after the answer", async 
   expect(await chats().listRunning()).toEqual([])
 })
 
+it("leaves a message for the timer also when a server died right after it left the queue", async () => {
+  await begin()
+  await wait("two")
+  await endedAlone()
+  const broken = vi
+    .spyOn(tools.store, "write")
+    .mockRejectedValueOnce(new Error("This server is gone."))
+  await expect(chats().settle("talk", tools.now())).rejects.toThrow("gone")
+  broken.mockRestore()
+  expect(await turns()).toEqual(["Hello", "two"])
+  // The next server finds the answer before, and has to stop as well before it is done with this one.
+  await chats().settle("talk", tools.now())
+  await chats().over(KEY, await saved())
+  expect(await chats().listRunning()).toEqual([{ chat: "talk", turn: "two" }])
+})
+
 it("does not send what waited while ktrader was away for long, nor what was to interrupt", async () => {
   for (const when of ["queued", "now"] as const) {
     tools = await world.fresh()
