@@ -225,14 +225,17 @@ async function historyBefore(
 /**
  * These bring words that others wrote. What a run did goes into the owner's message when the next
  * one goes on, and nobody else may speak there. All are reads, so they can be called again.
+ * `run.test.ts` finds one that is missing, by what its description says.
  */
-const FROM_OUTSIDE: ReadonlySet<string> = new Set<CapabilityName>([
+export const FROM_OUTSIDE: ReadonlySet<string> = new Set<CapabilityName>([
   "news_read",
   "arxiv_search",
   "web_search",
   "web_read",
   "coding_list",
   "coding_read",
+  "issues_list",
+  "issue_read",
 ])
 
 /** Tells the model what the run before did. Null for the first run. */
@@ -293,6 +296,8 @@ const NO_LOOK: ReadonlySet<string> = new Set<CapabilityName>([
   "arxiv_search",
   "web_search",
   "web_read",
+  "issues_list",
+  "issue_read",
 ])
 
 const NOT_SAVED =
