@@ -60,14 +60,15 @@ function madeUpLake(
   const asked: string[] = []
   let checks = 0
   const lake: Lake = {
-    async check() {
+    check() {
       checks += 1
-      return {
+      return Promise.resolve({
         login: changes.login ?? "judge",
         hidden: changes.hidden?.(checks) ?? 0,
-      }
+      })
     },
     async *rows({ asset, of }, from, until) {
+      await Promise.resolve()
       asked.push(asset)
       for (const row of rows) {
         const ms = Number(String(row.recv_ns).slice(0, -6))
