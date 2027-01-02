@@ -95,7 +95,8 @@ over many rounds the chance grows slowly, with the logarithm of their number. Tw
 `search_set` refuses to turn it on without a proof about the very plan and tiers that would run
 (`loopProblem` in `loop.ts`): at least 20 rules equal to the backtest, at least 100 rounds on made-up days
 without an edge of which at most 5% sent a rule on, and a planted edge that was found. `trial.ts` makes
-those rounds. The days without an edge are free of costs too, so that a rule without an edge earns nothing
+those rounds, and the workflow `strategy-search.yml` of `macanderson/ktrader-data` runs them for a plan. A new
+`TIERS_VERSION` or another plan needs a new proof. The days without an edge are free of costs too, so that a rule without an edge earns nothing
 and not less: with costs the test would be too easy.
 
 ## From a survivor to a paper bot
