@@ -17,6 +17,7 @@ import {
   type PurseSize,
   type ScanDay,
   SPANS_MS,
+  type Try,
   tryKey,
   type TryTotals,
 } from "./record"
@@ -39,6 +40,9 @@ export interface LeftOutBooks {
   /** Fees that cannot be worked out. */
   fees: number
 }
+
+export const leftOutOf = (books: LeftOutBooks): number =>
+  books.overLimit + books.noRelation + books.sealed + books.fees
 
 /** Written down twice a minute while the process runs. */
 export interface ScanStatus {
@@ -98,6 +102,12 @@ export function scanHealth(
     }
   return { state: "running", why: null }
 }
+
+/** What a try made: its whole groups, less what its lone legs lost when they were sold at once. */
+export const tryResult = ({
+  setsProfit,
+  loneIfSold,
+}: Pick<Try, "setsProfit" | "loneIfSold">): Micros => setsProfit + loneIfSold
 
 export interface GapRow {
   relation: Relation
@@ -221,7 +231,9 @@ export function gapScanReport(days: readonly ScanDay[]): ScanReport {
             aDay:
               watchedMs < HOUR
                 ? null
-                : Math.round(((setsProfit + loneIfSold) * DAY) / watchedMs),
+                : Math.round(
+                    (tryResult({ setsProfit, loneIfSold }) * DAY) / watchedMs
+                  ),
             settled: sumOf(all, "settled"),
             setsPaid: sumOf(all, "setsPaid"),
             loneIfHeld: sumOf(all, "loneIfHeld"),

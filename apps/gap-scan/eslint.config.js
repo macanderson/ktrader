@@ -11,6 +11,11 @@ export default [
   ...config,
   ...deterministicApp.map((rules) => ({
     ...rules,
-    ignores: [...(rules.ignores ?? []), "src/main.ts", "src/cli/**", "src/testing/**"],
+    ignores: [
+      ...(rules.ignores ?? []),
+      "src/main.ts",
+      "src/cli/**",
+      "src/testing/**",
+    ],
   })),
 ]
