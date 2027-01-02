@@ -113,6 +113,40 @@ test.describe("Reports", () => {
     ).toHaveAttribute("href", new RegExp(`from=${first}&to=${last}$`))
   })
 
+  test("shows the bots on paper by themselves, and keeps the statement", async ({
+    page,
+    context,
+  }) => {
+    await ask(context, "reports-account")
+    const main = await open(page)
+    await main.getByRole("button", { name: "Paper", exact: true }).click()
+    await expect(
+      main.getByText("Paper account, simulated trades")
+    ).toBeVisible()
+    await expect(main.getByText(/Read from ktrader's record at /)).toBeVisible()
+    // An account of play money holds no trade by hand.
+    await expect(main.getByRole("switch", { name: BY_HAND })).toHaveCount(0)
+    await main.getByRole("switch", { name: BALANCES }).click()
+    await expect(main.getByText("Play money put in")).toBeVisible()
+    await main.getByRole("button", { name: "By hour" }).click()
+    await expect(
+      main.getByRole("table", { name: "Profit by hour" })
+    ).toBeVisible()
+    await main.getByRole("button", { name: /^Payments \(\d+\)$/ }).click()
+    expect(await accessibilityProblems(page)).toEqual([])
+
+    const link = main.getByRole("link", { name: "Cash as CSV" })
+    await expect(link).toHaveAttribute("href", /money=paper.*&list=cash$/)
+    const csv = await page.request.get((await link.getAttribute("href")) ?? "")
+    expect(csv.headers()["content-type"]).toContain("text/csv")
+    expect(await csv.text()).toContain("Paper account, simulated trades")
+
+    await main.getByRole("button", { name: "Save to library" }).click()
+    await expect(
+      main.getByRole("link", { name: "Open it in the library" })
+    ).toHaveAttribute("href", /^\/library\/[0-9a-f-]+$/)
+  })
+
   test("says so when the account has no trade", async ({ page, context }) => {
     await ask(context, "reports-empty")
     const main = await open(page)
