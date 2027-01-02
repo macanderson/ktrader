@@ -518,12 +518,14 @@ func (f rawFile) unit() string {
 func (f rawFile) partition() string { return strings.ReplaceAll(f.day, "-", "") }
 
 // lakeKey is where the rows of one table from this file lie as Parquet. `kind` is `v1` or
-// `v1-sealed`. The name has the stream and the node, or the source when it has no nodes, because
-// several streams and several sources feed one table and their files can have the same name.
+// `v1-sealed`. The name has the stream and the node, because several streams feed one table and their
+// files can have the same name, and the source too where it is not the tape (`coins`, `coins-a`).
 func (f rawFile) lakeKey(kind, table string) string {
 	name := f.stream + "." + f.node
 	if f.node == "" {
 		name = f.stream + "." + f.source.name
+	} else if f.source.bare {
+		name = f.stream + "." + f.source.name + "-" + f.node
 	}
 	name += "." + strconv.FormatUint(f.ns, 10)
 	if f.cut {

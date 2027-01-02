@@ -42,8 +42,8 @@
 //     The view `trades` gives one row a trade and `trades_heard` every node's row (tables.go).
 //   - A break of a node is every sign that it was away: the notes `gap`, `disconnected` and
 //     `stopped`, a file that a crash cut off, and five minutes without a file (plan.go).
-//   - The object of a raw file in the bucket is `<stream>.<node>.<raw file's name>.parquet`:
-//     several streams feed one table, and their files have the same names (load.go).
+//   - The object of a raw file in the bucket is `<stream>.<node>.<raw file's name>.parquet`, with the
+//     source in the node's place or before it where it is not the tape (`lakeKey` in sources.go).
 //   - The loader notes from which day on each fast table holds its rows (window.go). A wider
 //     window is filled from the bucket before the views read from it. A narrower one is noted
 //     before its days leave the fast disk, and a window's day is taken from the clock once.
