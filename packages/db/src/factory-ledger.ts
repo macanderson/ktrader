@@ -252,6 +252,15 @@ async function viewIn(tx: Db, now: number): Promise<LoopView> {
         .where(inArray(factoryLedger.id, some))
         .groupBy(factoryLedger.id, factoryLedger.state))
     )
+  const authors = await tx
+    .selectDistinct({ id: factoryLedger.id, by: factoryLedger.by })
+    .from(factoryLedger)
+    .where(
+      and(
+        eq(factoryLedger.kind, "idea"),
+        or(eq(factoryLedger.rev, 1), eq(factoryLedger.state, "new"))
+      )
+    )
   const [lastTest] = await tx
     .select({ ts: max(factoryLedger.ts) })
     .from(factoryLedger)
@@ -267,7 +276,7 @@ async function viewIn(tx: Db, now: number): Promise<LoopView> {
     .from(factoryLedger)
     .where(and(eq(factoryLedger.kind, "idea"), eq(factoryLedger.rev, 1)))
   return {
-    ...{ rows, spent: sums, dearest, got },
+    ...{ rows, spent: sums, dearest, got, authors },
     last: { test: lastTest?.ts ?? null, idea: lastIdea?.ts ?? null },
   }
 }

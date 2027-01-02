@@ -1,6 +1,7 @@
 /** The shepherd as a worker of the factory: what wakes it, what it is told, and that it goes the way of every worker. */
 import { ideaIdOf } from "@ktrader/core/factory/answers"
-import { card } from "@ktrader/core/factory/testing/rows"
+import { LOOP } from "@ktrader/core/factory/settings"
+import { card, idea } from "@ktrader/core/factory/testing/rows"
 import { systemClock } from "@ktrader/live/clock"
 import { runFactory } from "@ktrader/live/jobs/factory"
 import { beforeEach, expect, it, vi } from "vitest"
@@ -99,6 +100,37 @@ it("takes a ticket when nothing else waits, without the brief that would spoil i
   await loop()
   think.mockResolvedValue(GOOD)
   expect(await wakeWith(tickets)).toMatchObject({ ticket: "ideas:2" })
+})
+
+it("is not counted on for a critique that it was woken for and did not take", async () => {
+  const tickets = { SHEPHERD_TAKES_TICKETS: "yes" }
+  await wakeWith(tickets)
+  await bench.done("factory_write", {
+    rows: [
+      {
+        ...{ id: "idea:a", rev: 1, kind: "idea", state: "new", cost: 0 },
+        ...{ usage: 0, body: idea("idea:a").body },
+      },
+    ],
+  })
+  await wakeWith(tickets)
+  await loop()
+  // It sleeps again without a word to the factory, as when somebody else holds the last free place at that moment.
+  expect(await wakeWith(tickets)).toMatchObject({ ticket: "critique:idea:a" })
+  const stateOf = async (id: string) => {
+    const { rows } = (await bench.told("factory_read", { id })) as {
+      rows: { state: string }[]
+    }
+    return rows.at(-1)?.state
+  }
+  const since = now
+  while ((await stateOf("critique:idea:a")) === "waiting") {
+    expect(await wakeWith(tickets)).toBeNull()
+    await loop()
+  }
+  expect(now - since).toBeLessThanOrEqual(LOOP.thereMs)
+  expect(await stateOf("critique:idea:a")).toBe("dropped")
+  expect(await stateOf("test:idea:a")).toBe("waiting")
 })
 
 it("is woken by no ticket unless the server says so", async () => {

@@ -139,6 +139,50 @@ describe("an idea", () => {
     expect(ideaOf(waits).body.sleep?.why).toContain("admits nobody")
     expect(waits.step()).toEqual([])
   })
+
+  it("lives again when the word that ended it is in doubt, and the next one decides", () => {
+    const loop = madeUpLoop(START)
+    const read = (id: string, word: "passed" | "not passed", at: number) => {
+      const [started, reading] = readingLines(id, word, at)
+      if (reading.kind !== "reading") throw new Error(reading.kind)
+      return (missed: string[]) => {
+        const plants = { plantsFound: missed.length > 0 ? [] : ["p"] }
+        const check = { ...reading.check, ...plants, plantsMissed: missed }
+        loop.write(
+          ...[started, { ...reading, check }].map((line) =>
+            rowOfLine(line, "judge")
+          )
+        )
+      }
+    }
+    loop.write(
+      idea(IDEA, { key: KEY }, { state: "frozen" }),
+      idea("tested", { key: "a|b|c|d" }, { state: "dead", by: "coder" }),
+      ...[
+        freezeLine("c-1", KEY),
+        freezeLine("c-2", "e|f|g|h", 1),
+        freezeLine("c-3", "a|b|c|d", 2),
+      ].map((line) => rowOfLine(line, "judge"))
+    )
+    read("c-1", "not passed", START)(["p"])
+    loop.step()
+    expect(ideaOf(loop).state).toBe("dead")
+
+    read("c-2", "not passed", START + 10)(["p"])
+    expect(loop.step()).toContain(`${IDEA} frozen`)
+    expect(loop.step()).toEqual([])
+    expect(loop.workOf(`judge:c-1:${(START + 1).toString()}`).task).toContain(
+      "its batch"
+    )
+
+    read("c-1", "passed", START + 20)([])
+    expect(loop.step()).toContain(`${IDEA} probation`)
+    expect(loop.step()).not.toContain(`${IDEA} dead`)
+    // What a test has ended stays ended, whatever the judge says of a program with its key.
+    read("c-3", "passed", START + 30)([])
+    loop.step()
+    expect(ideaOf(loop, "tested").state).toBe("dead")
+  })
 })
 
 describe("an answer", () => {
@@ -175,7 +219,7 @@ describe("an answer", () => {
     loop.take("author")
     const again = card("Late  Buyers | A jump | S | Minutes")
     expect(loop.answer("ideas:1", { ideas: [again] }, "author")).toEqual([
-      expect.stringContaining("old is dead"),
+      expect.stringContaining("known already"),
     ])
     expect(loop.take("author")).toBe("ideas:1")
     const more = { ideas: [again, card("a|b|c|d"), card("A | b | c | d")] }
@@ -308,6 +352,44 @@ describe("who gets a ticket", () => {
   })
 })
 
+describe("a critique", () => {
+  it("is never for the author, also after the loop has woken the idea", () => {
+    const loop = madeUpLoop(START)
+    const sleep = { why: "Too early.", wake: { at: START + 1_000 } }
+    loop.write(
+      idea(IDEA, { key: KEY, sleep }, { state: "asleep", by: "author" })
+    )
+    loop.wait(1_000)
+    expect(loop.step([who("author")])).toContain(`${IDEA} new`)
+    expect(ideaOf(loop).by).not.toBe("author")
+    expect(loop.step([who("author")])).toContain(`test:${IDEA} waiting`)
+
+    const other = madeUpLoop(START)
+    other.write(
+      idea(IDEA, { key: KEY, sleep }, { state: "asleep", by: "author" })
+    )
+    other.wait(1_000)
+    other.step(both)
+    expect(other.step(both)).toContain(`critique:${IDEA} waiting`)
+    expect(other.take("author", ON, ["critique"])).toBeNull()
+    expect(other.take("critic", ON, ["critique"])).toBe(`critique:${IDEA}`)
+  })
+
+  it("holds up no test when somebody asks for tickets all the time and never takes this one", () => {
+    const loop = madeUpLoop(START)
+    loop.write(idea(IDEA, { key: KEY }))
+    loop.step(both)
+    loop.wait(LOOP.critiqueMs - 1)
+    expect(loop.step(both)).toEqual([])
+    loop.wait(1)
+    expect(loop.step(both)).toEqual([
+      `critique:${IDEA} dropped`,
+      `test:${IDEA} waiting`,
+    ])
+    expect(loop.step(both)).toEqual([])
+  })
+})
+
 describe("what a worker is told", () => {
   it("gives the author its starting point alone, and the critic no author", () => {
     const loop = madeUpLoop(START)
@@ -332,6 +414,24 @@ describe("what a worker is told", () => {
     const critic = loop.workOf("critique:card")
     expect(critic.context).toContain("A jump fades.")
     expect(JSON.stringify(critic)).not.toMatch(/payer@1|0\.77|somebody/)
+  })
+
+  it("keeps from the next author what the last one gave back, and not from the repair", () => {
+    const loop = madeUpLoop(START)
+    loop.write(idea("idea-of-1999", { key: KEY }, { state: "dead" }))
+    loop.step()
+    for (let run = 0; run < LOOP.failures; run++) {
+      expect(loop.take(`author-${run.toString()}`)).toBe("ideas:1")
+      const work = JSON.stringify(loop.workOf("ideas:1"))
+      expect(work).not.toMatch(/late buyers|1999|failed before/)
+      const answer = { ideas: [card(KEY)] }
+      const [says] = loop.answer(
+        ...(["ideas:1", answer, `author-${run.toString()}`] as const)
+      )
+      expect(says).not.toMatch(/1999|dead/)
+    }
+    loop.step()
+    expect(loop.workOf("repair:ideas:1").task).toContain("late buyers")
   })
 
   it("keeps them from reading more while they have the ticket, and nobody else", () => {

@@ -68,6 +68,16 @@ export function viewOf(rows: readonly LedgerRow[], now: number): LoopView {
     },
     dearest,
     got: [...got.values()],
+    authors: [
+      ...new Map(
+        rows
+          .filter(
+            (row) =>
+              isKind(row, "idea") && (row.rev === 1 || row.state === "new")
+          )
+          .map(({ id, by }) => [`${id} ${by}`, { id, by }])
+      ).values(),
+    ],
     last: {
       test: last(
         (row) =>

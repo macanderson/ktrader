@@ -74,9 +74,14 @@ const lessonIn = (
   return row && isKind(row, "lesson") ? row.body.text : undefined
 }
 
-/** The words of the judge on the programs with this key, and never a number. */
+/** The words of the judge on the programs with this key, and never a number. One that is in doubt says so. */
 function wordsOn({ body }: Idea, rows: readonly LedgerRow[]): string[] {
   const lines = linesIn(rows)
+  const doubted = new Set(
+    rows.flatMap((row) =>
+      isKind(row, "reading") && row.state === "in doubt" ? [row.body.at] : []
+    )
+  )
   const ids = new Set(
     lines.flatMap((line) =>
       line.kind === "freeze" && tidyKey(line.key) === tidyKey(body.key)
@@ -87,7 +92,11 @@ function wordsOn({ body }: Idea, rows: readonly LedgerRow[]): string[] {
   return lines.flatMap((line) => {
     if (line.kind === "reading")
       return line.results.flatMap(({ id, word }) =>
-        ids.has(id) ? [`The judge's first reading of ${id}: ${word}.`] : []
+        ids.has(id)
+          ? [
+              `The judge's first reading of ${id}: ${word}${doubted.has(line.at) ? ", and this reading counts no more" : ""}.`,
+            ]
+          : []
       )
     if (line.kind !== "forward") return []
     return [
@@ -97,10 +106,22 @@ function wordsOn({ body }: Idea, rows: readonly LedgerRow[]): string[] {
   })
 }
 
+/**
+ * Why the ticket failed last, for the next one who has it. Null for ideas: the error can name what another author gave back,
+ * and then it is known what was tried. The repair hears it in any case.
+ */
+export const errorFor = ({
+  body: { job, error },
+}: RowOf<"ticket">): string | null =>
+  job === "ideas" || error === null
+    ? null
+    : `It failed before: ${short(error, 500)}`
+
 function contextOf(
-  { body: { job, about, engine, error } }: RowOf<"ticket">,
+  ticket: RowOf<"ticket">,
   rows: readonly LedgerRow[]
 ): string | null {
+  const { job, about, engine } = ticket.body
   const row = rows.find(({ id }) => id === about)
   const idea = row && isKind(row, "idea") ? row : null
   const parts: string[] = []
@@ -128,7 +149,8 @@ function contextOf(
   } else if (job === "repair" && row && isKind(row, "ticket"))
     parts.push(`The ticket that fails: ${short(row.body.task, 1_500)}`)
   // The worker of today should not fail of the same.
-  if (error !== null) parts.push(`It failed before: ${short(error, 500)}`)
+  const error = errorFor(ticket)
+  if (error !== null) parts.push(error)
   return parts.length === 0
     ? null
     : short(parts.join("\n"), LOOP.contextLetters)

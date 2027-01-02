@@ -7,6 +7,7 @@ import { TICKET_JOBS } from "./ledger"
 import type { IdeaBody, RowOf, RunCost, TicketJob } from "./ledger"
 import { ideasIn, ticketsIn } from "./loop"
 import type { Budget, LoopView, LoopWish, Spender, Ticket } from "./loop"
+import { isAuthor } from "./loop-wanted"
 import { LOOP } from "./settings"
 import { canDo, needsModel } from "./workers"
 import type { WorkerCan } from "./workers"
@@ -181,7 +182,11 @@ export function pickTicket(
         (can === undefined || canDo(can, body)) &&
         (next[body.job].near.length === 0 || ALWAYS.includes(body.job)) &&
         (withModel < workers || !needsModel(body)) &&
-        !(body.job === "critique" && isBy(ideas, body.about, name))
+        !(
+          body.job === "critique" &&
+          name !== undefined &&
+          isAuthor(view.authors, body.about, name)
+        )
     )
     .map((ticket) => ({ ticket, worth: worth(ticket) }))
     .sort(
@@ -194,13 +199,6 @@ export function pickTicket(
     )
   return best?.ticket ?? null
 }
-
-const isBy = (
-  ideas: readonly RowOf<"idea">[],
-  about: string | null,
-  name: string | undefined
-): boolean =>
-  name !== undefined && ideas.some(({ id, by }) => id === about && by === name)
 
 /**
  * What a run of this job may spend: what is left of the limits beside what is out. Null is no limit: none is set, or it is

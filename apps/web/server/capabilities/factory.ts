@@ -10,6 +10,7 @@ import { takeTicket, ticketsIn } from "@ktrader/core/factory/loop"
 import type { LoopView } from "@ktrader/core/factory/loop"
 import { answerTicket } from "@ktrader/core/factory/loop-answer"
 import { budgetOf, limitOf, pickTicket } from "@ktrader/core/factory/loop-pick"
+import { errorFor } from "@ktrader/core/factory/ticket-work"
 import { WORKERS } from "@ktrader/core/factory/workers"
 import type { Db } from "@ktrader/db"
 import { readExperiment } from "@ktrader/db/experiments"
@@ -307,14 +308,13 @@ export const factoryChanges: Pick<
         if (!ticket) return no(409, "no_ticket", whyNone(view, settings))
         const limit = limitOf(view, settings.budget, ticket.body.job)
         const draft = takeTicket(ticket, name, now, limit)
-        const { about, job, task, error } = ticket.body
+        const { about, job, task } = ticket.body
+        const error = errorFor(ticket)
         return yes({
           additions: [{ draft }],
           says: [
             `The ticket ${ticket.id} is yours (${job}${about === null ? "" : `, about ${about}`}). ${clipped(task, MOST_TASK)}`,
-            ...(error === null
-              ? []
-              : [`It failed before: ${clipped(error, 500)}`]),
+            ...(error === null ? [] : [error]),
           ].join(" "),
         })
       })

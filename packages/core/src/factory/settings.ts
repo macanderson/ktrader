@@ -86,6 +86,8 @@ export const LOOP = {
   fieldLetters: 500,
   /** A worker that asked, or reported, this lately is there. Then the loop counts on it for a critique. */
   thereMs: 2 * 3_600_000,
+  /** A critique that nobody took for this long is dropped, whoever is there, and the test goes on without it. */
+  critiqueMs: 86_400_000,
   /**
    * The share of the tickets for ideas that an engine keeps that does worse than chance, how many of its ideas have to end
    * before anybody says so, and over how many of the last tickets the shares are counted.

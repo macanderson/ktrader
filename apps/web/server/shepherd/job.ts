@@ -104,7 +104,7 @@ export async function runShepherd(
       await readAlarms(store),
       clock.now(),
       power.researchEveryHours,
-      power.takesTickets ? await ticketFor(tools) : null
+      power.takesTickets ? await ticketFor(tools, state) : null
     )
     // The checks go on naming this job until a wake ends well.
     if (!due)

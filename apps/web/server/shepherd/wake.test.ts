@@ -11,6 +11,7 @@ import {
   NEVER_AWAKE,
   nextDayTs,
   researchTurn,
+  TICKET_RESTS_MS,
   type ShepherdState,
   TRY_AGAIN_MS,
   type WatchAlarm,
@@ -252,5 +253,30 @@ describe("a ticket of the factory", () => {
     expect(dueWake(over, [], NOON + 2 * HOUR, null, again)?.why.ticket).toEqual(
       again
     )
+  })
+
+  it("comes again after a while when it still waits and nobody took it", () => {
+    const after = wake(NEVER_AWAKE, [], NOON)
+    const one = (
+      state: ShepherdState,
+      now: number,
+      problem: typeof DOWN | null
+    ) => {
+      const due = dueWake(state, [], now, null, ticket)
+      if (!due?.why.ticket) throw new Error("the ticket wakes nobody")
+      return ended(begun(state, due, { wake: "w", now }), problem, now)
+    }
+    // No model answered three times, or the wake ended well without the ticket.
+    let down = after
+    for (let hour = 1; hour <= MOST_TRIES; hour++)
+      down = one(down, NOON + hour * HOUR, DOWN)
+    const last = NOON + MOST_TRIES * HOUR
+    for (const state of [down, one(after, last, null)]) {
+      const rests = last + TICKET_RESTS_MS
+      expect(dueWake(state, [], rests - 1, null, ticket)).toBeNull()
+      expect(dueWake(state, [], rests, null, ticket)).toMatchObject({
+        ...{ why: { ticket }, tries: 1 },
+      })
+    }
   })
 })

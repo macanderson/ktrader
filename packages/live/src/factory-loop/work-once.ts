@@ -8,9 +8,11 @@ import { LOOP } from "@ktrader/core/factory/settings"
 import type { Work } from "@ktrader/core/factory/ticket-work"
 import type { WorkerKind } from "@ktrader/core/factory/workers"
 
-/** Calls a capability. Throws with the refusal: `NoTicket` when `factory_take` has none. */
+/** Calls a capability. Throws `Refused` with its words when it says no, and anything else when nobody knows what came of it. */
 export type Call = (name: string, input: object) => Promise<unknown>
-export class NoTicket extends Error {}
+export class Refused extends Error {}
+/** `factory_take` has none. */
+export class NoTicket extends Refused {}
 
 export interface Worked {
   /** In the form of the ticket. Left out for the judge, whose lines are its answer. */
@@ -33,7 +35,7 @@ export interface Worker {
 export interface Ended {
   id: string
   job: TicketJob
-  /** What `factory_report` said. */
+  /** What `factory_report` said, also when it took nothing because the ticket is somebody else's by now. */
   says: string
 }
 
@@ -41,6 +43,9 @@ const saidIn = (answer: unknown): string =>
   typeof answer === "object" && answer !== null && "done" in answer
     ? String(answer.done)
     : ""
+
+const amountIn = (said: number | null): number | null =>
+  Number.isSafeInteger(said) && Number(said) >= 0 ? said : null
 
 /** Null when no ticket may go out now. */
 export async function workOnce(
@@ -67,18 +72,41 @@ export async function workOnce(
       // The lease ran out or the network did. The last report says which.
     })
   })
+  const { job } = work
+  /** Gives the ticket back. Only whoever has the ticket can, so a refusal means that it is gone. */
+  const giveBack = async (
+    error: unknown,
+    spent: Pick<Worked, "cost" | "usage">
+  ): Promise<Ended> => {
+    const words = error instanceof Error ? error.message : String(error)
+    try {
+      const says = await report({
+        ...{
+          how: "failed",
+          error: words.trim().slice(0, 4_000) || "No words.",
+        },
+        // What it cost can be the very thing that was refused.
+        ...{ cost: amountIn(spent.cost), usage: amountIn(spent.usage) },
+      })
+      return { id, job, says }
+    } catch (again) {
+      if (again instanceof Refused) return { id, job, says: again.message }
+      throw again
+    }
+  }
   let worked: Worked
   try {
     worked = await doIt(work)
   } catch (error) {
     stop()
-    const words = error instanceof Error ? error.message : String(error)
-    const says = await report({
-      ...{ how: "failed", error: words.trim().slice(0, 4_000) || "No words." },
-      ...{ cost: null, usage: null },
-    })
-    return { id, job: work.job, says }
+    return giveBack(error, { cost: null, usage: null })
   }
   stop()
-  return { id, job: work.job, says: await report({ how: "done", ...worked }) }
+  try {
+    return { id, job, says: await report({ how: "done", ...worked }) }
+  } catch (error) {
+    // Nothing of a refused report is written, so the next worker has to hear why, and the cost is not known yet.
+    if (error instanceof Refused) return giveBack(error, worked)
+    throw error
+  }
 }

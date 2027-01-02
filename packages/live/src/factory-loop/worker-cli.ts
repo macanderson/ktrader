@@ -27,7 +27,7 @@ import type { Work } from "@ktrader/core/factory/ticket-work"
 import { WORKER_KINDS } from "@ktrader/core/factory/workers"
 import type { WorkerKind } from "@ktrader/core/factory/workers"
 
-import { NoTicket, workOnce } from "./work-once"
+import { NoTicket, Refused, workOnce } from "./work-once"
 import type { Call, Worked, Worker } from "./work-once"
 
 const KTRADER =
@@ -36,6 +36,9 @@ const KTRADER =
     new URL("../../../../apps/cli/bin/ktrader.mjs", import.meta.url)
   )
 const MOST_OUTPUT = 32 * 1024 * 1024
+
+/** The server has looked at the report and wrote nothing of it. Any other fault may come after it was written. */
+const REFUSALS = /\((?:not_taken|no_experiment|no_row|bad_input|too_large)\)$/
 
 /** The input goes by the standard input: an answer can be longer than one word of a command may be. */
 const call: Call = (name, input) =>
@@ -53,7 +56,9 @@ const call: Call = (name, input) =>
         reject(
           words.includes("(no_ticket)")
             ? new NoTicket(words)
-            : new Error(`${name}: ${words}`)
+            : REFUSALS.test(words)
+              ? new Refused(words)
+              : new Error(`${name}: ${words}`)
         )
       }
     )

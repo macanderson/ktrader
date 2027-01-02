@@ -25,6 +25,11 @@ if (name === "factory_take" && existsSync(here + "/taken")) {
   process.stderr.write("No ticket waits. (no_ticket)\\n")
   process.exit(1)
 }
+const refusal = process.env.REFUSES
+if (name === "factory_report" && refusal && JSON.parse(input).how === "done") {
+  process.stderr.write(refusal + "\\n")
+  process.exit(1)
+}
 if (name === "factory_take") writeFileSync(here + "/taken", "")
 const work = { id: "ideas:1", job: "ideas", task: "Think.", until: 5 }
 console.log(JSON.stringify(name === "factory_read" ? { work } : { done: "The ticket ideas:1 is yours or done." }))
@@ -95,6 +100,29 @@ it("gives the ticket back with the reason when the command breaks", async () => 
       error: expect.stringContaining("not JSON") as string,
     },
   ])
+})
+
+it("gives the ticket back when its answer is refused, and goes on with the next one", async () => {
+  const answer = "console.log(JSON.stringify({ answer: 1, cost: 7, usage: 5 }))"
+  const args = ["--times", "2", "--", process.execPath, "-e", answer]
+  const REFUSES = "The registry has no experiment x. (no_experiment)"
+  const ended = await work(args, { REFUSES })
+  expect(ended).toMatchObject({ code: 0 })
+  expect(ended.words).toContain("No ticket may go out now.")
+  expect(asked().at(-2)).toEqual([
+    "factory_report",
+    {
+      ...{ id: "ideas:1", how: "failed", cost: 7, usage: 5 },
+      error: REFUSES,
+    },
+  ])
+})
+
+it("gives nothing back when nobody knows whether the answer was taken", async () => {
+  const REFUSES = "ktrader.test broke off before the answer came."
+  const ended = await work(["--dice"], { REFUSES })
+  expect(ended).toMatchObject({ code: 1 })
+  expect(asked().at(-1)?.[1]).toMatchObject({ how: "done" })
 })
 
 it("draws ideas by chance as a worker without a model", async () => {

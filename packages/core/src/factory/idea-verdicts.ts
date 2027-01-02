@@ -7,6 +7,7 @@ import { bookOf } from "./book"
 import type { BookSettings, Standing } from "./book"
 import { isKind, linesIn, tidyKey } from "./ledger"
 import type { LedgerRow, Link, RowOf, Sleep, StateOf } from "./ledger"
+import { LOOP_NAME } from "./loop"
 
 export interface Verdict {
   idea: RowOf<"idea">
@@ -20,7 +21,7 @@ const NOT_ADMITTED: Sleep = {
   wake: null,
 }
 
-/** What the idea is by the word on its program. Null while there is none that counts. */
+/** What the idea is by the word on its program. Null while nobody has read it. */
 function stateAfter({
   state,
   admittedTo,
@@ -34,19 +35,27 @@ function stateAfter({
   if (state === "not passed" || state === "stopped") return plain("dead")
   // The program broke and not the idea, so it is tested again.
   if (state === "broken") return plain("testing")
+  // The word counts no more, good or bad, so the idea waits for the next one.
+  if (state === "in doubt") return plain("frozen")
   return null
 }
 
-/** The ideas whose state is not what the judge's words make it. Only of those that wait for its word, or had a good one. */
+/**
+ * Whether the judge's words decide on this idea: it waits for one, or got its state from one. The loop says that an idea is
+ * dead only for the judge, so one that a test has ended stays as it is.
+ */
+const isJudged = ({ state, by, body: { sleep } }: RowOf<"idea">): boolean =>
+  ["frozen", "probation", "proven"].includes(state) ||
+  (state === "dead" && by === LOOP_NAME) ||
+  sleep?.why === NOT_ADMITTED.why
+
+/** The ideas whose state is not what the judge's words make it. */
 export function verdictsIn(
   rows: readonly LedgerRow[],
   judge: BookSettings
 ): Verdict[] {
   const waiting = rows.filter(
-    (row): row is RowOf<"idea"> =>
-      isKind(row, "idea") &&
-      (["frozen", "probation", "proven"].includes(row.state) ||
-        row.body.sleep?.why === NOT_ADMITTED.why)
+    (row): row is RowOf<"idea"> => isKind(row, "idea") && isJudged(row)
   )
   if (waiting.length === 0) return []
   const newest = new Map<string, Standing>()

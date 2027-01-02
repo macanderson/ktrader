@@ -69,6 +69,8 @@ export interface LoopView {
   dearest: Partial<Record<Spender, RunCost>>
   /** At which place each row that somebody sleeps for last got to a state. */
   got: readonly { id: string; state: string; place: number }[]
+  /** Who wrote each idea: the first row of it, or a later one that says what it is while it is new. */
+  authors: readonly { id: string; by: string }[]
   /** When a test was last done, and when an idea last came in. A later row of the two hides it. Null for never. */
   last: { test: number | null; idea: number | null }
 }
@@ -139,12 +141,13 @@ function failed(
  * for what a row woke: that is the next step.
  */
 export function stepOf(
-  { rows, got }: LoopView,
+  { rows, got, authors }: LoopView,
   judge: BookSettings,
   now: number,
   there: readonly Present[] = []
 ): Step[] {
   const byId = new Map(rows.map((row) => [row.id, row]))
+  const around = { there, authors }
   const steps: Step[] = []
   const write = (draft: Draft, links: readonly Link[] = []): void =>
     void steps.push({ draft, links })
@@ -201,15 +204,14 @@ export function stepOf(
     wantedOf(
       rows.filter((row) => row.kind !== "ticket"),
       judge,
-      now,
-      []
+      now
     ).map(({ id }) => id)
   )
   for (const ticket of ticketsIn(rows))
-    if (isVain(ticket, rows, needed, there))
+    if (isVain(ticket, rows, needed, around, now))
       write(ticketAfter(ticket, "dropped", {}))
 
-  for (const one of wantedOf(rows, judge, now, there)) {
+  for (const one of wantedOf(rows, judge, now, around)) {
     const { id, job, about, engine, task, links } = one
     const known = byId.get(id)
     write(
@@ -360,8 +362,7 @@ export function reportTicket(
     wantedOf(
       rows.filter((row) => row.id !== id),
       judge,
-      now,
-      []
+      now
     ).some((one) => one.id === id)
   if (isWanted)
     return `The ledger still asks for what this ticket is about. Write down what came of it first: ${ticket.body.task}`

@@ -32,7 +32,8 @@ Two workers in one session need two names.
 4. `factory_report` with `done` and `answer` in that form, or with `failed` and the error.
 
 `workOnce` in `packages/live/src/factory-loop/work-once.ts` does these four for any program, and
-`apps/web/server/capabilities/factory-worker.test.ts` takes an idea from its card to the verdict with it. At a terminal:
+`apps/web/server/capabilities/factory-worker.test.ts` takes an idea from its card to the verdict with it. When its `done` is refused it
+gives the ticket back as failed, with the refusal and what the run has cost. At a terminal:
 
 ```sh
 KTRADER_AGENT=box pnpm --silent --filter @ktrader/live factory-work --dice
@@ -51,8 +52,8 @@ named with `--keep`.
 | `learn`    | reader | A lesson, and ideas that follow from it                                    | `learned:<idea>` and its children                                           |
 | `repair`   | fixer  | The cause and what was mended                                              | `mended:<ticket>`. The ticket that slept goes on                            |
 
-- **An answer that does not fit is a failure of the ticket.** What was wrong is its error, and the next worker reads it. A report from
-  somebody who lost the lease is refused, and nothing of it is written.
+- **An answer that does not fit is a failure of the ticket.** What was wrong is its error, and the next worker reads it, but for the
+  author of ideas. A report from somebody who lost the lease is refused, and nothing of it is written.
 - **A worker never writes those rows.** So text from papers, the web or a model gets no further than into the fields of a form, and
   each role says that such text is data.
 - **A question about an edge is an experiment of the registry.** A test names it (`experiment:<id>` in the links), and without one its
@@ -80,9 +81,10 @@ Nobody sends a worker a ticket. So the loop needs no address of a worker, and no
 
 - **Who is there is read at every step.** Each `factory_take` leaves the name in `factory/workers.json`, also one that got nothing, and it
   counts for `LOOP.thereMs`. With nobody there all goes on that needs nobody: readings in doubt, sleepers, tickets that wait.
-- **A critique is asked for only while somebody is there who can do it** and did not write the idea. When that one has gone the
-  ticket is dropped and the test takes the author's own words.
-- **Who sees what.** The author gets the starting point of one engine and nothing that was tried before. The critic gets the card
+- **A critique is asked for only while somebody is there who can do it** and did not write the idea. When that one has gone, or nobody
+  took the ticket for `LOOP.critiqueMs`, it is dropped and the test takes the author's own words.
+- **Who sees what.** The author gets the starting point of one engine and nothing that was tried before, so also no error of
+  the worker before it: that one can name what was given back. The critic gets the card
   without its author, engine and stated chance. Whoever holds one of these two tickets is refused every other reading of the
   ledger with `blind`, until the report.
 
@@ -134,6 +136,8 @@ nothing open, and asked twice it does nothing more.
   done. A repair that fails as often is tried again every week.
 - **The judge's word reaches the idea by its key.** The newest program with the key of the idea speaks for it. Passed and let in: on
   probation. Passed and not let in: asleep, and only an admission wakes it. Not passed, or stopped later: dead. Broken: tested again.
+  In doubt: frozen, whatever it was, until the next reading. Its `killed_by` link stays, as all history does, and the state of the reading
+  says that it counts no more. An idea that a test has ended is none of the judge's.
 - **The order** is repairs, the judge, a test that was begun, the best new idea, critiques, lessons, new ideas. An idea's chance is the record of
   its engine and of its kind of payer, not its author's word.
 - **The limits** are the owner's settings. None is set at first, and null is none. One more ticket has to fit beside those

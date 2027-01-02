@@ -14,7 +14,11 @@ import {
   readingLines,
 } from "@ktrader/core/factory/testing/rows"
 import { systemClock } from "@ktrader/live/clock"
-import { NoTicket, workOnce } from "@ktrader/live/factory-loop/work-once"
+import {
+  NoTicket,
+  Refused,
+  workOnce,
+} from "@ktrader/live/factory-loop/work-once"
 import type { Call, Worked } from "@ktrader/live/factory-loop/work-once"
 import { runFactory } from "@ktrader/live/jobs/factory"
 import { beforeEach, expect, it } from "vitest"
@@ -60,7 +64,7 @@ const callAs =
       reason: string
       error: string
     }
-    throw reason === "no_ticket" ? new NoTicket(error) : new Error(error)
+    throw reason === "no_ticket" ? new NoTicket(error) : new Refused(error)
   }
 /** A worker asks once. Answers the ticket that it ended and what it heard, or null. */
 const asks = (
@@ -227,4 +231,44 @@ it("takes no result of a test that the registry does not know", async () => {
     })
   ).toMatchObject({ reason: "no_experiment" })
   expect(await stateOf(IDEA)).toBe("new")
+})
+
+it("gives a ticket back when the last report is refused, with the reason and what it has cost", async () => {
+  await loop()
+  await asks("author", answers({ ideas: [card(KEY)] }))
+  await loop()
+  const answer = { end: "dead", found: "Nothing.", experiment: "unknown" }
+  const spent = { cost: 900_000, usage: 5_000 }
+  const ended = await asks("coder", () => ({ answer, ...spent }), {
+    jobs: ["test"],
+  })
+  expect(ended?.says).toContain(`test:${IDEA} is waiting now`)
+  expect(await told("factory_read", { id: `test:${IDEA}` })).toMatchObject({
+    rows: expect.arrayContaining([
+      expect.objectContaining({
+        ...{ state: "waiting", ...spent, by: "coder" },
+        body: expect.objectContaining({
+          error: expect.stringContaining("no experiment unknown") as string,
+        }) as unknown,
+      }),
+    ]) as unknown,
+  })
+
+  // A judge that forgot its lines, and a worker whose ticket is somebody else's by now.
+  await callAs("coder")("factory_write", { lines: [program("late-1")] })
+  await loop()
+  const judge = await asks("box", () => ({ cost: 7, usage: 0 }), {
+    ...{ kind: "lab", jobs: ["judge"] },
+  })
+  expect(judge?.says).toContain("is waiting now")
+  const late = await asks(
+    "coder",
+    async () => {
+      now += LOOP.leaseMs
+      await loop()
+      return { answer, ...spent }
+    },
+    { jobs: ["test"] }
+  )
+  expect(late?.says).toContain("does not have the ticket")
 })

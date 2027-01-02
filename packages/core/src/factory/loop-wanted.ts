@@ -9,7 +9,7 @@ import type { Engine } from "./engines"
 import { foundId, linesIn } from "./ledger"
 import type { LedgerRow, Link, RowOf, TicketJob } from "./ledger"
 import { ideasIn, ticketsIn } from "./loop"
-import type { Ticket } from "./loop"
+import type { LoopView, Ticket } from "./loop"
 import { readingsDue, readingsUnderWay } from "./readings-due"
 import { LOOP } from "./settings"
 import { canDo } from "./workers"
@@ -43,19 +43,46 @@ export const cut = (text: string, most: number): string =>
     : // Half a letter of two parts is no text, and the database refuses it.
       `${text.slice(0, most).replace(/[\uD800-\uDBFF]$/, "")} [cut]`
 
+/** Who asked for a ticket lately, and who wrote which idea. */
+export interface Around {
+  there: readonly Present[]
+  authors: LoopView["authors"]
+}
+const NOBODY: Around = { there: [], authors: [] }
+
+/**
+ * Nobody is the critic of an idea of their own. The newest row of an idea does not say whose it is: the loop writes one
+ * when it wakes the idea.
+ */
+export const isAuthor = (
+  authors: LoopView["authors"],
+  idea: string | null,
+  name: string
+): boolean => authors.some(({ id, by }) => id === idea && by === name)
+
 /**
  * Whether somebody should look for the cheapest test of this idea before it is run: it is new, a model wrote it, and
- * somebody is there who can do it and is not its author. Without one the test goes on with what the author said.
+ * somebody is there who can do it and is not its author. Without one the test goes on with what the author said, and also
+ * when nobody took the critique for `LOOP.critiqueMs`: one that asks for tickets may still never take this one.
  */
 const isForCritic = (
-  { id, state, by, body }: RowOf<"idea">,
+  { id, state, body }: RowOf<"idea">,
   rows: readonly LedgerRow[],
-  there: readonly Present[]
+  { there, authors }: Around,
+  now: number
 ): boolean =>
   state === "new" &&
   (ENGINES.find(({ name }) => name === body.engine)?.needsModel ?? true) &&
-  !rows.some((row) => row.id === foundId(id)) &&
-  there.some((one) => one.name !== by && canDo(one, { job: "critique" }))
+  !rows.some(
+    (row) =>
+      row.id === foundId(id) ||
+      (row.id === critiqueOf(id) &&
+        row.state === "waiting" &&
+        row.ts + LOOP.critiqueMs <= now)
+  ) &&
+  there.some(
+    (one) => !isAuthor(authors, id, one.name) && canDo(one, { job: "critique" })
+  )
 
 /** Whose turn it is to have ideas, among the engines that somebody who is there can work for. */
 function engineFor(
@@ -87,7 +114,8 @@ export function isVain(
   { id, state, body }: Ticket,
   rows: readonly LedgerRow[],
   needed: ReadonlySet<string>,
-  there: readonly Present[]
+  around: Around,
+  now: number
 ): boolean {
   if (state !== "waiting") return false
   const { job, about, hasBegun } = body
@@ -98,11 +126,11 @@ export function isVain(
     const isTested = ticketsIn(rows).some(
       (ticket) => ticket.id === testOf(about ?? "") && isOpen(ticket)
     )
-    return !idea || isTested || !isForCritic(idea, rows, there)
+    return !idea || isTested || !isForCritic(idea, rows, around, now)
   }
   // Nobody who is there can work for this engine, and for another one somebody could.
   const canHaveIdeas = (engine?: string): boolean =>
-    there.some((one) =>
+    around.there.some((one) =>
       engine === undefined
         ? one.jobs.includes("ideas")
         : canDo(one, { job: "ideas", engine })
@@ -136,7 +164,7 @@ export function wantedOf(
   rows: readonly LedgerRow[],
   judge: BookSettings,
   now: number,
-  there: readonly Present[]
+  around: Around = NOBODY
 ): Wanted[] {
   const tickets = new Map(ticketsIn(rows).map((row) => [row.id, row]))
   const isThere = (id: string): boolean => {
@@ -208,7 +236,7 @@ export function wantedOf(
     // One that is being tested still has no result. When its ticket is gone it would wait for one for ever.
     if (!["new", "testing"].includes(idea.state) || isThere(id)) continue
     const critique = tickets.get(critiqueOf(idea.id))
-    if (isForCritic(idea, rows, there)) {
+    if (isForCritic(idea, rows, around, now)) {
       if (!critique || critique.state === "dropped")
         wanted.push({
           ...{ id: critiqueOf(idea.id), job: "critique", about: idea.id },
@@ -258,7 +286,7 @@ export function wantedOf(
     const before = [...tickets.values()].filter(
       ({ body }) => body.job === "ideas"
     )
-    const engine = engineFor(rows, there)
+    const engine = engineFor(rows, around.there)
     wanted.push({
       ...{ id: `ideas:${(before.length + 1).toString()}`, job: "ideas" },
       ...{ about: null, ...(engine && { engine: engine.name }) },

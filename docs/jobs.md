@@ -730,7 +730,8 @@ the web app because the shepherd works through the capabilities, and those live 
   day or an alarm is not over (`dueWake`). One that did not end well is tried again like every wake, until the next
   turn begins. A turn that was missed is not made up for.
 - **A ticket of the factory is its fourth reason,** switched on by `SHEPHERD_TAKES_TICKETS=yes`. Each run of a ticket that it can do is one
-  reason, and it wakes the shepherd only when nothing else does. Such a wake has no brief: what is known already would spoil the
+  reason, and it wakes the shepherd only when nothing else does. A run that it was woken for and did not take can wake it again after
+  `TICKET_RESTS_MS`, and until then it does not count as there for the factory. Such a wake has no brief: what is known already would spoil the
   ticket (`docs/factory.md`, "Who works"). It costs up to the limit of a wake, and the factory counts it as a run of unknown cost.
 - **An update of the server waits for a wake** (`follow` in `apps/web/deploy/aws/ktrader-web.sh`): a restart would end it.
   `ktrader-web update` by hand does not wait.

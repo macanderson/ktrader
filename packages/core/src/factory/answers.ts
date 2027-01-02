@@ -324,22 +324,18 @@ function newIdeas(
   rows: readonly LedgerRow[],
   { engine, by }: { engine: string; by: string }
 ): AnswerRows {
-  const known = new Map(
-    rows.flatMap((row) =>
-      isKind(row, "idea") ? [[tidyKey(row.body.key), row] as const] : []
-    )
+  const known = new Set(
+    rows.flatMap((row) => (isKind(row, "idea") ? [tidyKey(row.body.key)] : []))
   )
   const drafts: Draft[] = []
   const says: string[] = []
   const seen = new Set<string>()
   for (const card of cards) {
     const key = tidyKey(card.key)
-    const before = known.get(key)
-    if (before || seen.has(key)) {
+    if (known.has(key) || seen.has(key)) {
+      // Its author may have the next ticket for ideas too, so it does not hear what came of the other one.
       says.push(
-        before
-          ? `"${key}" was tried before: ${before.id} is ${before.state}.`
-          : `"${key}" is in it twice.`
+        `"${key}" is ${known.has(key) ? "known already" : "in it twice"}.`
       )
       continue
     }

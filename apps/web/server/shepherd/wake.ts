@@ -7,7 +7,7 @@
  * and every alarm that there is. Research has a wake of its own, and only when neither of them
  * waits: money first, and a whole wake for one question. A ticket has one too, once nothing else waits. A reason is over once a wake for it ended well, or once `MOST_TRIES` of them did not:
  * then nothing wakes the shepherd for it again, and its job counts as failed until a later
- * wake ends well.
+ * wake ends well. Only a ticket that it never took comes again, after `TICKET_RESTS_MS`.
  */
 
 const HOUR = 3_600_000
@@ -26,6 +26,11 @@ export const MOST_TRIES = 3
 const RESEARCH_FROM_MS = HOUR / 2
 /** For how long an alarm wakes the shepherd, counted from the day that brought it. One switched on later does not work off old ones. */
 export const ALARM_LASTS_MS = 7 * DAY
+/**
+ * For how long a ticket wakes it no more that it was woken for and did not take. Then the same run of it may come again: the
+ * ticket still waits, and what was in the way may be gone. One that it took comes back as another run.
+ */
+export const TICKET_RESTS_MS = 4 * HOUR
 /** For how long it is known that a reason is over. Longer than an alarm lasts, so that none comes back. */
 const KNOWN_FOR_MS = 4 * ALARM_LASTS_MS
 /** The answer of the job after a wake whose process died. */
@@ -105,6 +110,17 @@ const reasonsOf = ({ day, alarms, research, ticket }: WhyAwake): string[] => [
   ...(ticket === undefined ? [] : [ticketReason(ticket)]),
 ]
 
+/** Whether it was woken for this run of the ticket lately, and the ticket waits all the same. */
+export const isResting = (
+  { over }: Pick<ShepherdState, "over">,
+  ticket: WaitingTicket,
+  now: number
+): boolean =>
+  over.some(
+    ({ reason, ts }) =>
+      reason === ticketReason(ticket) && now - ts < TICKET_RESTS_MS
+  )
+
 /** The wake that has to begin now. Null when there is nothing to wake it for, or it is too early to try again. */
 export function dueWake(
   { over, open }: ShepherdState,
@@ -130,7 +146,7 @@ export function dueWake(
   if (
     reasonsOf(why).length === 0 &&
     ticket !== null &&
-    !isOver.has(ticketReason(ticket))
+    !isResting({ over }, ticket, now)
   )
     why.ticket = ticket
   const reasons = reasonsOf(why)
