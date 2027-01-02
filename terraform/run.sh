@@ -45,6 +45,13 @@ if [[ -z $TF_VAR_alarm_topic ]]; then
     "\"The alarm\" in docs/bot-on-aws.md says how to set it." >&2
 fi
 
+# Both recorders made anew at once is a gap that nothing fills.
+if [[ $root == platform && ${1:-} == apply && $* != *-target=* && ! -f ${*: -1} ]]; then
+  echo "An apply of everything can replace both recorders at once. One after the other:" \
+    "node terraform/live/platform/up.mjs. Or name what is meant with -target=." >&2
+  exit 1
+fi
+
 # What a root needs to know that stands in no file of it. `lake`, `cost` and `past` have one.
 if [[ -f before.sh && ${1:-} =~ ^(plan|apply|destroy|refresh|import|console)$ ]]; then
   # shellcheck source=terraform/live/lake/before.sh

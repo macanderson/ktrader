@@ -751,6 +751,7 @@ describe("the check of apps/tape and terraform", () => {
         ".github/checks/tape-alarm.sh",
         ".github/checks/tape-coins-commit.sh",
         "terraform/live/past/tests/scripts.sh",
+        "terraform/live/platform/tests/up.test.mjs",
       ]) {
         mkdirSync(join(folder, dirname(other)), { recursive: true })
         writeFileSync(join(folder, other), "")

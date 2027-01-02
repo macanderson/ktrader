@@ -1,23 +1,31 @@
 #!/bin/bash
-# Does the version of apps/tape that terraform/live/market builds know every setting that the machine gives it?
-# A version from before a setting ends with code 78, and the old machine is gone by then. Fetches the commit
-# from GitHub as the machine does, so one that GitHub does not serve fails here too.
+# Do the versions of apps/tape that terraform/live/market and terraform/live/platform build know every setting that
+# the machines give them? A version from before a setting ends with code 78 or does not do what it says, and the old
+# machine is gone by then. Fetches the commits from GitHub as the machines do, so one that GitHub does not serve
+# fails here too.
 # Another commit to try: bash .github/checks/tape-coins-commit.sh <commit>
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-market=terraform/live/market
-commit=${1:-$(sed -n 's/^  commit = "\([0-9a-f]*\)"$/\1/p' "$market/coins.tf")}
-[[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "No commit found in $market/coins.tf" >&2; exit 1; }
-settings=$(sed -n '/ktrader-coins\.service <</,/^X$/p' "$market/coins.sh.tpl" | grep -o 'TAPE_[A-Z_]*' | sort -u)
-[[ $settings == *TAPE_KRAKEN_PAIRS* ]] || { echo "No settings found in $market/coins.sh.tpl" >&2; exit 1; }
 # In a repository of its own: a fetch with --depth cuts the history of the checkout that it runs in, for every worktree.
 own=$(mktemp -d)
 trap 'rm -rf "$own"' EXIT
 git init -q "$own"
-git -C "$own" fetch -q --depth 1 https://github.com/macanderson/ktrader.git "$commit"
-for name in $settings; do
-  git -C "$own" grep -q "env(\"$name\")\|list(\"$name\"" "$commit" -- apps/tape/coins.go || {
-    echo "The recorder at $commit does not know $name, which coins.sh.tpl sets. Name a newer commit in $market/coins.tf." >&2
-    exit 1
-  }
-done
+
+try() { # <file with `commit = `> <file with the unit> <the unit> <a setting that it has> <commit to try, or nothing>
+  local commit=$5 settings name
+  [[ -n $commit ]] || commit=$(sed -n 's/^  commit = "\([0-9a-f]*\)"$/\1/p' "$1")
+  [[ $commit =~ ^[0-9a-f]{40}$ ]] || { echo "No commit found in $1" >&2; exit 1; }
+  settings=$(sed -n "/$3\\.service <</,/^X\$/p" "$2" | grep -o 'TAPE_[A-Z_]*' | sort -u)
+  [[ $settings == *$4* ]] || { echo "No settings found in $2" >&2; exit 1; }
+  git -C "$own" fetch -q --depth 1 https://github.com/macanderson/ktrader.git "$commit"
+  for name in $settings; do
+    git -C "$own" grep -q "\"$name\"" "$commit" -- "apps/tape/$6" || {
+      echo "The recorder at $commit does not know $name, which $2 sets. Name a newer commit in $1." >&2
+      exit 1
+    }
+  done
+}
+live=terraform/live
+try $live/market/coins.tf $live/market/coins.sh.tpl ktrader-coins TAPE_KRAKEN_PAIRS "${1:-}" coins.go
+try $live/platform/tape.tf $live/platform/coins.sh.tpl ktrader-coins TAPE_COINBASE_PAIRS "${1:-}" coins.go
+try $live/platform/tape.tf $live/platform/tape.sh.tpl ktrader-tape TAPE_INDEX_IDS "${1:-}" main.go
