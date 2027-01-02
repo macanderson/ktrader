@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import { market, OPEN } from "../flow/testing"
 import { learnedWith } from "../learning/testing"
 import { createEngine } from "../live/engine"
+import type { MarketView } from "../engine"
 import type { MarketSpec } from "../market"
 import type { Rule } from "../rule"
 import { ENTRIES_BY_CHANGE } from "../rules/pace-test"
@@ -49,9 +50,15 @@ const quoted = (ticker: string, ts: number, bid: number, ask: number) => ({
 })
 
 const edge: Rule = ENTRIES_BY_CHANGE
-const seen = (over: Partial<PredictionSeen>): PredictionSeen => ({
-  ...{ runId: "run", leg: null, rule: edge, use: "turn", outcome: "no_entry" },
-  ...{ decisionOf: [], view: viewWith({}) },
+/** A view of the engine has no position and no orders. The trader adds them. */
+const seen = ({
+  view,
+  ...over
+}: Partial<Omit<PredictionSeen, "view">> & {
+  view?: Partial<MarketView>
+}): PredictionSeen => ({
+  ...{ runId: "run", leg: null, rule: edge, use: "turn", outcome: "fair" },
+  ...{ decisionOf: [], view: { ...viewWith({}), ...view } },
   ...over,
 })
 const viewOf = (
