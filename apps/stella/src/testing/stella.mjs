@@ -26,11 +26,12 @@ if (args.includes("ses-cut") && args.at(-1) === "-") {
   say({ schema_version: 1, status: "error", text: null, reason })
   process.exit(1)
 }
-say({ type: "step_usage", cost_usd: 0.25 })
+// Before the first answer: a test stops the turn as soon as it has heard that one.
 process.on("SIGTERM", () => {
   say({ schema_version: 1, status: "error", text: null, reason: "terminated" })
   process.exit(143)
 })
+say({ type: "step_usage", cost_usd: 0.25 })
 for (const line of prompt.split("\n")) {
   const [word, ...rest] = line.split(" ")
   const text = rest.join(" ")

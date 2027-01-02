@@ -112,7 +112,11 @@ describe("a change", () => {
 
   it("is not open to another account", async () => {
     const warned = vi.spyOn(console, "warn").mockReturnValue()
-    const viewer = { userId: "someone", role: "member" as const }
+    const viewer = {
+      userId: "someone",
+      role: "member" as const,
+      accountId: "someones",
+    }
     const answer = await invoke(
       "bot_start",
       { bot: "real" },
@@ -127,7 +131,7 @@ describe("a change", () => {
         expect.objectContaining({
           event: "request_refused",
           reason: "not_allowed",
-          account: "someone",
+          account: "someones",
         }),
       ]
     )
@@ -218,7 +222,11 @@ describe("a change to what is saved", () => {
   })
 
   it("is not open to another account", async () => {
-    const viewer = { userId: "someone", role: "member" as const }
+    const viewer = {
+      userId: "someone",
+      role: "member" as const,
+      accountId: "someones",
+    }
     expect(
       (await invoke("own_price_save", NOTE, { ...asker, viewer })).ok
     ).toBe(false)
@@ -380,6 +388,7 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
   rule_delete: [{ ruleId: "gone" }, /no saved rule/],
   strategy_delete: [{ strategies: ["version:learned-odds@2"] }, null],
   strategy_restore: [{ strategies: ["version:gone@1"] }, /not there any more/],
+  gap_scan_switch: [{ isOn: true }, null],
   backtest_look: [{ ruleId: "gone", dataset: "gone" }, /no saved rule/],
   candidate_write: [
     {
@@ -453,6 +462,14 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
   coding_start: [{ title: "Fix it", task: "Fix it." }, /no server/],
   coding_send: [{ id: "abcd1234", text: "Go on." }, /no server/],
   coding_stop: [{ id: "abcd1234" }, /no server/],
+  // `sessions.test.ts` has sessions for these.
+  session_archive: [{ kind: "chat", id: "gone" }, /not there any more/],
+  session_topic_set: [
+    { kind: "chat", id: "gone", topic: "app" },
+    /not there any more/,
+  ],
+  session_delete: [{ kind: "coding", id: "gone" }, /no server/],
+  conversation_branch: [{ id: "gone", turn: "t1" }, /not there any more/],
   // `issues.test.ts` has a server for them.
   issue_create: [
     { repository: "macanderson/ktrader-data", title: "A test", body: "" },
@@ -511,6 +528,7 @@ describe("every capability", () => {
     backtest_run: { dataset: "gone", rule: defaultPlan().rule },
     backtest_result: { run: "gone" },
     coding_read: { id: "abcd1234" },
+    conversation_read: { id: "gone" },
     experiment_read: { id: "sample-exit-65" },
     arxiv_search: { search: "all:odds" },
     web_search: { search: "bitcoin price data" },

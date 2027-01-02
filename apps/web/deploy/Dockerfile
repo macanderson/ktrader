@@ -26,9 +26,12 @@ FROM base
 # Only what the app and the deploy step for the database need to run, without the tools for
 # building and testing. The download cache is removed in the same step, so it does not stay
 # in the image.
-RUN pnpm install --frozen-lockfile --prod --filter "web..." \
+RUN pnpm install --frozen-lockfile --prod --filter "web..." --filter "gap-scan..." \
   && rm -rf "$(pnpm store path)" /root/.cache
 COPY --from=build /app/apps/web/.next apps/web/.next
+# The gap scanner runs from this image too. `ktrader-web setup` starts it again when this changes.
+RUN find apps/gap-scan/src packages/core/src/gap-scan packages/db/src/gap-scan.ts -type f \
+  | sort | xargs cat | sha256sum | cut -c1-16 > apps/web/deploy/aws/gap-scan.version
 
 # What Vercel says by itself. BRANCH is the word that lets this image change the tables:
 # packages/db/scripts/migrate-live.ts. Only CI on main gives it "main".

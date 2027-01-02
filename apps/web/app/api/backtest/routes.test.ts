@@ -44,7 +44,11 @@ const LOCKED_FROM = FIRST_DAY + 7 * DAY
 const ORIGIN = "https://ktrader.test"
 
 const owner: Viewer = { userId: "owner", role: "owner" }
-const member: Viewer = { userId: "someone", role: "member" }
+const member: Viewer = {
+  userId: "someone",
+  role: "member",
+  accountId: "someones",
+}
 
 beforeEach(async () => {
   const store = sampleStore()

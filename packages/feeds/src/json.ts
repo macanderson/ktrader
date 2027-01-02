@@ -40,6 +40,13 @@ export function num(value: unknown): number | null {
   return typeof parsed === "number" && Number.isFinite(parsed) ? parsed : null
 }
 
+/** The microseconds after the millisecond of a date such as "2027-01-05T14:30:00.123456Z": 456. */
+export function microsOf(date: unknown): number {
+  const [, fraction = ""] =
+    (typeof date === "string" ? /\.(\d+)/.exec(date) : null) ?? []
+  return Number(fraction.padEnd(6, "0").slice(3, 6))
+}
+
 /** Epoch milliseconds of a date in any format the platform reads. */
 export function time(value: unknown): number | null {
   const ts = typeof value === "string" ? Date.parse(value) : NaN

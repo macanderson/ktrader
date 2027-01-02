@@ -9,6 +9,8 @@
 import { formatPriceWire, formatQtyWire } from "@ktrader/core"
 import { SEALED_WORDS, sealedAfter } from "@ktrader/live/jobs/seal"
 
+import { FAST_STREAM } from "../fast/feed"
+import { fastStore } from "../fast/store"
 import { HOUR, hourOf, hourStart, writeLine } from "../format"
 import type { Log } from "../log"
 import { readHour, readManifest, SealedError } from "../reader"
@@ -80,10 +82,10 @@ export async function readCommand(command: ReadCommand): Promise<void> {
         throw new UsageError(
           `Nothing is stored for ${JSON.stringify(first)} in the ${store.label}. Write the day like 2026-11-20.`
         )
-      out(
-        `${manifest.day}: ${manifest.files.length} files. ${manifest.seal.rule}\n`
-      )
-      for (const file of manifest.files) {
+      const fast = await readManifest(fastStore(store), first)
+      const files = [...manifest.files, ...(fast?.files ?? [])]
+      out(`${manifest.day}: ${files.length} files. ${manifest.seal.rule}\n`)
+      for (const file of files) {
         const sealed = now < Date.parse(file.sealedUntil)
         const shut = file.stream && file.hour && isShut(file.stream, file.hour)
         const state = shut
@@ -100,7 +102,8 @@ export async function readCommand(command: ReadCommand): Promise<void> {
     }
     case "lines": {
       refuseShut(first, second)
-      const hour = await readHour(store, first, second, options)
+      const place = first === FAST_STREAM ? fastStore(store) : store
+      const hour = await readHour(place, first, second, options)
       for await (const line of hour.lines()) out(writeLine(line))
       return
     }

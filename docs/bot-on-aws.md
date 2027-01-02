@@ -4,13 +4,13 @@ One server that runs the bot (`docs/bot.md`) all day: the one with real money an
 the one on paper, side by side. The web app sees both, because it uses the same Blob
 store and the same database.
 
-| What                                       | Where                                   |
-| ------------------------------------------ | --------------------------------------- |
-| The server, `c8g.xlarge`, 20 GB disk       | us-east-2 (Ohio), close to Kalshi       |
-| Books, commands, status and the signal log | The web app's private Vercel Blob store |
-| Runs, orders, fills and the equity curve   | The web app's Neon database             |
-| The keys                                   | Parameter Store, encrypted              |
-| What it does right now                     | The Bot page, and `ktrader-bot status`  |
+| What                                       | Where                                  |
+| ------------------------------------------ | -------------------------------------- |
+| The server, `c8g.xlarge`, 20 GB disk       | us-east-2 (Ohio), close to Kalshi      |
+| Books, commands, status and the signal log | The web app's bucket in S3             |
+| Runs, orders, fills and the equity curve   | The web app's Postgres                 |
+| The keys                                   | Parameter Store, encrypted             |
+| What it does right now                     | The Bot page, and `ktrader-bot status` |
 
 It can have a server of its own, apart from the recorder's, so that an update of
 one never touches the other. Or it shares the recorder's server, which costs
@@ -211,7 +211,7 @@ the two changes its version at a time, and the other one waits.
 
 The size is `InstanceType` in the template of the stack that holds the server. A new size of the same
 processor family (arm64) keeps the server, its disk and its role: AWS stops it and starts it again.
-Nothing is recorded and no bot trades for some minutes. The owner picks the time. Best is a quiet
+Nothing is recorded and no bot trades for some minutes. Whoever does it picks the time. Best is a quiet
 minute of Kalshi's maintenance, on Thursdays from 3:00 to 5:00 AM in New York.
 
 1. Put the new size into the template and `memory.test.mjs`, and merge that.

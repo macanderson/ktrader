@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest"
 
 import type { DayView } from "./api"
-import { missingCount, missingEventsOf, missingWords } from "./missing"
+import {
+  daysReadWords,
+  missingCount,
+  missingEventsOf,
+  missingWords,
+} from "./missing"
 
 const day = (date: number, missingEvents?: number): DayView => ({
   name: `${date}.bin`,
@@ -12,6 +17,41 @@ const day = (date: number, missingEvents?: number): DayView => ({
   bytes: 1_000,
   locked: false,
   missingEvents,
+})
+
+describe("daysReadWords", () => {
+  const empty = (date: number, missingEvents = 96) => ({
+    ...{ day: `2026-10-${String(date).padStart(2, "0")}`, to: 1 },
+    ...{ missingEvents, locked: false },
+  })
+
+  it("says how many days there were and which", () => {
+    const read = (days: string[]) => daysReadWords(days, undefined)
+    expect(read(["2026-10-05", "2026-10-06", "2026-10-08"])).toBe(
+      "It had 3 days of data, Oct 5 to Oct 8, 2026."
+    )
+    expect(read(["2026-10-05"])).toBe("It had 1 day of data, Oct 5, 2026.")
+    expect(read([])).toBeNull()
+  })
+
+  it("names the days without any data, however many others lack an event", () => {
+    const some = [1, 2, 3, 4, 5, 6].map((date) => day(date, 1))
+    const days = some.map((one) => one.day)
+    expect(daysReadWords(days, missingEventsOf(some, [empty(7)]))).toBe(
+      "It had 6 days of data, Oct 1 to Oct 6, 2026. 1 more day has no data: Oct 7, 2026."
+    )
+    const many = [7, 8, 9, 10, 11, 12, 13].map((date) => empty(date))
+    expect(daysReadWords(days, missingEventsOf(some, many))).toMatch(
+      / 7 more days have no data: Oct 7, 2026; .*; Oct 11, 2026; 2 other days\.$/
+    )
+  })
+
+  it("leaves out a day that has nothing to miss, and days with holes", () => {
+    const some = [day(9, 4), day(12, 0)]
+    expect(
+      daysReadWords(["2026-10-09"], missingEventsOf(some, [empty(10, 0)]))
+    ).toBe("It had 1 day of data, Oct 9, 2026.")
+  })
 })
 
 describe("missingWords", () => {

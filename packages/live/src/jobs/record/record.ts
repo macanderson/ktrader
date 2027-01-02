@@ -112,7 +112,7 @@ export async function runRecord(
     return nothing(`Nothing is recorded. ${options.forbidden}`)
   if (store.kind === "memory")
     return nothing(
-      "Nothing is recorded: the Blob store is not connected, so a shift has nowhere to keep its parts. Connect a private Blob store to the project on Vercel and deploy again."
+      "Nothing is recorded: the document store is not connected, so a shift has nowhere to keep its parts. Set DOCUMENTS_BUCKET on the server and restart it."
     )
   if (options.keyProblem !== null)
     return nothing(

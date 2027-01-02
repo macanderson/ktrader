@@ -95,15 +95,18 @@ const newest = <T>(list: readonly T[], most: number): T[] =>
 export const statementReaders: Pick<Readers, "account_statement"> = {
   async account_statement(
     { from = null, to = null, manual, balances, most },
-    { viewer }
+    { viewer, tools: { openDb } }
   ) {
     const period = askedPeriod(from, to)
     if (!period.ok) return period
-    const answer = await readStatement(await statementTools(viewer), {
-      ...period.value,
-      manual,
-      balances,
-    })
+    const answer = await readStatement(
+      await statementTools({ viewer, openDb }),
+      {
+        ...period.value,
+        manual,
+        balances,
+      }
+    )
     if (answer.state !== "ready") return no(503, answer.state, answer.problem)
     const { statement, today, readTs } = answer
     const { trades, confirms, ledger, cash, fall } = statement

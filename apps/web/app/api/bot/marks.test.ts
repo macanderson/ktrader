@@ -13,6 +13,7 @@ import {
   type Viewer,
   writeBotStatus,
 } from "@ktrader/db"
+import { tenantDocuments } from "@ktrader/db/tenant-documents"
 import { BITCOIN_15M } from "@ktrader/kalshi/coins"
 import { currentWindow } from "@ktrader/kalshi/tickers"
 import { describe, expect, it, vi } from "vitest"
@@ -297,7 +298,9 @@ describe("the readers behind the marks", () => {
     await marksOf(tools, sources(), entries)
     const once = logReads()
     expect(once).toBeGreaterThan(0)
-    await marksOf(tools, sources(), entries)
+    // Each request has its tenant's sight of the store anew.
+    const again = { ...tools, store: tenantDocuments(tools.store, OWNER) }
+    await marksOf(again, sources(), entries)
     expect(logReads()).toBe(once)
     await writeBotStatus(tools.store, PAPER, {
       ...botStatus("paper"),

@@ -6,7 +6,7 @@ import type { WayIn } from "@ktrader/capabilities/approval"
 import { isCapabilityName } from "@ktrader/capabilities/registry"
 import type { Viewer } from "@ktrader/db"
 
-import type { Stopped } from "../http"
+import { accountOf, type Stopped } from "../http"
 import { logCall } from "../log"
 
 /** The CLI says who it is. Every other program is `http`. */
@@ -23,7 +23,7 @@ export const logStopped = (
     capability:
       typeof name === "string" && isCapabilityName(name) ? name : null,
     via,
-    account: viewer.userId,
+    account: accountOf(viewer),
     outcome,
   })
 

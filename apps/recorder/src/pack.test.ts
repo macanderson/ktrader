@@ -8,6 +8,7 @@ import type { Line } from "./format"
 import { restartGapId } from "./journal"
 import { packHour } from "./pack"
 import { sha256 } from "./stores"
+import { clockLine } from "./testing/clock"
 import { cleanFolders, packedLines, tempFolder } from "./testing/files"
 
 afterEach(cleanFolders)
@@ -84,6 +85,31 @@ describe("packing an hour", () => {
       ended: true,
       markets: ["KXBTCD-A", "KXBTCD-B"],
     })
+  })
+
+  it("says how far the clock was off at worst, and nothing of a clock that no line speaks of", async () => {
+    const { packed } = await pack([
+      clockLine(T + 1),
+      clockLine(T + 2, { offsetUs: -400, errorUs: 120, stepUs: 250_000 }),
+      clockLine(T + 3, { offsetUs: 30, errorUs: 900 }),
+      clockLine(T + 4, { offsetUs: null, errorUs: null, stepUs: null }),
+    ])
+    expect(packed.stats.counts.clock).toBe(4)
+    expect(packed.stats.clock).toEqual({
+      worstOffsetUs: -400,
+      worstErrorUs: 900,
+      unknown: 1,
+      steps: 1,
+    })
+    const silent = await pack([clockLine(T + 1, { offsetUs: null })])
+    expect(silent.packed.stats.clock).toEqual({
+      worstOffsetUs: null,
+      worstErrorUs: null,
+      unknown: 1,
+      steps: 0,
+    })
+    const old = await pack([{ t: "end", ...stamp(T + HOUR), lines: 0 }])
+    expect(old.packed.stats.clock).toBeUndefined()
   })
 
   it("says so when an hour stops short", async () => {

@@ -28,6 +28,8 @@ const (
 	lakeBucket = "made-up-lake"
 	// Where every source but the tape has its files.
 	marketBucket = "made-up-market"
+	// What our own bots wrote down.
+	documentsBucket = "made-up-documents"
 	// The first line of every file in ../testdata was received then: 1 January 2030, 00:00 UTC.
 	testdataStart = uint64(1893456000000000000)
 )
@@ -62,9 +64,10 @@ func newWorld(t *testing.T) *world {
 	address := startClickHouse(t, s3.URL)
 	return &world{t: t, s3: s3, seal: madeUpSeal, only: []string{"tape"},
 		clock: time.Unix(0, int64(testdataStart)).UTC().Add(2*time.Hour + 10*time.Minute),
-		set: settings{clickhouseURL: address, user: "loader", password: "made-up", lakeBucket: lakeBucket, tapeBucket: rawBucket, marketBucket: marketBucket,
+		set: settings{clickhouseURL: address, user: "loader", password: "made-up", lakeBucket: lakeBucket, tapeBucket: rawBucket, marketBucket: marketBucket, documentsBucket: documentsBucket,
 			region: "made-up", s3: s3.URL, nodes: []string{"a", "b"}, since: time.Unix(0, int64(testdataStart)).UTC().Truncate(24 * time.Hour),
 			pastSince: time.Unix(0, int64(testdataStart)).UTC().Truncate(24 * time.Hour),
+			botsSince: time.Unix(0, int64(testdataStart)).UTC().Truncate(24 * time.Hour),
 			workers:   1, fastDays: 92, fastBookDays: 14}}
 }
 

@@ -133,6 +133,7 @@ for (const scheme of SCHEMES)
     for (const [name, path] of [
       ["results", "/lab?practice"],
       ["unused", "/lab?show=unused&practice"],
+      ["gaps", "/lab/gaps?practice"],
       ["experiments", "/lab/experiments?practice"],
       ["experiment", "/lab/experiments/sample-two-signals?practice"],
       ["search", "/lab/search?practice"],
@@ -347,6 +348,8 @@ test("the tabs work with the keyboard at 375 pixels, and no page is wider", asyn
   await enter("Strategies", "/lab/strategies")
   await looksRight(page, "lab-375-strategies")
   await page.keyboard.press("Tab")
+  await enter("Gaps", "/lab/gaps")
+  await page.keyboard.press("Tab")
   await enter("Odds", "/lab/odds")
   await looksRight(page, "lab-375-odds")
   for (let n = 0; n < 5; n++) await page.keyboard.press("Shift+Tab")
@@ -359,6 +362,7 @@ test("the tabs work with the keyboard at 375 pixels, and no page is wider", asyn
     "/lab/experiments/sample-two-signals?practice",
     "/lab/search?practice",
     "/lab/strategies/learned-odds",
+    "/lab/gaps?practice",
   ]) {
     await open(page, path)
     await expectNoSidewaysScroll(page)

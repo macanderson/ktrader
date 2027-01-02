@@ -15,7 +15,11 @@ import { begun, dayOf, NEVER_AWAKE, type ShepherdState } from "./wake"
 
 const HOUR = 3_600_000
 const NOON = Date.UTC(2026, 11, 31, 12)
-const SOMEBODY: Viewer = { userId: "somebody", role: "member" }
+const SOMEBODY: Viewer = {
+  userId: "somebody",
+  role: "member",
+  accountId: "somebodys",
+}
 
 const wakeAt = (startedTs: number, id: string): ShepherdWake => ({
   id,

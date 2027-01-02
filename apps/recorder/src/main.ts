@@ -9,8 +9,10 @@ import { KalshiRest } from "@ktrader/kalshi/rest"
 import { authHeaders } from "@ktrader/kalshi/sign"
 import { systemClock } from "@ktrader/live/clock"
 
+import { systemClockSource } from "./clock/system"
 import { ConfigError, readConfig } from "./config"
 import { freeBytes } from "./disk"
+import { FastProcess, forkFast } from "./fast/process"
 import { LockError } from "./lock"
 import { consoleLog, reasonOf, sentence } from "./log"
 import { Recorder } from "./recorder"
@@ -31,14 +33,28 @@ async function main(): Promise<number> {
     sign: (method, path, now) => authHeaders(credentials, method, path, now),
     budget: createBudget({ capacity: 300, perSecond: config.restPerSecond }),
   })
+  let fast: FastProcess | null = null
   const recorder = await Recorder.start({
     config,
     socketUrl: LIVE_HOSTS.socket,
     rest,
     clock: systemClock,
+    clockSource: systemClockSource(Date.now),
     random: Math.random,
     log,
     freeBytes,
+    fast: () =>
+      fast?.report() ?? {
+        spot: {},
+        notes: [],
+        fast: { running: false, starts: 0, status: null },
+      },
+  })
+  // Only once Kalshi is being recorded.
+  fast = new FastProcess({
+    start: () => forkFast(process.env),
+    clock: systemClock,
+    log,
   })
 
   for (const signal of ["SIGTERM", "SIGINT"] as const)
@@ -61,6 +77,7 @@ async function main(): Promise<number> {
   })
 
   const reason = await recorder.stopped
+  await fast.stop()
   // Told to stop is a clean end. Anything else lets the service manager start it again.
   return reason.startsWith("it was told to") ? 0 : 1
 }

@@ -57,6 +57,10 @@ it("refuses a request that names neither", async () => {
 })
 
 it("refuses an account without this part", async () => {
-  getViewer.mockResolvedValue({ userId: "someone", role: "member" })
+  getViewer.mockResolvedValue({
+    userId: "someone",
+    role: "member",
+    accountId: "someones",
+  })
   expect((await ask("bot=paper")).status).toBe(403)
 })

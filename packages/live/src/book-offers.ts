@@ -33,6 +33,7 @@ import {
   type Viewer,
   withoutRuns,
 } from "@ktrader/db"
+import { tenantFolder } from "@ktrader/db/tenant-documents"
 import {
   isCount,
   isId,
@@ -82,9 +83,10 @@ const isSaved = shape<SavedLooks>({
   ),
 })
 
-export const looksDocument = ({ userId }: Viewer): JsonDocument<SavedLooks> =>
-  jsonDocument(`strategies/${userId}/scores/offers.json`, (saved) =>
-    isSaved(saved) ? saved : null
+export const looksDocument = (viewer: Viewer): JsonDocument<SavedLooks> =>
+  jsonDocument(
+    `${tenantFolder("strategies", viewer)}scores/offers.json`,
+    (saved) => (isSaved(saved) ? saved : null)
   )
 
 /** A look that does not say when its market closes counts as sealed in a series that has sealed markets. */

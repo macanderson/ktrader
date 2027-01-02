@@ -2,13 +2,8 @@
  * Coding sessions on Stella's server (`apps/stella`): work on code that goes on by itself up to
  * a merged pull request, several at once. Nothing of them is kept here, the server has it all.
  */
-import {
-  type CodingServer,
-  type CodingSession,
-  connectCoding,
-} from "@ktrader/agent/sessions"
 import type { Effort } from "@ktrader/agent/provider"
-import { StellaError } from "@ktrader/agent/stella"
+import type { CodingSession } from "@ktrader/agent/sessions"
 import type {
   ChangeName,
   InputOf,
@@ -17,49 +12,21 @@ import type {
 
 import { EFFORT_NAMES } from "../../lib/agent/provider"
 import { modelForCoding } from "../agent/provider"
-import { missingForAgent } from "../agent/settings"
+import {
+  codingRows,
+  readCoding,
+  sendToCoding,
+  stopCoding,
+  totalCost,
+} from "../agent/session-list"
+import { newestFirst, pageOf } from "../agent/session-groups"
 import type { Answer } from "../http"
 import { detail, plan } from "./change-words"
+import { askCoding } from "./coding-server"
 import { beginWith, saidBefore, studyTask } from "./experiment-runs"
 import { type Changes, type Context, no, type Readers, yes } from "./handler"
 import { at } from "./plain"
 import { STUDY_REPOSITORY } from "./study-runs"
-
-/** Stella's server of this deployment. Null when none is set. */
-export function codingServer(
-  env: Readonly<Record<string, string | undefined>>
-): CodingServer | null {
-  if (missingForAgent(env).length > 0) return null
-  return connectCoding({
-    url: env.STELLA_URL?.trim() ?? "",
-    token: env.STELLA_TOKEN?.trim() ?? "",
-  })
-}
-
-/** Asks the server. What it refuses goes to the caller in its own words. */
-async function ask<T>(
-  { tools }: Context,
-  work: (server: CodingServer) => Promise<T>
-): Promise<Answer<T>> {
-  if (tools.coding === null)
-    return no(
-      503,
-      "no_coding",
-      `There is no server for coding sessions here. Set ${missingForAgent(tools.env).join(" and ")}, then deploy again.`
-    )
-  try {
-    return yes(await work(tools.coding))
-  } catch (error) {
-    if (!(error instanceof StellaError)) throw error
-    const { status, message } = error
-    // Its 401 means that the password here is wrong, not that the caller has to sign in.
-    return no(
-      status === 400 || status === 404 || status === 409 ? status : 502,
-      "coding",
-      message
-    )
-  }
-}
 
 const plainSession = ({ createdTs, updatedTs, ...rest }: CodingSession) => ({
   ...rest,
@@ -74,7 +41,7 @@ const shortened = (text: string): string =>
 
 /** The session that a change is about, without anything that moves while it works. */
 async function meant(id: string, context: Context) {
-  const answer = await ask(context, (server) =>
+  const answer = await askCoding(context, (server) =>
     server.read(id, Number.MAX_SAFE_INTEGER)
   )
   if (!answer.ok) return answer
@@ -90,14 +57,35 @@ export const codingReaders: Pick<
   Readers,
   Extract<ReaderName, `coding_${string}`>
 > = {
-  async coding_list(_, context) {
-    const answer = await ask(context, (server) => server.list())
+  async coding_list({ archived, limit, cursor }, context) {
+    const answer = await askCoding(context, (server) => server.list())
     if (!answer.ok) return answer
     const { sessions, lacks } = answer.value
-    return yes({ sessions: sessions.map(plainSession), lacks })
+    const { rows, gone } = await codingRows(sessions, context)
+    const shown = pageOf(
+      rows
+        .filter(({ isArchived }) => isArchived === archived)
+        .sort(newestFirst),
+      limit,
+      cursor
+    )
+    return yes({
+      sessions: shown.rows.flatMap(({ id, topic, isArchived }) =>
+        sessions
+          .filter((session) => session.id === id)
+          .map((session) => ({ ...plainSession(session), topic, isArchived }))
+      ),
+      next: shown.next,
+      cost: totalCost(sessions, gone),
+      lacks,
+    })
   },
-  async coding_read({ id, after }, context) {
-    const answer = await ask(context, (server) => server.read(id, after))
+  async coding_read({ id, after, last, before }, context) {
+    const answer = await readCoding(
+      id,
+      last === undefined ? { after } : { last, before },
+      context
+    )
     if (!answer.ok) return answer
     const { session, ...rest } = answer.value
     return yes({ session: plainSession(session), ...rest })
@@ -147,7 +135,7 @@ export const codingChanges: Pick<
 > = {
   coding_start: {
     async prepare(input, context) {
-      const reached = await ask(context, () => Promise.resolve(null))
+      const reached = await askCoding(context, () => Promise.resolve(null))
       if (!reached.ok) return reached
       const chosen = await modelFor(input, context)
       if (!chosen.ok) return chosen
@@ -182,7 +170,7 @@ export const codingChanges: Pick<
       const work = await workOf(input, context)
       if (!work.ok) return work
       const { title, repository, task } = work.value
-      const answer = await ask(context, (server) =>
+      const answer = await askCoding(context, (server) =>
         server.start({ title, repository, base, prompt: task, ...chosen.value })
       )
       if (!answer.ok) return answer
@@ -207,8 +195,7 @@ export const codingChanges: Pick<
         : session
     },
     async run({ id, text }, context) {
-      const answer = await ask(context, (server) => server.send(id, text))
-      return answer.ok ? yes("Sent the message.") : answer
+      return sendToCoding(id, text, context)
     },
   },
 
@@ -220,10 +207,7 @@ export const codingChanges: Pick<
         : session
     },
     async run({ id }, context) {
-      const answer = await ask(context, (server) => server.stop(id))
-      return answer.ok
-        ? yes("Stopped the session. A message lets it go on.")
-        : answer
+      return stopCoding(id, context)
     },
   },
 }

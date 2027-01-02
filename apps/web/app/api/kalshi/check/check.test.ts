@@ -10,7 +10,11 @@ import { createCheck, whereDeployed } from "./check"
 import type { CheckAnswer } from "./check"
 
 const owner: Viewer = { userId: "owner", role: "owner" }
-const member: Viewer = { userId: "someone", role: "member" }
+const member: Viewer = {
+  userId: "someone",
+  role: "member",
+  accountId: "someones",
+}
 const where = { region: "cle1", environment: "preview" }
 
 const KEY_ID = "0b6f4c1e-key-id-that-must-stay-here"

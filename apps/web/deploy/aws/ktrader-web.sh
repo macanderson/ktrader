@@ -21,6 +21,9 @@ IMAGES=ghcr.io/macanderson/ktrader-web
 SOURCE=https://github.com/macanderson/ktrader.git
 # The commit that did not answer here. `follow` does not start it again.
 REFUSED=$ETC/web.refused
+# The gap scanner (apps/gap-scan), which shares the image, and the version of its code that was started.
+SCANNER=ktrader-gap-scan.service
+SCANNED=$ETC/gap-scan.version
 # As long as the longest job may take (800 s), and a little more.
 LONGEST_JOB=830
 # Longer than the load balancer needs to see it: unhealthy_threshold x interval in
@@ -166,7 +169,8 @@ unpack() {
 # runs: the server can have newer ones, and an old script in their place could update no files.
 keep() {
   cp "$PROGRAMS/ktrader-web" "$1/ktrader-web.sh" &&
-    cp "$UNITS"/ktrader-web.service "$UNITS"/ktrader-web-job@* "$UNITS"/ktrader-web-follow.* "$1/"
+    cp "$UNITS"/ktrader-web.service "$UNITS"/ktrader-web-job@* "$UNITS"/ktrader-web-follow.* "$1/" || return 1
+  if [[ -e $UNITS/$SCANNER ]]; then cp "$UNITS/$SCANNER" "$1/"; fi
 }
 
 # Puts the script and the units of a folder in place, by the script in it. Every `setup` starts the
@@ -278,6 +282,25 @@ follow() {
   done
 }
 
+# The gap scanner runs beside the app on the server without the jobs, which has the time for it. It
+# starts again only when its own code is new: every start ends the gaps that it follows. What goes
+# wrong here never holds up the app.
+scanner() {
+  local version
+  if [[ $(setting KTRADER_JOBS) == on || ! -f $1/$SCANNER ]]; then
+    if [[ -e $UNITS/$SCANNER ]]; then
+      systemctl disable --now "$SCANNER"
+      rm -f "$UNITS/$SCANNER" "$SCANNED"
+    fi
+    return 0
+  fi
+  # The Dockerfile writes it from the code. There is none in a checkout.
+  version=$(cat "$1/gap-scan.version" 2>/dev/null || echo unknown)
+  if [[ -s $SCANNED && $version == "$(<"$SCANNED")" ]] && cmp --silent "$1/$SCANNER" "$UNITS/$SCANNER"; then return 0; fi
+  install -m 644 "$1/$SCANNER" "$UNITS/" && systemctl daemon-reload &&
+    systemctl enable "$SCANNER" && systemctl restart --no-block "$SCANNER" && echo "$version" >"$SCANNED"
+}
+
 # Puts the script and the units next to it in place, and takes away the timers of jobs that are
 # gone. The timers may tick at once: until KTRADER_JOBS is "on", every job answers that it does
 # not run here. `update` calls it with the files of the new image.
@@ -309,6 +332,7 @@ setup() {
   # One that runs keeps its old times until it starts again. The others are left alone, so that
   # none of them misses its minute.
   for name in "${changed[@]}"; do systemctl restart "$name"; done
+  scanner "$here" || say "The gap scanner could not be put in place. The app goes on without it." >&2
 }
 
 help() {

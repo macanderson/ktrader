@@ -11,7 +11,7 @@ export const searchCapabilities = {
     title: "Read the search for strategies",
     description:
       "How the search for strategies stands, as on the Search page of the Lab: it scores many rules on past days and writes the few that pass every tier down as candidates. problem says why it cannot run, waitsFor what it waits for. In reached, copies made the very trades of another rule, and effective is how many independent tries all rules were worth. bar is what a rule needs because of them, in standard errors. A survivor passed one check on days that older research saw: a filter and no proof. A correlation that is null is unknown, which is not independent. edges: how many independent edges the survivors are. A survivor with a candidate needs a paper bot of its own. Unless strategies_list has its name already, carry out its toCarryOut, which saves the rule, and give a new paper bot saved: and the id of the answer with bot_create, on the series of the candidate.",
-    needs: "backtest",
+    needs: "system",
     effect: "read",
     input: z.strictObject({}),
   }),
@@ -19,7 +19,7 @@ export const searchCapabilities = {
     title: "Change the search for strategies",
     description:
       "Turns the search for strategies on or off, or changes how much it computes, its plan or the proof that it may run. What is left out stays. It is turned on only with a plan and a proof about that very plan: its numbers are those of the backtest, and made-up days without an edge send a rule on in 5 rounds of 100 at most. A round that has begun keeps its plan, so a new one waits until it is over.",
-    needs: "backtest",
+    needs: "system",
     effect: "setting",
     input: z
       .strictObject({

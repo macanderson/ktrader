@@ -129,6 +129,10 @@ const READERS: Readonly<
     uses: ["listTrials", "readOffers"],
     seal: "sealed",
   },
+  "apps/web/server/agent/chats.ts": {
+    uses: ["store.list"],
+    seal: "open: the owner's own conversations. What an answer holds of a market came through a capability",
+  },
   "apps/web/server/capabilities/candidates-read.ts": {
     uses: ["readCandidatesStanding"],
     seal: "sealed",

@@ -16,6 +16,7 @@ import type { HourCounts } from "./last-day"
 export const JOBS = [
   "archive",
   "books",
+  "bot-records",
   "candidates",
   "history",
   "minute",

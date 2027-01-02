@@ -5,13 +5,9 @@
  */
 import { z } from "zod"
 
-/** Any bot of `bots_list`. The first two have names, `isBotId` of `@ktrader/core/bots/list` knows the others. */
-export const bot = z
-  .string()
-  .regex(/^(?:real|paper|b[0-9a-z]{5})$/)
-  .describe(
-    'A bot by its id in bots_list. "real" and "paper" are the first bot with real money and the first on paper.'
-  )
+import { bot } from "./bot-input"
+import { figure } from "./chart-figures"
+
 /** The server knows which coins are followed, and names them when it is given another. */
 export const coin = z
   .string()
@@ -138,22 +134,47 @@ export const chartInput = z.strictObject({
           .describe("Horizontal lines, such as a strike."),
       })
     )
-    .min(1)
     .max(3)
+    .default([])
     .describe(
-      "From top to bottom, on one time axis. Everything in one pane shares a unit, and the prices of two coins never share one."
+      "For a chart over time. From top to bottom, on one time axis. Everything in one pane shares a unit, and the prices of two coins never share one."
+    ),
+  figure: figure
+    .optional()
+    .describe(
+      "In place of panes: bars, stacked bars, a histogram, a scatter, a heatmap, profit that adds up, drawdown, odds against what happened, live against the tests."
     ),
 })
 export type ChartAsked = z.infer<typeof chartInput>
 
-/** What a pane is measured in. */
-export type Unit = "dollars" | "cents" | "percent" | "contracts" | "index"
+/*
+ * A chart with its numbers, which `buildChart` of the web app answers, a conversation or a
+ * report saves, and `@ktrader/charts` draws. Old conversations hold charts from before a field
+ * was added: every later field is optional, and what is left out means what it meant then.
+ */
+
+/** What an axis is measured in. `profit` and `edge` are dollars and cents with their sign. */
+export type Unit =
+  | "dollars"
+  | "cents"
+  | "percent"
+  | "contracts"
+  | "index"
+  | "profit"
+  | "edge"
+  | "trades"
+  | "hour"
+  | "number"
+
+export type Money = "real" | "paper"
 
 export interface ChartPoint {
   /** Epoch ms. */
   ts: number
   /** Null where nothing is known: the line has a gap. */
   value: number | null
+  /** How many trades the value rests on. */
+  trades?: number
 }
 export interface ChartBar {
   ts: number
@@ -161,6 +182,16 @@ export interface ChartBar {
   high: number
   low: number
   close: number
+}
+export interface ChartDot {
+  x: number
+  y: number
+  /** What it is, when it is more than its two numbers. */
+  name?: string
+  trades?: number
+  /** Where the true value probably lies. */
+  low?: number
+  high?: number
 }
 
 /**
@@ -171,69 +202,65 @@ export interface ChartBar {
 export type Hue =
   "main" | "line-1" | "line-2" | "line-3" | "line-4" | "kalshi" | "sign"
 
+/** One number or none for each name of the axis, in its order. */
+type Values = (number | null)[]
+
 export type ChartSeries = { label: string; hue: Hue } & (
-  | { style: "line" | "area" | "steps"; points: ChartPoint[] }
+  | { style: "line" | "steps"; points: ChartPoint[] }
+  /** `stepped`: the value holds until the next point. */
+  | { style: "area"; points: ChartPoint[]; stepped?: boolean }
   /** Columns that are up or down from zero. */
   | { style: "columns"; points: ChartPoint[] }
   | { style: "candles"; bars: ChartBar[] }
+  /** On an axis of names. `margins`: how far each can be off, with 95% certainty. */
+  | { style: "bars"; values: Values; trades?: Values; margins?: Values }
+  /** On an axis of names, joined by a line. */
+  | { style: "joined"; values: Values }
+  /** On an axis of numbers: how many lie from `from` up to `to`. */
+  | { style: "bins"; bins: { from: number; to: number; value: number }[] }
+  | { style: "dots"; dots: ChartDot[] }
+  /** On an axis of names, one line of values for each of `rows`, which `down` names. */
+  | {
+      style: "cells"
+      down: string
+      rows: string[]
+      values: Values[]
+      trades?: Values[]
+    }
 )
 
-/** A chart with its numbers: what the page draws. */
+/** What a pane goes along. */
+export type Across =
+  /** `ordered`: days, hours and prices, whose names may be left out between two others. */
+  | { kind: "names"; title: string; names: string[]; ordered?: boolean }
+  | { kind: "numbers"; title: string; unit: Unit }
+
+export interface ChartPane {
+  unit: Unit
+  /** What the axis of the values says: "Profit after fees". Left out, the unit alone. */
+  title?: string
+  /** Left out: New York time. */
+  across?: Across
+  /** The bars of one name stand on each other. Left out: side by side. */
+  stacked?: boolean
+  /** What `trades` counts, where it is not trades: "contracts". */
+  counted?: string
+  /** A line where both axes are the same: odds that are exactly right. */
+  equal?: boolean
+  series: ChartSeries[]
+  levels: { value: number; label: string }[]
+}
+
 export interface Chart {
   title: string
   note: string | null
-  panes: {
-    unit: Unit
-    series: ChartSeries[]
-    levels: { value: number; label: string }[]
-  }[]
+  panes: ChartPane[]
   /** Where the numbers come from, and what is missing. */
   sources: string[]
   /** When the numbers were read. */
   ts: number
+  /** Whose money the results are. Both only where each series says which it is. */
+  money?: Money[]
+  /** The numbers came from the agent and not from ktrader's own records. */
+  given?: boolean
 }
-
-const round = (value: number): number => Number(value.toPrecision(8))
-
-/** What the model is told about a chart it asked for: enough to talk about it, without every point. */
-export const chartSummary = ({ title, panes, sources }: Chart): object => ({
-  drawn: title,
-  panes: panes.map(({ unit, series }) => ({
-    unit,
-    series: series.map((one) => {
-      const values =
-        one.style === "candles"
-          ? one.bars.flatMap(({ ts, high, low, close }) => [
-              { ts, value: high },
-              { ts, value: low },
-              { ts, value: close },
-            ])
-          : one.points.filter(
-              (point): point is { ts: number; value: number } =>
-                point.value !== null
-            )
-      const first = values[0]
-      const last = values.at(-1)
-      if (!first || !last) return { label: one.label, points: 0 }
-      const least = values.reduce((a, b) => (b.value < a.value ? b : a))
-      const most = values.reduce((a, b) => (b.value > a.value ? b : a))
-      const at = ({ ts, value }: { ts: number; value: number }) => ({
-        at: new Date(ts).toISOString(),
-        value: round(value),
-      })
-      return {
-        label: one.label,
-        points: one.style === "candles" ? one.bars.length : one.points.length,
-        first: at(
-          one.style === "candles" && one.bars[0]
-            ? { ts: one.bars[0].ts, value: one.bars[0].open }
-            : first
-        ),
-        last: at(last),
-        lowest: at(least),
-        highest: at(most),
-      }
-    }),
-  })),
-  sources,
-})

@@ -14,6 +14,7 @@ import { runChanges } from "./experiment-runs"
 import { experimentChanges } from "./experiments"
 import { experimentImport } from "./experiments-import"
 import { experimentReaders } from "./experiments-read"
+import { gapScanChanges, readGapScan } from "./gap-scan"
 import type { Changes, Readers } from "./handler"
 import { issueChanges, issueReaders } from "./issues"
 import { readOverview } from "./lab-overview"
@@ -23,6 +24,7 @@ import { readRecord } from "./record-read"
 import { recordReaders } from "./records"
 import { searchChanges, searchReaders } from "./search"
 import { readShepherd } from "./shepherd"
+import { sessionChanges, sessionReaders } from "./sessions"
 import { statementReaders } from "./statement"
 import { strategyReaders } from "./strategies"
 import { strategyHistoryReaders } from "./strategy-history"
@@ -42,8 +44,10 @@ export const READERS: Readers = {
   ...experimentReaders,
   lab_overview: readOverview,
   ...searchReaders,
+  gap_scan_read: readGapScan,
   ...changeReaders,
   ...codingReaders,
+  ...sessionReaders,
   ...issueReaders,
   ...botListReaders,
   arxiv_search: searchArxiv,
@@ -65,6 +69,8 @@ export const CHANGES: Changes = {
   ...strategyRecordChanges,
   ...searchChanges,
   ...codingChanges,
+  ...sessionChanges,
   ...issueChanges,
   ...botListChanges,
+  ...gapScanChanges,
 }
