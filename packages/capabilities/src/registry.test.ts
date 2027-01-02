@@ -33,6 +33,9 @@ const CHANGES = [
   "strategy_delete",
   "strategy_restore",
   "gap_scan_switch",
+  "strategy_share",
+  "shared_strategy_start",
+  "shared_strategy_stop",
   "backtest_look",
   "candidate_write",
   "experiment_register",
@@ -80,6 +83,8 @@ it("knows what changes something", () => {
 /** The changes that ask for no reason and no expected result (`why.ts`), each with what has it instead. */
 const WITHOUT_WHY: Readonly<Record<string, string>> = {
   bot_rename: "a name changes nothing else",
+  shared_strategy_start: "is a user's own start, and none of the Lab's",
+  shared_strategy_stop: "a user's stop is never held up",
   own_price_save: "a note of what the owner paid",
   job_run: "a job runs on its schedule anyway",
   rule_commit: "saves a rule for a test, and the test is the reason",

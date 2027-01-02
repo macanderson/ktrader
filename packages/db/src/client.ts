@@ -249,6 +249,8 @@ const hashOf = ({ sql: text }: Migration): string =>
  * web app).
  * 0022 writes down what kind of Kalshi key somebody saved. Until it is there the settings cannot
  * show or save one, and no bot, price or job asks for it.
+ * 0023 makes what the super user shared with users. Until it is there nothing is shared, and
+ * nothing of the owner's asks for it but the page that shares.
  */
 const CAN_WAIT: ReadonlySet<string> = new Set([
   "0001_allowed_values",
@@ -268,6 +270,7 @@ const CAN_WAIT: ReadonlySet<string> = new Set([
   "0020_shared_market",
   "0021_sign_in",
   "0022_kalshi_key_facts",
+  "0023_strategy_offers",
 ])
 
 /** Rejects unless the database has what this code needs. One query, and it only reads. */

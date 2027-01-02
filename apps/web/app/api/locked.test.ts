@@ -76,6 +76,10 @@ import { GET as getSession } from "./session/route"
 import { GET as getSettings, POST as postSettings } from "./settings/route"
 import { GET as getStart } from "./start/route"
 import { POST as postGapScan } from "./gap-scan/route"
+import { GET as getShared } from "./shared/route"
+import { POST as postSharedStart } from "./shared/start/route"
+import { POST as postSharedStop } from "./shared/stop/route"
+import { GET as getSharing, POST as postSharing } from "./sharing/route"
 import { POST as postDeleteStrategy } from "./strategies/delete/route"
 import { POST as postRestoreStrategy } from "./strategies/restore/route"
 import { GET as getResults } from "./strategies/results/route"
@@ -253,6 +257,34 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
       postDeleteStrategy(
         post("/api/strategies/delete", { strategies: ["rule-1"] }, SAME_SITE)
       ),
+  ],
+  ["GET /api/sharing", () => getSharing(get("/api/sharing"))],
+  [
+    "POST /api/sharing",
+    () =>
+      postSharing(
+        post(
+          "/api/sharing",
+          { strategy: "above-98@1", isForAll: true, users: [] },
+          SAME_SITE
+        )
+      ),
+  ],
+  ["GET /api/shared", () => getShared(get("/api/shared"))],
+  [
+    "POST /api/shared/start",
+    () =>
+      postSharedStart(
+        post(
+          "/api/shared/start",
+          { id: "x", money: "paper", mostToLose: 20, confirms: false },
+          SAME_SITE
+        )
+      ),
+  ],
+  [
+    "POST /api/shared/stop",
+    () => postSharedStop(post("/api/shared/stop", {}, SAME_SITE)),
   ],
   [
     "POST /api/gap-scan",

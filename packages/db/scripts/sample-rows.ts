@@ -178,6 +178,14 @@ export const PLATFORM_ROWS = {
     version_id: "'above-98@1'",
     shared_ts: TS,
   },
+  strategy_offers: {
+    version_id: "'above-98@1'",
+    name: "'N'",
+    explanation: "'E'",
+    rule: "'{}'",
+    rule_hash: `'${"a".repeat(64)}'`,
+    updated_ts: TS,
+  },
   access_grants: {
     account_id: "'owner'",
     id: "'grant'",

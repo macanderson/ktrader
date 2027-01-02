@@ -25,6 +25,7 @@ import { readRecord } from "./record-read"
 import { recordReaders } from "./records"
 import { searchChanges, searchReaders } from "./search"
 import { readShepherd } from "./shepherd"
+import { sharingChanges, sharingReaders } from "./sharing"
 import { sessionChanges, sessionReaders } from "./sessions"
 import { statementReaders } from "./statement"
 import { strategyReaders } from "./strategies"
@@ -47,6 +48,7 @@ export const READERS: Readers = {
   lab_overview: readOverview,
   ...searchReaders,
   gap_scan_read: readGapScan,
+  ...sharingReaders,
   ...changeReaders,
   ...codingReaders,
   ...sessionReaders,
@@ -78,5 +80,6 @@ export const CHANGES: Changes = {
   ...artifactChanges,
   ...botListChanges,
   ...gapScanChanges,
+  ...sharingChanges,
   ...userChanges,
 }

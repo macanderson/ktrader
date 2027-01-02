@@ -48,6 +48,8 @@ const WITHOUT_LINE: Readonly<Record<string, string>> = {
   agent_settings_save: A_SETTING,
   search_set: A_SETTING,
   gap_scan_switch: A_SETTING,
+  shared_strategy_start: "is a user's own start, and names no result",
+  shared_strategy_stop: "stops a user's own bot, and holds nothing else",
   job_run: "names a job and nothing else",
   rule_commit: A_RULE,
   rule_delete: A_RULE,

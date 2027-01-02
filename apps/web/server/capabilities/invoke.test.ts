@@ -389,6 +389,16 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
   strategy_delete: [{ strategies: ["version:learned-odds@2"] }, null],
   strategy_restore: [{ strategies: ["version:gone@1"] }, /not there any more/],
   gap_scan_switch: [{ isOn: true }, null],
+  // `server/sharing/sharing.test.ts` has users and a database for these. The owner has other bots.
+  strategy_share: [
+    {
+      ...{ strategy: "above-98@1", isForAll: true },
+      ...{ name: "Calm river", explanation: "It waits." },
+    },
+    /No database/,
+  ],
+  shared_strategy_start: [{ id: "none" }, /does not include/],
+  shared_strategy_stop: [{}, /does not include/],
   backtest_look: [{ ruleId: "gone", dataset: "gone" }, /no saved rule/],
   candidate_write: [
     {

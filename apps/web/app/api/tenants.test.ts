@@ -289,6 +289,12 @@ const aMessage = (ids: Ids) => ({
 })
 const DECEMBER = "?from=2026-12-01&to=2026-12-31&manual=1&balances=1"
 
+/** Of a strategy that nobody shared. `server/sharing/sharing.test.ts` has those that are. */
+const A_START = {
+  ...{ id: "0123456789abcdef", money: "paper" },
+  ...{ mostToLose: 20, confirms: false },
+}
+
 /** What is asked of each route, with the ids of somebody. Null: see the tests further down. */
 const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
   "agent/chat": (ids) => [{}, { query: `?conversation=${ids.chat}` }],
@@ -481,6 +487,9 @@ const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
       body: { account: "owner", values: { watchFalseAlarms: "weekly" } },
     },
   ],
+  shared: () => [{}],
+  "shared/start": () => [{ method: "POST", body: A_START }],
+  "shared/stop": () => [{ method: "POST", body: {} }],
   start: () => [{}],
   "strategies/delete": (ids) => [
     { method: "POST", body: { strategies: [`saved:${ids.rule}`] } },
@@ -504,6 +513,7 @@ const SYSTEM_ROUTES = [
   "jobs/health",
   "kalshi/check",
   "recorder/health",
+  "sharing",
   "strategies/results",
   "users",
   "users/own-address",
@@ -887,6 +897,9 @@ const INPUTS: Partial<Record<CapabilityName, (ids: Ids) => object[]>> = {
     { kind: "chat", id: ids.chat, topic: "markets" },
   ],
   settings_read: nothing,
+  shared_strategies_list: nothing,
+  shared_strategy_start: () => [{ id: A_START.id }],
+  shared_strategy_stop: nothing,
   signals_now: nothing,
   strategy_delete: (ids) => [{ strategies: [`saved:${ids.rule}`] }],
   strategy_restore: (ids) => [{ strategies: [`saved:${ids.rule}`] }],

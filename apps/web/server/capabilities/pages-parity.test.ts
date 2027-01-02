@@ -23,6 +23,7 @@ const SETTINGS: Record<string, [CapabilityName, string] | string> = {
   watchFalseAlarms: ["settings_save", "falseAlarms"],
   watchTellsDoubt: ["settings_save", "mailWhenInDoubt"],
   "agent-keys": ["agent_settings_save", "order"],
+  sharing: ["strategy_share", "strategy"],
   "kalshi-key":
     "A Kalshi key never passes through an agent. kalshi_key_read says whether one is saved.",
   sound: DEVICE,
@@ -77,6 +78,7 @@ const PAGES: Record<
     "It is a notice for whoever sets up the server. system_health says what does not run.",
   settings:
     "It says which fields are locked. settings_read has the values, and a page reads those at /api/settings.",
+  shared: { names: ["shared_strategies_list"], reader: "readShared" },
   trading: { names: ["trading_overview"], reader: "readTrading" },
   contract: { names: ["trading_overview"], reader: "readContract" },
   strategies: { names: ["strategies_list"], reader: "readStrategiesPage" },

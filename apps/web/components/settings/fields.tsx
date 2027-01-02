@@ -16,6 +16,7 @@ import { AgentKeys } from "@/components/settings/agent-keys"
 import { KalshiKey } from "@/components/settings/kalshi-key"
 import { SignOutEverywhere } from "@/components/settings/sign-out-everywhere"
 import { OwnAddress, Users } from "@/components/settings/users"
+import { SharingSettings } from "@/components/sharing/sharing-settings"
 import { UserAvatar } from "@/components/shell/user-avatar"
 import { ThemeChoice } from "@/components/theme-switch"
 import {
@@ -195,6 +196,7 @@ function CustomControl({ field, isLocked }: RendererProps<CustomField>) {
   if (field.control === "users") return <Users />
   if (field.control === "own_address")
     return <OwnAddress label={field.label} help={field.help} />
+  if (field.control === "sharing") return <SharingSettings />
   return (
     <Row field={field}>
       {field.control === "theme" ? (

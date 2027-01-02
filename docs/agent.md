@@ -523,6 +523,9 @@ and hashes (`takeStrategyCatalog` in `packages/db/src/strategy-catalog.ts`, call
 So a version that an agent adds to a strategy of the catalog takes a number that the code then has to skip: where the two
 hold another rule under one id, the job's report and the page `/lab/strategies/<id>` say so, and bots trade the one of the code.
 
+`strategy_sharing_read` and `strategy_share` say which users may trade a version, and change it. A user's own agent has
+`shared_strategies_list`, `shared_strategy_start` and `shared_strategy_stop` instead. [shared-strategies.md](shared-strategies.md) has the rules.
+
 ## The Lab
 
 The Lab is the one home of the research (`docs/adr/0015-experiments-live-in-the-lab-alone-and-its-first-page-shows.md`).

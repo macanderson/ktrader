@@ -60,11 +60,13 @@ tenant alone. A member's goes on as soon as they look at the conversation.
 ## A share of a strategy
 
 `strategy_shares` holds which version the super user gave to which user (`packages/db/src/strategy-shares.ts`). Nobody has one until
-it is given, a tenant can read only its own, and only an operator writes one.
+it is given, a tenant can read only its own, and only an operator writes one. `strategy_offers` holds what users read of it, and the
+rule, which no tenant can read. [shared-strategies.md](shared-strategies.md) has the rest.
 
 ## Bots and money
 
-One process on AWS runs the bots of the owner's tenant, with the keys of its environment. It looks at no other tenant's folder. So the
+One process on AWS runs the bots of the owner's tenant, with the keys of its environment. It looks at no other tenant's folder. A
+member's bot for a shared strategy has a process of its own, on paper ([shared-strategies.md](shared-strategies.md)). Everywhere else the
 web app refuses a member's command with `no_server` (`serverProblem` in `app/api/bot/service.ts`), and would not write one that
 nobody carries out. A stop always passes. Rules such as one bot with real money for each contract type read the list of one
 tenant, and count within it.

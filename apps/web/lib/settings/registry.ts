@@ -19,6 +19,7 @@ import {
   CircleUserIcon,
   KeyRoundIcon,
   MessageSquareTextIcon,
+  Share2Icon,
   SunMoonIcon,
   UsersIcon,
 } from "lucide-react"
@@ -334,6 +335,29 @@ const LISTED = [
           },
         ],
       },
+      {
+        slug: "sharing",
+        title: "Sharing",
+        description:
+          "Which strategies other users can trade. Nothing is shared until you say so, and a new version of a shared strategy is not shared either.",
+        icon: Share2Icon,
+        needs: "system",
+        sections: [
+          {
+            title: "Your strategies",
+            fields: [
+              {
+                type: "custom",
+                key: "sharing",
+                label: "Shared strategies",
+                help: "Who can trade each of your strategies.",
+                control: "sharing",
+                needs: "system",
+              },
+            ],
+          },
+        ],
+      },
     ],
   },
 ] as const satisfies readonly SettingsDomain[]
@@ -403,6 +427,9 @@ export const findPage = (
   slug: string
 ): SettingsPage<SettingsField> | undefined =>
   SETTINGS_PAGES.find((page) => page.slug === slug)
+
+/** Where the super user shares strategies. The page for users links to it. */
+export const SHARING_PAGE = "sharing"
 
 export const SETTINGS_PATH = "/settings"
 export const settingsPath = (slug: string) =>

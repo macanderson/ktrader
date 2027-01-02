@@ -39,6 +39,7 @@ const BEFORE = MIGRATIONS.slice(
 )
 const MADE = [
   "sign_in_links",
+  "strategy_offers",
   "strategy_shares",
   "user_access",
   "user_profiles",
@@ -78,7 +79,7 @@ const writes = (n: number): Promise<void> =>
     equity: [{ ts: NOW + n, pnl: n }],
   })
 
-it("leaves every row as it was, adds two empty tables, and can run again", async () => {
+it("leaves every row as it was, adds empty tables only, and can run again", async () => {
   await writes(1)
   await saveRule(test.db, owner, { id: "rule", name: "Mine", rule: RULE }, NOW)
   await saveSetting(test.db, owner, "theme", "dark", NOW)

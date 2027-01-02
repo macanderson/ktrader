@@ -880,6 +880,7 @@ live data running:
 | -------------------- | ------------------------------------------------------------------------- |
 | `app/(app)/`         | Rail, status bar and tabs (`components/shell/app-shell.tsx`)              |
 | `app/settings/`      | The settings' own sidebar and page (`components/settings/shell.tsx`)      |
+| `app/shared/`        | Its own: a header over the one page of a member (`shared-strategies.md`)  |
 | `app/sign-in/`       | None: one thing in the middle (`components/shell/stand-alone.tsx`)        |
 | `not-found`, `error` | None at the root. `(app)` and `settings` show an error in their own frame |
 
@@ -910,6 +911,7 @@ names a series, except for the live odds that only Bitcoin's contracts have (`ha
 | `/lab/strategies`       | The strategies, and on `/lab/strategies/<id>` each version, what is new in it, and its tests                              |
 | `/lab/gaps`             | What the gap scanner finds on paper, and its switch (`docs/gap-scan.md`)                                                  |
 | `/lab/odds`             | How ktrader makes up its mind, and how good its odds have been                                                            |
+| `/shared`               | For a member: what is shared with them, and their bot (`docs/shared-strategies.md`)                                       |
 
 `contractPath` in `apps/web/app/trading/contracts.ts` makes the address, such as
 `/markets/btc-updown-15`. `/levels` leads to the page that took its place.

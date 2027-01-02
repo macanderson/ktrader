@@ -68,6 +68,7 @@ import type { MissingSetting } from "@ktrader/ui/kit/setup-notice"
 
 import { logError } from "../log"
 import { profileOf } from "../profile"
+import { readShared } from "../sharing/member"
 import { storageOf } from "../storage"
 
 import type { Plain } from "./plain"
@@ -161,6 +162,16 @@ export const READINGS = {
       locked: lockedFields(viewer, fieldsOf(page)),
       profile: await profileOf(viewer),
     }
+  }),
+
+  /** What is shared with a user, and how their bot does. Null for the super user, who has bots of their own. */
+  shared: reading(isNothing, async () => {
+    const viewer = await requireViewerPage("shared_strategies")
+    if (!viewer) return null
+    const shown = await readShared({
+      ...{ viewer, store: storageOf(viewer).store, now: () => Date.now() },
+    })
+    return shown.ok ? shown.value : null
   }),
 
   /** What both bots trade, for the dashboard, the markets and the Bot page. */

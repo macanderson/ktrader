@@ -1,10 +1,8 @@
-import { EmptyState } from "@ktrader/ui/kit/empty-state"
-import { LockIcon } from "lucide-react"
+import { redirect } from "next/navigation"
 import { connection } from "next/server"
 import { Suspense } from "react"
 
 import { SampleNote } from "@/app/journal/sample-note"
-import { MoreLink } from "@/components/more-link"
 import { NoAnswer } from "@/components/no-answer"
 import { HomeSkeleton, HomeView } from "@/components/views/home"
 import { Welcome } from "@/components/views/welcome"
@@ -34,21 +32,8 @@ async function Home() {
         <NoAnswer why={read.why} />
       </>
     )
-  if (!read.value)
-    return (
-      <>
-        <h1 className="sr-only">Home</h1>
-        <EmptyState
-          size="page"
-          icon={<LockIcon />}
-          title="Bots are not part of this account"
-          description="What your bots trade and make shows up here once they are."
-        />
-        <p className="mt-4">
-          <MoreLink href="/markets">See the markets</MoreLink>
-        </p>
-      </>
-    )
+  // Somebody that strategies are shared with has one page, and this is the way to it.
+  if (!read.value) redirect("/shared")
   return (
     <>
       <SampleNote sample={read.value.sample} />

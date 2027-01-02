@@ -167,23 +167,11 @@ export async function readOwnProfile({
   return row ?? null
 }
 
-/**
- * The member that a session names, as the database has them now. Null when there is no such
- * user in that tenant any more, the tenant is suspended or closed, or the session began before
- * they signed out everywhere: a session that is good otherwise then opens nothing. Never the
- * super user, whose session names nobody.
- */
-export async function memberOfSession(
-  {
-    accountId,
-    userId,
-    sinceTs,
-  }: Pick<AccountViewer, "accountId" | "userId"> & {
-    /** When the session began. */
-    sinceTs: number
-  },
+/** What decides whether a member counts. Null when there is no such user in that tenant. */
+async function standingOf(
+  { accountId, userId }: Pick<AccountViewer, "accountId" | "userId">,
   db?: Db
-): Promise<AccountViewer | null> {
+) {
   const viewer: AccountViewer = { accountId, userId, role: "member" }
   tenantOf(viewer)
   const [row] = await withAccount(
@@ -210,9 +198,40 @@ export async function memberOfSession(
         ),
     db
   )
-  return row?.state === "active" &&
-    row.role === "member" &&
-    sinceTs >= (row.from ?? 0)
-    ? viewer
+  return row?.role === "member" ? { ...row, viewer } : null
+}
+
+/**
+ * The member that a session names, as the database has them now. Null when there is no such
+ * user in that tenant any more, the tenant is suspended or closed, or the session began before
+ * they signed out everywhere: a session that is good otherwise then opens nothing. Never the
+ * super user, whose session names nobody.
+ */
+export async function memberOfSession(
+  {
+    sinceTs,
+    ...who
+  }: Pick<AccountViewer, "accountId" | "userId"> & {
+    /** When the session began. */
+    sinceTs: number
+  },
+  db?: Db
+): Promise<AccountViewer | null> {
+  const found = await standingOf(who, db)
+  return found?.state === "active" && sinceTs >= (found.from ?? 0)
+    ? found.viewer
     : null
+}
+
+/**
+ * The member whose bot a process runs. Null when there is no such user, or their account was
+ * closed for good. Signing out everywhere ends no bot. Neither does switching the user off: the
+ * super user chooses there whether the bots stop, and that goes to each bot as a command.
+ */
+export async function memberOfBot(
+  who: Pick<AccountViewer, "accountId" | "userId">,
+  db?: Db
+): Promise<AccountViewer | null> {
+  const found = await standingOf(who, db)
+  return found && found.state !== "closed" ? found.viewer : null
 }

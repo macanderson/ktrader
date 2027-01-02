@@ -67,6 +67,7 @@ export interface CustomField extends Shared {
     | "users"
     | "own_address"
     | "sign_out_everywhere"
+    | "sharing"
 }
 
 /** The kinds that hold a value in the settings. */

@@ -52,6 +52,8 @@ export type Feature =
   | "practice_bot"
   /** Letting the bot spend real money. */
   | "real_money"
+  /** Trading what the super user shared, on a page of its own. The super user has every bot instead. */
+  | "shared_strategies"
   /**
    * The super user's alone: research, experiments, strategies that are not shared, coding
    * sessions, scheduled jobs, Shepherd, and how the system does. Never give it to a member.
@@ -68,7 +70,7 @@ const ALLOWED: Record<Viewer["role"], readonly Feature[]> = {
     "system",
   ],
   // Kalshi, Kraken and Bitstamp allow their data for the account holder's own use only.
-  member: [],
+  member: ["shared_strategies"],
 }
 
 /** The only place that decides what somebody may use. */
