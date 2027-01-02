@@ -1,4 +1,4 @@
-import { expect, test as plain } from "@playwright/test"
+import { expect } from "@playwright/test"
 import type { Page } from "@playwright/test"
 
 import {
@@ -8,6 +8,7 @@ import {
   SCHEMES,
   seen,
   test,
+  watched,
 } from "./support"
 
 /** The settings, on the made-up market. This server has no database, so every choice stays in the browser. */
@@ -156,8 +157,8 @@ test("without a database the page says that the choices stay in the browser", as
   ).toBeVisible()
 })
 
-// The plain test: the answer may well be a 404, and that is no fault of the page.
-plain("an address that is no setting says so", async ({ page }) => {
+// Not the shared `test`: the answer may well be a 404, and that is no fault of the page.
+watched("an address that is no setting says so", async ({ page }) => {
   await page.goto("/settings/nothing-here?practice")
   await expect(page.getByText("There is no page here")).toBeVisible()
 })
