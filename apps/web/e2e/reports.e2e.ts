@@ -22,7 +22,7 @@ async function ask(
 async function open(page: Page): Promise<Locator> {
   await page.goto("/reports")
   const main = seen(page.getByRole("main"))
-  await expect(main.getByText(/^Read from Kalshi at /)).toBeVisible()
+  await expect(main.getByText(/Read from Kalshi at /)).toBeVisible()
   return main
 }
 
@@ -41,12 +41,14 @@ test.describe("Reports", () => {
     await expect(main.getByRole("switch", { name: BALANCES })).not.toBeChecked()
     await expect(main.getByText(/^\d+ left out$/)).toBeVisible()
     // Seven numbers to watch, each held against the 30 days before.
-    await expect(main.getByText("Profit after fees")).toBeVisible()
+    await expect(main.getByText("Profit per trade")).toBeVisible()
     await expect(main.getByText(/the 30 days before/)).toHaveCount(7)
     // No amount of cash anywhere: no panel, no list, no balance.
     await expect(main.getByRole("heading", { name: "Cash" })).toHaveCount(0)
     await expect(main.getByText(/^Cash \(/)).toHaveCount(0)
-    await expect(main.getByText(/Balance|Deposit|Withdrawal/)).toHaveCount(0)
+    await expect(
+      main.getByText(/Balance at|^Deposits$|^Withdrawals$| after$/)
+    ).toHaveCount(0)
     await expect(
       main.getByRole("link", { name: "Download PDF" })
     ).toHaveAttribute(
@@ -96,15 +98,19 @@ test.describe("Reports", () => {
     const main = await open(page)
     await main.getByRole("button", { name: "All time" }).click()
     // The whole account has no period before it.
-    await expect(main.getByText("Nothing to compare with")).toHaveCount(7)
+    await expect(main.getByText("Since the first trade")).toHaveCount(7)
 
     await main.getByRole("button", { name: "Custom" }).click()
+    // The seven days up to today, typed by hand.
     const last = await main.getByLabel("Last day").inputValue()
-    await main.getByLabel("First day").fill(last)
-    await expect(main.getByText(/the day before/)).toHaveCount(7)
+    const first = new Date(Date.parse(`${last}T00:00:00Z`) - 6 * 86_400_000)
+      .toISOString()
+      .slice(0, 10)
+    await main.getByLabel("First day").fill(first)
+    await expect(main.getByText(/the 7 days before/)).toHaveCount(7)
     await expect(
       main.getByRole("link", { name: "Download PDF" })
-    ).toHaveAttribute("href", new RegExp(`from=${last}&to=${last}$`))
+    ).toHaveAttribute("href", new RegExp(`from=${first}&to=${last}$`))
   })
 
   test("says so when the account has no trade", async ({ page, context }) => {

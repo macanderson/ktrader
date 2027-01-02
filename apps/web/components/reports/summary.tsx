@@ -1,47 +1,12 @@
 "use client"
 
-import { PULSE_KEYS } from "@ktrader/core/records/pulse"
 import type { Statement } from "@ktrader/core/records/statement"
 import { directionOf } from "@ktrader/ui/kit/direction"
-import { MetricRow, MetricTile } from "@ktrader/ui/kit/metric-tile"
 import { Panel } from "@ktrader/ui/kit/panel"
 import { StatRow, StatTile } from "@ktrader/ui/kit/stat-tile"
 import { dollars, signedDollars } from "@ktrader/ui/lib/format"
 
-import { beforeWords } from "@/app/reports/periods"
-import {
-  PULSE_EXPLAINED,
-  PULSE_LABELS,
-  pulseChange,
-  pulseValue,
-} from "@/app/reports/words"
 import { tickerName } from "@/lib/records"
-
-/** The numbers to watch, each with its line over the period and how it stands against the period before. */
-export function Pulse({ pulse }: Pick<Statement, "pulse">) {
-  const against = pulse.before === null ? null : beforeWords(pulse.period)
-  return (
-    // Eight cells for seven numbers: the profit is the headline and takes two.
-    <MetricRow className="grid-cols-2 lg:grid-cols-4">
-      {PULSE_KEYS.map((key) => {
-        const { value, change, verdict, line } = pulse.metrics[key]
-        return (
-          <MetricTile
-            key={key}
-            label={PULSE_LABELS[key]}
-            explain={PULSE_EXPLAINED[key]}
-            value={pulseValue(key, value)}
-            verdict={against === null ? null : verdict}
-            change={pulseChange(key, change)}
-            against={against ?? ""}
-            line={line}
-            className={key === "profit" ? "col-span-2" : undefined}
-          />
-        )
-      })}
-    </MetricRow>
-  )
-}
 
 const money = (amount: number | null): string | null =>
   amount === null ? null : dollars(amount)

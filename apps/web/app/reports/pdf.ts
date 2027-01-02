@@ -31,11 +31,10 @@ import {
   noonOf,
   outcomeWord,
   periodWords,
-  PULSE_LABELS,
-  pulseChange,
-  pulseValue,
   sideWords,
 } from "./words"
+
+import { PULSE_WORDS } from "@/lib/pulse-words"
 
 /** US Letter, in points. */
 const WIDTH = 612
@@ -252,8 +251,6 @@ class Sheet {
   }
 }
 
-const orNone = (text: string | null): string => text ?? "None"
-
 const money = (amount: number | null): string =>
   amount === null ? "None" : dollars(amount)
 
@@ -269,11 +266,13 @@ function summaryRows(
   const factor = stats.profitFactor
   const compared = PULSE_KEYS.map((key): [string, string, string?] => {
     const { value, change } = pulse.metrics[key]
-    const moved = against === null ? null : pulseChange(key, change)
+    const { label, say, change: sayChange } = PULSE_WORDS[key]
     return [
-      PULSE_LABELS[key],
-      orNone(pulseValue(key, value)),
-      moved === null ? undefined : `${moved} ${against}`,
+      label,
+      value === null ? "None" : say(value),
+      against === null || change === null
+        ? undefined
+        : `${sayChange(change)} ${against}`,
     ]
   })
   return [

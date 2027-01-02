@@ -2,8 +2,7 @@
  * The time frames of the Reports page, as days of New York. Safe in the browser.
  * `custom` is whatever two days the owner types, so it has no period here.
  */
-import { daysIn, lastDays } from "@ktrader/core/records/pulse"
-import type { PulsePeriod } from "@ktrader/core/records/pulse"
+import { lastDays } from "@ktrader/core/records/pulse"
 
 export const SPANS = [
   "today",
@@ -57,10 +56,4 @@ export function periodOf(
     case "all":
       return { from: null, to: today }
   }
-}
-
-/** What a period is held against, in words: "the 7 days before", "the day before". */
-export const beforeWords = (period: PulsePeriod): string => {
-  const count = daysIn(period)
-  return count === 1 ? "the day before" : `the ${count} days before`
 }

@@ -1,21 +1,14 @@
 /**
  * The words of a statement, the same on the Reports page and in the PDF. Safe in the browser.
  */
-import { PULSE_KEYS } from "@ktrader/core/records/pulse"
-import type { PulseKey, PulsePeriod } from "@ktrader/core/records/pulse"
+import type { PulsePeriod } from "@ktrader/core/records/pulse"
 import type { StatementTrade } from "@ktrader/core/records/statement"
 import type {
   CashLine,
   TradeLine,
   TransferLine,
 } from "@ktrader/core/records/statement-cash"
-import {
-  contracts,
-  dollars,
-  fullDate,
-  percent,
-  signedDollars,
-} from "@ktrader/ui/lib/format"
+import { contracts, fullDate } from "@ktrader/ui/lib/format"
 
 import { sideOn, tickerName } from "@/lib/records"
 
@@ -27,57 +20,6 @@ export const periodWords = ({ from, to }: PulsePeriod): string =>
   from === to
     ? fullDate(noonOf(from))
     : `${fullDate(noonOf(from))} to ${fullDate(noonOf(to))}`
-
-export const PULSE_LABELS: Record<PulseKey, string> = {
-  profit: "Profit after fees",
-  return: "Return on what was paid",
-  winRate: "Trades that made money",
-  trades: "Trades",
-  perTrade: "Profit a trade",
-  fees: "Fees",
-  fall: "Largest fall",
-}
-
-export const PULSE_EXPLAINED: Record<PulseKey, string> = {
-  profit: "What all trades with a result made together, after Kalshi's fees.",
-  return:
-    "Profit for each dollar that the contracts cost. Ten percent is ten cents made on a dollar paid.",
-  winRate: "The share of trades with a result that ended with a profit.",
-  trades:
-    "How many markets were traded and have a result. One market is one trade, however many orders went into it.",
-  perTrade: "What one trade made on average, after fees.",
-  fees: "What Kalshi took for the trades.",
-  fall: "The most that the profit fell from a high of its own, from the end of one day to the end of a later one.",
-}
-
-const isMoney = (key: PulseKey): boolean =>
-  key === "profit" || key === "perTrade" || key === "fees" || key === "fall"
-
-/** A number of the pulse as the page writes it. */
-export function pulseValue(key: PulseKey, value: number | null): string | null {
-  if (value === null) return null
-  if (key === "trades") return String(value)
-  if (key === "return" || key === "winRate") return percent(value, 1)
-  return key === "profit" || key === "perTrade"
-    ? signedDollars(value)
-    : dollars(value)
-}
-
-/** The difference to the period before: "+$4.12", "+3.1 points", "+12". */
-export function pulseChange(
-  key: PulseKey,
-  change: number | null
-): string | null {
-  if (change === null) return null
-  const sign = change > 0 ? "+" : change < 0 ? "−" : ""
-  const size = Math.abs(change)
-  if (key === "trades") return `${sign}${size}`
-  if (isMoney(key)) return `${sign}${dollars(size)}`
-  const points = (size * 100).toFixed(1)
-  return `${sign}${points} ${points === "1.0" ? "point" : "points"}`
-}
-
-export { PULSE_KEYS }
 
 /** "Bought 10 UP" or "Sold 4 NO". */
 export const confirmWords = ({

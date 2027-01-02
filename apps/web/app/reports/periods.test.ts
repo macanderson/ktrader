@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { beforeWords, periodOf } from "./periods"
+import { periodOf } from "./periods"
 
 describe("the time frames of the Reports page", () => {
   it("end today and hold as many days as they say", () => {
@@ -34,14 +34,5 @@ describe("the time frames of the Reports page", () => {
     expect(periodOf("all", "2027-01-02")).toEqual({
       ...{ from: null, to: "2027-01-02" },
     })
-  })
-
-  it("name the period before", () => {
-    expect(beforeWords({ from: "2027-01-02", to: "2027-01-02" })).toBe(
-      "the day before"
-    )
-    expect(beforeWords({ from: "2026-12-27", to: "2027-01-02" })).toBe(
-      "the 7 days before"
-    )
   })
 })

@@ -24,7 +24,8 @@ import { periodWords } from "@/app/reports/words"
 import { Problems } from "@/components/held-back"
 import { Charts } from "@/components/reports/charts"
 import { BySeries, Lists } from "@/components/reports/lists"
-import { Cash, MoreNumbers, Pulse } from "@/components/reports/summary"
+import { PulseTiles } from "@/components/pulse-tiles"
+import { Cash, MoreNumbers } from "@/components/reports/summary"
 import { ownerFetch } from "@/lib/owner/leave"
 
 type Days = { from: string; to: string }
@@ -270,7 +271,7 @@ export function ReportsView({ today }: { today: string }) {
               ? "Reading…"
               : `Read from Kalshi at ${timeOfDay(answer.readTs)}`}
           </p>
-          <Pulse pulse={answer.statement.pulse} />
+          <PulseTiles pulse={answer.statement.pulse} />
           <Charts statement={answer.statement} />
           {answer.statement.cash && <Cash cash={answer.statement.cash} />}
           <div className="grid gap-x-12 gap-y-10 xl:grid-cols-2">
