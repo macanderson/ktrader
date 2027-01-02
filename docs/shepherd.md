@@ -193,13 +193,16 @@ Rules that every use of the watch keeps:
   themselves. What the gap signs need is in the research tables, which the app does not have, so whoever
   reads them gives the verdict with `watch_judge`, once for each alarm. A sign that failed goes on reading, sends no
   message and wakes nobody (`watchNews`). Nothing brings it back: another try is a new sign under its own name.
+  Deleting a run takes the alarms of its streams away, and damaged verdicts count as none. So that a sign failed is
+  written down by itself and only added to (`keepFailedSigns`), before either can undo it.
 - **The sign on the fall of the gap is the one that keeps the owner's number on days that move by themselves.**
   `fall-sign.ts` in the core and `packages/live/src/fall-signs.ts`, one for each gap sign, whose days it reads. It asks
   how far the gap fell in the last days and not which place a day has, so a level that moves by itself
   rarely reaches its line. The price: it sees a fall to half and misses many smaller ones. It is on trial while the gap
   sign holds. When that one has failed, it takes its place from that moment on, messages and all.
 - **The sign on signals a day is on trial.** `packages/live/src/signal-days.ts`: in how many windows a day a strategy
-  wants to buy, for each bot, strategy and 15-minute series that has a gap sign. It has no part in the owner's number
+  wants to buy, for each bot, strategy and 15-minute series that has a gap sign. Only days on which a run traded the
+  strategy on that series count: on another series alone it did not run. It has no part in the owner's number
   and tells nobody of an alarm until days that nobody has seen have tested it. Pages and capabilities show how
   far it is and never how many signals a day had: for a bot in a blind test that would be a look at the test.
 - **Two signs read each running bot: its results and its odds.** `packages/core/src/watch/result-sign.ts` says

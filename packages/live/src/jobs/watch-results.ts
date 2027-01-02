@@ -17,6 +17,7 @@ import { OLD_BOTS } from "@ktrader/core/bots/list"
 import type { BotList, ListedBot } from "@ktrader/core/bots/list"
 import { endingOf } from "@ktrader/core/market"
 import { legsOf } from "@ktrader/core/plan-legs"
+import type { TradedLeg } from "@ktrader/core/plan-legs"
 import type { WatchChoice } from "@ktrader/core/watch/false-alarms"
 import { watchChoiceOf, yearsForEach } from "@ktrader/core/watch/false-alarms"
 import {
@@ -37,6 +38,7 @@ import {
   updateDocument,
   withoutRuns,
 } from "@ktrader/db"
+import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import type { KalshiRest } from "@ktrader/kalshi/rest"
 
 import { watchWaitsUntil } from "../gap-signs"
@@ -66,6 +68,7 @@ import type {
   TakeRules,
   WaitsUntil,
 } from "../result-signs"
+import { keepFailedSigns } from "../sign-tests"
 
 const NO_BOT_LIST =
   "The list of the bots is damaged. Only the signs of the two old bots were fed, and those of the others wait."
@@ -176,22 +179,18 @@ export const readWatchChoice = async (
 ): Promise<WatchChoice> => watchChoiceOf(await readSettings(db, viewer))
 
 /**
- * The rules of these runs, leg by leg. A run that the database does not have is left out:
+ * What these runs trade, leg by leg, with the series of each as the bot takes them. A run that the database does not have is left out:
  * the bot could not save its history yet.
  */
 export async function rulesOfRuns(
   db: Db,
   viewer: Viewer,
   runIds: readonly string[]
-): Promise<Map<string, { leg: string | null; rule: Rule }[]>> {
-  const rules = new Map<string, { leg: string | null; rule: Rule }[]>()
+): Promise<Map<string, TradedLeg[]>> {
+  const rules = new Map<string, TradedLeg[]>()
   for (const runId of runIds) {
     const run = await getRun(db, viewer, runId)
-    if (run)
-      rules.set(
-        runId,
-        legsOf(run.plan, {}).map(({ id, rule }) => ({ leg: id, rule }))
-      )
+    if (run) rules.set(runId, legsOf(run.plan, DEFAULT_SERIES))
   }
   return rules
 }
@@ -320,6 +319,8 @@ export async function feedResults({
   signal,
 }: FeedRequest): Promise<FeedAnswer> {
   const deleted = (await listDeletedRuns(db, viewer)).map(({ runId }) => runId)
+  // Before `withoutRunsOf` takes the alarms of a deleted run away.
+  await keepFailedSigns(store, now)
   const kept = logs.map((log) => ({
     ...log,
     lines: withoutRuns(log.entries, deleted),
@@ -334,7 +335,7 @@ export async function feedResults({
     ),
   ])
   const ruleOf = (runId: string, leg: string | null): Rule | null =>
-    rules.get(runId)?.find((one) => one.leg === leg)?.rule ?? null
+    rules.get(runId)?.find(({ id }) => id === leg)?.rule ?? null
   const parts: LogPart[] = kept.map(({ bot, from, entries, lines }) => ({
     bot,
     from,

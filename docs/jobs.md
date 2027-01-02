@@ -618,6 +618,9 @@ begun has taken that day. It reads the database for the rules of the runs, and w
 document of theirs is lost, the next run makes it again. `docs/shepherd.md` section 2 says what
 each sign is for.
 
+**No job can make two documents again:** `watch/verdicts.json` and `watch/failed-signs.json`. While one
+cannot be read nothing is written over it, and `problems` of `watch_read` and the Bot page say so.
+
 ## The search job
 
 `runSearch` in `packages/live/src/search/loop.ts`. It is off until `search_set` turns it on. Then
@@ -1209,6 +1212,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `watch/fall-signs.json`                     | watch                    | `FallSignsRecord`: by dataset, the newest days of the sign on the fall of the gap and the days it rang on                                        |
 | `watch/signal-days.json`                    | watch                    | `SignalDaysRecord`: how far each bot's log is read, and by bot, series and strategy the sign on its signals a day                                |
 | `watch/verdicts.json`                       | `watch_judge`            | `{ verdicts }`: whether an alarm of a sign on the markets was false. Only added to                                                               |
+| `watch/failed-signs.json`                   | watch, `watch_judge`     | `{ failed }`: when each sign that failed its test did so. Only added to, and no job can make it again                                            |
 | `watch/state.json`                          | watch, settings          | `WatchState`: the owner's number of false alarms, how many signs share it, and what the owner has to hear of                                     |
 | `jobs/leases/watch.json`                    | watch                    | `{ holder, until }`: which run feeds the signs right now                                                                                         |
 | `watch/candidates.json`                     | `candidate_write`        | `{ entries }`: the list of candidate rules (`CandidateEntry`). Only added to                                                                     |

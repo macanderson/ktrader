@@ -12,10 +12,13 @@
  *
  * A day's count stands among those of the same kind in the 56 days before it, like a day of
  * the gap signs, and its kind is the one that the gap sign of the series gave it. A day without
- * a kind, or on which the strategy did not run from midnight to midnight, is refused: it
- * would look like a day with few signals.
+ * a kind, or on which the strategy did not run on this series from midnight to midnight, is
+ * refused: it would look like a day with few signals. A run can have the same strategy on
+ * another series, and that says nothing about this one.
  */
 import type { Rule, SignalEntry } from "@ktrader/core"
+import { EVERY_SERIES } from "@ktrader/core/plan-legs"
+import type { TradedLeg } from "@ktrader/core/plan-legs"
 import { bodyHash, versionOf } from "@ktrader/core/strategy/catalog"
 import { addSignDay, startDaySign } from "@ktrader/core/watch/day-sign"
 import type {
@@ -73,7 +76,7 @@ export interface SavedSignalDays extends StreamId {
   sign: DaySign
   /** How far the sign was on its way to the alarm after its last day, from 0 to 1. */
   share: number
-  /** The last day on which the rule ran or wanted to buy. */
+  /** The last day on which the rule ran on the series or wanted to buy. */
   lastSeen: number
   alarms: SignalDayAlarm[]
   /** The runs whose signals are in it. When one of them is deleted, the stream begins again. */
@@ -162,10 +165,8 @@ export const withoutSignalRuns = (
       }
     : stream
 
-/** The rule of each leg of a run, by the leg's name. Empty for a run that nobody knows. */
-export type RulesOfRun = (
-  runId: string
-) => readonly { leg: string | null; rule: Rule }[]
+/** What a run trades, leg by leg. Empty for a run that nobody knows. */
+export type LegsOfRun = (runId: string) => readonly TradedLeg[]
 
 /** What one bot did, for the days of its streams. */
 export interface BotLog {
@@ -174,7 +175,7 @@ export interface BotLog {
   entries: readonly SignalEntry[]
   /** The run that was on before the first of them. */
   run: string | null
-  rulesOf: RulesOfRun
+  legsOf: LegsOfRun
 }
 
 interface Span {
@@ -216,7 +217,7 @@ interface StreamDay {
 
 /** Every stream that wanted to buy in a window of these series that opened on the day. */
 function wantedOn(
-  { bot, entries, rulesOf }: BotLog,
+  { bot, entries, legsOf }: BotLog,
   place: number,
   isRead: (series: string) => boolean
 ): Map<string, StreamDay> {
@@ -227,7 +228,7 @@ function wantedOn(
     const series = seriesOf(ticker)
     if (!isRead(series)) continue
     if (Math.floor((closeTs - roundMs(series)) / DAY) !== place) continue
-    const rule = rulesOf(runId).find((one) => one.leg === leg)?.rule
+    const rule = legsOf(runId).find((one) => one.id === leg)?.rule
     if (!rule) continue
     const id: StreamId = { ...bot, series, hash: bodyHash(rule) }
     const key = streamKey(id)
@@ -244,16 +245,25 @@ function wantedOn(
   return days
 }
 
-/** For how long of the day runs with the rule were on. */
+/** Whether a leg trades this rule on this series. */
+const isLegOf = (
+  { rule, markets }: TradedLeg,
+  { hash, series }: Pick<StreamId, "hash" | "series">
+): boolean =>
+  markets.some(
+    (market) => market.series === EVERY_SERIES || market.series === series
+  ) && bodyHash(rule) === hash
+
+/** For how long of the day runs that `trades` is true for were on. */
 function coveredMs(
   spans: readonly Span[],
-  hasRule: (runId: string) => boolean,
+  trades: (runId: string) => boolean,
   place: number
 ): number {
   const [from, to] = [place * DAY, (place + 1) * DAY]
   return spans.reduce(
     (sum, span) =>
-      hasRule(span.runId)
+      trades(span.runId)
         ? sum + Math.max(0, Math.min(to, span.to) - Math.max(from, span.from))
         : sum,
     0
@@ -345,8 +355,7 @@ export function takeSignalDay(
       DAY -
       coveredMs(
         spans,
-        (runId) =>
-          log.rulesOf(runId).some(({ rule }) => bodyHash(rule) === stream.hash),
+        (runId) => log.legsOf(runId).some((leg) => isLegOf(leg, stream)),
         place
       )
     const lastSeen = day || open < DAY ? place : stream.lastSeen

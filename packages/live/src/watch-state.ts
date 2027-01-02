@@ -44,7 +44,7 @@ import type { OwnerNews } from "./owner-news"
 import { resultSignDocuments, withoutRunsOf } from "./result-signs"
 import type { StreamBot, StreamId } from "./result-signs"
 import { signalDaysDocument, withoutSignalRuns } from "./signal-days"
-import { readWatchRecords, signTests } from "./sign-tests"
+import { keepFailedSigns, signTests } from "./sign-tests"
 import type { WatchRecords } from "./sign-tests"
 
 const DAY = 86_400_000
@@ -262,7 +262,7 @@ async function writeState(
   now: number,
   change: (before: WatchState) => Omit<WatchState, "news">
 ): Promise<void> {
-  const records = await readWatchRecords(store)
+  const records = await keepFailedSigns(store, now)
   await updateDocument(store, watchStateDocument, (saved) => {
     const before = saved ?? USUAL_WATCH_STATE
     const { falseAlarmsAYear, tellsDoubt, resultDetectors } = change(before)
@@ -318,13 +318,15 @@ export async function readWatchNews(
 /**
  * Takes a run that a person deleted out of the signs, and out of what the owner hears of.
  * The watch job does the same by the list of deleted runs, but only once a new round has
- * closed (`feedResults` in jobs/watch-results.ts).
+ * closed (`feedResults` in jobs/watch-results.ts). A sign that had failed by then stays
+ * failed, also when one of its false alarms goes with the run.
  */
 export async function forgetRun(
   store: DocumentStore,
   runId: string,
   now: number
 ): Promise<void> {
+  await keepFailedSigns(store, now)
   for (const sign of RESULT_SIGNS)
     await updateDocument(store, resultSignDocuments[sign], (saved) => {
       const held = Object.entries(saved?.streams ?? {})

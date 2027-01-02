@@ -37,8 +37,9 @@ import type { MarketFilter, MarketRow } from "@ktrader/kalshi/rest"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { readGapSigns } from "../gap-signs"
-import { readResultSigns } from "../result-signs"
+import { readResultSigns, resultSignDocuments } from "../result-signs"
 import type { SavedResultStream } from "../result-signs"
+import { readWatchRecords, signTests } from "../sign-tests"
 import {
   addSignals,
   closeAt,
@@ -470,6 +471,34 @@ describe("what the signs never read", () => {
       expect(taken.map(({ ts }) => ts)).toEqual([closeAt(3)])
       expect(runs).toEqual(["run-2"])
     }
+  })
+
+  it("leaves a sign failed whose false alarms were of a run that is deleted", async () => {
+    await startRun(FAVORITES)
+    await addSignals(store, rounds(1, 2, holds))
+    await look(closeAt(2) + 4 * MINUTE)
+    const rang = [closeAt(1), closeAt(1) + 60 * DAY]
+    const judged = rang.map((ts) => ({ ts, count: 40, sum: 5, weight: 40 }))
+    const { value } = await resultSignDocuments.results.load(store)
+    const [[key, stream] = ["", undefined]] = Object.entries(
+      value?.streams ?? {}
+    )
+    if (!value || !stream) throw new Error("There is no stream.")
+    await resultSignDocuments.results.save(store, {
+      ...value,
+      streams: { [key]: { ...stream, rang, judged } },
+    })
+    // The run goes from the database alone, as when the store did not answer.
+    await deleteWholeRun(db, OWNER, "run-1")
+    await startRun(FAVORITES, "run-2")
+    const later = 130 * 96
+    await addSignals(store, rounds(later, later, holds, { runId: "run-2" }))
+    const now = closeAt(later) + 4 * MINUTE
+    await look(now)
+    expect((await only("results")).rang).toEqual([])
+    expect(signTests(await readWatchRecords(store), now).results).toMatchObject(
+      { falseAlarms: 2, failedTs: rang[1]! + 57 * DAY }
+    )
   })
 })
 

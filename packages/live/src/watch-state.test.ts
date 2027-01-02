@@ -9,7 +9,12 @@ import { describe, expect, it } from "vitest"
 import { gapSignsDocument, startSavedGapSign } from "./gap-signs"
 import { NO_RESULT_SIGNS, resultSignDocuments, streamKey } from "./result-signs"
 import type { SavedResultStream } from "./result-signs"
-import { verdictsDocument } from "./sign-tests"
+import {
+  failedSignsDocument,
+  readWatchRecords,
+  signTests,
+  verdictsDocument,
+} from "./sign-tests"
 import type { MarketVerdict, WatchRecords } from "./sign-tests"
 import {
   forgetRun,
@@ -34,6 +39,7 @@ const recordsOf = (changes: Partial<WatchRecords>): WatchRecords => ({
   streams: { results: null, odds: null },
   signals: null,
   verdicts: [],
+  failed: {},
   ...changes,
 })
 const newsOf = (
@@ -249,6 +255,44 @@ describe("a sign that has failed its test", () => {
       "odds",
       "odds",
     ])
+  })
+
+  it("stays silent when a run that one of its false alarms came from is deleted", async () => {
+    const store = memoryStore()
+    const early = Date.UTC(2027, 0, 5)
+    const now = early + 60 * DAY
+    const wins = { count: 400, sum: 5, weight: 400 }
+    const streamOn = (
+      series: string,
+      run: string,
+      ts: number,
+      isJudged = true
+    ): SavedResultStream => ({
+      ...{ ...stream, series, rang: [ts], runs: [run] },
+      ...(isJudged ? { judged: [{ ts, ...wins }] } : {}),
+    })
+    const all = [
+      streamOn("KXETH15M", "run-1", early),
+      streamOn("KXSOL15M", "run-2", early),
+      streamOn("KXXRP15M", "run-2", now - DAY, false),
+    ]
+    await resultSignDocuments.results.save(store, {
+      ...NO_RESULT_SIGNS,
+      streams: Object.fromEntries(all.map((one) => [streamKey(one), one])),
+    })
+    const test = async () =>
+      signTests(await readWatchRecords(store), now).results
+    const before = await test()
+    expect(before).toMatchObject({ falseAlarms: 2, failedTs: early + 57 * DAY })
+    await forgetRun(store, "run-1", now)
+    const { value } = await resultSignDocuments.results.load(store)
+    expect(value?.streams[streamKey(all[0]!)]?.rang).toEqual([])
+    expect(await test()).toEqual(before)
+    expect(watchNews(await readWatchRecords(store), true, now)).toEqual([])
+    // The other sign on the bots stands.
+    expect((await failedSignsDocument.load(store)).value).toEqual({
+      failed: { results: early + 57 * DAY },
+    })
   })
 
   it("leaves the news of watch/state.json with the next run", async () => {

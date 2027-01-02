@@ -19,6 +19,7 @@ const NO_ALARMS = signTestsTold(
   signTests(
     {
       ...{ gaps: null, falls: null, signals: null, verdicts: [] },
+      failed: {},
       streams: { results: null, odds: null },
     },
     0

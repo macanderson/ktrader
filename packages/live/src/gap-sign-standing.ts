@@ -15,7 +15,7 @@ import { daySignLine } from "@ktrader/core/watch/day-sign"
 import { alarmShare, isInDoubt } from "@ktrader/core/watch/e-detector"
 import type { DocumentStore } from "@ktrader/db"
 
-import { readFallSigns } from "./fall-signs"
+import { fallSignsDocument } from "./fall-signs"
 import {
   GAP_SIGNS,
   gapSignsDocument,
@@ -32,8 +32,8 @@ import type {
 import { resultSignStandings } from "./result-sign-standing"
 import type { ResultSignStanding } from "./result-sign-standing"
 import { resultSignDocuments } from "./result-signs"
-import { readSignalDays } from "./signal-days"
-import { readVerdicts, signTests } from "./sign-tests"
+import { signalDaysDocument } from "./signal-days"
+import { failedSignsDocument, signTests, verdictsDocument } from "./sign-tests"
 import { onTrial, signTestsTold } from "./trial-sign-standing"
 import type { OnTrial, SignTestsTold } from "./trial-sign-standing"
 import {
@@ -225,30 +225,47 @@ export async function readWatchStanding(
   now: number,
   signs?: readonly GapSignPlan[]
 ): Promise<WatchStanding> {
-  const [{ value, etag }, results, odds, saved, falls, signals, verdicts] =
+  const [gaps, results, odds, saved, falls, signals, verdicts, failed] =
     await Promise.all([
       gapSignsDocument.load(store),
       resultSignDocuments.results.load(store),
       resultSignDocuments.odds.load(store),
       watchStateDocument.load(store),
-      readFallSigns(store),
-      readSignalDays(store),
-      readVerdicts(store),
+      fallSignsDocument.load(store),
+      signalDaysDocument.load(store),
+      verdictsDocument.load(store),
+      failedSignsDocument.load(store),
     ])
   const state = saved.value ?? USUAL_WATCH_STATE
+  const { value } = gaps
   const problems: string[] = []
+  /** A document that is there and cannot be read: `Loaded` in `@ktrader/db`. */
+  const isDamaged = (one: { value: unknown; etag: string | null }): boolean =>
+    one.value === null && one.etag !== null
   if (store.kind === "memory")
     problems.push(
       "The watch needs file storage. Without it no sign is fed, and none can ring."
     )
-  // A document that is there and cannot be read: `Loaded` in `@ktrader/db`.
-  else if (value === null && etag !== null)
+  else if (isDamaged(gaps))
     problems.push(
       "The saved signs of the watch could not be read, so every sign looks as if it had taken no day. The watch job reads the saved days again at its next runs and writes the signs anew."
     )
-  if ([results, odds].some((one) => one.value === null && one.etag !== null))
+  if ([results, odds].some(isDamaged))
     problems.push(
       "The saved signs on the bots' results could not be read. The watch job reads the bots' logs again at its next run and writes the signs anew."
+    )
+  if ([falls, signals].some(isDamaged))
+    problems.push(
+      "The saved signs on trial could not be read. The watch job makes them anew at its next run."
+    )
+  // No job can make these two again.
+  if (isDamaged(verdicts))
+    problems.push(
+      "The saved verdicts on the alarms of the gap signs could not be read, so those alarms count as not judged and no new verdict is written down. A sign that had failed before stays silent. Put watch/verdicts.json right."
+    )
+  if (isDamaged(failed))
+    problems.push(
+      "The saved list of the signs that failed their test could not be read, so a sign that had failed may send messages again. Put watch/failed-signs.json right."
     )
   const streams = { results: results.value, odds: odds.value }
   const years = watchYears(state, "gaps")
@@ -266,9 +283,17 @@ export async function readWatchStanding(
       days,
       now
     ),
-    onTrial: onTrial(falls, signals, plans, years),
+    onTrial: onTrial(falls.value, signals.value, plans, years),
     tests: signTestsTold(
-      signTests({ gaps: value, falls, streams, signals, verdicts }, now)
+      signTests(
+        {
+          ...{ gaps: value, falls: falls.value, streams },
+          signals: signals.value,
+          verdicts: verdicts.value?.verdicts ?? [],
+          failed: failed.value?.failed ?? {},
+        },
+        now
+      )
     ),
     problems,
   }

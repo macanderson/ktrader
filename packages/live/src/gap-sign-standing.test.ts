@@ -327,6 +327,19 @@ describe("readWatchStanding", () => {
     ])
   })
 
+  it.each([
+    ["watch/results.json", /on the bots' results could not be read/],
+    ["watch/fall-signs.json", /signs on trial could not be read/],
+    ["watch/signal-days.json", /signs on trial could not be read/],
+    ["watch/verdicts.json", /count as not judged.*watch\/verdicts\.json/],
+    ["watch/failed-signs.json", /may send messages again/],
+  ])("says so when %s cannot be read", async (name, says) => {
+    const store = blobLike()
+    await store.write(name, "{")
+    const { problems } = await readWatchStanding(store, 2, NOW, signs)
+    expect(problems).toEqual([expect.stringMatching(says)])
+  })
+
   it("says that the watch needs file storage where there is none", async () => {
     const store = memoryStore()
     await gapSignsDocument.save(store, { signs: { "eth-15m": eth } })

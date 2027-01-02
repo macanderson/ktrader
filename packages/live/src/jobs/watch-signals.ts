@@ -29,6 +29,7 @@ import {
   withoutSignalRuns,
 } from "../signal-days"
 import type { BotLog, SignalDaysRecord } from "../signal-days"
+import { keepFailedSigns } from "../sign-tests"
 import { readLog, rulesOfRuns, watchedBots } from "./watch-results"
 import type { ResultTools } from "./watch-results"
 
@@ -79,6 +80,8 @@ export async function feedSignalDays({
   // A damaged list names no bot, and a day is taken for all of them at once.
   if (!list) return
   const deleted = (await listDeletedRuns(db, viewer)).map(({ runId }) => runId)
+  // Before `withoutSignalRuns` takes the alarms of a deleted run away.
+  await keepFailedSigns(store, now)
   const next: SignalDaysRecord = {
     through: left.to,
     bots: {},
@@ -107,7 +110,7 @@ export async function feedSignalDays({
       bot,
       entries: lines,
       run,
-      rulesOf: (runId) => rules.get(runId) ?? [],
+      legsOf: (runId) => rules.get(runId) ?? [],
     }
     for (let day = left.from; day <= left.to; day++)
       next.streams = takeSignalDay(next.streams, log, {
