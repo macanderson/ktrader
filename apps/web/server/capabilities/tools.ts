@@ -9,6 +9,7 @@ import type { CodingServer } from "@ktrader/agent/sessions"
 import { getDb, getDocuments } from "@ktrader/db"
 import type { Db, DocumentStore, Viewer } from "@ktrader/db"
 import { askArxiv } from "@ktrader/feeds/arxiv/search"
+import { loadKrakenPrices } from "@ktrader/feeds/kraken-prices"
 import { KalshiRest } from "@ktrader/kalshi/rest"
 import { createMinuteHistories } from "@ktrader/live/history"
 import { countedFetch } from "@ktrader/live/jobs/kalshi"
@@ -42,6 +43,8 @@ export interface Tools {
   rest: Pick<KalshiRest, "event" | "markets" | "books" | "trades" | "candles">
   /** A coin by the minute, over the last 26 hours. Bitcoin unless another is named. */
   history: ReturnType<typeof createMinuteHistories>
+  /** What coins cost right now, in dollars by coin: Kraken's last trades. */
+  coinPrices(coins: readonly string[]): Promise<ReadonlyMap<string, number>>
   /** One request to arXiv. Only for `arxiv.ts`, which knows whose turn it is. */
   arxiv(address: string): Promise<string>
   /** Reaches the provider of the agent's key. Only for `web.ts`. */
@@ -93,6 +96,7 @@ export function openTools(viewer: Viewer): Tools {
     },
     rest,
     history,
+    coinPrices: (coins) => loadKrakenPrices(coins),
     arxiv: (address) => askArxiv(address),
     askProvider: fetch,
     wait: (ms) => sleep(ms),

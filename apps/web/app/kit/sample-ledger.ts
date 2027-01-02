@@ -1,6 +1,7 @@
 /** What the bot of a sample made, made up like the rest of the gallery. The sums are the real ones. */
 import { OLD_BOTS } from "@ktrader/core/bots/list"
 import { defaultPlan } from "@ktrader/core"
+import { strikeGap } from "@ktrader/core/records/position-marks"
 import {
   type LedgerSide,
   ledgerTotals,
@@ -42,25 +43,30 @@ function tradeAt(at: number, now: number): LedgerTrade {
   const sold = isSold ? side(price + 900, closeTs - 120_000) : null
   const fees = bought.fees + (sold?.fees ?? 0)
   const payout = sold ? 0 : isWon ? 10_000 * QTY : 0
+  const isNo = at % 3 === 0
+  // The coin stood on the side that was bought, a little further with a higher price.
+  const strike = { floor: 94_000 + (at % 7) * 125, cap: null }
+  const spot = strike.floor + (isNo ? -1 : 1) * (price - 4_900) * 0.09
   return {
     ticker: formatMarket({
       ...{ series: SERIES, closeTs },
       strike: { kind: "updown" },
     }),
     leg: null,
-    side: at % 3 === 0 ? "no" : "yes",
+    side: isNo ? "no" : "yes",
     bought,
     sold,
     held: sold ? 0 : QTY,
     end: sold ? "sold" : "held",
     closeTs,
-    result: (at % 3 === 0) === isWon ? "no" : "yes",
+    result: isNo === isWon ? "no" : "yes",
     payout,
     fees,
     pnl: (sold?.value ?? 0) + payout - bought.value - fees,
     odds: (price + 420) / 10_000,
     edge: 250 + (at % 4) * 40,
     gain3m: 90,
+    ...{ spot, strike, gap: strikeGap(spot, strike) },
   }
 }
 

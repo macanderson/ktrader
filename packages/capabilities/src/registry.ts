@@ -1015,7 +1015,7 @@ export const CAPABILITIES = {
   bot_ledger: capability({
     title: "Read the profit and loss of a run",
     description:
-      "One run of a bot, trade by trade: what was bought, what it was sold for or that it was held to the close, the edge at the time of the trade, fees and profit. With the totals, how many trades and how much profit the tests expected in the same time, for the run and for each strategy, and the runs of the bot before it. monthsAgainstTheProjection holds each month against the tests from before the run: the markets found and projected, the range in dollars at the markets found, and a verdict on the edge that goes by one contract. Say the range, what it rests on and how far to trust the verdict with it. With class, asset or kind, the totals, trades, strategies, months, runs and what they are held against are about those contracts alone, and run.everyContract has the totals of all of the run beside them.",
+      "One run of a bot, trade by trade: what was bought, what it was sold for or that it was held to the close, the edge at the time of the trade, fees and profit, and where the log tells it, what the coin cost when the bot bought, the strike, and how far the coin was from it, above zero when it was over it. With the totals, how many trades and how much profit the tests expected in the same time, for the run and for each strategy, and the runs of the bot before it. monthsAgainstTheProjection holds each month against the tests from before the run: the markets found and projected, the range in dollars at the markets found, and a verdict on the edge that goes by one contract. Say the range, what it rests on and how far to trust the verdict with it. With class, asset or kind, the totals, trades, strategies, months, runs and what they are held against are about those contracts alone, and run.everyContract has the totals of all of the run beside them.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -1236,6 +1236,14 @@ export const CAPABILITIES = {
           "How many of the newest trades, confirmations and cash lines to list."
         ),
     }),
+  }),
+  bot_positions: capability({
+    title: "Read what a bot holds, as a trading desk shows it",
+    description:
+      "Every contract that a bot holds of its own orders, each with: the side and the contracts, what they cost; both sides of the market right now, YES and NO, each with its best bid and ask and how many prices and contracts wait on its bids and its asks in Kalshi's order book; what the coin costs now (Kraken's last trade) and what it cost when the bot bought (the index that the bot saw, averaged by the contracts of each buy); the strike, which is the price to beat of an up-or-down contract or the level of an hourly one; how far the coin is from the strike now and was at the buy, in dollars and percent, above zero when it is over the strike, with the side that wins if it stays there; the profit after fees if it were sold now, if it wins and if it loses; and when it closes. A bid for NO is an offer of YES at 100 minus its price, so each side is the same orders seen from the other end. problems says what could not be read. bot_status has the orders that wait, market_read the whole book of one contract.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({ bot }),
   }),
   bot_delays: capability({
     title: "Read how fast a bot's orders were",

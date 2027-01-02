@@ -50,6 +50,7 @@ import {
   isEveryContract,
 } from "@ktrader/kalshi/contract-choice"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
+import { strikeInTicker } from "@ktrader/kalshi/tickers"
 import { readVersionTests, testedParts } from "@ktrader/live/version-tests"
 
 import { logError } from "../../../server/log"
@@ -194,14 +195,23 @@ async function recordsOf(
     }))
   }
   return {
-    tradesOf: ({ id }, signals = []) =>
-      runLedger({
+    tradesOf: ({ id }, signals = []) => {
+      const own = fills.of(id)
+      // A market that has not ended has no strike in the database. An hourly level says it in its ticker.
+      const strikes = new Map(fills.strikes)
+      for (const { ticker } of own) {
+        const told = strikes.has(ticker) ? null : strikeInTicker(ticker)
+        if (told) strikes.set(ticker, told)
+      }
+      return runLedger({
         runId: id,
-        fills: fills.of(id),
+        fills: own,
         plans: fills.plans,
         signals,
         results: fills.results,
-      }),
+        strikes,
+      })
+    },
     partsOf,
     lineOf: (run, trades, parts) => ({
       id: run.id,

@@ -58,6 +58,8 @@ export const PATHS = {
   ownTrades: "/api/bot/own-trades",
   deleteRun: "/api/bot/runs/delete",
   report: "/api/bot/report",
+  /** `PositionMarks` of `marks.ts`: both sides, the book and the coin for what one bot holds. */
+  marks: "/api/bot/marks",
   /** The signs of the watch: `WatchStanding` for one bot. */
   watch: "/api/bot/watch",
 } as const
