@@ -15,6 +15,7 @@ import { daySignLine } from "@ktrader/core/watch/day-sign"
 import { alarmShare, isInDoubt } from "@ktrader/core/watch/e-detector"
 import type { DocumentStore } from "@ktrader/db"
 
+import { readFallSigns } from "./fall-signs"
 import {
   GAP_SIGNS,
   gapSignsDocument,
@@ -31,6 +32,10 @@ import type {
 import { resultSignStandings } from "./result-sign-standing"
 import type { ResultSignStanding } from "./result-sign-standing"
 import { resultSignDocuments } from "./result-signs"
+import { readSignalDays } from "./signal-days"
+import { readVerdicts, signTests } from "./sign-tests"
+import { onTrial, signTestsTold } from "./trial-sign-standing"
+import type { OnTrial, SignTestsTold } from "./trial-sign-standing"
 import {
   gapSignWords,
   USUAL_WATCH_STATE,
@@ -198,6 +203,10 @@ export interface WatchStanding {
   signs: GapSignStanding[]
   /** Those that read the bots, round by round: two for each strategy on each series. */
   resultSigns: ResultSignStanding[]
+  /** The signs that count for nothing yet: no message, and no part in the number. */
+  onTrial: OnTrial
+  /** How each kind of sign stands in the test of its first twelve months. One that has failed sends no more messages. */
+  tests: SignTestsTold
   /** Why the signs may not show how things are, one sentence each. Empty when nothing is wrong with the documents. */
   problems: string[]
 }
@@ -216,12 +225,16 @@ export async function readWatchStanding(
   now: number,
   signs?: readonly GapSignPlan[]
 ): Promise<WatchStanding> {
-  const [{ value, etag }, results, odds, saved] = await Promise.all([
-    gapSignsDocument.load(store),
-    resultSignDocuments.results.load(store),
-    resultSignDocuments.odds.load(store),
-    watchStateDocument.load(store),
-  ])
+  const [{ value, etag }, results, odds, saved, falls, signals, verdicts] =
+    await Promise.all([
+      gapSignsDocument.load(store),
+      resultSignDocuments.results.load(store),
+      resultSignDocuments.odds.load(store),
+      watchStateDocument.load(store),
+      readFallSigns(store),
+      readSignalDays(store),
+      readVerdicts(store),
+    ])
   const state = saved.value ?? USUAL_WATCH_STATE
   const problems: string[] = []
   if (store.kind === "memory")
@@ -237,22 +250,25 @@ export async function readWatchStanding(
     problems.push(
       "The saved signs on the bots' results could not be read. The watch job reads the bots' logs again at its next run and writes the signs anew."
     )
+  const streams = { results: results.value, odds: odds.value }
+  const years = watchYears(state, "gaps")
+  const plans = signs ?? gapSignsOf(watchWaitsUntil, years)
   return {
     falseAlarmsAYear: state.falseAlarmsAYear,
     dividedAmong: {
       gapSigns: GAP_SIGNS.length,
       resultSigns: state.resultDetectors,
     },
-    signs: gapSignStandings(
-      value,
-      days,
-      signs ?? gapSignsOf(watchWaitsUntil, watchYears(state, "gaps"))
-    ),
+    signs: gapSignStandings(value, days, plans),
     resultSigns: resultSignStandings(
-      { results: results.value, odds: odds.value },
+      streams,
       watchYears(state, "results"),
       days,
       now
+    ),
+    onTrial: onTrial(falls, signals, plans, years),
+    tests: signTestsTold(
+      signTests({ gaps: value, falls, streams, signals, verdicts }, now)
     ),
     problems,
   }

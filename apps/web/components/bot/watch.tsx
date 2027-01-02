@@ -12,8 +12,11 @@ import { BellRingIcon, TriangleAlertIcon } from "lucide-react"
 import { PATHS } from "@/app/bot/api"
 import { withBot } from "@/app/bot/side"
 import {
+  FAILED,
+  FALL_NAME,
   falseAlarmWords,
   GAP_NAME,
+  SIGNALS_NAME,
   watchRows,
   type WatchRow,
 } from "@/app/bot/watch-rows"
@@ -82,6 +85,11 @@ export function WatchView({
               <Signs title="In this bot, the others" rows={more} />
             </Folded>
           )}
+          {rows.trial.length > 0 && (
+            <Folded title={`On trial (${rows.trial.length})`}>
+              <Signs title="On trial, without messages" rows={rows.trial} />
+            </Folded>
+          )}
         </div>
       )}
     </Panel>
@@ -121,6 +129,18 @@ export function WatchDetails() {
       <p>
         A sign in doubt has come close to its alarm. By chance that happens up
         to ten times as often as an alarm.
+      </p>
+      <p>
+        <b>{FAILED}.</b> Two alarms in its first year after which nothing was
+        wrong fail a sign, for all contracts and all bots. It sends no more
+        messages and still shows what it reads.
+      </p>
+      <p>
+        <b>On trial.</b> These signs send no message yet. {FALL_NAME} asks how
+        far our odds have come towards Kalshi&apos;s price in the last days. It
+        takes the place of the gap sign when that one fails its test.{" "}
+        {SIGNALS_NAME} asks whether a strategy finds fewer chances to buy than
+        before.
       </p>
       <p>
         A round is every market of the same contracts that closed together.

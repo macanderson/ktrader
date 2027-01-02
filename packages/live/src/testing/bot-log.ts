@@ -127,6 +127,23 @@ function linesOf(
   return [signal, ...fill, ...over]
 }
 
+/** Adds these lines at the end of the bot's log: a run that begins or ends. */
+export async function addLines(
+  store: DocumentStore,
+  lines: readonly SignalLine[],
+  bot: Pick<ListedBot, "id" | "side"> = { id: "paper", side: "paper" }
+): Promise<void> {
+  const owner = ownerOfBot(OWNER, bot)
+  let head = (await readSignals(store, owner)).at(-1) ?? NO_SIGNALS
+  const added = []
+  for (const line of lines) {
+    const entry = chainSignal({ seq: head.seq, hash: head.hash }, line)
+    added.push(entry)
+    head = entry
+  }
+  await appendSignals(store, owner, added)
+}
+
 /** Adds these signals at the end of the bot's log, as the bot writes them. */
 export async function addSignals(
   store: DocumentStore,

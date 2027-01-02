@@ -111,7 +111,7 @@ const isReal = ({ side }: Pick<ListedBot, "side">): number =>
  * The bots that the signs read, those with real money first. One that was put away is
  * read for as long as its streams share the owner's number: its last rounds still close.
  */
-const watchedBots = (bots: BotList, now: number): ListedBot[] =>
+export const watchedBots = (bots: BotList, now: number): ListedBot[] =>
   bots
     .filter(
       ({ archivedTs }) =>
@@ -120,7 +120,7 @@ const watchedBots = (bots: BotList, now: number): ListedBot[] =>
     .toSorted((a, b) => isReal(b) - isReal(a))
 
 /** The lines after `place`, or all of them when the log there is another one: the bot puts a broken log aside and begins at line 1. */
-async function readLog(
+export async function readLog(
   store: DocumentStore,
   viewer: Viewer,
   listed: ListedBot,
@@ -175,23 +175,23 @@ export const readWatchChoice = async (
   viewer: Viewer
 ): Promise<WatchChoice> => watchChoiceOf(await readSettings(db, viewer))
 
-const ruleKey = (runId: string, leg: string | null): string =>
-  `${runId} ${leg ?? ""}`
-
 /**
- * The rule of every leg of these runs. A run that the database does not have is left out:
+ * The rules of these runs, leg by leg. A run that the database does not have is left out:
  * the bot could not save its history yet.
  */
-async function rulesOfRuns(
+export async function rulesOfRuns(
   db: Db,
   viewer: Viewer,
   runIds: readonly string[]
-): Promise<Map<string, Rule>> {
-  const rules = new Map<string, Rule>()
+): Promise<Map<string, { leg: string | null; rule: Rule }[]>> {
+  const rules = new Map<string, { leg: string | null; rule: Rule }[]>()
   for (const runId of runIds) {
     const run = await getRun(db, viewer, runId)
-    for (const { id, rule } of run ? legsOf(run.plan, {}) : [])
-      rules.set(ruleKey(runId, id), rule)
+    if (run)
+      rules.set(
+        runId,
+        legsOf(run.plan, {}).map(({ id, rule }) => ({ leg: id, rule }))
+      )
   }
   return rules
 }
@@ -334,7 +334,7 @@ export async function feedResults({
     ),
   ])
   const ruleOf = (runId: string, leg: string | null): Rule | null =>
-    rules.get(ruleKey(runId, leg)) ?? null
+    rules.get(runId)?.find((one) => one.leg === leg)?.rule ?? null
   const parts: LogPart[] = kept.map(({ bot, from, entries, lines }) => ({
     bot,
     from,

@@ -18,6 +18,8 @@ import {
 import type { SavedGapSign } from "./gap-signs"
 import { blobLike } from "./jobs/testing/market"
 import { dayOf, placeAt, planOf, signAfter, steady } from "./testing/gap-days"
+import { readWatchRecords, signTests } from "./sign-tests"
+import { signTestsTold } from "./trial-sign-standing"
 import { watchStateDocument } from "./watch-state"
 
 const NOW = Date.UTC(2027, 0, 4, 12)
@@ -270,6 +272,8 @@ describe("readWatchStanding", () => {
       dividedAmong: { gapSigns: 4, resultSigns: 0 },
       signs: gapSignStandings({ signs: { "eth-15m": eth } }, 2, signs),
       resultSigns: [],
+      onTrial: { fallSigns: [], signalDays: [] },
+      tests: signTestsTold(signTests(await readWatchRecords(store), NOW)),
       problems: [],
     })
   })

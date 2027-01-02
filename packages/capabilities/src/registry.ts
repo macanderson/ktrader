@@ -601,7 +601,7 @@ export const CAPABILITIES = {
   }),
   watch_read: capability({
     title: "Read the watch",
-    description: `How each sign of the watch stands. signs: one for each 15-minute series, day by day: how far our odds lay from Kalshi's prices, against its own recent days of the same kind. It rings when that gap has closed. resultSigns: two for each strategy of each bot on each series, round by round (bot is its id in bots_list). A round is every market of the series that closed together. When results rings: ${RESULT_SIGN_SAYS.results} When odds rings: ${RESULT_SIGN_SAYS.odds} falseAlarmsAYear (settings_save) is the aim for all together, and those in signs can ring by chance more often. An alarm hints at a lost edge, proves nothing and stops no bot. Says of each its stage (idle: no signal there for 30 days), how far it is on its way to the alarm, whether it is in doubt, when it rang and what it read last. system_health says whether the job that feeds them runs.`,
+    description: `How each sign of the watch stands. signs: one for each 15-minute series, day by day: how far our odds lay from Kalshi's prices, against its own recent days of the same kind. It rings when that gap has closed. resultSigns: two for each strategy of each bot on each series, round by round (bot is its id in bots_list). A round is every market of the series that closed together. When results rings: ${RESULT_SIGN_SAYS.results} When odds rings: ${RESULT_SIGN_SAYS.odds} falseAlarmsAYear (settings_save) is the aim for all together, and those in signs can ring by chance more often. An alarm hints at a lost edge, proves nothing and stops no bot. tests: a sign with two false alarms in its first year has failed and sends no more messages (watch_judge). onTrial: signs that count for nothing yet.`,
     needs: "system",
     effect: "read",
     input: z.strictObject({
@@ -612,6 +612,32 @@ export const CAPABILITIES = {
         .max(120)
         .default(7)
         .describe("How many of each sign's newest days or rounds to tell."),
+    }),
+  }),
+
+  watch_judge: capability({
+    title: "Judge an alarm of the watch",
+    description:
+      "Writes down whether an alarm of a sign that reads the markets was false, once the 56 days after it are over. sign gap is one of signs in watch_read, sign fall one of its onTrial.fallSigns. The app cannot judge these itself: run the research tables of that market. The alarm is false when the 56 days after it brought at least 60% of the trades a day of the 56 days before it. Two false alarms in the first twelve months fail the sign for good: it then sends no more messages and wakes nobody. A verdict is given once and never changed. The signs on results, odds and signals are judged by the watch itself. It changes no bot.",
+    needs: "system",
+    effect: "record",
+    input: z.strictObject({
+      sign: z.enum(["gap", "fall"]),
+      series: z
+        .string()
+        .min(1)
+        .max(64)
+        .describe('As watch_read names it in "series", such as eth-15m.'),
+      day: z.iso
+        .date()
+        .describe('The UTC day on which it rang, as in "rangOn".'),
+      verdict: z.enum(["false", "right"]),
+      why: z
+        .string()
+        .trim()
+        .min(1)
+        .max(1000)
+        .describe("What the tables showed, and where the run is."),
     }),
   }),
 

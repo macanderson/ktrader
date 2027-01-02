@@ -132,11 +132,15 @@ export async function saveAccount(
 
 /** Has the watch go by what is saved now. The watch is the super user's, and so are its settings: they need `system`. */
 async function tellWatch(
-  { store, viewer }: SettingsTools,
+  { store, viewer, now }: SettingsTools,
   db: Db
 ): Promise<void> {
   try {
-    await saveWatchChoice(store, watchChoiceOf(await readSettings(db, viewer)))
+    await saveWatchChoice(
+      store,
+      watchChoiceOf(await readSettings(db, viewer)),
+      now()
+    )
   } catch (error) {
     // It is saved all the same, and the watch job reads it there with the next round of a bot.
     logError("telling the watch of a new setting", error)
