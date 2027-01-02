@@ -3,12 +3,14 @@ import type { MissCause } from "@ktrader/core/capture/causes"
 import { GROWTH_GOAL } from "@ktrader/core/capture/growth"
 import type { Growth } from "@ktrader/core/capture/growth"
 import type { CaptureSums } from "@ktrader/core/capture/ledger"
+import type { DelaySums } from "@ktrader/core/records/order-delay"
 import type { CaptureDay } from "@ktrader/live/capture/day"
 import { SEALED_WORDS } from "@ktrader/live/jobs/seal"
 
 import { strategyName } from "../../app/bot/words"
 
 import { at, inDollars, inPercent } from "./plain"
+import { namedDelay, plainDelaySums } from "./timings"
 
 /** JSON knows no infinity. An account that lost everything has none to show, and its percent says it. */
 const finite = (value: number | null): number | null =>
@@ -30,6 +32,15 @@ export const plainGrowth = ({
   madeDollars: inDollars(pnl),
 })
 
+/** Nothing when no order has times: most strategies sent none. */
+const plainDelays = ({ taken, tooSlow }: CaptureSums["delays"]) => {
+  const named = (sums: DelaySums) =>
+    sums.timed === 0 ? null : plainDelaySums(sums)
+  return taken.timed + tooSlow.timed === 0
+    ? {}
+    : { orderDelays: { taken: named(taken), tooSlow: named(tooSlow) } }
+}
+
 const plainSums = (sums: CaptureSums) => ({
   signals: sums.signals,
   taken: sums.taken,
@@ -44,6 +55,7 @@ const plainSums = (sums: CaptureSums) => ({
       ...{ cause, signals, assumed },
       costDollars: inDollars(cost),
     })),
+  ...plainDelays(sums.delays),
 })
 
 export function plainCapture(
@@ -87,6 +99,7 @@ export function plainCapture(
         ...{ strategy: strategyName(one.version), ticker: one.ticker },
         ...{ time: at(one.ts), side: one.side, isAssumed: one.isAssumed },
         madeDollars: inDollars(one.profit),
+        ...(one.delay && namedDelay(one.delay)),
       })),
       signalsNotShown: Math.max(0, asked.length - most),
     }),

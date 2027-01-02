@@ -74,7 +74,7 @@ beforeEach(async () => {
   await keepNewsDays(tools.store, momentOf(0, -HOUR), [])
 })
 
-/** The bot bought ten contracts of YES at 50 cents in the first window of each series, with $100. */
+/** The bot bought ten contracts of YES at 50 cents in the first window of each series, with $100. Each order left 1,060 ms after the second of its index and was answered 24 ms later. */
 async function trade(): Promise<void> {
   const lines: SignalLine[] = []
   for (const series of [ETHER, BITCOIN]) {
@@ -92,6 +92,15 @@ async function trade(): Promise<void> {
       worth: 100 * DOLLAR,
       order: { clientId, book: "bid", price, qty, expiresTs: ts + 2_000 },
       refused: null,
+    })
+    const sentTs = ts + 60
+    lines.push({
+      ...{ kind: "order", ts: sentTs + 30, signal: lines.length, clientId },
+      ...{ status: "filled", filledQty: qty, error: null },
+      times: {
+        ...{ indexTs: ts - 1_000, indexHeardTs: ts - 900 },
+        ...{ sentTs, answeredTs: sentTs + 24 },
+      },
     })
     await saveBotHistory(database.db, OWNER, {
       run: run({
@@ -154,6 +163,21 @@ describe("bot_capture", () => {
       },
     ])
     expect(JSON.stringify(found)).not.toContain(`${BITCOIN}-`)
+    // The sealed series is in no time either.
+    const time = (ms: number) => ({
+      ...{ orders: 1, middleMs: ms, slowestTenthMs: ms },
+    })
+    expect(found.capture).toMatchObject({
+      orderDelays: {
+        taken: {
+          ordersTimed: 1,
+          indexToOrder: time(1_060),
+          ofThatTheBot: time(960),
+          orderToAnswer: time(24),
+        },
+        tooSlow: null,
+      },
+    })
   })
 
   it("lists the signals of a cause, and no more than asked for", async () => {

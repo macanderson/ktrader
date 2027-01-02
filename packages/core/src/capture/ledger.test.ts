@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest"
 
 import { SIGNAL_GENESIS } from "../bot"
 import type { SignalEntry, SignalLine } from "../bot"
+import { SHORT_OF_CASH } from "../engine"
 import type { Ending } from "../market"
 import type { LedgerFill, LedgerTrade } from "../records/run-ledger"
 import { TURN_OUTCOMES } from "../records/turn-counts"
@@ -374,6 +375,76 @@ describe("captureLedger", () => {
   })
 })
 
+describe("how long the orders took", () => {
+  /** How the order of `line(n)` ended, `ms` after it was sent. Its index was a second old. */
+  const end = (
+    n: number,
+    ms: number,
+    over: Partial<Extract<SignalLine, { kind: "order" }>> = {}
+  ): SignalLine => {
+    const sentTs = minute(n) + 2_010
+    return {
+      ...{ kind: "order", ts: sentTs + ms, signal: n, filledQty: 0 },
+      ...{ clientId: `${RUN}-${TICKER}-${n}`, status: "canceled", error: null },
+      times: {
+        ...{ indexTs: sentTs - 1_000, indexHeardTs: sentTs - 900 },
+        ...{ sentTs, answeredTs: sentTs + ms },
+      },
+      ...over,
+    }
+  }
+  const delay = (orderToAnswerMs: number) => ({
+    ...{ tickToOrderMs: 1_000, heardToOrderMs: 900, orderToAnswerMs },
+  })
+
+  it("stands on each signal, and beside each other for what was taken and what was too slow", () => {
+    const made = ledger([
+      run({
+        signals: chained([
+          ...[line(1), end(1, 20, { status: "filled" })],
+          ...[line(2), end(2, 300)],
+          // An older bot wrote no times.
+          ...[line(3), end(3, 50, { times: undefined })],
+        ]),
+        fills: [fillOf(1)],
+      }),
+    ])
+    expectWhole(made)
+    expect(made.list.slice(0, 4)).toMatchObject([
+      { cause: null, delay: delay(20) },
+      { cause: "too_slow", delay: delay(300) },
+      { cause: "too_slow", delay: null },
+      { cause: "not_watched", delay: null },
+    ])
+    expect(made.delays).toMatchObject({
+      taken: { timed: 1, orderToAnswer: { orders: 1, middleMs: 20 } },
+      tooSlow: { timed: 1, orderToAnswer: { orders: 1, middleMs: 300 } },
+    })
+  })
+
+  it("is that of the order for the rest, which also says why nothing was bought after a bid", () => {
+    const [bid, rest] = [line(1), line(1)]
+    if (bid.kind !== "signal" || rest.kind !== "signal") throw new Error("Two.")
+    if (!bid.order || !rest.order) throw new Error("Both left.")
+    const made = ledger([
+      run({
+        signals: chained([
+          { ...bid, order: { ...bid.order, price: 48 * CENT } },
+          end(1, 5_000),
+          {
+            ...{ ...rest, ts: rest.ts + 5_000 },
+            order: { ...rest.order, clientId: "rest" },
+          },
+          end(1, 40, { clientId: "rest" }),
+        ]),
+      }),
+    ])
+    expect(made.list[0]).toMatchObject({
+      ...{ ts: minute(1), cause: "too_slow", delay: delay(40) },
+    })
+  })
+})
+
 describe("the cause", () => {
   it("is one of six for every reason that the bot has", () => {
     for (const outcome of TURN_OUTCOMES)
@@ -401,5 +472,28 @@ describe("the cause", () => {
     expect(
       causeOfLine({ ...told, order: { ...order, price: 49 * CENT } })
     ).toBe("not_filled")
+  })
+
+  it("is read off how an order was turned down, whatever was on offer", () => {
+    const told = line(1)
+    if (told.kind !== "signal" || !told.order) throw new Error("A signal.")
+    const overTs = told.order.expiresTs ?? 0
+    const turnedDown = (error: string, ts: number, answeredTs?: number) =>
+      causeOfLine(told, undefined, {
+        ...{ ts, status: "rejected", error },
+        ...(answeredTs !== undefined && {
+          times: { sentTs: told.ts, answeredTs },
+        }),
+      })
+    expect(turnedDown("Trading is paused.", told.ts + 30)).toBe("not_filled")
+    expect(turnedDown(`${SHORT_OF_CASH} 400`, told.ts + 30)).toBe("no_cash")
+    expect(turnedDown("It expired.", overTs)).toBe("too_slow")
+    // The line can be written later than the answer came.
+    expect(turnedDown("Paused.", overTs, overTs - 1)).toBe("not_filled")
+    expect(
+      causeOfLine(told, undefined, {
+        ...{ ts: overTs, status: "canceled", error: null },
+      })
+    ).toBe("too_slow")
   })
 })

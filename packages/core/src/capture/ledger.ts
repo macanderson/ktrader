@@ -15,13 +15,15 @@ import type { SignalEntry } from "../bot"
 import { paidFor } from "../market"
 import type { Ending, Side } from "../market"
 import { isSaleOrder } from "../orders"
+import { delayOf, delaySums } from "../records/order-delay"
+import type { DelaySums, OrderDelay } from "../records/order-delay"
 import type { LedgerFill, LedgerTrade } from "../records/run-ledger"
 import type { KeptTurn, TurnOutcome } from "../records/turn-counts"
 import { bestOffer, onYesScale } from "../rules/side"
 import { CONTRACT } from "../units"
 import type { Micros } from "../units"
 import { causeOfLine, causeOfTurn, MISS_CAUSES } from "./causes"
-import type { MissCause } from "./causes"
+import type { MissCause, OrderEnd } from "./causes"
 import { capturedMarket, lookOf, profitOf } from "./signals"
 import type { CapturedVersion, PossibleSignal } from "./signals"
 
@@ -37,7 +39,7 @@ export interface CapturedRun {
     /** True for a series that the leg trades. */
     trades: (series: string) => boolean
   }[]
-  /** Its lines of the signal log about contracts of the day. */
+  /** Its lines of the signal log about contracts of the day: the signals, and how their orders ended. */
   signals: readonly SignalEntry[]
   /** Its trades and fills on those contracts: `runLedger`. */
   trades: readonly LedgerTrade[]
@@ -65,6 +67,8 @@ export interface CapturedSignal {
   isAssumed: boolean
   /** What one contract made after fees: the bot's own when it was taken. Zero where nobody sold at the price, and null while nobody knows the result. */
   profit: Micros | null
+  /** The milliseconds of the last order that left for it. Null without one, and where the log has no times of it. */
+  delay: OrderDelay | null
 }
 
 export interface CauseSum {
@@ -91,6 +95,8 @@ export interface CaptureSums {
   capture: number | null
   /** The cause that cost most. Null when no cause cost anything. */
   largest: MissCause | null
+  /** How long the orders took of what was taken, and of what was missed as `too_slow`. */
+  delays: { taken: DelaySums; tooSlow: DelaySums }
 }
 
 export interface CaptureLedger extends CaptureSums {
@@ -118,6 +124,7 @@ interface OwnSignal {
   side: Side
   cause: MissCause | null
   profit: Micros | null
+  delay: OrderDelay | null
 }
 
 /** How near to a trade: taken comes first. */
@@ -169,6 +176,9 @@ function ownSignals(
   const outcomes = outcomesOf(legs, turns?.list ?? [])
   const found = new Map<string, OwnSignal>()
   const nth = new Map<string, number>()
+  const ends = new Map<string, OrderEnd>()
+  for (const { line } of signals)
+    if (line.kind === "order") ends.set(line.clientId, line)
   for (const { line } of signals) {
     if (line.kind !== "signal") continue
     if (isSaleOrder({ reduceOnly: false, reason: line.reason })) continue
@@ -188,15 +198,18 @@ function ownSignals(
     )
     const result = results.get(ticker)
     const offer = bestOffer(side, line.quote)
+    const end = order ? ends.get(order.clientId) : undefined
     const cause =
       own.length > 0
         ? null
         : causeOfLine(
             line,
-            outcomes.get(turnKey(leg.id, version, ticker, look))
+            outcomes.get(turnKey(leg.id, version, ticker, look)),
+            end
           )
     const signal: OwnSignal = {
       ...{ version, ticker, closeTs, ts, look, side, cause },
+      delay: end?.times ? delayOf(end.times) : null,
       profit:
         cause === null
           ? madeBy({ ticker, fills: own, trade }, side, results)
@@ -208,8 +221,10 @@ function ownSignals(
     }
     const key = `${leg.id ?? ""} ${keyOf(version, signal)}`
     const known = found.get(key)
-    // The bid of a turn and the order for the rest are one signal.
-    if (!known || nearness(cause) > nearness(known.cause))
+    // The bid of a turn and the order for the rest are one signal. Where neither bought, the last
+    // one that left says why: a bid that waits for some seconds is never what the turn was missed by.
+    const isLastWord = order !== null && known?.cause !== null
+    if (!known || isLastWord || nearness(cause) > nearness(known.cause))
       found.set(key, { ...signal, ts: known?.ts ?? ts })
   }
   return [...found.values()]
@@ -291,8 +306,15 @@ export function sumsOf(signals: readonly CapturedSignal[]): CaptureSums {
     unsettled: signals.filter((one) => one.profit === null).length,
     ...{ profit, possible, largest: largest?.cause ?? null },
     capture: possible > 0 ? profit / possible : null,
+    delays: {
+      taken: delaysOf(taken),
+      tooSlow: delaysOf(signals.filter(({ cause }) => cause === "too_slow")),
+    },
   }
 }
+
+const delaysOf = (signals: readonly CapturedSignal[]): DelaySums =>
+  delaySums(signals.flatMap(({ delay }) => delay ?? []))
 
 const madeOf = (signals: readonly CapturedSignal[]): Micros =>
   signals.reduce((sum, { profit }) => sum + (profit ?? 0), 0)
@@ -351,6 +373,7 @@ export function captureLedger({
         ? { cause: mine.cause, isAssumed: false }
         : whyUnseen(signal, kept)),
       profit: isTaken ? mine.profit : (signal.profit ?? 0),
+      delay: mine?.delay ?? null,
     })
   }
   for (const {
@@ -361,10 +384,11 @@ export function captureLedger({
     side,
     cause,
     profit,
+    delay,
   } of own.values())
     list.push({
       ...{ version: version.hash, series: seriesOf(ticker), ticker, closeTs },
-      ...{ ts, side, cause, isAssumed: false, profit },
+      ...{ ts, side, cause, isAssumed: false, profit, delay },
     })
 
   const order = new Map([...known.keys()].map((hash, at) => [hash, at]))
