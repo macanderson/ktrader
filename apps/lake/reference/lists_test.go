@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -59,7 +60,7 @@ func TestAPageIsCutIntoItsObjects(t *testing.T) {
 // Every list has a stream, a state key of its own, and a page of the size that Kalshi allows.
 func TestEveryListIsWhole(t *testing.T) {
 	names := map[string]bool{}
-	for _, l := range append(append([]list{marketsByName, oldMarketsByName, liveList, nearMilestones}, wholeLists...), changeLists...) {
+	for _, l := range slices.Concat([]list{marketsByName, oldMarketsByName, liveList, nearMilestones}, wholeLists, changeLists, comboLists) {
 		if names[l.name] {
 			t.Errorf("two lists are called %s", l.name)
 		}
@@ -68,7 +69,7 @@ func TestEveryListIsWhole(t *testing.T) {
 			t.Errorf("%s lacks a stream, a path or a field", l.name)
 		}
 	}
-	for _, l := range changeLists {
+	for _, l := range slices.Concat(changeLists, comboLists) {
 		if l.since == "" {
 			t.Errorf("%s is a list of changes without a parameter", l.name)
 		}
