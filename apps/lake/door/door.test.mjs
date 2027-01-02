@@ -177,6 +177,7 @@ before(async () => {
         <settings_constraints_replace_previous>true</settings_constraints_replace_previous>
       </access_control_improvements>
       <query_log><database>system</database><table>query_log</table></query_log>
+      <text_log><database>system</database><table>text_log</table><flush_interval_milliseconds>3600000</flush_interval_milliseconds></text_log>
       <s3><lake><endpoint>${s3.address}/lake/</endpoint><access_key_id>k</access_key_id><secret_access_key>s</secret_access_key></lake></s3>
     </clickhouse>`
   )
@@ -447,7 +448,7 @@ test("every read is logged with its login and its purpose, refused ones too, and
       )
       assert.ok(!ok, `${login}: ${off}`)
     }
-  await boss("SYSTEM FLUSH LOGS")
+  await boss("SYSTEM FLUSH LOGS query_log")
   const reads = await boss(
     "SELECT concat(database, '.', name) FROM system.tables WHERE name = 'reads' FORMAT TSV"
   )
@@ -518,6 +519,14 @@ test("the log is copied to the bucket, and a second copy holds the first one too
     await copied(),
     "a read to be copied, 1\t1\na read to be copied, 2\t1"
   )
+})
+
+test("neither the door nor the copy waits for another log of the server than that of the questions", async () => {
+  // A flush writes the table of every log that it waits for. This one writes none by itself for an hour.
+  const logs = await boss(
+    "SELECT name FROM system.tables WHERE database = 'system' AND name IN ('query_log', 'text_log') FORMAT TSV"
+  )
+  assert.equal(logs, "query_log")
 })
 
 test("a kind of table that no policy is known to hold on stays shut, and the door says so", async () => {
