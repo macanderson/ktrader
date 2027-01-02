@@ -21,6 +21,14 @@ export const MINUTES_KEPT_MS = 72 * HOUR
 /** The second or minute that ends at a reading or next after it. A value dated on the whole minute is the last one of that minute. */
 const placeOf = (ts: number, size: number): number => Math.ceil(ts / size)
 
+/**
+ * After more than this without a reading at least one whole minute has no last value, and the
+ * models ask for their memory again. A shorter gap can cost a minute too: one missing second is
+ * enough when it is the one that ends it. Nobody asks then, and the minute comes with the next
+ * memory.
+ */
+const GAP_MS = MINUTE
+
 interface Known {
   /** The last reading of each second, by its second. */
   seconds: Map<number, IndexEvent>
@@ -56,6 +64,12 @@ export class PackageReadings {
     own.newestTs = Math.max(own.newestTs, tick.ts)
     if (isNewMinute) thin(own)
     return true
+  }
+
+  /** Whether readings are missing between the newest one of its underlying and this one. Not before the first: what came before that is no gap. */
+  isAfterGap(event: IndexEvent): boolean {
+    const newestTs = this.known.get(underlyingOf(event))?.newestTs
+    return newestTs !== undefined && event.tick.ts - newestTs > GAP_MS
   }
 
   /** All of them, oldest first. */

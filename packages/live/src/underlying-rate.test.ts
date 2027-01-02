@@ -141,6 +141,37 @@ describe("the requests", () => {
     expect(rates.reading("GOLD", opens + SECOND, HOUR)?.ts).toBe(opens + SECOND)
   })
 
+  it("go out once more when an answer at a whole minute lacks the second that ended then", async () => {
+    const turn = NOW + 30 * SECOND
+    const charts: Partial<FakeChartsRequest> = {
+      // A second behind at the turn itself.
+      lacks: () => (Date.now() === turn ? HOUR : 0),
+    }
+    const { rates, asked } = await start(NOW, { againMs: 1_500 }, charts)
+    await vi.advanceTimersByTimeAsync(31 * SECOND)
+    expect(rates.state("EURUSD").newestTs).toBeLessThan(turn)
+    expect(asked).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(SECOND)
+    expect(rates.values("EURUSD").map(({ ts }) => ts)).toContain(turn)
+    expect(asked).toHaveLength(3)
+    // Nothing is missing at the next one.
+    await vi.advanceTimersByTimeAsync(MINUTE)
+    expect(asked).toHaveLength(4)
+  })
+
+  it("asks once more for a second that stays away, and then waits for its next turn", async () => {
+    const { asked } = await start(
+      NOW,
+      { againMs: 1_500 },
+      { lacks: () => HOUR }
+    )
+    await vi.advanceTimersByTimeAsync(10 * SECOND)
+    asked.length = 0
+    // Up to right before the turn at 17:01.
+    await vi.advanceTimersByTimeAsync(75 * SECOND)
+    expect(asked).toHaveLength(2)
+  })
+
   it("end with stop", async () => {
     const { rates, asked } = await start(NOW)
     rates.stop()

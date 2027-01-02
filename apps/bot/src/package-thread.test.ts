@@ -2,8 +2,14 @@
 import { expect, it } from "vitest"
 
 import type { Log } from "./log"
+import type { WantsMemory } from "./package-memory"
 import type { PackageAsk, PackageNews } from "./package-odds"
-import { HANGS_MS, keepPackageThread, START_AGAIN_MS } from "./package-thread"
+import {
+  HANGS_MS,
+  keepMemoryThread,
+  keepPackageThread,
+  START_AGAIN_MS,
+} from "./package-thread"
 import { market } from "./testing/bench"
 
 /** The first thread of a process. */
@@ -93,4 +99,45 @@ it("starts one again that ended by itself, and not at every question", async () 
   expect(first.lines.join(" ")).toContain("Out of memory")
   await first.ask(START_AGAIN_MS)
   expect(first.threads).toHaveLength(2)
+})
+
+it("starts the thread that keeps memories when a model wants one and not before, and again after it ended", async () => {
+  const starts: {
+    wanted: readonly WantsMemory[]
+    end: (how: string) => void
+  }[] = []
+  const later: { ms: number; run: () => void }[] = []
+  const lines: string[] = []
+  let hear: (news: PackageNews) => void = () => undefined
+  keepMemoryThread(
+    { post: () => undefined, onNews: (listener) => (hear = listener) },
+    (wanted) => {
+      let end: (how: string) => void = () => undefined
+      const ended = new Promise<string>((resolve) => (end = resolve))
+      starts.push({ wanted, end })
+      return { ended, end: () => undefined }
+    },
+    (ms, run) => later.push({ ms, run }),
+    (_level, message) => lines.push(message)
+  )
+  const about = { from: "me", now: 0, minuteTs: null }
+  // Questions, as every strategy of a package asks them, start nothing.
+  hear({ kind: "ask", ...about, spec: market(), quote: null, index: [] })
+  hear({ kind: "heard", index: [] })
+  expect(starts).toEqual([])
+  const wants = (contractTypeId: string): WantsMemory => ({
+    ...{ kind: "wants", contractTypeId, modelVersion: "1" },
+  })
+  hear(wants("a"))
+  hear(wants("a"))
+  hear(wants("b"))
+  expect(starts.map(({ wanted }) => wanted)).toEqual([[wants("a")]])
+  starts[0]?.end("It ended with code 1. Out of memory.")
+  await Promise.resolve()
+  expect(lines.join(" ")).toContain("Out of memory")
+  expect(starts).toHaveLength(1)
+  expect(later).toMatchObject([{ ms: START_AGAIN_MS }])
+  // Nobody has to ask again: it is told all that was wanted.
+  later[0]?.run()
+  expect(starts.at(-1)?.wanted).toEqual([wants("a"), wants("b")])
 })

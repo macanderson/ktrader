@@ -155,6 +155,25 @@ async function imageWithPackages() {
     }
   `
   )
+  // The same, and it makes that memory itself. It says what it finds in its thread.
+  await install(
+    "makes",
+    `
+    import { contracts as other } from "@example/remembers"
+    export const contracts = {
+      ...other,
+      contractTypes: other.contractTypes.map((type) => ({
+        ...type,
+        memory: {
+          make: async (before, past, now) => ({
+            memory: { words: Object.keys(process.env).sort().join(" ") },
+            ...{ kept: null, sinceTs: now, nextTs: now + 60_000, problem: null },
+          }),
+        },
+      })),
+    }
+  `
+  )
   await install("broken", "throw new Error('It is broken')")
   await build({ ...PACKAGE_BUNDLE, outdir: bundle })
   const program = join(folder, "program.ts")
@@ -162,10 +181,15 @@ async function imageWithPackages() {
   await writeFile(
     program,
     `
-    import { MEMORY_WIRE, packageStarter, packageWire } from ${JSON.stringify(join(src, "package-thread"))}
+    import { keepMemoryThread, MEMORY_WIRE, memoryStarter, packageStarter, packageWire } from ${JSON.stringify(join(src, "package-thread"))}
     import { market, OPEN } from ${JSON.stringify(fileURLToPath(new URL("../../../packages/core/src/sim/testing", import.meta.url)))}
     const channel = packageWire("ktrader-package-odds")
     const thread = packageStarter(process.env)()
+    let starts = 0
+    const memory = memoryStarter(process.env)
+    const started = (wanted) => (starts++, memory(wanted))
+    const later = (ms, run) => setTimeout(run, ms)
+    keepMemoryThread(channel, started, later, (_, message) => console.error(message))
     const now = OPEN + 300_000
     const spec = market({ ticker: "KXBTC15M-26DEC311215-15", seriesTicker: "KXBTC15M" })
     const quote = { ticker: spec.ticker, ts: now, bid: 4000, bidQty: 100, ask: 4200, askQty: 100, last: null }
@@ -173,15 +197,15 @@ async function imageWithPackages() {
     const ask = { kind: "ask", from: "me", now, minuteTs: null, spec, quote, index: [{ type: "index", tick }] }
     let turns = 0
     const say = (what) => {
-      console.log(JSON.stringify({ turns, ...what }))
+      console.log(JSON.stringify({ turns, starts, ...what }))
       process.exit(0)
     }
-    const isLate = (says) => process.env.MEMORY && says.why !== process.env.MEMORY
+    const isLate = (says) => process.env.MEMORY && !says.why?.includes(process.env.MEMORY)
     channel.onNews((news) => news.kind === "answer" && !isLate(news.says) && say({ says: news.says }))
     const memories = packageWire(MEMORY_WIRE)
     memories.onNews(({ kind, ...about }) => {
-      if (kind === "wants" && process.env.MEMORY)
-        memories.post({ kind: "memory", ...about, memory: { words: process.env.MEMORY }, readings: [] })
+      if (kind === "wants" && process.env.BRINGS)
+        memories.post({ kind: "memory", ...about, memory: { words: process.env.BRINGS }, readings: [] })
     })
     void thread.ended.then((how) => say({ how }))
     // The thread that asks goes on meanwhile: each turn of this timer is a look of a bot.
@@ -193,12 +217,15 @@ async function imageWithPackages() {
   `
   )
   await build({ ...BUNDLE, entryPoints: { process: program }, outdir: bundle })
-  /** @param {string} name @param {Record<string, string>} more */
+  /** @param {string | undefined} name @param {Record<string, string>} more */
   return async (name, more = {}) => {
     const { stdout } = await promisify(execFile)(
       process.execPath,
       [join(bundle, "process.mjs")],
-      { env: { CONTRACT_PACKAGES: name, KALSHI_TRADE_KEY: "secret", ...more } }
+      {
+        cwd: folder,
+        env: { CONTRACT_PACKAGES: name, KALSHI_TRADE_KEY: "secret", ...more },
+      }
     )
     return JSON.parse(stdout)
   }
@@ -206,19 +233,33 @@ async function imageWithPackages() {
 
 it("has a thread that gives the odds of a package, and the others trade on whatever that package does", async () => {
   const ask = await imageWithPackages()
-  const [good, hangs, grows, curious, broken, missing, unset, remembers] =
-    await Promise.all([
-      ask("@example/sample"),
-      ask("@example/hangs", { END_AFTER: "200" }),
-      ask("@example/grows"),
-      ask("@example/curious"),
-      ask("@example/broken"),
-      ask("@example/missing"),
-      ask(""),
-      ask("@example/remembers", { MEMORY: "it was told" }),
-    ])
+  const [
+    good,
+    hangs,
+    grows,
+    curious,
+    broken,
+    missing,
+    unset,
+    remembers,
+    makes,
+    nothing,
+  ] = await Promise.all([
+    ask("@example/sample"),
+    ask("@example/hangs", { END_AFTER: "200" }),
+    ask("@example/grows"),
+    ask("@example/curious"),
+    ask("@example/broken"),
+    ask("@example/missing"),
+    ask(""),
+    ask("@example/remembers", { MEMORY: "it was told", BRINGS: "it was told" }),
+    ask("@example/makes", { MEMORY: "AWS_REGION", AWS_REGION: "us-east-2" }),
+    ask(undefined),
+  ])
   expect(good.says).toMatchObject({ modelVersion: "sample-1" })
   expect(good.says.model).toBeGreaterThan(0.5)
+  // Its model remembers nothing, so nobody keeps a memory for it.
+  expect(good.starts).toBe(0)
   // It never answered, every look came, and it could be ended.
   expect(hangs.how).toBe("It ended with code 1.")
   expect(hangs.turns).toBeGreaterThanOrEqual(200)
@@ -230,5 +271,16 @@ it("has a thread that gives the odds of a package, and the others trade on whate
     "@example/missing, which is not installed here"
   )
   expect(remembers.says.why).toBe("it was told")
+  expect(makes.starts).toBe(1)
+  // The thread that made it has the names of the packages and of the store, and no key for Kalshi.
+  expect(makes.says.why).toContain("CONTRACT_PACKAGES")
+  expect(makes.says.why).not.toContain("KALSHI")
+  // A setting that is not set stays away: a worker would read the text "undefined".
+  expect(makes.says.why).not.toContain("BLOB")
+  expect(nothing.says.problem).toContain("CONTRACT_PACKAGES is not set")
+  const saved = await readdir(join(folder, "data/documents/memories"), {
+    recursive: true,
+  })
+  expect(saved.join(" ")).toMatch(/sample-1\.json\.gz/)
   expect(unset.says.problem).toContain("CONTRACT_PACKAGES is not set")
 }, 60_000)

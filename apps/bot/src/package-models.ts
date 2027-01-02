@@ -16,6 +16,7 @@ import type {
 
 import { reasonOf, sentence } from "./log"
 import type { BringsMemory, MemoryNews } from "./package-memory"
+import { underlyingOf } from "./package-odds"
 import type { PackageAsk, PackageSays } from "./package-odds"
 import { PackageReadings } from "./package-readings"
 import type { IndexEvent } from "./package-readings"
@@ -40,6 +41,8 @@ interface Kept {
   memory: unknown
   /** When a memory was last asked for. */
   wantedTs: number
+  /** Readings are missing that nobody here can hear any more: a live price brings the last hour and nothing from before. */
+  hasGap: boolean
 }
 
 export interface PackageModels {
@@ -71,7 +74,7 @@ export function packageModels(
     const one: Kept = kept.get(id) ?? {
       ...{ model: null, failed: null, now: -Infinity },
       ...{ specs: new Map(), quotes: new Map() },
-      ...{ memory: undefined, wantedTs: -Infinity },
+      ...{ memory: undefined, wantedTs: -Infinity, hasGap: false },
     }
     kept.set(id, one)
     return one
@@ -117,8 +120,14 @@ export function packageModels(
 
   /** Every model hears every reading: only its package knows which underlying it is about. */
   const hear: PackageModels["hear"] = (index, now) => {
-    const news = index.filter((event) => readings.add(event))
-    for (const one of kept.values()) {
+    const gaps = new Set<string>()
+    const news = index.filter((event) => {
+      if (readings.isAfterGap(event)) gaps.add(underlyingOf(event))
+      return readings.add(event)
+    })
+    for (const [id, one] of kept) {
+      const { underlyings = [] } = registry.contractType(id) ?? {}
+      if (underlyings.some((name) => gaps.has(name))) one.hasGap = true
       const { model } = one
       if (model)
         attempt(one, now, () => {
@@ -127,7 +136,11 @@ export function packageModels(
     }
   }
 
-  /** Asks for the memory that a model lacks, and hands on what it has to save. */
+  /**
+   * Asks for the memory that a model lacks, and hands on what it has to save. After a gap it
+   * asks again, because the readings in the gap come with the answer. Without them a model that
+   * looks back on a day would have no odds until its next memory.
+   */
   const exchange = (
     type: ContractType,
     one: Kept,
@@ -136,10 +149,12 @@ export function packageModels(
     const about = { contractTypeId: type.id, modelVersion: type.modelVersion }
     if (
       model.remember &&
-      one.memory === undefined &&
+      (one.memory === undefined || one.hasGap) &&
       Math.abs(one.now - one.wantedTs) >= WANTS_AGAIN_MS
     ) {
       one.wantedTs = one.now
+      // Once: whoever keeps the memory tries until it has brought it.
+      one.hasGap = false
       tell({ kind: "wants", ...about })
     }
     const memory = model.toSave?.() ?? null

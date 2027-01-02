@@ -19,6 +19,8 @@
 import type { LiveEventOf, MarketSpec, MarketView, Quote } from "@ktrader/core"
 import { BITCOIN } from "@ktrader/kalshi/coins"
 
+import type { WantsMemory } from "./package-memory"
+
 /** One question, about one contract. */
 export interface PackageAsk {
   kind: "ask"
@@ -63,7 +65,9 @@ export interface PackageHeard {
   index: PackageAsk["index"]
 }
 
-export type PackageNews = PackageAsk | PackageHeard | PackageAnswer
+/** `WantsMemory` is said here too, for the first thread: it then starts the one that keeps memories. */
+export type PackageNews =
+  PackageAsk | PackageHeard | PackageAnswer | WantsMemory
 
 /** The way to the thread with the packages, and from it. Everybody on it hears everybody else. */
 export interface PackageWire<News = PackageNews> {
