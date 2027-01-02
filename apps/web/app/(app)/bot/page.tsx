@@ -61,7 +61,7 @@ async function Bot({ searchParams }: Asked) {
   const requestId = requestIdOf(await headers())
   const asked = { route: "/bot", method: "GET", requestId }
   const read = await inRequest(asked, () => pageReading("bot", shown))
-  if (!read.ok) return <NoAnswer />
+  if (!read.ok) return <NoAnswer why={read.why} />
   if (read.value === "not_on_list") notFound()
   if (!read.value)
     return (
