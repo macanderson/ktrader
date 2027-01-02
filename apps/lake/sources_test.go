@@ -100,7 +100,8 @@ func reference(minute int, series string) map[string][]string {
 		"events":     {one("event", fmt.Sprintf(`{"event_ticker":"%[1]s-30JAN01","series_ticker":%[1]q,"title":"Made up"}`, series))},
 		"markets":    {one("market", fmt.Sprintf(`{"ticker":"%[1]s-30JAN01-T1","event_ticker":"%[1]s-30JAN01","title":"Made up"}`, series)), "", note(minute, 1, "page")},
 		"milestones": {one("milestone", fmt.Sprintf(`{"id":"made-up-%s","title":"Made up","related_event_tickers":["%[1]s-30JAN01"]}`, series))},
-		"live":       {one("live_data", fmt.Sprintf(`{"milestone_id":"made-up-%s","details":{"about":"%[1]s-30JAN01"}}`, series))},
+		// The recorder names the milestone's events beside Kalshi's object, which names none.
+		"live": {strings.Replace(one("live_data", fmt.Sprintf(`{"milestone_id":"made-up-%s","details":{"about":"made up"}}`, strings.ToLower(series[2:]))), `,"msg":`, fmt.Sprintf(`,"event_tickers":["%s-30JAN01"],"msg":`, series), 1)},
 	}
 }
 
@@ -477,14 +478,14 @@ func TestNoMarketOfPolymarketIsLoadedBeforeTheWholeMatchList(t *testing.T) {
 	if err := l.start(context.Background()); err != nil {
 		t.Fatal(explain(err))
 	}
-	if _, failures, err := l.pass(context.Background(), scope{l.today(), -1}); err != nil || failures != 1 {
+	if _, failures, err := l.pass(context.Background(), scope{day: l.today(), hour: -1}); err != nil || failures != 1 {
 		t.Fatalf("one file of the match list cannot be read: %d failures, %v", failures, err)
 	}
 	if got := w.sides(f); len(got) != 0 {
 		t.Errorf("rows of Polymarket are in the lake while a file of the match list is missing: %v", got)
 	}
 	w.s3.put(marketBucket+"/"+old.key, body)
-	if _, failures, err := l.pass(context.Background(), scope{l.today(), -1}); err != nil || failures != 0 {
+	if _, failures, err := l.pass(context.Background(), scope{day: l.today(), hour: -1}); err != nil || failures != 0 {
 		t.Fatalf("the match list can be read again: %d failures, %v", failures, err)
 	}
 	w.sorted(f, "shut poly_quotes")
@@ -495,14 +496,14 @@ func TestNoMarketOfPolymarketIsLoadedBeforeTheWholeMatchList(t *testing.T) {
 	body, _ = w.s3.get(marketBucket + "/" + broken.key)
 	w.s3.put(marketBucket+"/"+broken.key, []byte("this is no zstd stream"))
 	f = today("poly-00", fmt.Sprintf("%d\t%s", ns, quote))
-	if _, failures, err := l.pass(context.Background(), scope{l.today(), -1}); err != nil || failures != 1 {
+	if _, failures, err := l.pass(context.Background(), scope{day: l.today(), hour: -1}); err != nil || failures != 1 {
 		t.Fatalf("the newest file of the match list cannot be read: %d failures, %v", failures, err)
 	}
 	if got := w.sides(f); len(got) != 0 {
 		t.Errorf("rows of Polymarket are in the lake before the newest word of the match list: %v", got)
 	}
 	w.s3.put(marketBucket+"/"+broken.key, body)
-	if _, failures, err := l.pass(context.Background(), scope{l.today(), -1}); err != nil || failures != 0 {
+	if _, failures, err := l.pass(context.Background(), scope{day: l.today(), hour: -1}); err != nil || failures != 0 {
 		t.Fatalf("the newest file can be read again: %d failures, %v", failures, err)
 	}
 	w.sorted(f, "shut poly_quotes")
@@ -519,7 +520,7 @@ func TestASourceThatCannotBeListedStopsNoOther(t *testing.T) {
 		t.Fatal(explain(err))
 	}
 	for range patience {
-		if _, failures, err := l.pass(context.Background(), scope{w.set.since, -1}); err != nil || failures != 1 {
+		if _, failures, err := l.pass(context.Background(), scope{day: w.set.since, hour: -1}); err != nil || failures != 1 {
 			t.Fatalf("one source cannot be listed: %d failures, %v", failures, err)
 		}
 	}

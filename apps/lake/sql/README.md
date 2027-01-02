@@ -131,7 +131,7 @@ Add a field: give it a column in its `.sql` file and name the column in the `map
   with a minus would come back as another value, and a whole number past 64 bits that is
   written with an exponent (`1e20`) as a text. A frame with such a number, outside its
   texts, goes to `notes` as `lake: inexact number` when its table has no `body`
-  (`frames.sql`, part 4). Kalshi sends prices and sizes as text, so none is expected.
+  (`frames.sql`, part 4), and so does such a trade or candle over REST (`past_frames.sql`). Kalshi sends prices and sizes as text, so none is expected.
 - `lake_float` and the number check use `JSONExtractFloat`, which rounds correctly
   whatever `precise_float_parsing` says. The test runs with that setting off.
 - A line with a name twice in one object, or with a field `_frame` in `msg`, goes to

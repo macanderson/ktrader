@@ -8,10 +8,12 @@
 //     be as many as the loader wrote;
 //   - every line that is not empty has to have a row there, and where a line gives one row there
 //     have to be as many rows as lines;
+//   - a row that is one part of its line is there once (`table.parts`);
 //   - and in the fast tables, for the tables whose fast part holds the day (window.go): each
-//     file has to have as many rows of as many lines there as in Parquet;
+//     file has to have as many rows of as many lines there as in Parquet, and the same parts;
 //   - every five minutes of a stream that a recorder has a file of have to be loaded from one
-//     node at least, and every file of a stream that is loaded from all nodes;
+//     node, and every file of a stream that is loaded from all nodes;
+//   - every loaded file was converted by today's SQL (`source.conversion`);
 //   - no table may hold rows of a file that `loaded` does not name;
 //   - every row is sorted by the list of what is kept shut once more, and none may lie on the
 //     other side (`misplaced`).
@@ -25,6 +27,7 @@ import (
 	"io"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -50,7 +53,7 @@ func (l *loader) check(ctx context.Context, day time.Time, out io.Writer) error 
 		if day.Before(s.since) {
 			continue
 		}
-		files, err := l.list(ctx, s, scope{day, -1})
+		files, err := l.list(ctx, s, scope{day: day, hour: -1})
 		if err != nil {
 			return err
 		}
@@ -64,8 +67,10 @@ func (l *loader) check(ctx context.Context, day time.Time, out io.Writer) error 
 			Lines uint64 `json:"lines"`
 			Blank uint64 `json:"blank"`
 			Rows  uint64 `json:"rows"`
+			// As `loader.version` writes it.
+			Version string `json:"version"`
 		}
-		err = l.db.rows(ctx, "", fmt.Sprintf("SELECT src_key, etag, lines, blank, rows FROM lake.loaded_fast WHERE _partition_id = '%s' AND %s ORDER BY src_key", partition, s.rows()), &loaded)
+		err = l.db.rows(ctx, "", fmt.Sprintf("SELECT src_key, etag, lines, blank, rows, version FROM lake.loaded_fast WHERE _partition_id = '%s' AND %s ORDER BY src_key", partition, s.rows()), &loaded)
 		if unknownTable(err) {
 			return fmt.Errorf("the lake has no tables yet: `lake load` or `lake rebuild` makes them")
 		} else if err != nil {
@@ -85,6 +90,10 @@ func (l *loader) check(ctx context.Context, day time.Time, out io.Writer) error 
 				continue
 			}
 			held[row.Key], wrote[row.Key] = true, row.Rows
+			// The rest of the version is the list of what is kept shut: `misplaced` looks at the rows themselves.
+			if conversion, _, _ := strings.Cut(row.Version, "."); conversion != strconv.Itoa(s.conversion) {
+				unitOf(f).wrong = append(unitOf(f).wrong, fmt.Sprintf("%s is of conversion %q, and today's is %d", row.Key, conversion, s.conversion))
+			}
 			now, found := listed[row.Key]
 			switch {
 			case !found:
@@ -96,13 +105,19 @@ func (l *loader) check(ctx context.Context, day time.Time, out io.Writer) error 
 			}
 		}
 		// Every five minutes that have a file, and every file where all nodes are loaded or there are none.
-		covered, wanted := map[string]bool{}, map[string]rawFile{}
+		covered, wanted, from := map[string]bool{}, map[string]rawFile{}, map[string]rawFile{}
 		for _, f := range files {
 			slot := fmt.Sprintf("%s %d", f.unit(), f.slot())
 			if s.everyNode(f.stream) || len(s.nodes) == 0 {
 				slot = f.key
 			}
 			covered[slot] = covered[slot] || held[f.key]
+			if held[f.key] {
+				if other, found := from[slot]; found && other.node != f.node {
+					unitOf(f).wrong = append(unitOf(f).wrong, fmt.Sprintf("the same five minutes are loaded from two nodes: %s and %s", other.key, f.key))
+				}
+				from[slot] = f
+			}
 			if _, found := wanted[slot]; !found {
 				wanted[slot] = f
 			}
@@ -149,13 +164,27 @@ func (l *loader) check(ctx context.Context, day time.Time, out io.Writer) error 
 			for _, k := range kinds {
 				of := l.parquetOf(k, t.name, "src_key String, src_line UInt32", folder)
 				inEvery = append(inEvery, "SELECT src_key, src_line FROM "+of+" WHERE "+s.rows())
-				inParquet, err := l.rowsByFile(ctx, of)
+				if t.parts != "" {
+					of = olderOf(k, t, folder)
+				}
+				inParquet, err := l.rowsByFile(ctx, of, t.parts)
 				if err != nil {
 					return err
 				}
+				if t.parts != "" {
+					twice, err := l.twice(ctx, k, t, folder, inParquet)
+					if err != nil {
+						return err
+					}
+					for key, n := range twice {
+						if f, isFile := l.fileOf(key); isFile && f.source == s {
+							unitOf(f).wrong = append(unitOf(f).wrong, fmt.Sprintf("%s.%s has %d rows of %s twice in Parquet", k.database, t.name, n, key))
+						}
+					}
+				}
 				inFast := inParquet
 				if first, noted := fastFrom[t.name]; noted && !day.Before(first) {
-					if inFast, err = l.rowsByFile(ctx, fmt.Sprintf("%s.%s WHERE _partition_id = '%s'", k.database, name(t.name+"_fast"), partition)); err != nil {
+					if inFast, err = l.rowsByFile(ctx, fmt.Sprintf("%s.%s WHERE _partition_id = '%s'", k.database, name(t.name+"_fast"), partition), t.parts); err != nil {
 						return err
 					}
 				}
@@ -187,6 +216,8 @@ func (l *loader) check(ctx context.Context, day time.Time, out io.Writer) error 
 						unit.wrong = append(unit.wrong, fmt.Sprintf("%s.%s has %d rows of %s in Parquet and %d in the fast table", k.database, t.name, inParquet[key].Rows, key, inFast[key].Rows))
 					} else if inParquet[key].Lines != inFast[key].Lines {
 						unit.wrong = append(unit.wrong, fmt.Sprintf("%s.%s has rows of %d lines of %s in Parquet and of %d in the fast table", k.database, t.name, inParquet[key].Lines, key, inFast[key].Lines))
+					} else if inParquet[key].Sum != inFast[key].Sum {
+						unit.wrong = append(unit.wrong, fmt.Sprintf("%s.%s has other parts of the lines of %s in Parquet than in the fast table", k.database, t.name, key))
 					}
 					if !held[key] {
 						unit.wrong = append(unit.wrong, fmt.Sprintf("%s.%s has %d rows of %s, which `loaded` does not name", k.database, t.name, max(inParquet[key].Rows, inFast[key].Rows), key))
@@ -195,7 +226,7 @@ func (l *loader) check(ctx context.Context, day time.Time, out io.Writer) error 
 			}
 		}
 		// The lines that have a row in any table, open or shut: `distinct (src_key, src_line)`.
-		lines, err := l.rowsByFile(ctx, "("+strings.Join(inEvery, " UNION ALL ")+")")
+		lines, err := l.rowsByFile(ctx, "("+strings.Join(inEvery, " UNION ALL ")+")", "")
 		if err != nil {
 			return err
 		}
@@ -293,15 +324,51 @@ func (l *loader) misplaced(ctx context.Context, s *source, day time.Time, fastFr
 type fileRows struct {
 	Rows  uint64 `json:"n"`
 	Lines uint64 `json:"lines"`
+	// Of which parts of the lines, for a table with `parts`: one number for all of them together.
+	Sum uint64 `json:"sum"`
 }
 
-// rowsByFile counts the rows of each raw file in one part of a table, or in several together.
-func (l *loader) rowsByFile(ctx context.Context, from string) (map[string]fileRows, error) {
+// olderOf is the Parquet of one table and day with every column, where `parquetOf` has those that it is given.
+func olderOf(k kind, t table, day string) string {
+	return fmt.Sprintf("%s.%s WHERE %s = %s", k.database, name(t.name+"_older"), dayOfPath, text(day))
+}
+
+// twice counts the rows of each file that stand in Parquet a second time in a table with `parts`. One hour at a
+// time: a day of books has too many different rows to hold at once.
+func (l *loader) twice(ctx context.Context, k kind, t table, day string, rows map[string]fileRows) (map[string]uint64, error) {
+	hours, twice := map[int]bool{}, map[string]uint64{}
+	for key := range rows {
+		if f, isFile := l.fileOf(key); isFile {
+			hours[f.hour] = true
+		}
+	}
+	for hour := range hours {
+		var found []struct {
+			Key string `json:"src_key"`
+			N   uint64 `json:"n"`
+		}
+		if err := l.db.rows(ctx, "", fmt.Sprintf("SELECT src_key, count() - uniqExact((src_line, %s)) AS n FROM %s AND position(_path, '/hour=%02d/') > 0 GROUP BY src_key HAVING n > 0",
+			t.parts, olderOf(k, t, day), hour), &found); err != nil {
+			return nil, err
+		}
+		for _, one := range found {
+			twice[one.Key] += one.N
+		}
+	}
+	return twice, nil
+}
+
+// rowsByFile counts the rows of each raw file in one part of a table, or in several together. `parts`: table.parts.
+func (l *loader) rowsByFile(ctx context.Context, from, parts string) (map[string]fileRows, error) {
+	sum := "toUInt64(0)"
+	if parts != "" {
+		sum = "sum(cityHash64((src_line, " + parts + ")))"
+	}
 	var found []struct {
 		Key string `json:"src_key"`
 		fileRows
 	}
-	if err := l.db.rows(ctx, "", "SELECT src_key, count() AS n, groupBitmap(src_line) AS lines FROM "+from+" GROUP BY src_key", &found); err != nil {
+	if err := l.db.rows(ctx, "", "SELECT src_key, count() AS n, groupBitmap(src_line) AS lines, "+sum+" AS sum FROM "+from+" GROUP BY src_key", &found); err != nil {
 		return nil, err
 	}
 	rows := map[string]fileRows{}

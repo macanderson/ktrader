@@ -50,9 +50,9 @@ type table struct {
 	//
 	// The series a row belongs to, '' for none.
 	series []string
-	// An array of every series that the row's text names, for a table whose rows carry a whole
-	// message that can name other markets than its own.
-	named string
+	// The row's texts that can name another market than its own, or its own where no column has it: a whole
+	// message, and `extra`, where every field lies that is new. Each series of the list is looked for in them.
+	texts []string
 	// 1 for a row that is shut whatever the list says.
 	always string
 	// 1 for a row whose market nobody can tell. It is shut when a line of the list touches its file.
@@ -60,6 +60,9 @@ type table struct {
 	// Polymarket: an array of the ids (`condition_id`, `asset_id`) that the row names. It is shut
 	// as the Kalshi markets are whose twins they are, and like `untold` when no id has a twin.
 	ids string
+	// Polymarket: ids in a text of the row that do not say whose it is. A twin of one that is shut shuts the row
+	// too, and one that is open opens nothing.
+	moreIDs string
 	// Polymarket, for a table whose row names its markets only in a text: 1 for a row that is
 	// told only when it names an id and every id that it names has a twin. Any other row of the
 	// table is open when nothing else shuts it.
@@ -114,6 +117,9 @@ type source struct {
 	// (seal.go) sorts them otherwise. The loader then converts every file of it again, newest
 	// first. sql_test.go fails when ../sql changes, until somebody has said here whether rows change.
 	conversion int
+	// The first conversion that sorted rows as today's does. Nobody reads a row of an older one until its file is
+	// converted again (hidden.go). Raise it with `conversion` when `sealedRow` shuts more than it did.
+	sorts int
 }
 
 // everyNode says whether the files of every node are loaded.
@@ -142,7 +148,7 @@ func (s *source) twins() bool {
 // that cannot is open, and there is nothing to sort again.
 func (s *source) named() bool {
 	for _, t := range s.tables {
-		if len(t.series) > 0 || t.named != "" || t.untold != "" || t.always != "" || t.ids != "" {
+		if len(t.series) > 0 || len(t.texts) > 0 || t.untold != "" || t.always != "" || t.ids != "" {
 			return true
 		}
 	}
@@ -175,8 +181,13 @@ func (l *loader) tables() []table {
 
 var byTicker = []string{"splitByChar('-', ticker)[1]"}
 
-// For `named`: every series that the whole message of a row names.
-const inBody = `arrayDistinct(extractAll(body, '\\bKX[A-Z0-9]+'))`
+// For `untold`, in a table whose every row has to say its market: Kalshi gave the field another name.
+const noTicker = "ticker = ''"
+
+var (
+	extraOnly    = []string{"extra"}
+	bodyAndExtra = []string{"body", "extra"}
+)
 
 const notesOrder = "stream, recv_ns"
 
@@ -184,7 +195,7 @@ const notesOrder = "stream, recv_ns"
 // time of the trade and the same on every node and over REST: with it among the columns a question
 // by the time of a trade is answered before the rows are joined. A trade without an id cannot be
 // joined, and every node's row of it stays.
-var tradesTable = table{name: "trades", order: "ticker, recv_ns", series: byTicker,
+var tradesTable = table{name: "trades", order: "ticker, recv_ns", series: byTicker, texts: extraOnly, untold: noTicker,
 	same: "ticker, trade_id, ts_ms, if(trade_id = '', (toString(src_key), src_line), ('', toUInt32(0)))"}
 
 // The tape.
@@ -195,21 +206,21 @@ var withoutMarkets = []string{"index", "index-5hz", "perps", "perps-books"}
 
 func tapeTables() []table {
 	return []table{
-		{name: "book_changes", order: "ticker, recv_ns", book: true, series: byTicker},
-		{name: "book_full", order: "ticker, recv_ns", book: true, series: byTicker},
+		{name: "book_changes", order: "ticker, recv_ns", book: true, series: byTicker, texts: extraOnly, untold: noTicker},
+		{name: "book_full", order: "ticker, recv_ns", book: true, series: byTicker, texts: extraOnly, untold: noTicker},
 		tradesTable,
-		{name: "quotes", order: "ticker, recv_ns", series: byTicker},
+		{name: "quotes", order: "ticker, recv_ns", series: byTicker, texts: extraOnly, untold: noTicker},
 		// `body` is the whole message. That of a combo names the markets it is made of, and what
 		// it says of one is what that market came to.
 		{name: "life", order: "ticker, recv_ns", series: []string{
 			"ifNull(series, '')", "splitByChar('-', ticker)[1]", "splitByChar('-', ifNull(event_ticker, ''))[1]"},
-			named: inBody},
+			texts: bodyAndExtra},
 		{name: "index_1s", order: "index_id, recv_ns"},
 		{name: "index_5hz", order: "index_id, recv_ns"},
-		{name: "perp_changes", order: "ticker, recv_ns", book: true, series: byTicker},
-		{name: "perp_full", order: "ticker, recv_ns", book: true, series: byTicker},
-		{name: "perp_trades", order: "ticker, recv_ns", series: byTicker},
-		{name: "perp_quotes", order: "ticker, recv_ns", series: byTicker},
+		{name: "perp_changes", order: "ticker, recv_ns", book: true, series: byTicker, texts: extraOnly},
+		{name: "perp_full", order: "ticker, recv_ns", book: true, series: byTicker, texts: extraOnly},
+		{name: "perp_trades", order: "ticker, recv_ns", series: byTicker, texts: extraOnly},
+		{name: "perp_quotes", order: "ticker, recv_ns", series: byTicker, texts: extraOnly},
 		// `body` is the whole line, the recorder's own or a message of Kalshi. Every series that a
 		// message names shuts it. A line that nobody could read and that names no market of its own
 		// can be the half of a frame with a price. The recorder's own notes hold no price and stay
@@ -217,7 +228,7 @@ func tapeTables() []table {
 		// Kalshi's answers to commands that name no market.
 		{name: "notes", order: notesOrder,
 			series: []string{"splitByChar('-', JSONExtractString(body, 'msg', 'market_ticker'))[1]"},
-			named:  "if(JSONExtractString(body, 'type') = 'tape', [], " + inBody + ")",
+			texts:  []string{"if(JSONExtractString(body, 'type') = 'tape', '', body)"},
 			untold: fmt.Sprintf(`(JSONExtractString(body, 'msg', 'market_ticker') = '' AND stream NOT IN (%s)
             AND event IN ('lake: unreadable', 'lake: unknown type', 'lake: inexact number'))`, texts(withoutMarkets))},
 	}
@@ -270,35 +281,40 @@ func polyTables() []table {
 	// are a text of Polymarket, whole, and `PONG` is its answer to a ping.
 	const told = `((JSONExtractString(body, 'type') != 'tape' AND event != 'PONG') OR event IN ('answer', 'unreadable'))`
 	return []table{
-		{name: "poly_book_changes", order: "asset_id, recv_ns, src_line, part", book: true, parts: "part, change", ids: ids},
-		{name: "poly_book_full", order: "asset_id, recv_ns, src_line, part", book: true, parts: "part", ids: ids},
-		{name: "poly_trades", order: "asset_id, recv_ns, src_line, part", parts: "part", ids: ids},
-		{name: "poly_quotes", order: "asset_id, recv_ns, src_line, part", parts: "part", ids: ids},
+		{name: "poly_book_changes", order: "asset_id, recv_ns, src_line, part", book: true, parts: "part, change", ids: ids, moreIDs: inText("extra"), texts: extraOnly},
+		{name: "poly_book_full", order: "asset_id, recv_ns, src_line, part", book: true, parts: "part", ids: ids, moreIDs: inText("extra"), texts: extraOnly},
+		{name: "poly_trades", order: "asset_id, recv_ns, src_line, part", parts: "part", ids: ids, moreIDs: inText("extra"), texts: extraOnly},
+		{name: "poly_quotes", order: "asset_id, recv_ns, src_line, part", parts: "part", ids: ids, moreIDs: inText("extra"), texts: extraOnly},
 		// `body` is the whole event, and can name other markets than its own.
 		{name: "poly_life", order: "condition_id, recv_ns, src_line, part", parts: "part",
-			ids: "arrayConcat([condition_id, asset_id], asset_ids, " + inText("body") + ")"},
+			ids: "arrayConcat([condition_id, asset_id], asset_ids, " + inText("body") + ")", texts: bodyAndExtra},
 		// One event can hold markets of which only some are shut, and `event` is the same text in the
 		// rows of all of them: without its markets, so without a word about one of them.
 		{name: "poly_markets", order: "condition_id, recv_ns, src_line, part, event_no, market_no", parts: "part, event_no, market_no",
-			ids: "arrayConcat([condition_id], asset_ids, " + inText("body") + ", " + inText("event") + ")"},
+			ids: "arrayConcat([condition_id], asset_ids, " + inText("body") + ", " + inText("event") + ")", texts: []string{"body", "event", "extra"}},
 		// Which Polymarket outcome is which side of which Kalshi market. Shut by that market.
 		{name: "match", order: "condition_id, asset_id, recv_ns", whole: true,
-			series: []string{"splitByChar('-', kalshi_ticker)[1]"}},
+			series: []string{"splitByChar('-', kalshi_ticker)[1]"}, texts: []string{"differs", "why", "checked_by", "extra"}},
 		{name: "notes", sql: "poly_notes", order: notesOrder, parts: "extra",
-			named:  "if(" + told + ", " + inBody + ", [])",
+			texts:  []string{"if(" + told + ", body, '')"},
 			untold: "event = 'lake: unreadable'", ids: "if(" + told + ", " + inText("body") + ", [])", everyID: told},
 	}
 }
 
 // The recorder of Kalshi's reference data. Kalshi writes one object on each line, and the column
 // `body` has it whole. What a line is decides its table (../sql/ref_frames.sql).
+//
+// A milestone and its live data have no market in a column. A field that nobody knows can hold one in a form that no
+// search finds, so such a row is shut until ../sql has a column for it. Live data names only its milestone: the
+// recorder writes that one's events beside it (`event_tickers` in `extra`), and without them nobody can tell.
 func referenceTables() []table {
 	return []table{
-		{name: "ref_series", order: "ticker, recv_ns", series: byTicker, named: inBody},
-		{name: "ref_events", order: "event_ticker, recv_ns", series: []string{"splitByChar('-', event_ticker)[1]", "series_ticker"}, named: inBody},
-		{name: "ref_markets", order: "ticker, recv_ns", series: []string{"series"}, named: inBody},
-		{name: "ref_milestones", order: "id, recv_ns", named: inBody},
-		{name: "ref_live", order: "milestone_id, recv_ns", named: inBody},
+		{name: "ref_series", order: "ticker, recv_ns", series: byTicker, texts: bodyAndExtra},
+		{name: "ref_events", order: "event_ticker, recv_ns", series: []string{"splitByChar('-', event_ticker)[1]", "series_ticker"}, texts: bodyAndExtra},
+		{name: "ref_markets", order: "ticker, recv_ns", series: []string{"series"}, texts: bodyAndExtra},
+		{name: "ref_milestones", order: "id, recv_ns", texts: bodyAndExtra, untold: "extra != '{}'"},
+		{name: "ref_live", order: "milestone_id, recv_ns", texts: bodyAndExtra,
+			untold: "empty(JSONExtract(extra, 'event_tickers', 'Array(String)')) OR JSONExtractKeys(extra) != ['event_tickers']"},
 		{name: "notes", sql: "ref_notes", order: notesOrder, always: "NOT ref_open_note(event)"},
 	}
 }
@@ -323,7 +339,7 @@ func pastTables() []table {
 	trades.sql, trades.untold = "past_trades", without
 	return []table{
 		trades,
-		{name: "candles_1m", sql: "past_candles", order: "ticker, ts_ms", series: byTicker, untold: without},
+		{name: "candles_1m", sql: "past_candles", order: "ticker, ts_ms", series: byTicker, texts: extraOnly, untold: without},
 		// The walk's own notes name markets and hold nothing of them. Any other line here is one that no
 		// table could take.
 		{name: "notes", sql: "past_notes", order: notesOrder, untold: "JSONExtractString(body, 'type') != 'tape'"},
@@ -344,7 +360,7 @@ func sources(set settings) []*source {
 	return []*source{
 		{
 			name: "tape", bucket: set.tapeBucket, prefix: "tape/v1/", nodes: set.nodes,
-			frames: []string{"frames"}, tables: tapeTables(), feeds: tapeFeeds, since: set.since, live: true, conversion: 3,
+			frames: []string{"frames"}, tables: tapeTables(), feeds: tapeFeeds, since: set.since, live: true, conversion: 4, sorts: 4,
 			all: func(stream string) bool { return stream == "trades" },
 		},
 		{
@@ -354,7 +370,7 @@ func sources(set settings) []*source {
 		},
 		{
 			name: "poly", bucket: set.marketBucket, prefix: "poly/v1/", first: matchStream,
-			frames: []string{"frames", "under_frames", "poly_frames"}, tables: polyTables(), since: set.since, live: true, conversion: 1,
+			frames: []string{"frames", "under_frames", "poly_frames"}, tables: polyTables(), since: set.since, live: true, conversion: 2, sorts: 2,
 			things: "SELECT count() AS n FROM poly_items",
 			feeds:  func(string) []string { return names(polyTables()) },
 		},
@@ -363,13 +379,13 @@ func sources(set settings) []*source {
 			name: "reference", bucket: set.tapeBucket, prefix: "rest/v1/", label: "rest",
 			holds:    func(stream string) bool { return !strings.HasPrefix(stream, isPast) },
 			holdsSQL: "NOT startsWith(%s, '" + isPast + "')",
-			frames:   []string{"ref_frames"}, tables: referenceTables(), feeds: referenceFeeds, since: set.since, live: true, conversion: 1,
+			frames:   []string{"ref_frames"}, tables: referenceTables(), feeds: referenceFeeds, since: set.since, live: true, conversion: 2, sorts: 2,
 		},
 		{
 			name: "past", bucket: set.marketBucket, prefix: "rest/v1/", label: "rest",
 			holds:    func(stream string) bool { return strings.HasPrefix(stream, isPast) },
 			holdsSQL: "startsWith(%s, '" + isPast + "')",
-			frames:   []string{"frames", "past_frames"}, tables: pastTables(), feeds: pastFeeds, since: set.pastSince, conversion: 1,
+			frames:   []string{"frames", "past_frames"}, tables: pastTables(), feeds: pastFeeds, since: set.pastSince, conversion: 2, sorts: 2,
 			streams: isPast + "*",
 		},
 	}

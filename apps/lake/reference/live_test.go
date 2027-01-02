@@ -369,3 +369,49 @@ func TestTheListOfGamesThatKalshiRefusesIsTriedEverMoreSeldomAndHealthSaysSo(t *
 		t.Fatalf("all is well again and /health says %v", got)
 	}
 }
+
+// Live data names no event. Each line has those of its milestone beside Kalshi's object, as the milestone last had
+// them, so that the lake can keep the row shut with the market that it is about.
+func TestLiveDataNamesTheEventsOfItsMilestone(t *testing.T) {
+	fake, _ := exchange(t)
+	c := newClock()
+	now := c.now()
+	match := stone(t, "game-in-play", now.Add(-time.Hour), now.Add(2*time.Hour))
+	nothing := stone(t, "about-nothing", now.Add(-time.Hour), now.Add(2*time.Hour))
+	nothing.raw = strings.Replace(nothing.raw, `"related_event_tickers":["KXMADEUPGAME-26DEC31AB","KXMADEUPSPREAD-26DEC31AB"]`, `"related_event_tickers":null`, 1)
+	nothing.raw = strings.Replace(nothing.raw, `"primary_event_tickers":["KXMADEUPGAME-26DEC31AB"]`, `"primary_event_tickers":[]`, 1)
+	fake.stones = []thing{match, nothing}
+	for _, id := range []string{"game-in-play", "about-nothing"} {
+		fake.live[id] = madeUp(t, "live_data", "milestone_id", id)
+	}
+	dir := t.TempDir()
+	r := start(t, fake, dir, c)
+	games := &live{r: r, fast: 10 * time.Second, slow: 5 * time.Minute, games: map[string]*game{}}
+	r.seen = games.see
+	if err := games.fill(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := games.round(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"game-in-play":  `,"event_tickers":["KXMADEUPGAME-26DEC31AB","KXMADEUPSPREAD-26DEC31AB"],"msg":{`,
+		"about-nothing": `,"event_tickers":[],"msg":{`,
+	}
+	for _, w := range readFiles(t, dir) {
+		if w.Type != "live_data" {
+			continue
+		}
+		for id, beside := range want {
+			if strings.Contains(string(w.Msg), id) {
+				if !strings.Contains(w.whole, beside) {
+					t.Errorf("the line of %s is %s, wanted %s in it", id, w.whole, beside)
+				}
+				delete(want, id)
+			}
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("no live data was written of %v", want)
+	}
+}

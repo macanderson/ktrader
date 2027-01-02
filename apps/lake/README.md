@@ -73,6 +73,9 @@ apps/lake/ask/lake ask "SELECT count() FROM lake.loaded" --purpose "issue 251: h
 - **Polymarket: what is not there is not missing.** A market of Polymarket is kept shut as the Kalshi market
   is whose twin it is (`match`), and also while `match` names no twin of it, because nobody can tell then. So
   `poly_*` shows fewer markets than were recorded, and a market appears when its twin is known (`twins.go`).
+- **A file can be away for a while.** When the list of what is kept shut grows, or the loader has learned to sort
+  better, nobody reads a row of a file until it is sorted again, newest first (`hidden.go`). Until then a day
+  has fewer rows than were recorded: compare with a day before when a count looks low.
 - Prices are YES prices in dollars and sizes are contracts, both as exact decimals. A series is the
   part of a ticker before its first `-`.
 - A `ref_*` table has one row for each time an answer of Kalshi named the object: take the newest with
