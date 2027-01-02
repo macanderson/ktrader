@@ -94,6 +94,12 @@ export interface SecondsOptions {
    * unless `only` is there, because a day without the other columns must never be saved under this id.
    */
   makesTallies?: boolean
+  /**
+   * The first second that is worked out, in ms. What is heard from before it only becomes known, each thing at its own time,
+   * so from here on the numbers are those of a reader that ran all along. For events that reach far back, such as the
+   * listings of a month, without working out the month. Left out, it is the second after the first event.
+   */
+  startTs?: number
 }
 
 interface Subject {
@@ -146,6 +152,7 @@ export function createSeconds({
   closeOf,
   only,
   makesTallies = only === undefined,
+  startTs,
 }: SecondsOptions): Seconds {
   if (makesTallies && only !== undefined)
     throw new Error(
@@ -207,8 +214,9 @@ export function createSeconds({
   const readsFacts = reads("facts")
   const readsMinutes = reads("minutes")
   let allSince = Infinity
+  const secondAt = (ts: number): number => Math.ceil(ts / SECOND) * SECOND
   /** The next second to finish. Null before the first event. */
-  let next: number | null = null
+  let next: number | null = startTs === undefined ? null : secondAt(startTs)
 
   function pastFor(asset: string, day: number): Past {
     const known = pasts.get(asset)
@@ -337,7 +345,7 @@ export function createSeconds({
   /** Finishes every second that ended before `now`. */
   function advance(now: number): SecondRow[] {
     const rows: SecondRow[] = []
-    next ??= Math.ceil(now / SECOND) * SECOND
+    next ??= secondAt(now)
     for (; next < now; next += SECOND)
       for (const subject of subjects.values()) {
         // A map may lose an entry while it is walked through.

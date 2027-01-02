@@ -1,5 +1,5 @@
 /**
- * A made-up hour of Kalshi's live feed for `parity.test.ts`, in the two forms in which it exists:
+ * A made-up hour of Kalshi's live feed for the parity tests, in the two forms in which it exists:
  * messages on a bot's line, and rows of the lake as `apps/lake/sql` makes them from the tape.
  * Both record the same messages, and a hole or a lost line at the same moments.
  */
@@ -8,7 +8,21 @@ import type { MarketEvent } from "@ktrader/core/variables/events"
 
 import type { LakeRow } from "./lake-events"
 
-export type Channel = "orderbook_delta" | "trade" | "cfbenchmarks_value"
+export type Channel =
+  "orderbook_delta" | "trade" | "cfbenchmarks_value" | "market_lifecycle_v2"
+
+/**
+ * A message about a market or an event itself, as Kalshi's documentation has it. It goes through the line as it is: no
+ * event of the variables holds all that is in it.
+ */
+export interface News {
+  type: "news"
+  kind: "market_lifecycle_v2" | "event_fee_update"
+  msg: Record<string, unknown>
+  seenTs: number
+  /** When Kalshi sent it. Just before it arrived, unless told otherwise. */
+  sentTs?: number
+}
 
 export type Step =
   /** A message as Kalshi sends it. `seq` counts within its channel, and a lost message leaves a hole. */
@@ -45,7 +59,7 @@ const contracts = (qty: number): string => (qty / 100).toFixed(2)
 
 /** What the made-up events look like on the line. The events have to be sorted by arrival. */
 export function linesOf(
-  events: readonly MarketEvent[],
+  events: readonly (MarketEvent | News)[],
   from: number,
   { lost = [], down, askedAt }: Holes = {}
 ): Step[] {
@@ -123,7 +137,8 @@ export function linesOf(
     const send = (
       channel: Channel,
       kind: string,
-      msg: Record<string, unknown>
+      msg: Record<string, unknown>,
+      sentTs = at - 5
     ): void => {
       if (isDown || !isSubscribed) return
       const seq = seqOf(channel)
@@ -143,7 +158,7 @@ export function linesOf(
         kind,
         seq,
         msg,
-        sentTs: at - 5,
+        sentTs,
       })
     }
     switch (event.type) {
@@ -183,6 +198,9 @@ export function linesOf(
           data: JSON.stringify({ time: event.ts, value: String(event.value) }),
         })
         break
+      case "news":
+        send("market_lifecycle_v2", event.kind, event.msg, event.sentTs)
+        break
       // No line carries a market's own facts or a minute in this form.
       case "facts":
       case "minute":
@@ -202,6 +220,15 @@ const STREAM_OF: Record<Channel, string> = {
   orderbook_delta: "books-07",
   trade: "trades",
   cfbenchmarks_value: "index",
+  market_lifecycle_v2: "life",
+}
+
+/** The streams that these messages make: news is not in every made-up hour. */
+const streamsOf = (steps: readonly Step[]): string[] => {
+  const hasNews = steps.some(
+    (step) => step.type === "message" && step.channel === "market_lifecycle_v2"
+  )
+  return Object.values(STREAM_OF).filter((one) => one !== "life" || hasNews)
 }
 
 /** As `rowsOf` counts them: within the millisecond, in the order of arrival. */
@@ -216,6 +243,7 @@ export function tapeOf(steps: readonly Step[]): Map<string, string> {
   const files = new Map<string, string>()
   const names = new Map<string, string>()
   const last = new Map<Channel, number>()
+  const streams = streamsOf(steps)
   let line = 0
   const write = (stream: string, at: number, frame: unknown): void => {
     line += 1
@@ -234,7 +262,7 @@ export function tapeOf(steps: readonly Step[]): Map<string, string> {
     const { at } = step
     if (step.type !== "message") {
       last.clear()
-      for (const stream of Object.values(STREAM_OF))
+      for (const stream of streams)
         write(
           stream,
           at,
@@ -278,14 +306,18 @@ export function rowsOf(steps: readonly Step[]): LakeRow[] {
       ...own,
     })
   }
-  const note = (stream: string, at: number, event: string): void =>
-    row("notes", stream, at, { event, stream, body: "{}" })
+  const note = (stream: string, at: number, event: string, seq?: number) =>
+    row("notes", stream, at, {
+      ...{ event, stream },
+      body: JSON.stringify({ type: "tape", event, sid: 1, seq }),
+    })
+  const streams = streamsOf(steps)
   const last = new Map<Channel, number>()
   for (const step of steps) {
     const { at } = step
     if (step.type !== "message") {
       last.clear()
-      for (const stream of Object.values(STREAM_OF)) note(stream, at, step.type)
+      for (const stream of streams) note(stream, at, step.type)
       continue
     }
     const { channel, kind, seq, msg, sentTs, isOwn } = step
@@ -325,6 +357,15 @@ export function rowsOf(steps: readonly Step[]): LakeRow[] {
         taker_outcome_side: msg.taker_outcome_side,
         is_block: msg.is_block_trade,
       })
+    else if (channel === "market_lifecycle_v2")
+      row("life", stream, at, {
+        ...common,
+        ticker: ticker ?? "",
+        event_ticker: msg.event_ticker ?? "",
+        body: JSON.stringify({
+          ...{ type: kind, sid: 1, seq, sending_ts_ms: sentTs, msg },
+        }),
+      })
     else
       row("index_1s", stream, at, {
         ...common,
@@ -334,7 +375,7 @@ export function rowsOf(steps: readonly Step[]): LakeRow[] {
       })
     if (isOwn) continue
     // The recorder keeps the message first and then notes that one before it is missing.
-    if (seq > (last.get(channel) ?? 0) + 1) note(stream, at, "gap")
+    if (seq > (last.get(channel) ?? 0) + 1) note(stream, at, "gap", seq)
     last.set(channel, seq)
   }
   return rows
