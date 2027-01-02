@@ -159,7 +159,7 @@ jobs:
         if: ${{ needs.plan.outputs.rules != '' && !cancelled() && steps.setup.outcome == 'success' }}
         env:
           RUN: ${{ needs.plan.outputs.rules }}
-        run: pnpm exec turbo run --ui=stream --concurrency=3 --continue=dependencies-successful --summarize=true $RUN
+        run: pnpm exec turbo run --ui=stream --concurrency=2 --continue=dependencies-successful --summarize=true $RUN
       # After the one before, because the types of the web app are written to the same folder.
       - name: The build
         if: ${{ needs.plan.outputs.build != '' && !cancelled() && steps.setup.outcome == 'success' }}
@@ -196,11 +196,11 @@ jobs:
         with:
           only: ${{ matrix.part.only }}
       # One package that fails does not end the others, so that one run names every red test.
-      # Three tasks at once: a test of a second took more than a minute beside nine others.
+      # Two tasks at once. Each vitest takes all processors: beside two others tests reached their time limit.
       - name: Run
         env:
           RUN: ${{ matrix.part.run }}
-        run: pnpm exec turbo run --ui=stream --concurrency=3 --continue=dependencies-successful --summarize=true $RUN
+        run: pnpm exec turbo run --ui=stream --concurrency=2 --continue=dependencies-successful --summarize=true $RUN
       - name: How long each task took
         if: ${{ !cancelled() }}
         run: bash .github/ci/task-seconds.sh

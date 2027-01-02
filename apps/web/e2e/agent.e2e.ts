@@ -1,7 +1,7 @@
 import type { ApprovalCard } from "@ktrader/capabilities/approval"
 import type { Chart } from "@ktrader/capabilities/chart"
 import { expect } from "@playwright/test"
-import type { Page } from "@playwright/test"
+import type { Page, Request } from "@playwright/test"
 
 import {
   type ChatSent,
@@ -657,24 +657,31 @@ test("has one model and nothing to pick with another provider", async ({
   await expect(page.getByRole("combobox")).toHaveCount(0)
 })
 
-test("leads to its settings while it has no key", async ({ page }) => {
-  // This server has none, so nothing is made up here. The server's answer only goes through the
-  // test: it is so short that Chrome often calls the request cancelled after the page has read it
-  // to its end, above all the first one of a server.
-  const CHAT = "/api/agent/chat"
-  await page.route(`**${CHAT}?*`, async (route) =>
-    route.fulfill({ response: await route.fetch() })
-  )
-  // Leaving the page before it is there would cancel it too.
-  const answered = page.waitForEvent("requestfinished", (request) =>
-    request.url().includes(CHAT)
-  )
+test("leads to its settings while it has no key", async ({
+  page,
+  problems,
+}) => {
+  // This server has none, so nothing is made up here. Its answer about the chat is so short that
+  // Chrome may call the request cancelled after the page has read it to its end, above all on a
+  // busy machine. That it reads to the end is in lib/agent/link.test.ts.
+  const isChat = (request: Request) =>
+    new URL(request.url()).pathname === "/api/agent/chat"
+  // Leaving the page before the answer is there would cancel it too.
+  const answered = Promise.race([
+    page.waitForEvent("requestfinished", isChat),
+    page.waitForEvent("requestfailed", isChat),
+  ])
   await openPractice(page, "/")
   await openAgent(page)
   await expect(
     page.getByText("needs the key of a model provider")
   ).toBeVisible()
-  await answered
+  const request = await answered
+  expect((await request.response())?.status()).toBe(200)
+  const cancelled = problems.indexOf(
+    `request failed: ${request.url()} net::ERR_ABORTED`
+  )
+  if (cancelled >= 0) problems.splice(cancelled, 1)
   await page.getByRole("link", { name: "Open its settings" }).click()
   await page.waitForURL("**/settings/agent")
   await expect(page.getByLabel("API key", { exact: true })).toBeVisible()
