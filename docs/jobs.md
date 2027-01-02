@@ -19,6 +19,7 @@ with its report.
 | `/api/cron/scores`            | at 27 and 57 past      | 800 s | Tests every strategy, and our setups, on the saved days   |
 | `/api/cron/track`             | at 31 past every hour  | 120 s | Writes down how each strategy does against its test       |
 | `/api/cron/bot-records`       | at 33 past every hour  | 300 s | Copies what the bots write down for the lake              |
+| `/api/cron/statements`        | at 41 past every hour  | 300 s | Keeps each tenant's account at Kalshi for its statements  |
 | `/api/cron/watch`             | at 4 and 34 past       | 800 s | Gives the signs of the watch the bots' rounds and days    |
 | `/api/cron/candidates`        | at 19 and 49 past      | 800 s | Judges the candidate rules on the days saved since        |
 | `/api/cron/search`            | at 12 and 42 past      | 800 s | Searches the saved days for new strategies, when it is on |
@@ -71,6 +72,7 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
   | books             | the books with real money, those on paper or the cash could not be compared                      |
   | track             | the database or the store did not answer                                                         |
   | bot-records       | the database or the store did not answer, or the list of the bots is damaged                     |
+  | statements        | an account at Kalshi with a key could not be read and kept, also when others were                |
   | scores            | something went wrong before a single strategy or setup was tested                                |
   | watch             | a sign could not be fed, also when others were                                                   |
   | candidates        | the candidates or the saved days could not be read, or a day has waited too long for a part      |
@@ -934,6 +936,18 @@ the notes for studies into hourly files, which the lake loads as its table `bot_
   lake then loads those files again. So without the database nothing is copied.
 - **Sealed days.** Each record names its market, and the lake keeps it shut as it does any other row of that market.
 
+## The statements job
+
+`runStatements` in `apps/web/server/statement-job.ts` keeps what is new in each tenant's account at Kalshi: fills,
+results, payments in and out, and what the cash was. `docs/reports.md` says what a statement makes of it.
+
+- **Why it is kept.** Kalshi takes old rows out of its lists, and says what the cash is and never what it was.
+- **One tenant at a time.** Each is read with its own key and written into its own folder, `statements/<tenant>/`. An
+  account that does not answer stops no other. The run then counts as failed and says how many were not read.
+- **The oldest month first.** The next reading asks from the newest kept fill on, so a run that breaks off loses nothing.
+- **Only added to.** A reading adds rows and newer states. It never removes one, and a damaged file is left as it is.
+- **The lists that may fail.** Credits and both lists of moves. The report names them with Kalshi's status.
+
 ## The underlying-values job
 
 `runUnderlyingValues` in `jobs/underlying-values.ts`. Kalshi settles its contracts on
@@ -990,15 +1004,17 @@ keeps them. This job saves them, so that a later study of such contracts has the
 - **What it asks of Kalshi.** It reads at the pace of the bulk readers, under their lease, 300
   charts in a run at most. An hour of trading brings about 40 new ones. For those of today and
   yesterday it waits in line, and reads for four minutes at most. Learning waits meanwhile, and
-  a bot gets what it learns that much later: nothing else of this job reaches a bot. All older
+  a bot gets what it learns that much later. All older
   charts are the way back, tens of thousands of requests in the first weeks. It waits in
   nobody's way: it reads for a minute at a time, only while nobody else has the lease or waits
   for it, and leaves it free for a minute before each turn. When Kalshi asks for fewer
   requests, nothing is read for ten minutes.
 - **Who reads them.** `readUnderlyingValues` gives the values that were known between two
-  moments and nothing later. They are for the owner's studies: no page, no customer and no bot
-  gets them (`.github/checks/bot-imports.test.mjs`), and no model is trained on them ("Source
-  rights" in `AGENTS.md`).
+  moments and nothing later. They are for the owner alone: no page and no customer gets them or
+  anything worked out from them ("Source rights" in `AGENTS.md`). One thread of the bot reads
+  them, to make the memory of a private package's model (`docs/bot-private-package.md`), and
+  nothing else of the bot does (`.github/checks/bot-imports.test.mjs`). What the job has not
+  saved yet, that thread asks Kalshi for itself, so a late job delays no memory.
   `underlying_values_list` tells which days are saved, and gives no value.
 
 ## The record and pack jobs

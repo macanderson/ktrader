@@ -1,5 +1,6 @@
 /** What is proposed for a bot, and that its command changes one strategy and nothing else. */
 import { type BotPlan, planFor, type Rule } from "@ktrader/core"
+import { planKey } from "@ktrader/core/plan-key"
 import type { PlanLeg } from "@ktrader/core/plan-legs"
 import { findVersion } from "@ktrader/core/strategy/catalog"
 import type { ProposalEvidence } from "@ktrader/core/strategy/propose"
@@ -7,8 +8,6 @@ import { recentEdges } from "@ktrader/core/strategy/recent"
 import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import { sampleDays } from "@ktrader/live/testing/strategies"
 import { describe, expect, it } from "vitest"
-
-import { planKey } from "../bot/plan-set"
 
 import { type ProposalReading, proposalsFor } from "./proposals"
 

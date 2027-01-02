@@ -29,7 +29,7 @@ import {
   tallySettings,
   tallyStatus,
 } from "./tallies"
-import type { TalliedAsset } from "./tallies"
+import type { KeptRegistry, TalliedAsset } from "./tallies"
 
 const registry = createRegistry(TEST_SETTINGS)
 const FIRST = Math.floor(NOON / DAY_MS) - 2
@@ -289,24 +289,47 @@ describe("the nightly job", () => {
       expect(await tallyProblems(store, later)).toEqual([])
     })
 
-    it("says so when the code can no longer make them, until nobody reads them", async () => {
-      const { store, later } = await change()
-      const settings = (await tallySettings.load(store)).value
-      const [first, last] = settings?.registries ?? []
-      if (!settings || !first || !last) throw new Error("Two are kept.")
-      const gone = { ...first, id: first.id.replace("counts ", "counts not ") }
-      await tallySettings.save(store, { ...settings, registries: [gone, last] })
-      const { lake } = madeUpLake()
-      const { problems } = await keep(store, lake, later)
-      expect(problems).toEqual([
-        expect.stringContaining(`as the registry ${folderOf(gone)} did`),
-      ])
-      expect(await tallyProblems(store, later)).toEqual(problems)
-      await expect(forgetRegistry(store, "none", 3)).rejects.toThrow("is kept")
-      const left = await forgetRegistry(store, folderOf(gone), 3)
-      expect(left.registries).toEqual([last])
-      expect((await keep(store, lake, later)).problems).toEqual([])
-    })
+    it.each([
+      [
+        "counts in another way",
+        (kept: KeptRegistry) => ({
+          ...kept,
+          id: kept.id.replace("counts ", "counts not "),
+        }),
+      ],
+      [
+        "wants settings that it did not have",
+        (kept: KeptRegistry) => ({
+          ...kept,
+          variables: {} as KeptRegistry["variables"],
+        }),
+      ],
+    ])(
+      "says so when the code %s, until nobody reads them",
+      async (_, older) => {
+        const { store, later } = await change()
+        const settings = (await tallySettings.load(store)).value
+        const [first, last] = settings?.registries ?? []
+        if (!settings || !first || !last) throw new Error("Two are kept.")
+        const gone = older(first)
+        await tallySettings.save(store, {
+          ...settings,
+          registries: [gone, last],
+        })
+        const { lake } = madeUpLake()
+        const { problems } = await keep(store, lake, later)
+        expect(problems).toEqual([
+          expect.stringContaining(`as the registry ${folderOf(gone)} did`),
+        ])
+        expect(await tallyProblems(store, later)).toEqual(problems)
+        await expect(forgetRegistry(store, "none", 3)).rejects.toThrow(
+          "is kept"
+        )
+        const left = await forgetRegistry(store, folderOf(gone), 3)
+        expect(left.registries).toEqual([last])
+        expect((await keep(store, lake, later)).problems).toEqual([])
+      }
+    )
 
     it("adds the same variables once, and changes the assets in place", async () => {
       const { store } = await change()

@@ -54,6 +54,7 @@ const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
   "app/api/cron/scores/route.ts": () => import("./scores/route"),
   "app/api/cron/track/route.ts": () => import("./track/route"),
   "app/api/cron/bot-records/route.ts": () => import("./bot-records/route"),
+  "app/api/cron/statements/route.ts": () => import("./statements/route"),
   "app/api/cron/watch/route.ts": () => import("./watch/route"),
   "app/api/cron/candidates/route.ts": () => import("./candidates/route"),
   "app/api/cron/factory/route.ts": () => import("./factory/route"),

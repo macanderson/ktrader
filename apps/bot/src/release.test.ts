@@ -1,6 +1,16 @@
-import { withMove } from "@ktrader/core/release"
-import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import { planFor } from "@ktrader/core"
+import { PAPER_RUN_PLAN } from "@ktrader/core/go-live/paper-run"
+import { planKey } from "@ktrader/core/plan-key"
+import { type BotMove, withMove } from "@ktrader/core/release"
 import {
+  findVersion,
+  STRATEGY_VERSIONS,
+  versionName,
+} from "@ktrader/core/strategy/catalog"
+import {
+  assignRule,
+  assignSet,
+  changeBotControl,
   changeBotRelease,
   type DocumentStore,
   getViewer,
@@ -32,7 +42,10 @@ const release = async (store: DocumentStore) =>
   readBotRelease(store, await getViewer())
 
 /** A server that has a new version, and an owner who has asked for it. */
-async function asked(paper: string | null = null) {
+async function asked(
+  paper: string | null = null,
+  more: Partial<Pick<BotMove, "strategies" | "onPlan">> = {}
+) {
   const store = memoryStore()
   expect(await look(store, FACTS, NOW)).toBeNull()
   await changeBotRelease(
@@ -42,7 +55,10 @@ async function asked(paper: string | null = null) {
       saved &&
       withMove(
         saved,
-        { id: "m1", commit: NEW.commit, strategies: { paper, real: null } },
+        {
+          ...{ id: "m1", commit: NEW.commit },
+          ...{ strategies: { paper, real: null }, ...more },
+        },
         NOW + MINUTE
       )
   )
@@ -115,6 +131,103 @@ describe("the server's word about the versions of the bot", () => {
     })
     await finish(store, "m1", NOW + 5 * MINUTE)
     expect(await planOf(store, "paper")).toBeNull()
+  })
+})
+
+describe("a strategy that was picked for a move", () => {
+  const ruleOf = (id: string) => {
+    const version = findVersion(id)
+    if (!version) throw new Error(`There is no ${id}.`)
+    return version.rule
+  }
+  const PICKED = planFor(ruleOf(PICK))
+  const BEFORE = ruleOf("learned-odds@2")
+  const NEWER = [
+    {
+      ...{ id: "btc", rule: ruleOf("learned-odds@1") },
+      markets: [{ series: "KXBTC15M", share: 0.5 }],
+    },
+  ]
+  const bot = async (side: "paper" | "real") => ({
+    ...(await getViewer()),
+    side,
+  })
+  const SIDES = ["paper", "real"] as const
+
+  /** Both bots trade `BEFORE`, and both are to trade `PICK` after a move that has begun. */
+  async function begun(onPlan?: BotMove["onPlan"]) {
+    const store = await asked(null, {
+      strategies: { paper: PICK, real: PICK },
+      ...(onPlan && { onPlan }),
+    })
+    for (const side of SIDES)
+      await assignRule(store, await bot(side), NOW, BEFORE)
+    await look(store, FACTS, NOW + 2 * MINUTE)
+    return store
+  }
+  const SEEN = planKey(planFor(BEFORE))
+  const BOTH = { paper: SEEN, real: SEEN }
+
+  it("is assigned when the bot still has the plan that it was picked for", async () => {
+    const store = await begun(BOTH)
+    await finish(store, "m1", NOW + 4 * MINUTE)
+    for (const side of SIDES) expect(await planOf(store, side)).toEqual(PICKED)
+    expect((await release(store))?.move).toMatchObject({
+      state: "done",
+      problem: null,
+    })
+  })
+
+  it.each(SIDES)(
+    "leaves a plan alone that the bot got between the press and the end of the move: %s",
+    async (side) => {
+      const store = await begun(BOTH)
+      const other = side === "paper" ? "real" : "paper"
+      await assignSet(store, await bot(side), NOW + 3 * MINUTE, NEWER)
+      const before = await readBotControl(store, await bot(side))
+      await finish(store, "m1", NOW + 4 * MINUTE)
+      expect(await readBotControl(store, await bot(side))).toEqual(before)
+      expect(await planOf(store, side)).toEqual({ kind: "set", legs: NEWER })
+      expect(await planOf(store, other)).toEqual(PICKED)
+      const after = await release(store)
+      expect(after).toMatchObject({ current: NEW, move: { state: "done" } })
+      const version = findVersion(PICK)
+      const name = `"${version && versionName(version)}"`
+      expect(after?.move?.problem).toBe(
+        `${name} was not assigned to the bot ${side === "real" ? "with real money" : "on paper"}, because its strategies have changed since you asked for the move. It keeps the ones it has now. If you still want ${name}, assign it on the Strategies page.`
+      )
+    }
+  )
+
+  it("leaves a paper run alone that began on the same rule as before", async () => {
+    const store = await begun({
+      ...BOTH,
+      paper: planKey(planFor(PAPER_RUN_PLAN.rule)),
+    })
+    await changeBotControl(store, await bot("paper"), NOW + MINUTE, () => ({
+      plan: PAPER_RUN_PLAN,
+    }))
+    await finish(store, "m1", NOW + 4 * MINUTE)
+    expect(await planOf(store, "paper")).toEqual(PAPER_RUN_PLAN)
+  })
+
+  it("is not assigned twice when the end of the move was cut off after it", async () => {
+    const store = await begun(BOTH)
+    await assignRule(store, await bot("real"), NOW + 3 * MINUTE, PICKED.rule)
+    const before = await readBotControl(store, await bot("real"))
+    await finish(store, "m1", NOW + 4 * MINUTE)
+    expect(await readBotControl(store, await bot("real"))).toEqual(before)
+    expect((await release(store))?.move).toMatchObject({
+      state: "done",
+      problem: null,
+    })
+  })
+
+  it("replaces any plan when the move names none, as one from before does", async () => {
+    const store = await begun()
+    await assignSet(store, await bot("real"), NOW + 3 * MINUTE, NEWER)
+    await finish(store, "m1", NOW + 4 * MINUTE)
+    expect(await planOf(store, "real")).toEqual(PICKED)
   })
 })
 

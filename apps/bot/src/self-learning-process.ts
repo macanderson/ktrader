@@ -57,9 +57,12 @@ const LAST_WORDS = 10_000
  * new one has that of the thread which started it. A crash leaves no copy of the memory
  * on the disk. Only Linux has the file that names who goes first when memory runs out.
  */
-const LAST_IN_LINE = `ulimit -c 0; { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; exec nice -n 19 "$0" "$@"`
+export const lastInLine = (niceness: number): string =>
+  `ulimit -c 0; { echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; exec nice -n ${niceness} "$0" "$@"`
 
-const TSX = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href
+/** Looked for when it is needed: what only runs JavaScript has none. */
+export const tsxLoader = (): string =>
+  pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href
 /** By way of `src`, because in the image this file is a part of `bundle/process.mjs`. */
 const MAIN = fileURLToPath(
   new URL("../src/self-learning-main.ts", import.meta.url)
@@ -111,8 +114,8 @@ export const selfLearningStarter =
     const child: ChildProcess = spawn(
       "/bin/sh",
       [
-        ...["-c", LAST_IN_LINE, process.execPath],
-        ...[`--max-old-space-size=${HEAP_MB}`, "--import", TSX],
+        ...["-c", lastInLine(19), process.execPath],
+        ...[`--max-old-space-size=${HEAP_MB}`, "--import", tsxLoader()],
         ...[main, JSON.stringify(order)],
       ],
       {

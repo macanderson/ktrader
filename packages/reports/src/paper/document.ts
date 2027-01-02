@@ -57,6 +57,7 @@ export interface PaperReport {
 const SIDE = 68
 const TOP = 60
 const FOOT = { line: 52, text: 34 }
+const MARK_LINE = 34
 const BOTTOM = 72
 
 const isWide = ({ blocks }: Artifact, width: number): boolean =>
@@ -237,7 +238,17 @@ function contentsPages(
     })
 }
 
-/** Name, date and number at the foot of a page. */
+/** What every page of this report says, at its very top. */
+const markLine = ({ mark }: Artifact, width: number): Mark[] =>
+  mark === undefined
+    ? []
+    : [
+        words(mark, width - SIDE, MARK_LINE, 11, {
+          ...{ anchor: "end", strong: true },
+        }),
+      ]
+
+/** The mark, name, date and number on a page. */
 function footer(
   report: Artifact,
   { width, height }: { width: number; height: number },
@@ -251,6 +262,7 @@ function footer(
   const size = 10
   const right = `${made}  ·  ${count}`
   return [
+    ...markLine(report, width),
     rule(SIDE, height - FOOT.line, inner),
     words(
       fitted(report.title, size, inner - widthOf(right, size) - 20),
@@ -302,7 +314,7 @@ export function paperOf(
     ...{ isLandscape, ownPages, hasCover },
     pages: pages.map((page, at) =>
       page.kind === "cover"
-        ? page
+        ? { ...page, marks: [...page.marks, ...markLine(report, width)] }
         : {
             ...page,
             marks: [

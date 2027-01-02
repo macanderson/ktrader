@@ -28,7 +28,7 @@ import { searchChanges, searchReaders } from "./search"
 import { readShepherd } from "./shepherd"
 import { sharingChanges, sharingReaders } from "./sharing"
 import { sessionChanges, sessionReaders } from "./sessions"
-import { statementReaders } from "./statement"
+import { statementChanges, statementReaders } from "./statement"
 import { strategyReaders } from "./strategies"
 import { strategyHistoryReaders } from "./strategy-history"
 import { strategyRecordChanges } from "./strategy-records"
@@ -80,6 +80,7 @@ export const CHANGES: Changes = {
   ...sessionChanges,
   ...issueChanges,
   ...artifactChanges,
+  ...statementChanges,
   ...botListChanges,
   ...gapScanChanges,
   ...factoryChanges,

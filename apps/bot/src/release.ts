@@ -5,7 +5,7 @@
  * - `look` takes what the server found as JSON, writes it down, and prints what the
  *   owner asked for: nothing, `move <commit> <id>` or `finish <commit> <id>`.
  * - `finish <id>` is for a version that trades now. It puts the strategies on duty that
- *   the owner picked, and says that the move is done.
+ *   the owner picked, unless the bot has other ones since, and says that the move is done.
  * - `fail <id> <why>` says that the old version goes on.
  * - `trades <since>` waits until both bots trade in a process that started at `since` or
  *   later. It ends with 3 when they do not, and with 1 when nobody can tell.
@@ -14,14 +14,16 @@ import process from "node:process"
 import { text } from "node:stream/consumers"
 import { setTimeout as sleep } from "node:timers/promises"
 
+import { planFor } from "@ktrader/core"
+import { assignStep } from "@ktrader/core/plan-key"
 import {
   afterLook,
   afterMove,
+  type BotMove,
   isReleaseNews,
   LATE_SETTINGS,
   type ReleaseFacts,
   type ReleaseStep,
-  type StrategyPicks,
 } from "@ktrader/core/release"
 import {
   findVersion,
@@ -68,10 +70,21 @@ export async function look(
   return steps.at(-1) ?? null
 }
 
-/** Puts the picked strategies on duty. Answers with what did not work, for the owner. */
+/** Thrown inside an assignment that is not made, so that the bot's plan stays as it is. */
+class LeftAlone extends Error {
+  constructor(readonly step: "done" | "refuse") {
+    super(step)
+  }
+}
+
+/**
+ * Puts the picked strategies on duty, each on the plan that it was picked for alone: the
+ * move takes minutes, and what another device or an agent assigned since stays. Answers
+ * with what was not assigned and why, for the owner.
+ */
 async function assignPicks(
   store: DocumentStore,
-  picks: StrategyPicks,
+  { strategies: picks, onPlan }: Pick<BotMove, "strategies" | "onPlan">,
   now: number
 ): Promise<string | null> {
   const viewer = await getViewer()
@@ -81,13 +94,25 @@ async function assignPicks(
     if (id === null) continue
     const version = findVersion(id)
     const name = version ? versionName(version) : id
+    const bot = `the bot ${side === "real" ? "with real money" : "on paper"}`
     try {
       if (!version) throw new Error("This version does not know it.")
-      await assignRule(store, { ...viewer, side }, now, version.rule)
+      const { rule } = version
+      await assignRule(store, { ...viewer, side }, now, rule, (control) => {
+        const step = assignStep(onPlan?.[side], control, planFor(rule))
+        if (step !== "assign") throw new LeftAlone(step)
+      })
     } catch (error) {
+      if (error instanceof LeftAlone) {
+        if (error.step === "refuse")
+          problems.push(
+            `"${name}" was not assigned to ${bot}, because its strategies have changed since you asked for the move. It keeps the ones it has now. If you still want "${name}", assign it on the Strategies page.`
+          )
+        continue
+      }
       process.stderr.write(`${name}: ${reasonOf(error)}\n`)
       problems.push(
-        `"${name}" could not be assigned to the bot ${side === "real" ? "with real money" : "on paper"}. Assign it on the Strategies page.`
+        `"${name}" could not be assigned to ${bot}. Assign it on the Strategies page.`
       )
     }
   }
@@ -103,7 +128,7 @@ export async function finish(
   const viewer = await getViewer()
   const move = (await readBotRelease(store, viewer))?.move
   if (move?.id !== id || move.state !== "moving") return
-  const problem = await assignPicks(store, move.strategies, now)
+  const problem = await assignPicks(store, move, now)
   await changeBotRelease(store, viewer, (saved) =>
     afterMove(saved, id, { ok: true, problem }, now)
   )

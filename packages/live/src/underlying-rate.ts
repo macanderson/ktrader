@@ -56,6 +56,8 @@ export interface UnderlyingRatesOptions {
   rows: readonly UnderlyingChart[]
   /** Asks on every multiple of this, so with a minute right when a minute ends. A request that is not over by the next one is given up. */
   everyMs?: number
+  /** Kalshi lets an answer be a second old, so the one at a whole minute can lack the second that ended then. It is then asked once more after so long. Left out: that second comes with the next request. */
+  againMs?: number
   /** After every request that ended, with or without a value. */
   onRead?: (id: string, state: RateState) => void
 }
@@ -86,6 +88,7 @@ export function startUnderlyingRates({
   clock,
   rows,
   everyMs = RATE_EVERY,
+  againMs,
   onRead,
 }: UnderlyingRatesOptions): UnderlyingRates {
   const stopping = new AbortController()
@@ -146,7 +149,7 @@ export function startUnderlyingRates({
     return values
   }
 
-  async function ask(own: Known): Promise<void> {
+  async function ask(own: Known, isAgain = false): Promise<void> {
     const { row } = own
     const askedTs = clock.now()
     const late = new AbortController()
@@ -176,6 +179,13 @@ export function startUnderlyingRates({
       cancel()
     }
     onRead?.(row.id, own.state)
+    const due = Math.floor(askedTs / everyMs) * everyMs
+    const isOver = clock.now() >= due + everyMs
+    const isWhole = (own.state.newestTs ?? -Infinity) >= due
+    if (againMs === undefined || isAgain || isOver || isWhole) return
+    clock.after(againMs, () => {
+      if (!stopping.signal.aborted) void ask(own, true)
+    })
   }
 
   /** Asks at every multiple of `everyMs` at which the time before it was trading time. So the last request of a day is the one at its close, or `closingMs` after it. */

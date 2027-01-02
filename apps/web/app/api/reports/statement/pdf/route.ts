@@ -1,9 +1,9 @@
 import { refuse, route } from "../../../../../server/http"
 import { storageOf } from "../../../../../server/storage"
-import { askedStatement } from "../../../../reports/api"
+import { askedStatement, statusOfNone } from "../../../../reports/api"
 import { readStatement } from "../../../../reports/load"
-import { statementPdf } from "../../../../reports/pdf"
-import { statementTools } from "../../../../reports/tools"
+import { fileName, statementPdf } from "../../../../reports/pdf"
+import { statementToolsOfPerson } from "../../../../reports/for-person"
 
 export const maxDuration = 60
 
@@ -17,16 +17,18 @@ export const GET = route(
     const ask = askedStatement(query)
     if ("problem" in ask)
       return refuse(400, { reason: "bad_request", error: ask.problem })
-    const tools = await statementTools(storageOf(viewer))
+    const tools = await statementToolsOfPerson(storageOf(viewer))
     const answer = await readStatement(tools, ask)
     if (answer.state !== "ready")
-      return refuse(503, { reason: answer.state, error: answer.problem })
-    const { from, to } = answer.statement.period
-    const bytes = await statementPdf(answer.statement, tools.now())
+      return refuse(statusOfNone(answer.state), {
+        reason: answer.state,
+        error: answer.problem,
+      })
+    const bytes = await statementPdf(answer, tools.now())
     return new Response(Buffer.from(bytes), {
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": `attachment; filename="ktrader-statement-${from}-to-${to}.pdf"`,
+        "Content-Disposition": `attachment; filename="${fileName(answer)}.pdf"`,
         "Cache-Control": "no-store",
       },
     })

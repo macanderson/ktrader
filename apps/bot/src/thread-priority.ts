@@ -11,7 +11,7 @@ import { setPriority } from "node:os"
 import { isPaperThread } from "./crew"
 
 /** Steps down from the usual 0. At 5 a thread gets about a third of what one at 0 gets when both want all of a processor. */
-const PAPER_NICE = 5
+export const PAPER_NICE = 5
 
 type SetPriority = (pid: number, priority: number) => void
 

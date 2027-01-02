@@ -495,6 +495,17 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
   ],
   artifact_rename: [{ id: "gone", title: "New" }, /no report with this id/],
   artifact_delete: [{ id: "gone" }, /no report with this id/],
+  // `statement.test.ts` makes one.
+  statement_save: [{}, /not connected|key/],
+  statement_entries_add: [
+    {
+      entries: [
+        { day: "2026-02-31", kind: "interest", amount: "1", note: "Monthly" },
+      ],
+    },
+    /no day 2026-02-31/,
+  ],
+  statement_entry_remove: [{ id: "entered:gone" }, /No line with this id/],
   // `coding.test.ts` has a server for them.
   coding_start: [{ title: "Fix it", task: "Fix it." }, /no server/],
   coding_send: [{ id: "abcd1234", text: "Go on." }, /no server/],

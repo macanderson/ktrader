@@ -1,7 +1,8 @@
 /**
  * The bot's whole process on made-up time, for tests: `runBot` with stand-ins for
  * everything outside it. Every series that it follows has a stream of its own, with
- * one market, one price, and, for a coin other than Bitcoin, the official index.
+ * one market, one price, and, for a coin other than Bitcoin, the official index. A series
+ * of `PACKAGE_SERIES` has no index here, as at Kalshi.
  */
 import { EventEmitter } from "node:events"
 
@@ -16,7 +17,7 @@ import { CONTRACT } from "@ktrader/core"
 import type { MarketEvent } from "@ktrader/core/variables/events"
 import type { DocumentStore } from "@ktrader/db"
 import { changeBotControl, memoryStore, readBotState } from "@ktrader/db"
-import { coinOfTicker } from "@ktrader/kalshi/coins"
+import { coinOfTicker, heardOf } from "@ktrader/kalshi/coins"
 import { StepClock } from "@ktrader/kalshi/testing/step-clock"
 import type { OpenHubOptions } from "@ktrader/live/open-hub"
 
@@ -32,6 +33,8 @@ export const TICKER = "TEST-1"
 export const LOOK_MS = 250
 /** The strike of every coin but Bitcoin, and what its index says at first. */
 const OTHER_PRICE = 3_000
+/** The strike of a series of `PACKAGE_SERIES`: just below every price that `fakeCharts` draws. */
+const RATE_STRIKE = 99
 export const [BITCOIN, ETHER] = ["KXBTC15M", "KXETH15M"] as const
 /** The one market that the made-up hub of a series lists. */
 export const tickerOf = (series: string): string =>
@@ -40,11 +43,11 @@ export const tickerOf = (series: string): string =>
 /** The market of a series as the stream lists it. Bitcoin's names no coin, as at Kalshi. */
 export function marketOf(series: string): MarketSpec {
   const named = { ticker: tickerOf(series), seriesTicker: series }
-  const coin = coinOfTicker(series)
+  const followed = coinOfTicker(series)
+  const coin = followed ?? heardOf(series)?.coin
+  const floorStrike = followed ? OTHER_PRICE : RATE_STRIKE
   return market(
-    series === BITCOIN
-      ? named
-      : { ...named, coin: coin?.id, floorStrike: OTHER_PRICE }
+    series === BITCOIN ? named : { ...named, coin: coin?.id, floorStrike }
   )
 }
 
@@ -177,7 +180,7 @@ export function processWith(
       { type: "quotes", quotes: [quote] },
       { type: "book", book: { ticker, ts, bids, asks } },
       // A coin other than Bitcoin is traded on its official index only.
-      ...(series === BITCOIN || index.isAway
+      ...(series === BITCOIN || index.isAway || !coinOfTicker(series)
         ? []
         : [
             {

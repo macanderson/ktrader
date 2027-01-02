@@ -72,6 +72,9 @@ const CHANGES = [
   "artifact_revise",
   "artifact_rename",
   "artifact_delete",
+  "statement_save",
+  "statement_entries_add",
+  "statement_entry_remove",
 ]
 
 it("knows what changes something", () => {
@@ -128,6 +131,9 @@ const WITHOUT_WHY: Readonly<Record<string, string>> = {
   artifact_revise: "adds a version of a text, and the older ones stay",
   artifact_rename: "a name changes nothing else",
   artifact_delete: "tidies a list, and the log of changes stays",
+  statement_save: "is a text to keep, and changes nothing that trades",
+  statement_entries_add: "each line says what it was, and no money moves",
+  statement_entry_remove: "takes back a line, and the log of changes stays",
 }
 
 it("asks for the reason and the expected result of every change to a bot, a strategy or a setting", () => {

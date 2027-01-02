@@ -1,15 +1,17 @@
 /**
  * What a model of a package knows and cannot hear (`SignalModel.remember`), on its way to
- * the thread with the packages and back. That thread reaches no store, so somebody in
+ * the process with the packages and back. That process reaches no store, so somebody in
  * another one brings the memory and saves the state:
  *
- * 1. A model that can remember begins, and the thread says that it `wants` its memory. It says
- *    so again every minute until it has one.
+ * 1. A model that can remember begins, and the process says that it `wants` its memory. It says
+ *    so again every minute until it has one, and once more after a gap in the readings.
  * 2. Whoever keeps the memory answers with it, and with the readings since it was made, which
  *    nobody can hear any more. A newer one may be sent at any time, without being asked.
- * 3. When a model has something to save, the thread says its `state`.
+ * 3. When a model has something to save, the process says its `state`.
  *
- * It has a channel of its own, `MEMORY_WIRE` in `package-thread.ts`: a memory can be large,
+ * Who that is: `package-keeper.ts`, in a process that the first thread starts at the first `wants`.
+ *
+ * It has a channel of its own, `MEMORY_WIRE` in `package-odds.ts`: a memory can be large,
  * and what is on the channel of the questions is read by every thread that trades.
  */
 import type { IndexEvent } from "./package-readings"

@@ -82,24 +82,24 @@ export const keptRegistry = ({
   columns: variables.map(columnOf),
 })
 
-/** Null when today's code would count something else under this id. */
+/** Null when today's code would count something else under this id, or asks for settings that it does not have. */
 export function registryAgain(kept: KeptRegistry): Registry | null {
-  const registry = createRegistry(kept.variables, kept.columns)
-  return registry.id === kept.id ? registry : null
+  try {
+    const registry = createRegistry(kept.variables, kept.columns)
+    return registry.id === kept.id ? registry : null
+  } catch {
+    return null
+  }
 }
 
 const isSettings = shape<TallySettings>({
   registries: listOf(
     shape<KeptRegistry>({
       id: isText,
-      // `createRegistry` says in words what is wrong with them.
-      variables: (value): value is VariableSettings => {
-        try {
-          return createRegistry(value as VariableSettings).id !== ""
-        } catch {
-          return false
-        }
-      },
+      // `keepRegistry` checked them. When later code wants more of them, `registryAgain` gives null for this one alone,
+      // and the others go on.
+      variables: (value): value is VariableSettings =>
+        typeof value === "object" && value !== null,
       columns: listOf(isText),
     })
   ),

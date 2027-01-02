@@ -51,6 +51,14 @@ describe("the versions of the bot on its server", () => {
     expect(await readBotRelease(store, owner)).toEqual(RELEASE)
   })
 
+  it("keep the plan that each new strategy was picked for, and what a later version adds to a move", async () => {
+    const store = memoryStore()
+    const move = { ...RELEASE.move, onPlan: { paper: "rule-1" }, later: 1 }
+    const release = { ...RELEASE, move } as BotRelease
+    await changeBotRelease(store, owner, () => release)
+    expect(await readBotRelease(store, owner)).toEqual(release)
+  })
+
   it("stay as they are when a change has nothing to say", async () => {
     const store = memoryStore()
     await changeBotRelease(store, owner, () => RELEASE)
@@ -66,6 +74,7 @@ describe("the versions of the bot on its server", () => {
     for (const damaged of [
       { ...RELEASE, current: { commit: "main", ts: 1 } },
       { ...RELEASE, move: { ...RELEASE.move, state: "lost" } },
+      { ...RELEASE, move: { ...RELEASE.move, onPlan: { real: 1 } } },
       { ...RELEASE, strategies: { [COMMIT]: "learned-odds@2" } },
       { ...RELEASE, settings: { [COMMIT]: "moveCash" } },
     ]) {

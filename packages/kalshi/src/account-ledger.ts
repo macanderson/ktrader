@@ -8,7 +8,9 @@
  *
  * Kalshi's documents, as read on 2 January 2027: `portfolio/get-deposits`,
  * `portfolio/get-withdrawals`, `portfolio/get-credit-history`, `portfolio/get-fills`,
- * `portfolio/get-settlements`, `historical/get-historical-fills`.
+ * `portfolio/get-settlements`, `historical/get-historical-fills`,
+ * `portfolio/get-subaccount-transfers`, `portfolio/get-intra-exchange-instance-transfers`.
+ * No list names interest by itself: it would be a credit.
  */
 import type { Micros } from "@ktrader/core"
 import type { Settlement } from "@ktrader/core/records/books-check"
@@ -57,10 +59,11 @@ async function readEver<T>(
   return [...found.values()]
 }
 
-/** Every fill of the account, on all exchanges and subaccounts that the key may see. */
+/** Every fill of the account from `fromTs` on, or ever, on all exchanges and subaccounts that the key may see. */
 export const readFillsEver = (
   rest: ReadOnlyRest,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  fromTs?: number
 ): Promise<AccountFill[]> =>
   readEver(
     rest,
@@ -72,7 +75,7 @@ export const readFillsEver = (
       }),
       idOf: ({ id }) => id,
     },
-    { signal }
+    { signal, fromTs }
   )
 
 /**
@@ -149,7 +152,7 @@ const transferFrom =
     finalizedTs: optional(readSeconds, row, "finalized_ts"),
   })
 
-/** The most rows that Kalshi gives of these two lists at once. */
+/** The most rows that Kalshi gives of these lists at once. */
 const TRANSFERS_AT_ONCE = 500
 
 /** Every deposit and withdrawal of the account, in no order. */
@@ -198,4 +201,79 @@ export async function readCredits(
     amount: readMoney(row, "amount_dollars"),
     ts: readTime(row, "created_time"),
   }))
+}
+
+/** Cash that went from one part of the account to another. */
+export interface CashMove {
+  id: string
+  ts: number
+  amount: Micros
+  /** Where from and where to, in Kalshi's words: "subaccount 0 to 3". */
+  words: string
+  status: "pending" | "applied" | "failed"
+  /**
+   * What it did to the cash of the prediction markets, which is the balance that ktrader
+   * shows. Null for a move inside it. Kalshi keeps the cash of its futures (`margined`) apart.
+   */
+  way: "in" | "out" | null
+}
+
+/** Every move between two subaccounts. Kalshi lists only those that were done. */
+export async function readSubaccountMoves(
+  rest: ReadOnlyRest,
+  signal?: AbortSignal
+): Promise<CashMove[]> {
+  const rows = await rest.list(
+    "/portfolio/subaccounts/transfers",
+    "transfers",
+    {
+      query: { limit: 1_000 },
+      signal,
+    }
+  )
+  return rows.map((row) => ({
+    id: readText(row, "transfer_id"),
+    ts: readSeconds(row, "created_ts"),
+    amount: readNumber(row, "amount_cents") * CENT_IN_MICROS,
+    words: `Subaccount ${readNumber(row, "from_subaccount")} to ${readNumber(row, "to_subaccount")}`,
+    ...{ status: "applied", way: null },
+  }))
+}
+
+const PREDICTIONS = "event_contract"
+const MOVE_STATUSES: Record<string, CashMove["status"]> = {
+  ...{ complete: "applied", failed: "failed" },
+}
+
+/** Every move between two of Kalshi's exchanges, and between its prediction markets and its futures. */
+export async function readExchangeMoves(
+  rest: ReadOnlyRest,
+  signal?: AbortSignal
+): Promise<CashMove[]> {
+  const rows = await rest.list(
+    "/portfolio/intra_exchange_instance_transfers",
+    "transfers",
+    { query: { limit: TRANSFERS_AT_ONCE }, signal }
+  )
+  return rows.map((row) => {
+    const source = readText(row, "source")
+    const destination = readText(row, "destination")
+    const placeOf = (kind: string, shard: string): string =>
+      kind === PREDICTIONS
+        ? `prediction markets ${readNumber(row, shard)}`
+        : "futures"
+    return {
+      id: readText(row, "transfer_id"),
+      ts: readSeconds(row, "created_ts"),
+      amount: readMoney(row, "amount"),
+      words: `From ${placeOf(source, "source_exchange_shard")} to ${placeOf(destination, "destination_exchange_shard")}`,
+      status: MOVE_STATUSES[readText(row, "status")] ?? "pending",
+      way:
+        source === destination
+          ? null
+          : destination === PREDICTIONS
+            ? ("in" as const)
+            : ("out" as const),
+    }
+  })
 }
