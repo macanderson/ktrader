@@ -248,6 +248,8 @@ export interface BlockOrigin {
   source: string | null
   /** When it was read, in epoch ms. Null for what was not read. */
   readTs: number | null
+  /** What could not be read, in the words of the tool. Left out when all was there. */
+  lacks?: string[]
 }
 
 export type ArtifactBlock = { id: string } & (

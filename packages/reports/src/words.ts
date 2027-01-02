@@ -6,10 +6,10 @@ import { fullDate, timeOfDay } from "@ktrader/ui/lib/format"
 export const readWords = (ts: number): string =>
   `${fullDate(ts)}, ${timeOfDay(ts)} New York time`
 
-export const originWords = ({ source, readTs }: BlockOrigin): string =>
+export const originWords = ({ source, readTs, lacks }: BlockOrigin): string =>
   source === null
     ? "Worked out or written by the agent, not read from ktrader's records."
-    : `From ${source}.${readTs === null ? "" : ` Read ${readWords(readTs)}.`}`
+    : `From ${source}.${readTs === null ? "" : ` Read ${readWords(readTs)}.`}${lacks ? ` Not all of it could be read: ${lacks.join(" ")}` : ""}`
 
 export const leftWords = (left: number): string =>
   `${left.toLocaleString("en-US")} more ${left === 1 ? "row is" : "rows are"} not shown.`

@@ -33,11 +33,11 @@ const ask = async (
 }
 /** Coins with their prices: the clock of the test moves them. */
 const PRICES = {
-  ...{ type: "table", title: "Prices", list: "steps", most: 3 },
+  ...{ type: "table", title: "Prices", list: "prices", most: 3 },
   source: { tool: "coin_history", input: { coin: "BTC", minutes: 60 } },
   columns: [
     { label: "Time", field: "time" },
-    { label: "Price", field: "priceDollars" },
+    { label: "Price", field: "dollars" },
   ],
 }
 const REPORT = {
@@ -87,6 +87,18 @@ describe("a report that an agent makes", () => {
     ])
   })
 
+  it("says what its tool could not read", async () => {
+    const { history } = tools
+    tools.history = async (ts) => ({
+      ...(await history(ts)),
+      statuses: [{ error: "One exchange did not answer." }] as never,
+    })
+    const { artifact } = await read(await make())
+    expect(artifact.blocks[2]).toMatchObject({
+      origin: { lacks: ["One exchange did not answer."] },
+    })
+  })
+
   it("has a chart that the server draws, whole", async () => {
     const id = await make({
       ...REPORT,
@@ -124,12 +136,12 @@ describe("a report that an agent makes", () => {
     [
       "an unknown field names those there are",
       { ...PRICES, columns: [{ label: "P", field: "price" }] },
-      /Block 1: coin_history has nothing at "price".*priceDollars/,
+      /Block 1: coin_history has nothing at "price".*dollars/,
     ],
     [
       "an unknown list names those there are",
       { ...PRICES, list: "rows" },
-      /no list at "rows".*steps \(a list\)/,
+      /no list at "rows".*prices \(a list\)/,
     ],
     [
       "a change is no source",
@@ -241,7 +253,10 @@ describe("the library", () => {
       }
     }
     const [anna, bert] = [person("anna"), person("bert")]
-    await ask("artifact_create", REPORT, anna)
+    // A source that her account does not include is refused, as it is without a report.
+    expect(await ask("artifact_create", REPORT, anna)).toMatch(/^Block 3: /)
+    const blocks = REPORT.blocks.slice(0, 2)
+    await ask("artifact_create", { ...REPORT, blocks }, anna)
     const id = cards.at(-1)?.id ?? ""
     expect((await read(id, undefined, anna)).entry.id).toBe(id)
     for (const [name, input] of [

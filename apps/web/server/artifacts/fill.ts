@@ -47,6 +47,15 @@ function sourceOf(
   return `"${title}"${asked.length > 0 ? ` (${asked.join(", ")})` : ""}`
 }
 
+/** What a tool says that it could not read. A report that is silent about it would look whole. */
+function lacksOf(answer: unknown): { lacks?: string[] } {
+  const problems = valueAt(answer, "problems")
+  const said = Array.isArray(problems)
+    ? problems.filter((one): one is string => typeof one === "string")
+    : []
+  return said.length > 0 ? { lacks: said } : {}
+}
+
 async function fillOne(
   block: BlockAsked,
   sources: Sources
@@ -91,7 +100,10 @@ async function fillOne(
       }
       return yes({
         ...{ type: "figures", title: block.title ?? null, items },
-        origin: { source: sourceOf(title, input), readTs },
+        origin: {
+          ...{ source: sourceOf(title, input), readTs },
+          ...lacksOf(answer),
+        },
       })
     }
     case "table": {
@@ -126,7 +138,10 @@ async function fillOne(
       return yes({
         ...{ type: "table", title: block.title ?? null, columns, rows },
         left: list.length - shown.length,
-        origin: { source: sourceOf(title, input), readTs },
+        origin: {
+          ...{ source: sourceOf(title, input), readTs },
+          ...lacksOf(answer),
+        },
       })
     }
   }

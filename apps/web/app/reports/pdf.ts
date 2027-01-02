@@ -34,17 +34,12 @@ import {
 /** What the records of the account are called in the line below each table. */
 const KALSHI = "the records of the account at Kalshi"
 
-interface Column<T> {
-  label: string
-  isNumber?: boolean
-  text(row: T): string
-}
-const words = <T>(label: string, text: (row: T) => string): Column<T> => ({
-  ...{ label, text },
-})
-const number = <T>(label: string, text: (row: T) => string): Column<T> => ({
-  ...{ label, text, isNumber: true },
-})
+/** Its head, how it is read, and what stands in it. */
+type Column<T> = readonly [
+  label: string,
+  kind: "words" | "number",
+  text: (row: T) => string,
+]
 
 const money = (amount: number | null): string =>
   amount === null ? "None" : dollars(amount)
@@ -148,18 +143,18 @@ export function statementReport(
     ),
   })
   const table = <T>(
-    columns: readonly Column<T>[],
     rows: readonly T[],
-    empty: string
+    empty: string,
+    columns: readonly Column<T>[]
   ): Block =>
     rows.length === 0
       ? text(empty)
       : {
           ...{ type: "table", title: null, left: 0, origin },
-          columns: columns.map(({ label, isNumber = false }) => ({
-            ...{ label, isNumber },
+          columns: columns.map(([label, kind]) => ({
+            ...{ label, isNumber: kind === "number" },
           })),
-          rows: rows.map((row) => columns.map((column) => column.text(row))),
+          rows: rows.map((row) => columns.map(([, , say]) => say(row))),
         }
 
   const before = pulse.before
@@ -197,92 +192,78 @@ export function statementReport(
         ]
       : []),
     heading("Profit by day"),
-    table(
-      [
-        words("Day", ({ day }) => fullDate(noonOf(day))),
-        number("Trades", (one) => String(one.trades)),
-        number("Won", (one) => String(one.wins)),
-        number("Lost", (one) => String(one.losses)),
-        number("Paid", (one) => dollars(one.paid)),
-        number("Fees", (one) => dollars(one.fees)),
-        number("Profit", (one) => signedDollars(one.net)),
-        number("So far", (one) => signedDollars(one.soFar)),
-      ],
-      statement.days,
-      "No trade with a result in this period."
-    ),
+    table(statement.days, "No trade with a result in this period.", [
+      ["Day", "words", ({ day }) => fullDate(noonOf(day))],
+      ["Trades", "number", (one) => String(one.trades)],
+      ["Won", "number", (one) => String(one.wins)],
+      ["Lost", "number", (one) => String(one.losses)],
+      ["Paid", "number", (one) => dollars(one.paid)],
+      ["Fees", "number", (one) => dollars(one.fees)],
+      ["Profit", "number", (one) => signedDollars(one.net)],
+      ["So far", "number", (one) => signedDollars(one.soFar)],
+    ]),
     heading("Profit by kind of contract"),
-    table(
-      [
-        words("Series at Kalshi", ({ series }) => series),
-        number("Trades", (one) => String(one.trades)),
-        number("Won", (one) => String(one.wins)),
-        number("Lost", (one) => String(one.losses)),
-        number("Paid", (one) => dollars(one.paid)),
-        number("Fees", (one) => dollars(one.fees)),
-        number("Profit", (one) => signedDollars(one.net)),
-      ],
-      statement.series,
-      "No trade with a result in this period."
-    ),
+    table(statement.series, "No trade with a result in this period.", [
+      ["Series at Kalshi", "words", ({ series }) => series],
+      ["Trades", "number", (one) => String(one.trades)],
+      ["Won", "number", (one) => String(one.wins)],
+      ["Lost", "number", (one) => String(one.losses)],
+      ["Paid", "number", (one) => dollars(one.paid)],
+      ["Fees", "number", (one) => dollars(one.fees)],
+      ["Profit", "number", (one) => signedDollars(one.net)],
+    ]),
     heading("Trades"),
     text(
       "One line for each market, with all of its orders together. A trade belongs to the day of its last fill."
     ),
-    table(
+    table(statement.trades, "No trade in this period.", [
+      ["Last fill", "words", ({ ts }) => moment(ts)],
+      ["Market", "words", ({ ticker }) => tickerName(ticker)],
+      ["Side", "words", sideWords],
+      ["Contracts", "number", (one) => contracts(one.qty)],
+      ["Price", "number", (one) => cents(one.price, 1)],
+      ["Paid", "number", (one) => dollars(one.paid)],
+      ["Fees", "number", (one) => dollars(one.fees)],
+      ["Ended", "words", outcomeWord],
       [
-        words("Last fill", ({ ts }) => moment(ts)),
-        words("Market", ({ ticker }) => tickerName(ticker)),
-        words("Side", sideWords),
-        number("Contracts", (one) => contracts(one.qty)),
-        number("Price", (one) => cents(one.price, 1)),
-        number("Paid", (one) => dollars(one.paid)),
-        number("Fees", (one) => dollars(one.fees)),
-        words("Ended", outcomeWord),
-        number("Profit", ({ pnl }) => (pnl === null ? "" : signedDollars(pnl))),
+        "Profit",
+        "number",
+        ({ pnl }) => (pnl === null ? "" : signedDollars(pnl)),
       ],
-      statement.trades,
-      "No trade in this period."
-    ),
+    ]),
     heading("Trade confirmations"),
     text(
       "One line for each fill, as Kalshi reports it. The amount is what the fill did to the cash, with the fee taken off."
     ),
-    table(
-      [
-        words("Time", ({ ts }) => moment(ts)),
-        words("Market", ({ ticker }) => tickerName(ticker)),
-        words("Trade", confirmWords),
-        number("Price", (one) => cents(one.price, 1)),
-        number("Fee", (one) => dollars(one.fee)),
-        number("Amount", (one) => signedDollars(one.cash)),
-        words("How", ({ maker }) => (maker ? "Maker" : "Taker")),
-        words("Placed", ({ by }) => byWords(by)),
-        words("Order", ({ orderId }) => orderId.slice(0, 8)),
-      ],
-      statement.confirms,
-      "No fill in this period."
-    ),
+    table(statement.confirms, "No fill in this period.", [
+      ["Time", "words", ({ ts }) => moment(ts)],
+      ["Market", "words", ({ ticker }) => tickerName(ticker)],
+      ["Trade", "words", confirmWords],
+      ["Price", "number", (one) => cents(one.price, 1)],
+      ["Fee", "number", (one) => dollars(one.fee)],
+      ["Amount", "number", (one) => signedDollars(one.cash)],
+      ["How", "words", ({ maker }) => (maker ? "Maker" : "Taker")],
+      ["Placed", "words", ({ by }) => byWords(by)],
+      ["Order", "words", ({ orderId }) => orderId.slice(0, 8)],
+    ]),
     ...(ledger
       ? [
           heading("Cash activity"),
           text(
             "Every line that moved cash, trades placed by hand too, with the balance after it."
           ),
-          table(
+          table(ledger, "No line in this period.", [
+            ["Time", "words", ({ ts }) => moment(ts)],
+            ["Entry", "words", (line) => lineWords(line)[0]],
+            ["About", "words", (line) => lineWords(line)[1]],
+            ["Fee", "number", (line) => dollars(line.fee)],
+            ["Amount", "number", (line) => signedDollars(line.cash)],
             [
-              words("Time", ({ ts }) => moment(ts)),
-              words("Entry", (line) => lineWords(line)[0]),
-              words("About", (line) => lineWords(line)[1]),
-              number("Fee", (line) => dollars(line.fee)),
-              number("Amount", (line) => signedDollars(line.cash)),
-              number("Balance", ({ balance }) =>
-                balance === null ? "" : dollars(balance)
-              ),
+              "Balance",
+              "number",
+              ({ balance }) => (balance === null ? "" : dollars(balance)),
             ],
-            ledger,
-            "No line in this period."
-          ),
+          ]),
         ]
       : []),
     {
