@@ -82,6 +82,13 @@ backlog)
     echo "The loader has come back to $oldest."
     exit 3
   fi
+  # After an update or with another list the loader sorts files again that were loaded before, newest first, and
+  # until then `author` and `judge` read none of their rows (apps/lake/hidden.go).
+  again=$(ask "SELECT count() FROM lake_load.unsorted WHERE src_key = '' OR src_key IN (SELECT src_key FROM lake.loaded_fast)")
+  [[ $again == 0 ]] || {
+    echo "The loader has come back to $2, and $again files are still to be sorted again."
+    exit 3
+  }
   echo "The loader has come back to $2, $files files of that day."
   ;;
 day)
@@ -148,7 +155,8 @@ speed)
   ;;
 shut)
   rows=$(ask "SELECT sum(total_rows) FROM system.tables WHERE database = 'lake_sealed' AND endsWith(name, '_fast')")
-  rights=$(ask "SELECT count() FROM system.grants WHERE user_name IN ('author', 'judge') AND (database IS NULL OR database != 'lake')")
+  rights=$(ask "SELECT count() FROM system.grants WHERE user_name IN ('author', 'judge') AND (database IS NULL OR (database != 'lake' AND NOT (database = 'lake_load' AND table = 'unsorted')))")
+  # `lake_load.unsorted` names the files that the door's policies leave out (apps/lake/hidden.go), and no row.
   [[ $rights == 0 ]] || fail "author or judge has $rights rights outside the database lake."
   ((rows > 0)) || fail "No sealed row is on this machine, so this shows nothing yet: has the loader the right list?"
   echo "$rows sealed rows lie on the fast disk, and neither author nor judge has a right outside the database lake."
