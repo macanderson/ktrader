@@ -16,8 +16,9 @@ const TSX = fileURLToPath(
 
 /** Writes down what it is asked, hands out one ticket and then none. */
 const STAND_IN = `
-import { appendFileSync, existsSync, writeFileSync } from "node:fs"
-const [name, , input] = process.argv.slice(2)
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs"
+const [name] = process.argv.slice(2)
+const input = readFileSync(0, "utf8")
 const here = process.env.STAND_IN
 appendFileSync(here + "/asked", JSON.stringify([name, JSON.parse(input)]) + "\\n")
 if (name === "factory_take" && existsSync(here + "/taken")) {

@@ -18,7 +18,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
-import { parseArgs, promisify } from "node:util"
+import { parseArgs } from "node:util"
 
 import { drawIdeas, seedOf } from "@ktrader/core/factory/dice"
 import type { TicketJob } from "@ktrader/core/factory/ledger"
@@ -30,7 +30,6 @@ import type { WorkerKind } from "@ktrader/core/factory/workers"
 import { NoTicket, workOnce } from "./work-once"
 import type { Call, Worked, Worker } from "./work-once"
 
-const run = promisify(execFile)
 const KTRADER =
   process.env.KTRADER_CLI ??
   fileURLToPath(
@@ -38,22 +37,29 @@ const KTRADER =
   )
 const MOST_OUTPUT = 32 * 1024 * 1024
 
-const call: Call = async (name, input) => {
-  try {
-    const { stdout } = await run(
+/** The input goes by the standard input: an answer can be longer than one word of a command may be. */
+const call: Call = (name, input) =>
+  new Promise((resolve, reject) => {
+    const child = execFile(
       process.execPath,
-      [KTRADER, name, "--json", JSON.stringify(input), "--output", "json"],
-      { maxBuffer: MOST_OUTPUT }
+      [KTRADER, name, "--json", "-", "--output", "json"],
+      { maxBuffer: MOST_OUTPUT },
+      (error, stdout, stderr) => {
+        if (error === null) {
+          resolve(JSON.parse(stdout))
+          return
+        }
+        const words = stderr.trim() || error.message
+        reject(
+          words.includes("(no_ticket)")
+            ? new NoTicket(words)
+            : new Error(`${name}: ${words}`)
+        )
+      }
     )
-    return JSON.parse(stdout) as unknown
-  } catch (error) {
-    const { stderr } = error as { stderr?: string }
-    const words = stderr?.trim() || String(error)
-    throw words.includes("(no_ticket)")
-      ? new NoTicket(words)
-      : new Error(`${name}: ${words}`)
-  }
-}
+    child.stdin?.on("error", () => undefined)
+    child.stdin?.end(JSON.stringify(input))
+  })
 
 const IDEAS_A_TICKET = 10
 const dice = ({ id, until }: Work): Promise<Worked> =>
