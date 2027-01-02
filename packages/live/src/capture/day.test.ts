@@ -19,6 +19,7 @@ import type { DocumentStore } from "@ktrader/db"
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { DATASETS } from "../jobs/history"
+import { keepNewsDays, newsDayDocument } from "../news-days"
 import { momentOf, windowsOf } from "../testing/candidate-days"
 import { DAY, placeAt, saveDays } from "../testing/gap-days"
 import { newestCaptureDay, readCaptureDay } from "./day"
@@ -332,6 +333,27 @@ describe("a store that lacks something", () => {
     ])
     expect(found.notReplayed).toEqual(["between two bars"])
     expect(found.ledger.signals).toBe(16)
+  })
+
+  it("replays a strategy that skips news as soon as the calendar of the day is there", async () => {
+    const quiet: CapturedVersion = {
+      hash: "stays out",
+      rule: ruleWith({ filters: { skipNews: true } }),
+    }
+    const leftOut = async () => {
+      const { series } = await read(undefined, { versions: [quiet] })
+      return series.find((one) => one.series === ETHER)?.leftOut
+    }
+    const unknown = [{ version: "stays out", why: "no_calendar" }]
+    expect(await leftOut()).toEqual(unknown)
+    // A reading from after the day began does not say what held before it.
+    await keepNewsDays(store, PLACE * DAY + 1, [])
+    expect(await leftOut()).toEqual(unknown)
+    const readings = [{ ts: PLACE * DAY - HOUR, events: [] }]
+    await newsDayDocument(PLACE).save(store, { readings })
+    expect(await leftOut()).toEqual([])
+    const { ledger } = await read(undefined, { versions: [quiet] })
+    expect(ledger.signals).toBeGreaterThan(0)
   })
 
   it("asks for the newest day that half of the series have", () => {

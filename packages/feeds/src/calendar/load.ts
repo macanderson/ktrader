@@ -45,6 +45,9 @@ interface Schedule {
   read: (body: string) => Plan[]
 }
 
+/** How many days ahead a reading of the calendar reaches. */
+export const CALENDAR_DAYS = 14
+
 const MINUTE = 60_000
 const DAY = 24 * 60 * MINUTE
 const KNOWN_DATES = "Using the dates published in December 2026."
@@ -87,7 +90,7 @@ const SCHEDULES: readonly Schedule[] = [
 /** One request to each office, so a few times a day is plenty. Always returns the events it can know. */
 export async function loadCalendar({
   now,
-  days = 14,
+  days = CALENDAR_DAYS,
   contact,
   fetch,
 }: CalendarOptions): Promise<Calendar> {

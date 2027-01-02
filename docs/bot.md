@@ -72,6 +72,9 @@ start without a store that it shares with the web app or without a Kalshi key.
 | `BOT_SHIFT_MINUTES`                                   | none    | 1 to 1440. The process hands over after this long                   |
 | `DATABASE_URL`                                        | none    | With it, runs, orders, fills and the equity curve go to the journal |
 
+`DATABASE_URL` holds the login of the app, `ktrader_runtime`, and not that of the owner of the
+tables: the bot cannot make or change a table (`packages/db/scripts/README.md`).
+
 What a bot trades, how much and within which limits is not set here. The owner sets
 all of it on the Bot page and the Strategies page, and nothing in the code or the
 environment overrules that.
@@ -173,7 +176,7 @@ run it.
 **What can be done to the list**: make a bot, rename it, share out the capital, put a bot
 away. `changeBots` in `apps/web/app/api/bots/changes.ts` does each, for `POST /api/bots` and
 for the capabilities `bot_create`, `bot_rename`, `bot_shares_set` and `bot_put_away`. Every
-change is a line of `bot/<user id>/list-changes/<year>-<month>.json` before it is made, with
+change is a line of the record `bot/<user id>/list-record/` before it is made, with
 who made it (`list-log.ts` there), and `bots_list` tells the newest ones. What a bot then
 trades goes through its own commands, as for the two old ones, and they name the same giver.
 Every address about one bot takes `?bot=<id>`.
@@ -185,11 +188,16 @@ Every address about one bot takes `?bot=<id>`.
 `strategy_runs` for every run that one strategy took part in. `GET /api/bots/summary` and
 `bots_summary` sum it up for a quick look, with what the open trades stand at right now
 (`packages/core/src/records/open-profit.ts`). The widgets of `apps/widget` show that.
+Paper there is the main paper bot alone (`MAIN_PAPER_BOT`, the owner's decision of 1 January 2027),
+and the Bots page folds the others away. The other paper bots try out strategies that often make
+the same trade, so a sum of them counts one bet many times. `bots_summary` still lists each one.
 
 - **The ledger** (`packages/core/src/records/run-ledger.ts`): one trade is one strategy on
   one side of one contract. It has what was bought, what was sold or that it was held to
   the close, the fees, the profit, and the edge at the trade: what a contract was worth by
-  the bot's odds minus what it cost with its fee. The edge comes from the signal log. A
+  the odds that its strategy goes by minus what it cost with its fee. The edge comes from the
+  signal log, which has both of our odds on every line: the blended ones lie near the price, so
+  they would show next to no edge for a strategy that buys by the model's own. A
   strategy that goes by the price alone has none. A sale of a later run of the bot shows
   in the trade of the run that bought, and the later run has no trade for it.
 - **Trades against the tests** (`againstTest` in
@@ -238,9 +246,13 @@ and `packages/db/src/bot*.ts`. In the database, runs with real money have the mo
 | `signals/checkpoints.json`     | a check       | How far the signal log was checked                                   |
 | `activity.json`                | the bot       | The live log: its newest 500 lines                                   |
 | `turns/<hour>.json`            | the bot       | What every turn was counted as, for the capture ledger               |
-| `commands/<year>-<month>.json` | the web app   | The list of commands: who told the bot what, and the outcome         |
+| `study/<day>/<time>.jsonl`     | the bot       | What studies of its fills need: "Notes for studies" below            |
+| `command-record/<number>.json` | the web app   | The list of commands: who told the bot what, and the outcome         |
+| `commands/<year>-<month>.json` | nobody        | The same from before January 2027. Read, and never written again     |
+| `account-record/<number>.json` | the web app   | What else was changed on a page or by an agent. One for the account  |
 | `bots.json`                    | the Bot page  | The list of bots, and which commands are new. One for all of them    |
-| `list-changes/<month>.json`    | the Bot page  | What was done to the list, and the outcome. One for all of them      |
+| `list-record/<number>.json`    | the web app   | What was done to the list, and the outcome. One for all of them      |
+| `list-changes/<month>.json`    | nobody        | The same from before January 2027. Read, and never written again     |
 | `own-trades.json`              | the Bot page  | What the owner paid when they bought by hand. The bot never reads it |
 | `books-check.json`             | the books job | What the comparison with Kalshi found. No bot ever reads it          |
 
@@ -252,6 +264,15 @@ line without an outcome means the answer got lost, so the command may or may
 not have arrived. A stop is carried out even when it cannot be written down, and the
 page then says that it is missing from the list. Every other command is not carried out
 without its line.
+
+The list of commands is a record that only grows, like the record of the list of bots and that of the account (`apps/web/server/record/record.ts`): an outcome is a line of its own,
+100 lines make a page, and a full page is never written again. Each line carries the checksum of the one before it, and
+`head.json` beside the pages says where the record ended. So `checkRecord` finds a line that was changed, taken out or put
+in, and `record_read` tells it. It is no signature: whoever can write to the store can write the whole record anew.
+
+A command can name the `revision` of `control.json` that it was made for (`onRevision`). When that has changed since,
+it is refused and nothing changes. The forms for the trading settings and the limits name the one that they were
+opened on, because they replace what they show as a whole: `SentCommand` does not take one without it. A stop is never refused for it.
 
 A missing or damaged `control.json` reads as off. A bot that is running obeys that only when
 the file is missing. When it is damaged, the bot goes by the last commands it could read until
@@ -587,7 +608,7 @@ The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has al
 | `learnerOutOfMemoryTs`                                            | When memory ran out for the process that learns in place of the web app. Gone once one ends well or the web app learns again |
 | `clockGapMs`                                                      | How far Kalshi's clock is ahead of the computer's, in ms, below zero when it is behind. Only from 500                        |
 | `pings`                                                           | How Kalshi answered its pings since it started. See "Known limits". Missing from an older bot                                |
-| `lateMessages`                                                    | When Kalshi's messages last came late on any connection, and the thread's longest pause. Not from an older bot               |
+| `lateMessages`                                                    | When Kalshi's messages last came late on any connection, the thread's longest pause and name. Not from an older bot          |
 | `mode`                                                            | Where it trades: `live` for real money, `paper` or `demo`                                                                    |
 | `limits`                                                          | The limits in force. See "Limits and stops"                                                                                  |
 | `cash`, `atRisk`, `pnlToday`, `pnlTotal`, `feesTotal`, `drawdown` | Micro-dollars. With `limits` they give the distance to every stop                                                            |
@@ -606,6 +627,7 @@ The fields the page needs most. `BotStatus` in `packages/core/src/bot.ts` has al
 | `openOrders`, `positions`                                         | As the books have them                                                                                                       |
 | `rule`                                                            | `{checksum, counted}` of the run. Null before the first run                                                                  |
 | `strategy`                                                        | `bodyHash` of the rule of the run, which names the strategy version. Missing from an older bot                               |
+| `engineSpeed`                                                     | The last whole minute of the engine: events, looks, times and load. See "Decisions at every change"                          |
 | `openEnds`                                                        | True for a bot that knows limits that are off and a permission without an end                                                |
 | `shift`                                                           | `{holder, startedTs, endsTs, leaseUntil}` of the process that trades                                                         |
 | `signals`                                                         | `{seq, hash}`: the end of the signal log as far as it is in the store                                                        |
@@ -772,8 +794,47 @@ they are worked out. With too few trades to tell luck from a difference it says 
 takes, and without a test on that series it says that there is nothing to compare.
 
 **Every trade is a line** (`RunTrades` in `apps/web/components/bot/run-trades.tsx`): what was
-bought, what was sold or that it was held to the close and how that ended, the edge at the
-trade, the fees and the profit.
+bought, what the coin cost then and how far that was from the strike, what was sold or that it
+was held to the close and how that ended, the edge at the trade, the fees and the profit. The
+coin's price is `index` of the signal line of each buy, averaged by the contracts of each order.
+The strike of a market that ended comes from the `outcomes` table and the level of an hourly
+contract from its ticker, so a 15-minute trade that is still open has a price and no distance
+there.
+
+**What is open is a table of positions** (`PositionTable` in
+`apps/web/components/bot/position-table.tsx`, on the Now tab), one row for each contract that
+the bot holds:
+
+| Column              | Says                                                                                                                                    |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Position            | The contracts and the side, the contract, and when it closes                                                                            |
+| Paid                | The average price of a contract and the cost in all                                                                                     |
+| If sold now         | The profit after fees at the bid of the side that is held, and that bid                                                                 |
+| Up or yes           | The bid and the ask of that side, each with the contracts that wait in Kalshi's order book and at how many prices                       |
+| Down or no          | The same for the other side. A bid for NO is an offer of YES at 100¢ minus its price, so the two are one book seen from both ends       |
+| At the close        | The profit if the side that is held wins, and the loss if the other one does                                                            |
+| Coin                | What the coin costs now, and what it cost when the bot bought                                                                           |
+| Strike and distance | The strike, and the coin's price minus the strike now and at the buy, in dollars and percent, with the side that wins if it stays there |
+
+With room it is a table with one heading row. On a phone each row is a block whose cells carry
+their label. The numbers come from two places, joined by `positionRows` in
+`apps/web/app/bot/position-rows.ts`:
+
+- **This browser** reads the prices of Bitcoin's current 15-minute contract by itself, many times
+  a second. Where it does, its bid and ask stand in the row, and the worth that `holdingOf` in
+  `apps/web/app/bot/live.ts` worked out from them.
+- **The server** reads every contract that the bot holds (`readPositionMarks` in
+  `apps/web/app/api/bot/marks.ts`, `GET /api/bot/marks`, `bot_positions` for an agent): Kalshi's
+  public order books and market descriptions, and Kraken's last trade of each coin. The Desk asks
+  for it every 3 seconds, and only while the Now tab shows a bot that holds something
+  (`useMarks`). The server asks Kalshi and Kraken once for all who ask within 1.5 seconds, and
+  reads the signal log for the buys only when the holdings have changed. Where a source does
+  not answer, its cells say that the number is missing and a line below the table says why.
+
+The numbers are worked out in `packages/core/src/records/position-marks.ts`: `bothSides` turns a
+book into the two sides, `strikeGap` is the distance to the strike, and `entrySeen` is the coin's
+price at the buys. A browser test reads made-up markets (`mark-samples.ts`), so it never asks
+Kalshi.
 
 **A row opens to every decision.** The row that is open is the strategy that the call and the
 decisions in it are about (`LiveViewProvider` in `components/bot/live-view.tsx`). This browser
@@ -863,7 +924,34 @@ was over only after a restart. `bot_delays` gives the middle and the slowest ten
 `heard` is what the bot can make shorter. The rest of `tick` is the age of a reading when it
 arrives, and a rule that decides at the end of a minute goes by the newest one that is there.
 
-An agent reads them with `bot_status` and `timings`: every step of the last 24 hours, and for
+**How fast it would react to an exchange.** `reaction` of `bot_delays` is the time from hearing a
+price of Kraken or Bitstamp until Kalshi took in an order that such a price would cause: the
+middle, the slowest tenth, the parts, and `not enough yet` below 20 samples or 20 orders. No rule
+starts from such a price, so nothing shows the whole way, and no order is made up for it.
+`packages/core/src/records/reaction.ts` joins two halves that are measured where they happen, and
+says what is not in it.
+
+- _Until a look_: every 37 seconds one real price is timed until a look of the bot would have
+  begun, had it called for one (`LookLoop.wouldLook`), and how late the thread was just before
+  (`apps/bot/src/frame-times.ts`). No look is started or moved. The samples go along with the
+  turns in `turns/<hour>.json`, so they cost no save of their own, and only while a run is on.
+- _From the look to Kalshi_: `lookTs` and `exchangeTs` in the `times` of each `order` line.
+  `exchangeTs` is `ts_ms` of Kalshi's answer, the moment at which its matching engine took the
+  order in, or what its stream says while the answer is still out. Sales are left out: they do
+  not wait for the log. On paper no exchange takes anything in, so only a bot with real money
+  gets the whole number.
+- _Limits_: `atLeast` and `atMost` hold however slow looks and slow orders go together, and
+  whatever the clocks say, because they go by when the order left and when its answer was here.
+
+**The clocks.** The bot goes by Kalshi's time (`apps/bot/src/clock.ts`), and each sample notes how
+far that was from the server's clock. How far a server's clock is from the true time nobody in the
+container can ask. `chronyc tracking` says it in a shell on the server itself, for the bot's server
+and for each recorder alike: `System time` is the error now, `Root dispersion` plus half of
+`Root delay` the most that it can be.
+
+`engine` of `bot_delays` is how fast the bot runs now, for every rule: "Decisions at every change".
+
+An agent reads the steps with `bot_status` and `timings`: every step of the last 24 hours, and for
 each of `status.turns` the age of the price, how far the index was behind it, and their sum,
 the age of the index. `bot_history` has the same beside each signal, with the price it saw
 (`apps/web/server/capabilities/timings.ts`). `older` leads to older orders of
@@ -924,6 +1012,7 @@ no limit and no gate.
 - _Turns_: the signal log has only the turns that wanted an order, so the bot keeps the rest in
   `turns/<hour>.json` (`apps/bot/src/turn-log.ts`), about once a minute, and no trade waits for it. For
   a bot from before that, a signal that is not in its log is `filtered_out` and counted in `assumed`.
+  What each turn was decided by is in "Notes for studies".
 - _Totals_ count one side of one contract in one minute once, however many versions wanted it: taken
   when one took it, and otherwise missed for the cause that is nearest to a trade. `parts` has each strategy
   on each series by itself, so the parts add up to more than the totals.
@@ -940,6 +1029,36 @@ no limit and no gate.
 Decided on 31 December 2026 by the agent that built it, no ADR number: cloud session. Totals count a signal once. The bot keeps every turn, and the
 worth of the account on every signal. Decided on 1 January 2027 by the session that leads the program, no
 ADR number: cloud session: the seal on Bitcoin is on its 15-minute and 5-minute windows, and its hourly levels are open.
+
+**A look at some days** (`bot_review`, `bot-look.ts`, `bot-pairs.ts` and `luck.ts` in `packages/core/src/records`,
+`apps/web/app/api/bot/look.ts`) holds what a bot traded against the prices it saw, its tests and luck.
+The days are in UTC, by the close of the contracts: a week unless asked otherwise. It only reads, and it
+is no gate and stops nothing. The signs of the watch ring (`docs/shepherd.md`), this tells the size.
+
+- _Growth_ is the capture ledger's (`growthOf`), for a day that the bot was on, and for a whole day at least.
+- _Luck_: the contracts are thrown again as if each was worth what it cost with its fees, and luck is the
+  share of the throws that grow the account as much. It is never zero. Eleven favorites at 99¢ that all won are
+  luck nine times in ten. Doubts about a price go to luck. Contracts held at the same time are thrown on one throw and
+  on one each, and what was sold early as if held and with a fair chance of the price of its sale: the largest luck counts,
+  because for cheap sides one way alone is far too small. Three things do not, so the truth can be higher (`luck.ts`): the fills of a bot on paper are assumed,
+  contracts that were never held at the same time are thrown apart, and it is about one bot and one span. The best of
+  several bots or weeks is as good by luck more often.
+- _Averages_ are for one contract, and a New York day is one observation. Days of very different size count as
+  fewer (`marginOf` in `learning/margins.ts`), so a look at one day has no margin. Each stands there for all orders, for those
+  from 70¢ up, and for each strategy. One in twenty margins misses the truth, and a look at many bots has many.
+- _The price after a signal_ is not told of what `jobs/seal.ts` keeps from the one who asks, nor of a series of no
+  coin. Those series are named. `priceAfter` counts what each price rests on, and `gain3mBothSides` leaves out those whose empty
+  side was filled in. Who buys late has few prices: the market has closed by then.
+- _Real money against paper_ (`against`, `bot-pairs.ts`): the same strategy on the same side of the same contract, by the
+  price without the fee. Each pair counts the same. The gate for real money is 0.3¢ (`REAL_OVER_PAPER`). "Above" needs 30
+  pairs. "Within" needs 100 at 30 moments on 5 days, because the rare dear pair decides it (`WITHIN_PAIRS`). It is about the prices
+  of trades that both made. Two orders that wait at one limit cost the same whenever both fill, so the
+  fees, who waited, and what each made alone stand beside it.
+- _One pace against another_ (`windows`, `windowByWindow` for an agent, `paired.ts`): there when one of the two trades a
+  rule with a pace of its own. The unit is the window that both watched, one without a trade is zero, and what closes in
+  the same quarter of an hour is one observation. It gives what the fast one made more after fees, with its margin, the
+  least that it is with 95% certainty, and the chance that luck alone does as well, beside each bot's orders, fills, price, fees and
+  largest fall. It gives no verdict: the bar and the number of windows stand in the experiment, and it is read at the end.
 
 **One kind of contract, or several.** `class`, `asset` and `kind` in `GET /api/bot/history` choose
 contracts (`packages/kalshi/src/contract-choice.ts`), and `bot_history` and `bot_status` take the
@@ -1136,6 +1255,44 @@ not trade on books it cannot read.` Nothing repairs this by itself. The owner
 looks at `state.json`, and removes it only when no order and no position is
 open anywhere.
 
+## Decisions at every change
+
+One engine runs every bot, with real money and on paper, and there is no switch for it. What differs is the pace of the
+rule ("The pace of a rule" in `docs/strategies.md`). A rule without a pace is woken, sees and decides as before.
+
+- _What wakes it._ `hearMarket` in `start.ts` gets every change of a book, every trade and every index reading as the
+  connection brings it. It wakes the bots with a rule at every change on that series, and no other. A look starts at
+  most 20 ms after the event (`LOOK_GAP_MS`), and whatever comes in between is answered by the same look.
+- _Newest state only._ `LiveInputs` is changed in place and nothing queues. Under load there are fewer looks, each by
+  the newest state, and never late ones by an old state. What was joined is counted.
+- _What a rule with a pace sees._ `MarketView.live`: the whole book with sizes, the newest trades with size and side,
+  and the age of each input, beside the newest index and the odds. Both paces see it alike.
+- _Never on a broken or old book._ After a gap in Kalshi's numbering, after a reconnect and until the new snapshot, the
+  book is null. Then, and when the price is older than the limit for its age (5 seconds where that is off), the prices
+  are hidden from the rule: it sends nothing, and its turn stays open. The hub follows the whole book of the current
+  window of each up-or-down series alone, so a rule with a pace trades nothing on a ladder.
+- _One order at a time._ While an order of the rule has no answer, or a cancel is out, nothing new is sent on that
+  market. An order is in the books before it is sent, as for every rule.
+- _Who goes first._ Each bot with real money has a thread of its own. The threads of paper bots after the first say to
+  Linux that they can wait (`thread-priority.ts`), which costs them nothing while there is a processor to spare. In a
+  look, cancels and sales leave before the log is saved.
+
+**How fast it is.** `ChangeMeter` measures each bot by the minute and the status has it (`engineSpeed`): events and
+looks, how many events a later look answered, how often a cap held a purchase back, event to decision and decision to
+order (the middle and the slowest tenth), how busy the thread is, and processor and memory of the process. `bot_delays`
+shows it as `engine`.
+
+**What each order was decided by.** For a rule with a pace `turns/<hour>.json` also has `decisions`: one for every
+order and every cancel, with the event that woke the look, ten prices of each side of the book, the last ten trades,
+the age of each input, the odds and what the rule remembered (`packages/core/src/records/decision-log.ts`). Looks that
+do nothing leave nothing. `replayDecision` makes the same decision again with the same code. What the rule would
+have done between two of its orders cannot be replayed from it: that needs the recorder's order books.
+
+**Kalshi's limits** (docs.kalshi.com/getting_started/rate_limits, January 2027). An order costs 10 tokens and a cancel
+2, in one request or in a batch. The Basic tier refills 100 tokens a second for writes and saves up no more than that:
+ten orders a second for the whole account. The client keeps to it (`packages/kalshi/src/rest.ts`), and a rule's
+`perMinute` and the owner's limit of orders a minute lie far below it.
+
 ## Shifts and the lease
 
 `state.json` holds a lease: who trades, and until when. A process renews it
@@ -1288,9 +1445,23 @@ check names the file and the line from which on it cannot be read.
 A version of the web app or the bot from before these files calls the joined lines
 missing. So the web app is updated before the bot here too.
 
-**When the log was changed under the bot.** The bot adds lines only to the
-chain it knows. A log that no longer ends where the bot left it ends the run
-(`too_many_errors`), with the number of the line in the note.
+**When the log was changed under the bot.** The bot adds lines only to the chain it knows, and
+looks at the file that a line goes into. When that file no longer ends where the bot left it (it
+holds another line, lacks one, or has one that cannot be read), nothing more is added to the log
+and nothing in it is lost (`apps/bot/src/signal-chain.ts`):
+
+1. The run ends (`too_many_errors`), with the number of the line in the note.
+2. The files of `signals/` go, as they are, into a folder beside it, `signals-<time>/`, with the
+   time in epoch milliseconds. A file goes only once a copy with its bytes is there, a copy is
+   never written over, and the work stops at the next file when the process no longer holds the
+   lease. After years there are many files, and moving them takes minutes. The bot does it beside
+   its looks: it goes on reading its commands, renewing its lease and writing its status, which
+   says `Before that it puts the old signal log aside, which can take some minutes.`
+3. A new log begins at line 1 with the lines that waited. The first of them names the end of the
+   old log, as the bot had written it, in `previous`. A line about a signal of the old log has
+   `signal: 0` and the old number in `oldSignal`, and that signal is not followed any further. The
+   live log says `signal_log_restarted` and names the folder.
+4. The next run starts by itself ("After an error").
 
 **What the chain does not prove.** Somebody who can write to the store can
 replace the whole log and `state.json` with a new chain that fits. To rule
@@ -1339,7 +1510,10 @@ whose order went out it gives, in price units of the side that was bought
 - `quoted`: the best offer at the decision.
 - `paid` and `paidWithFee`: the average price of what filled, without and with
   the fee.
-- `after`: the middle of the spread 1, 3 and 5 minutes later.
+- `after`: the middle of the spread 1, 3 and 5 minutes later. A side that is as good as won has no
+  offer any more, and one that is as good as lost no bid. From 99¢ up and from 1¢ down the empty
+  place counts as $1 or nothing, or the average would lack the favorites that went best.
+- `after3m`: what the price after 3 minutes rests on, or why there is none (`PriceAfter`).
 - `gain3m`: `after[180000] - paidWithFee`. This is gate 4 for one signal. Above
   zero, the contract was worth more three minutes later than it cost.
 
@@ -1350,8 +1524,8 @@ of 425 means 4.25 cents per contract.
 
 `gain3m` is null when nothing filled, or when there was no price to see three
 minutes later. The `quote` line then says why: the market had closed, the bot
-was not looking at that moment (a restart), the newest price was too old, or
-there was no bid or no ask.
+was not looking at that moment (a restart), or the newest price was too old. It is
+null as well when a side of the quote is missing at a price between 1¢ and 99¢.
 Count the nulls. Many of them mean that the answer rests on few signals.
 
 `paid - quoted` is what the order lost against the price it saw: slippage on an
@@ -1384,6 +1558,56 @@ order does not. The trade record of the real-money bot is what shows the differe
 The paper exchange pays a market out when the stream shows its result. The stream
 does that for a few minutes only. A result that the bot looks up after that goes
 to the paper exchange too, when the books take it (`Venue.settle`).
+
+## Notes for studies
+
+The bot saves what studies of fills need to know of its own orders and decisions, for real money, on the demo
+exchange and on paper. Nothing in the app reads it, and the bot decides nothing from it. Each field, its unit and
+whose clock it is on: `packages/core/src/records/study-log.ts`.
+
+- _Where_: `bot/<owner>/study/<yyyy-mm-dd>/<hh-mm-ss.mmm>.jsonl` in the shared store, in UTC, in the folder of each
+  bot (`botFolder`). One line of JSON each. A file is written once (`apps/bot/src/study-log.ts`), and nothing
+  changes or removes it. `readStudyLog` of `@ktrader/db` reads a span of time. A process that is killed loses what
+  it had not saved: up to five minutes of turns, and a minute of orders that are over. Lines about a sealed day
+  are sealed like everything else of that day.
+- _`kind: "turn"`_: one for every turn that `turns/<hour>.json` counts, of every strategy and series, whether it
+  wanted an order or not: the outcome, the reason in words, what the rule worked out for both sides (`reading`) and
+  what it saw (`input`). When a turn is taken again, the last line counts. A rule without turns decides at every
+  look, several times a second. Of it one look a minute is kept, with `outcome: null`, and the capture ledger does
+  not count those. A turn while the bot was off has no line: nothing was decided.
+- _`kind: "order"`_: one for every order that left, once it is over: its moments (`times`, the same as in
+  `order_times`), what the bot's own book held at its price before it was sent (`before`) and after it was accepted
+  (`accepted`), and one of these two:
+  - `queue`, at a real exchange: Kalshi's word on the place in the line. It is asked when the order is accepted,
+    every half a second for the first 20 times and then every 10 seconds, and a quarter of a second after its end. A
+    reading that is missing has `position: null` and an `error`, and never a zero. `askedTs` is null when nothing was
+    sent, and `answeredTs` when no answer came. An order that was still out, or had just ended, when the bot stopped
+    has no reading at its end.
+  - `paper`: when the order reached the pretend exchange, which delay that assumes and from where, the book it met
+    there, how many contracts waited ahead and what moved them, and the book or trade of each fill. Kalshi never
+    hears of such an order, so nothing here is called `exchangeTs`.
+- _`kind: "lost"`_: so many lines were dropped, because the store did not answer for too long.
+
+What Kalshi says of a place in the line (its API documentation, January 2027):
+`GET /portfolio/orders/{order_id}/queue_position` answers `queue_position_fp`, the contracts that trade before the
+order at its own price, by price and then time. Better prices are not in it, and `0.00` is the front. An order that
+is over still gets an answer until Kalshi archives it. The socket says nothing of it. A question costs 10 tokens of
+the budget for reads, and orders and cancels spend another budget. The bot asks only while half of its own read
+budget is left and no other read waits (`Call.spare` in `packages/kalshi/src/rest.ts`), and tries once.
+
+Three traps for who reads it:
+
+- `seq` is Kalshi's number of the last message in the book. It counts within one subscription of one connection, so
+  the recorder has another number for the same message. Match by `ts`, which is Kalshi's.
+- The bot hears of its book at most every tenth of a second. `accepted` and the books after it can have the order
+  itself in them, so the quantity at its price is not the quantity ahead of it.
+- On paper `ahead` is what the pretend exchange assumes: the whole size at the price when the order arrived, less
+  the trades there and what a newer book shows to be gone. It is `null` where the market came without a book and the
+  order stands behind the best price.
+
+Decided on 2 January 2027 by the agent that built it, no ADR number: cloud session. The notes have files of their
+own and are no field in `turns/<hour>.json`: that document is written whole every minute, and with the inputs in it
+the save would take time from the thread that trades.
 
 ## The demo exchange
 
@@ -1749,6 +1973,7 @@ SIM_SEEDS=3000 pnpm --filter bot test   # the simulation with many seeds
 | `safety.test.ts`                  | New code, a broken log or database, results and trades that come late, changed limits, saves without an answer    |
 | `clock.test.ts`, `start.test.ts`  | The bot's time on a computer whose clock is wrong, is set back, leaps ahead or slept; the process that uses it    |
 | `order-delay.test.ts`             | The way from an index reading to its order: in the log, in the counts, and without a change to any order          |
+| `frame-times.test.ts`             | The samples of the reaction time: taken from real prices of a run, and without a change to any order              |
 | `sent-dates.test.ts`              | How long ago an order left once the clock was set back: orders in a minute, a lost answer, an order that waits    |
 | `waiting-messages.test.ts`        | Messages that wait at Kalshi move neither the bot's time nor pass for new prices, on one line and on several      |
 | `journal.test.ts`                 | The books on this disk: a store that does not answer, a death, a disk that is gone, two processes in one place    |
@@ -1920,14 +2145,8 @@ it (`lease_abandoned`). So a lease that a wrong clock dated hours ahead costs 90
 Whether a start is new is told by its own date in the books (`usedArmedTs` of the run, see
 `isNewStart` in `saved.ts`), not by whether it is later than the end of the last run.
 
-**A signal log with a line of somebody else.** Nothing may be added to such a log, so the
-run ends and the old files go into a folder of their own, `signals-<time>/`. After years
-there are many files, and moving them takes minutes. The bot does it beside its looks: it
-goes on reading its commands, renewing its lease and writing its status, and the status says
-`Before that it puts the old signal log aside, which can take some minutes.` Each file goes
-only once a copy with its bytes is there, a copy is never written over, and the work stops
-at the next file when the process no longer holds the lease. Then the new log begins and the
-next run starts by itself.
+**A signal log that no longer ends where the bot left it** ends the run too. The bot puts it
+aside and begins a new one: "The signal log".
 
 **A result from months ago.** A bot that was off for a long time can hold a position
 whose market Kalshi has moved into its archive. The event then still answers, without its

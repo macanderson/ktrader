@@ -81,6 +81,7 @@ import type { NewsPage } from "./news"
 import {
   type Caller,
   isSealedMarket,
+  sealedAfter,
   sealedFor,
   sealedFrom,
   sealedSeries,
@@ -177,8 +178,7 @@ export async function loadRecentJournal(
   }: {
     seriesTicker: string
     closeTs: number
-  }) =>
-    closeTs <= now && closeTs > (sealedFor(caller)[seriesTicker] ?? Infinity)
+  }) => closeTs <= now && closeTs > sealedAfter(seriesTicker, caller)
   const entries = found.predictions
     .filter((prediction) => !isShut(prediction))
     .map((prediction) => ({

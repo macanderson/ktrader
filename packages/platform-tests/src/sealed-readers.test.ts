@@ -101,6 +101,10 @@ const isInScope = (path: string): boolean =>
 const READERS: Readonly<
   Record<string, { uses: string[]; seal: "sealed" | `open: ${string}` }>
 > = {
+  "apps/web/app/api/bot/marks.ts": {
+    uses: ["rest.books", "rest.markets"],
+    seal: "sealed",
+  },
   "apps/web/app/api/bot/newest-entries.ts": {
     uses: ["store.list"],
     seal: "open: the commands of a bot and the changes of the list of bots, no market",
@@ -108,6 +112,10 @@ const READERS: Readonly<
   "apps/web/app/api/bots/summary/summary.ts": {
     uses: ["rest.markets"],
     seal: "open: the contracts that a bot holds now",
+  },
+  "apps/web/app/reports/ledger.ts": {
+    uses: ["rest.markets"],
+    seal: "open: the results of the markets that the account itself traded, for what its trades made",
   },
   "apps/web/app/strategies/load.ts": {
     uses: ["listTrials", "loadDataset"],
@@ -126,7 +134,7 @@ const READERS: Readonly<
     seal: "sealed",
   },
   "apps/web/server/capabilities/charts.ts": {
-    uses: ["rest.candles"],
+    uses: ["rest.candles", "rest.markets"],
     seal: "sealed",
   },
   "apps/web/server/capabilities/market.ts": {
@@ -135,7 +143,11 @@ const READERS: Readonly<
   },
   "apps/web/server/capabilities/store.ts": {
     uses: ["store.list"],
-    seal: "open: the log of what agents changed. `records.ts` withholds the result of a look in it",
+    seal: "open: the log of what agents changed. `sealed-changes.ts` withholds results in it",
+  },
+  "apps/web/server/record/record.ts": {
+    uses: ["store.list"],
+    seal: "open: who changed what, no market data and no result of a test",
   },
   "apps/web/server/shepherd/store.ts": {
     uses: ["store.list"],
@@ -173,6 +185,10 @@ const READERS: Readonly<
   "packages/live/src/listing.ts": {
     uses: ["rest.event"],
     seal: "open: the contracts that are on sale now",
+  },
+  "packages/live/src/news-days.ts": {
+    uses: ["store.list"],
+    seal: "open: which days have a calendar of scheduled news, no market",
   },
   "packages/live/src/poll.ts": {
     uses: ["rest.books"],
@@ -233,11 +249,22 @@ describe("what a capability can read", () => {
     expect(
       filesIn("apps/web/app")
         .concat(filesIn("apps/web/lib"), filesIn("apps/web/server"))
-        .filter((path) => /(?<!=== |\| )"person"/.test(codeOf(path)))
+        .filter((path) =>
+          (WHO_CHANGED.includes(path)
+            ? /(?<!=== |\| |kind: )"person"/
+            : /(?<!=== |\| )"person"/
+          ).test(codeOf(path))
+        )
     ).toEqual(PERSONS)
     expect(files).not.toContain("apps/web/app/flow/kept.ts")
   })
 })
+
+/** Here `kind: "person"` says in the record of changes who made one, which is another thing than who reads history. */
+const WHO_CHANGED = [
+  "apps/web/app/bot/api.ts",
+  "apps/web/server/record/giver.ts",
+]
 
 /** Who makes a person of the one who asks: routes and pages that let in the signed-in owner and nobody else. */
 const PERSONS = [
@@ -246,8 +273,8 @@ const PERSONS = [
   // The Flow page alone. `flow_history` reads `app/flow/history.ts`.
   "apps/web/app/flow/kept.ts",
   "apps/web/app/journal/sources.ts",
-  "apps/web/app/research/load.ts",
   "apps/web/app/shepherd/candidates.ts",
+  "apps/web/lib/lab/experiments/load.ts",
 ]
 
 describe("what a bot runs", () => {

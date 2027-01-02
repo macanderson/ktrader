@@ -31,7 +31,7 @@ async function Settings({ params }: Pick<Props, "params">) {
   if (!page) notFound()
   await connection()
   const read = await pageReading("settings", page.slug)
-  if (!read.ok) return <NoAnswer />
+  if (!read.ok) return <NoAnswer why={read.why} />
   if (!read.value) notFound()
   return <SettingsForm slug={page.slug} {...read.value} />
 }

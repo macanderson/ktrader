@@ -1325,6 +1325,7 @@ export const samplePredictions: {
       ts,
       index: PRICE - i * 19,
       indexSource: "official",
+      spot: { price: PRICE - i * 19 + 4, venue: "kraken", ts },
       bid: cents(market - 1),
       ask: cents(market + 1),
       model: (blended + 2) / 100,

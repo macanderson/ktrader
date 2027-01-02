@@ -3,7 +3,7 @@
 -- Polymarket's data is for studies. No order goes there.
 -- Run under_frames.sql first (its part 1 says what all files share, and this file uses its functions), then this
 -- file, then poly_book_changes.sql, poly_book_full.sql, poly_trades.sql, poly_quotes.sql, poly_life.sql,
--- poly_markets.sql and poly_notes.sql. The rows of poly_notes.sql go to the table `notes`. poly_both.sql is a view.
+-- poly_markets.sql, match.sql and poly_notes.sql. The rows of poly_notes.sql go to the table `notes`. poly_both.sql is a view.
 -- Prove it: `node --test apps/lake/sql/poly_under.test.mjs`.
 --
 -- A frame of the socket is one event or a list of events: after a subscription Polymarket sends the books of all
@@ -19,6 +19,8 @@
 --     Trap: take only poly_book_full from these streams. Whatever else came in those seconds (changes, trades,
 --     best prices) is in `poly-00` too, so a count over all streams has it twice: `WHERE stream NOT LIKE 'poly-whole-%'`.
 --   `poly-events`: one event of the list of events on each line, with the markets that are followed.
+--   `poly-match`: the match list, one row of it on each line (match.sql). The loader reads it before the other streams:
+--     what is kept shut of Polymarket hangs on it (apps/lake/seal.go).
 -- The recorder leaves `PONG` out. A `PONG` line would become a note of that name.
 
 -- Polymarket's time: milliseconds as text.
@@ -70,6 +72,10 @@ SELECT
         event_type = 'best_bid_ask', 'poly_quotes',
         event_type IN ('tick_size_change', 'new_market', 'market_resolved'), 'poly_life',
         -- The list of events: a page `{"events":[…],"next_cursor":…}`, or one event with its `markets`.
+        -- A row of the match list. Only the recorder writes this stream: what Polymarket says can never be one.
+        stream = 'poly-match' AND part = 0 AND arrayAll(f -> under_key(item, f) != '', ['condition_id', 'asset_id', 'kalshi_ticker', 'kind'])
+            AND arrayAll(f -> JSONType(item, f) = 'String', ['differs', 'why', 'checked_by'])
+            AND arrayAll(f -> JSONType(item, f) = 'Int64', ['from_ts', 'to_ts']), 'match',
         NOT JSONHas(item, 'event_type') AND ((JSONType(item, 'events') = 'Array' AND JSONLength(item, 'events') > 0)
             OR JSONType(item, 'markets') = 'Array'), 'poly_markets',
         'notes') AS known_table

@@ -1,4 +1,9 @@
-import { assignSet, readBotControl, writeBotStatus } from "@ktrader/db"
+import {
+  assignSet,
+  changeBotControl,
+  readBotControl,
+  writeBotStatus,
+} from "@ktrader/db"
 import { defaultPlan } from "@ktrader/core"
 import { DOLLAR, MOST_CASH, MOST_QTY } from "@ktrader/core/units"
 import { beforeEach, expect, it } from "vitest"
@@ -200,3 +205,30 @@ it("shows every strategy of a set, and where each one trades, before a start", a
     ])
   )
 })
+
+it.each([
+  ["bot_set_limits", { limits: { maxOpenOrders: 3 } }],
+  ["bot_set_money", { sizing: { kind: "kelly", fraction: 0.25 } }],
+])(
+  "%s is refused when somebody else changes the settings after it read them",
+  async (name, input) => {
+    const { store } = tools
+    const { compareAndSwap } = store
+    let isBetween = false
+    // The command is written down after the settings were read and before they are replaced.
+    store.compareAndSwap = async (document, body, expected) => {
+      if (document.includes("/command-record/") && !isBetween) {
+        isBetween = true
+        await changeBotControl(store, PAPER, NOW + 1, ({ limits }) => ({
+          limits: { ...limits, maxOrdersPerMinute: 7 },
+        }))
+      }
+      return compareAndSwap(document, body, expected)
+    }
+    expect(await refused(name, input)).toMatch(/have changed since/)
+    expect(isBetween).toBe(true)
+    const { control } = await readBotControl(store, PAPER)
+    expect(control.limits.maxOrdersPerMinute).toBe(7)
+    expect(control.limits.maxOpenOrders).not.toBe(3)
+  }
+)

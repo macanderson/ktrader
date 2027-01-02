@@ -56,6 +56,10 @@ key) into `/etc/ktrader/ca/`, and name it in the address:
 DATABASE_URL=postgres://<user>:<password>@<host name>:5432/ktrader?sslmode=verify-full&sslrootcert=/etc/ktrader/ca/ca.pem
 ```
 
+In `DATABASE_URL` the user is `ktrader_runtime`, the login of the app, which cannot make or
+change a table. The migrations of an update need the owner of the tables: `DATABASE_OWNER_URL`,
+the same address with `ktrader_migrator` (`packages/db/scripts/README.md`).
+
 The certificate has to name the host as the address does. Another name, or another authority, is
 refused before the password is sent: `packages/db/src/tls.test.ts`.
 
@@ -105,7 +109,14 @@ itself: its commit stands in `/etc/ktrader/web.refused`, and the next commit is 
 `systemctl disable --now ktrader-web-follow.timer`, on both servers. A later `ktrader-web update` leaves it off,
 `ktrader-web.sh setup` by hand switches it on again.
 
-Vercel builds the pages as soon as the merge is there, so they are some minutes ahead of the backend.
+Each image takes 1.5 GB of the disk, and an update takes the earlier ones away before it fetches the next (`tidy`). The
+log saying "no space left on device" means that something else fills it: `docker system df` and `du -xh --max-depth=2 /var`.
+
+Vercel builds the pages as soon as the merge is there, so they are some minutes ahead of the backend, and one machine
+of the backend is ahead of the other. A page that a machine does not have yet is a 404 there, and `apps/web/server/pages/ask.ts`
+asks again to reach the other one. When none has it, the page says that it is newer than the server. A log line
+"runs an older version" that goes on for more than an hour means that a machine is stuck: its health check still
+passes, because the older version answers.
 
 ## Move the jobs
 
@@ -140,7 +151,7 @@ With `BACKEND_URL` a build of the same app is a frontend: it serves the pages an
 - The lock is checked here first and at the backend again. A request with an `authorization` header
   passes the first check only on the addresses for programs and monitors, because the token is
   known to the backend alone: `apps/web/proxy.test.ts` asks every address of the app.
-- When the backend does not answer, each page says so and the menu stays.
+- When the backend does not answer, or does not have the page yet, each page says so and the menu stays.
 
 | Setting                  | Value                                                                                       |
 | ------------------------ | ------------------------------------------------------------------------------------------- |

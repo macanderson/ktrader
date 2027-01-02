@@ -20,7 +20,7 @@ const often = sharedLimiter({
 // Kept between requests: it remembers how much may be asked.
 const rest = new KalshiRest()
 
-/** All bots in a few numbers, a `BotsSummary`, for the widgets of `apps/widget`. */
+/** The bots with real money and the main paper bot in a few numbers, a `BotsSummary`, for the widgets of `apps/widget`. */
 export const GET = route(
   { feature: "practice_bot", widgets: true, limit: { by: often } },
   async ({ viewer }) => readBotsSummary(await botTools("paper", viewer), rest)

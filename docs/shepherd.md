@@ -107,7 +107,8 @@ once a day does not: the rules below say what holds for it (`day-sign.ts`). The 
 has to be. Nobody sets a threshold in cents, counts or seconds.
 
 Three rows of the table have code: "Results", "Our odds", and of "Chances" the gap. The price afterwards, the
-number of signals a day, "Orders" and "Inputs" have none yet.
+number of signals a day, "Orders" and "Inputs" have none yet: they ring for nothing. `bot_review` tells the first
+three for some days, with their margins ("A look at some days" in `docs/bot.md`).
 
 | Sign                 | Stream, one value a round or a day                                                   | Evidence                          | What it shows, and how soon                                                                                                                                                                         |
 | -------------------- | ------------------------------------------------------------------------------------ | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -381,7 +382,7 @@ A wake has three parts:
    propose, the watch, the candidates, the health of every job, the newest changes by agents, the coding
    sessions and its own last reports.
 2. **The work** (`turn.ts`). The model gets its instructions, why it woke, the brief, and every capability as a
-   tool but `chart_draw`, because nobody looks on. It decides by itself and changes at once what has to change:
+   tool but `chart_draw`, because nobody looks on, and `web_search`, `web_read` and the five for GitHub issues, which stay with the chat. It decides by itself and changes at once what has to change:
    another strategy, a setting, a start, a stop, one more bot, the shares of the capital. It makes the paper bot
    of each strategy version that has none ("Many bots" in `docs/bot.md`). It looks for the next
    edge the same way: a backtest, then a candidate (section 3).

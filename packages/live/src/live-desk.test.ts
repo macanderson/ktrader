@@ -123,6 +123,10 @@ function setup(startTs: number, live: readonly string[] = []) {
                   one.asked = markets
                 },
                 status: () => one.status,
+                book: (ticker) => ({
+                  ...{ ticker, ts: Date.now() },
+                  ...{ bids: [], asks: [] },
+                }),
                 stop: () => undefined,
               }
             }
@@ -362,6 +366,15 @@ describe("the one stream", SLOW, () => {
 })
 
 describe("what a rule sees", SLOW, () => {
+  it("has the whole book of a contract from the feed of its own series alone", async () => {
+    const { desk } = setup(NOON + 5 * MINUTE, ["KXETH15M"])
+    desk.follow(["KXETH15M"])
+    await pass(2 * SECOND)
+    expect(desk.book(ETHER[0] ?? "")).toMatchObject({ ticker: ETHER[0] })
+    expect(desk.book(BITCOIN[0] ?? "")).toBeNull()
+    expect(desk.book("KXNOBODY-1")).toBeNull()
+  })
+
   it("asks the engine of the contract's own series", async () => {
     const { desk, opened } = setup(NOON + 5 * MINUTE, ["KXBTC15M", "KXETH15M"])
     desk.follow(["KXETH15M"])

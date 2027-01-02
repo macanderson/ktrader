@@ -213,3 +213,43 @@ it("takes the first word of the exchange, whichever way it comes", async () => {
   await gateway.place(request)
   expect(told).toMatchObject([{ sentTs: 100, answeredTs: 140 }])
 })
+
+it("knows when the look began and when the exchange took the order in, by the exchange's own word", async () => {
+  const { clock, told, times } = timing()
+  const listeners: ((order: Order) => void)[] = []
+  let exchangeTs: number | null = null
+  const gateway: Parameters<OrderTimes["follow"]>[0] = {
+    place: (asked) => {
+      clock.now = 130
+      // The stream tells of the order before the answer with its time is here.
+      for (const hear of listeners)
+        hear({ ...asked, status: "filled" } as Order)
+      expect(lineTimes(times.momentsOf(asked.clientId))).toEqual({
+        ...{ lookTs: 90, sentTs: 100, answeredTs: 130 },
+      })
+      exchangeTs = 115
+      return Promise.resolve({ ...asked, status: "filled" } as Order)
+    },
+    exchangeTsOf: () => exchangeTs,
+    onOrder: (hear) => {
+      listeners.push(hear)
+      return () => undefined
+    },
+    onFill: () => () => undefined,
+  }
+  times.follow(gateway)
+  // A rule without odds names no index reading.
+  times.decided("r-A-1", "BTC", null, 90)
+  await gateway.place(request)
+  expect(lineTimes(times.momentsOf("r-A-1"))).toEqual({
+    ...{ lookTs: 90, sentTs: 100, exchangeTs: 115, answeredTs: 130 },
+  })
+  expect(told).toMatchObject([{ lookTs: 90, exchangeTs: 115 }])
+  // The log takes no time that is none.
+  for (const wrong of [-4_000_000, 1e300, NaN]) {
+    exchangeTs = wrong
+    expect(lineTimes(times.momentsOf("r-A-1"))).toEqual({
+      ...{ lookTs: 90, sentTs: 100, answeredTs: 130 },
+    })
+  }
+})

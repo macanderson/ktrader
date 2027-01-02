@@ -220,6 +220,7 @@ describe("the minute job", () => {
         clock: systemClock,
         deadline: now + 5 * MINUTE,
         openHub: market.openHub,
+        watchExchanges: market.watchExchanges,
         rest: market.rest,
         load: () => Promise.resolve([]),
         // Nothing of the morning yet.

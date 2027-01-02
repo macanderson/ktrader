@@ -1,9 +1,13 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
+import { importRule } from "./import-rule.js"
+
 /**
- * Who may import whom: the import tables of docs/architecture.md and docs/platform.md
- * as lint rules. `boundaries.test.js` keeps the documents and this list the same.
+ * Who may import whom. This file is the one source of it: the lint of each workspace reads it,
+ * `repository.test.js` checks every file and every package.json of the repository against it,
+ * and `boundaries.test.js` keeps the import tables of docs/architecture.md and
+ * docs/platform.md the same as it. The rule that reads it is in `import-rule.js`.
  *
  * Every shared config includes `boundaries()`. It finds its row by the name in the
  * package.json of the folder that ESLint runs in.
@@ -73,10 +77,33 @@ export const APPS = [
 ]
 
 /** The settings of the tools, which every workspace shares. */
-const TOOLS = ["eslint-config", "typescript-config"]
+export const TOOLS = ["eslint-config", "typescript-config"]
 
-/** The only app that may place an order. */
-const MAY_ORDER = "bot"
+/**
+ * Modules that only apps/bot may import, with everything below them. In the package that
+ * holds one, only its own tests may.
+ */
+export const BOT_ONLY = [
+  { workspace: "kalshi", module: "gateway", why: "It places real orders." },
+  {
+    workspace: "vault",
+    module: "open",
+    why: "It reads customers' Kalshi keys.",
+  },
+]
+
+/**
+ * The files that may import a module whose name is known only when they run: the loader for
+ * packages of contract types, and the check of the migrations, which reads its sample rows
+ * as an older commit has them.
+ */
+export const LOADERS = [
+  { workspace: "contracts", file: "src/load.ts" },
+  { workspace: "db", file: "scripts/upgrade-check.ts" },
+]
+
+/** The scope of the private packages. They are named in a setting, never in the code. */
+export const PRIVATE_SCOPE = "@macanderson/"
 
 /** A workspace that is nothing but tests. */
 const ONLY_TESTS = ["platform-tests"]
@@ -95,12 +122,16 @@ const TESTS = [
 /**
  * What breaks the rules today, file by file. `lane` is the lane of the repair plan
  * that removes it. Do not add to this list. `boundaries.test.js` fails when a line
- * is no longer needed, so it can only get shorter.
+ * is no longer needed, so it can only get shorter. A package.json may name an app only
+ * while a line here imports from it (`repository.test.js`).
  *
  * @type {readonly { workspace: string, file: string, imports: readonly string[], lane: string }[]}
  */
 export const EXCEPTIONS = [
-  // The web app runs the recorder's shifts. The shared part becomes a package.
+  // The web app and the recorder: the web app's jobs `record` and `pack` (apps/web/jobs.json) run
+  // the recorder's shifts in its own process, so these files need its code. They are not a row of
+  // MAY_IMPORT, because no other file of the web app may. They go with the two jobs
+  // (docs/recorder-on-aws.md), and with them "recorder" in apps/web/package.json.
   {
     workspace: "web",
     file: "app/api/cron/pack/route.ts",
@@ -161,6 +192,12 @@ export const EXCEPTIONS = [
     imports: ["../../e2e/journal-lab-samples"],
     lane: "2C",
   },
+  {
+    workspace: "web",
+    file: "app/reports/tools.ts",
+    imports: ["../../e2e/reports-samples"],
+    lane: "2C",
+  },
   // The gallery and the practice mode run on the samples of the engine's tests.
   {
     workspace: "web",
@@ -193,75 +230,16 @@ export const EXCEPTIONS = [
   },
 ]
 
-/** @param {readonly string[]} texts */
-const oneOf = (texts) =>
-  `(?:${texts.map((text) => text.replaceAll(".", "\\.")).join("|")})`
-
-/**
- * What a file of this workspace may not import, each as a pattern and the reason.
- *
- * @param {string} workspace
- * @param {{ isTest: boolean, except?: readonly string[] }} file
- * @returns {{ regex: string, message: string }[]}
- */
-function forbidden(workspace, { isTest, except = [] }) {
-  const row = MAY_IMPORT[workspace]
-  const patterns = [
-    {
-      regex: `@ktrader/(?!${oneOf([workspace, ...(row ?? []), ...TOOLS])}(?:/|$))`,
-      message: row
-        ? `${workspace} may import ${row.join(", ") || "nothing"}. The list is in packages/eslint-config/boundaries.js.`
-        : `${workspace} has no row in packages/eslint-config/boundaries.js. Say there what it may import.`,
-    },
-    {
-      regex: `${oneOf(APPS)}(?:/|$)`,
-      message:
-        "Nobody imports an app. What two of them need belongs in a package.",
-    },
-    {
-      regex:
-        "(?:\\.\\./)+(?:(?:apps|packages)/|[\\w-]+/src/|web/(?:app|components|e2e|lib|worker)/)",
-      message:
-        "This path leaves the workspace. Import the other package by its name.",
-    },
-  ]
-  if (workspace !== MAY_ORDER)
-    patterns.push({
-      regex: "@ktrader/kalshi/gateway(?:[/.]|$)",
-      message: "Only apps/bot may place an order.",
-    })
-  if (!isTest)
-    patterns.push({
-      regex: "(?:.*/)?(?:testing|e2e)(?:[/.]|$)",
-      message: "Only a test may import the helpers of the tests.",
-    })
-  const but = except.length > 0 ? `(?!${oneOf(except)}$)` : ""
-  return patterns.map(({ regex, message }) => ({
-    regex: `^${but}${regex}`,
-    message,
-  }))
-}
-
-/**
- * The same for `import("...")`, which `no-restricted-imports` does not look at.
- *
- * @param {string} workspace
- * @param {{ isTest: boolean, except?: readonly string[] }} file
- */
-const forbiddenLater = (workspace, file) =>
-  forbidden(workspace, file).map(({ regex, message }) => ({
-    // A selector cannot hold a slash inside its pattern.
-    selector: `ImportExpression[source.value=/${regex.replaceAll("/", "\\x2F")}/]`,
-    message,
-  }))
-
 /**
  * A number of contracts can be a part of one, and as a float 0.29 x 100 is a hair less
  * than 29. So `contracts * CONTRACT` loses a hundredth in every comparison and every
  * `Math.floor`. This finds each such product by the name of its other side. One that goes
  * straight into `Math.round` is right: `qtyFromContracts` does just that.
+ *
+ * No import rule. It is here because every shared config includes this file. ESLint takes
+ * the last value of a rule and does not join two, so `library.js` has to repeat this one.
  */
-const PARTS = {
+export const PARTS = {
   selector: [
     ["left", "right"],
     ["right", "left"],
@@ -279,16 +257,18 @@ const PARTS = {
     "Use qtyFromContracts(contracts) from @ktrader/core/units: 0.29 * CONTRACT is a hair less than 29.",
 }
 
-/**
- * Everything that `no-restricted-syntax` forbids in a file.
- *
- * @param {string} workspace
- * @param {{ isTest: boolean, except?: readonly string[] }} file
- */
-const forbiddenSyntax = (workspace, file) => [
-  ...forbiddenLater(workspace, file),
-  ...(file.isTest ? [] : [PARTS]),
-]
+const PLUGIN = {
+  rules: {
+    boundaries: importRule({
+      mayImport: MAY_IMPORT,
+      apps: APPS,
+      tools: TOOLS,
+      botOnly: BOT_ONLY,
+      loaders: LOADERS,
+      privateScope: PRIVATE_SCOPE,
+    }),
+  },
+}
 
 /**
  * @param {string} workspace
@@ -296,8 +276,9 @@ const forbiddenSyntax = (workspace, file) => [
  * @returns {import("eslint").Linter.RulesRecord}
  */
 const rulesFor = (workspace, file) => ({
-  "no-restricted-imports": ["error", { patterns: forbidden(workspace, file) }],
-  "no-restricted-syntax": ["error", ...forbiddenSyntax(workspace, file)],
+  "ktrader/boundaries": ["error", { workspace, ...file }],
+  // A test writes its numbers out.
+  "no-restricted-syntax": file.isTest ? "off" : ["error", PARTS],
 })
 
 /** The name of the workspace that ESLint runs in, without "@ktrader/". */
@@ -310,13 +291,6 @@ function here() {
 }
 
 /**
- * For a config that sets `no-restricted-syntax` itself. ESLint takes the last value
- * of a rule and does not join two, so that config has to repeat this part.
- */
-export const importsLater = (workspace = here()) =>
-  forbiddenSyntax(workspace, { isTest: false })
-
-/**
  * The import rules of one workspace.
  *
  * @returns {import("eslint").Linter.Config[]}
@@ -324,6 +298,7 @@ export const importsLater = (workspace = here()) =>
 export function boundaries(workspace = here()) {
   const isTest = ONLY_TESTS.includes(workspace)
   return [
+    { plugins: { ktrader: PLUGIN } },
     {
       files: ["**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}"],
       rules: rulesFor(workspace, { isTest }),

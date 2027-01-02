@@ -5,14 +5,17 @@ newest months on the fast disk of one ClickHouse server. This page is for whoeve
 
 | Folder       | Holds                                                                             |
 | ------------ | --------------------------------------------------------------------------------- |
-| `sql/`       | Raw lines of the tape into rows: one `SELECT` a table, and what each column holds |
+| `sql/`       | Raw lines into rows, of every recorder: one `SELECT` a table, what a column holds |
 | `reference/` | Kalshi's series, events and markets over REST, and their tables `ref_*`           |
 | `past/`      | Kalshi's trades and candles from before the tape                                  |
 | `door/`      | The three logins, and which rows each may read                                    |
 | `ask/`       | `lake ask`: a question from a cloud session to the server. How a row is sealed    |
 | `testdata/`  | Made-up frames of every kind. No real data lies in this repository                |
 
-The server, its bucket and its alarms: `terraform/live/lake/README.md`.
+The server, its bucket and its alarms: `terraform/live/lake/README.md`. One command switches it on and checks it:
+"Switch it on" there. The loader is the Go program of this folder: `main.go` maps its files, and `sources.go` says
+where raw files lie, which tables they fill by which SQL, and what of each table is kept shut. A new source is one
+more entry there and its SQL in `sql/`.
 
 ## Ask
 
@@ -53,6 +56,8 @@ apps/lake/ask/lake ask "SELECT count() FROM lake.loaded" --purpose "issue 251: h
     lake has: never ask `trades` without one on `ticker` or `ts_ms`.
   - `trades_heard` has every recorder's row, with its `node`: for the newest row, and for whole days or
     weeks of all markets. Count each trade once with `GROUP BY ticker, trade_id, ts_ms`, as question 3.
+  - Trades from before the tape came over REST (`node = 'rest'`): their `recv_ns` is when they were fetched,
+    and says nothing of when they happened.
   - A trade without a `trade_id` cannot be joined: both views have every node's row of it, and the questions
     below leave it out.
 
@@ -65,10 +70,31 @@ apps/lake/ask/lake ask "SELECT count() FROM lake.loaded" --purpose "issue 251: h
   | One hour of all markets          | 1.4 s, 0.3 GB    |                        |
   | 4 and 5, one market of 300 × 150 | 0.1 s, 12 MB     |                        |
 
+- **Polymarket: what is not there is not missing.** A market of Polymarket is kept shut as the Kalshi market
+  is whose twin it is (`match`), and also while `match` names no twin of it, because nobody can tell then. So
+  `poly_*` shows fewer markets than were recorded, and a market appears when its twin is known (`twins.go`).
 - Prices are YES prices in dollars and sizes are contracts, both as exact decimals. A series is the
   part of a ticker before its first `-`.
 - A `ref_*` table has one row for each time an answer of Kalshi named the object: take the newest with
   `argMax(<column>, recv_ns)`, and never count versions with `count()` (`reference/README.md`).
+
+## How the Parquet is written
+
+One file for each raw file and table, sorted by ticker and time, zstd level 9, no bloom filters (`loaderSettings` in
+`pass.go`). Files from before 2 January 2027 have level 3 and bloom filters: the same rows, so nothing converts them
+again. Tried on files of 1 January 2027, in bytes, with one processor:
+
+| Table                          | Level 3, bloom filters | Level 3    | Level 9    | Level 19         |
+| ------------------------------ | ---------------------- | ---------- | ---------- | ---------------- |
+| `book_changes`, five minutes   | 5,360,907              | 3,891,995  | 3,692,738  | 3,394,644, 1.7 s |
+| `quotes`, five minutes         | 16,580,397             | 12,754,187 | 11,929,674 | 11,087,257, 10 s |
+| `under_orders`, five minutes   | 2,841,362              | 2,084,664  | 2,021,717  |                  |
+| `book_changes`, an hour in one | 60,749,478             | 38,301,118 | 36,373,756 | 32,827,565       |
+| The same hour in twelve files  | 70,730,265             |            |            |                  |
+
+A bloom filter says that a file lacks a market. The dictionary of the sorted column says so too: for a market that is
+not in a file, ClickHouse read 180 KB without the filter and 135 KB with it, in three requests either way. Level 19 takes
+eight times the processor time for 8 percent, and the loader would fall behind on a busy evening.
 
 ## Ten questions
 
@@ -91,6 +117,7 @@ SELECT
     fromUnixTimestamp64Nano(max(recv_ns), 'UTC') AS newest,
     dateDiff('minute', newest, now('UTC')) AS minutes_old
 FROM lake.trades_heard
+WHERE node != 'rest'
 ```
 
 ### 3. What traded most on a day?

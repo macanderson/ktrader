@@ -27,6 +27,7 @@ import { planOfWanted } from "./bot-sets"
 import { botWords, detail, money, plan, planDetails } from "./change-words"
 import { plainListChanges } from "./given-commands"
 import {
+  agentOf,
   type ChangeContext,
   type Changes,
   no,
@@ -102,7 +103,9 @@ export const botListReaders: Pick<
   },
 
   async bots_summary(_, { tools }) {
-    const answer = await readBotsSummary(await tools.bot("paper"), tools.rest)
+    const answer = await readBotsSummary(await tools.bot("paper"), tools.rest, {
+      everyPaperBot: true,
+    })
     return answer.ok ? yes(plainSummary(answer.value)) : answer
   },
 
@@ -146,7 +149,7 @@ async function creationOf(
   const { subaccount } = input
   const old = ownerOfBot(tools.viewer, { id: side, side })
   const status = await readBotStatus(tools.store, old)
-  const wanted = await planOfWanted(strategies, null, status, tools)
+  const wanted = await planOfWanted(strategies, null, side, status, tools)
   if (!wanted.ok) return wanted
   const { legs } = wanted.value
   return yes({
@@ -158,11 +161,15 @@ async function creationOf(
 
 /** Sends a change of the list, and says what came of it. */
 async function change(
-  { tools, via }: ChangeContext,
+  context: ChangeContext,
   asked: BotListChange,
   done: string
 ): Promise<Answer<string>> {
-  const answer = await changeBots(await tools.bot("paper"), asked, via)
+  const answer = await changeBots(
+    await context.tools.bot("paper"),
+    asked,
+    agentOf(context)
+  )
   if (!answer.ok) return answer
   const { bot, problem } = answer.value
   if (problem !== null) return yes(problem)

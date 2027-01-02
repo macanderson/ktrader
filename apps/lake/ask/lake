@@ -73,9 +73,10 @@ shopt -u nocasematch
 [[ -z $parquet ]] || format=Parquet
 format=${format:-TSVWithNames}
 
-encode() { printf %s "$1" | base64 --wrap 0; }
+# The owner's Mac runs this file too: bash 3.2, and no long options of GNU's programs.
+encode() { printf %s "$1" | base64 | tr -d '\n'; }
 request=1.$(encode "$sql").$(encode "$purpose").$(encode "$format").$(encode "$database")
-for pair in "${parameters[@]}"; do request+=.$(encode "$pair"); done
+for pair in ${parameters[@]+"${parameters[@]}"}; do request+=.$(encode "$pair"); done
 # Session Manager takes 64 KiB a value at most.
 ((${#request} <= 60000)) || wrong "The question is too long to send: ${#request} characters packed, and 60,000 go through."
 
@@ -106,12 +107,14 @@ else
     exit 2
   }
   # The plugin ends a session when its input ends, so it gets one that stays open and says nothing.
-  exec {hold}< <(exec sleep 2147483647)
+  mkfifo "$work/hold"
+  sleep 2147483647 >"$work/hold" &
   holder=$!
+  exec 9<"$work/hold"
   # One document for each login, and the role may start one of them: terraform/live/lake/ask.tf.
   for login in author judge; do
     if aws ssm start-session --region "$region" --target "$machine" --document-name "ktrader-lake-ask-$login" \
-      --parameters "{\"request\":[\"$request\"]}" <&"$hold" >"$work/session" 2>"$work/problem"; then
+      --parameters "{\"request\":[\"$request\"]}" <&9 >"$work/session" 2>"$work/problem"; then
       break
     fi
     grep --quiet AccessDenied "$work/problem" || break

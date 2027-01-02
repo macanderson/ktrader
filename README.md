@@ -91,7 +91,7 @@ would add. Put them in `apps/web/.env.local`, which Git ignores:
 KALSHI_API_KEY_ID=
 KALSHI_PRIVATE_KEY=
 
-# The permanent journal, saved rules and bot history. Tables are made on first use.
+# The permanent journal, saved rules and bot history: Postgres 16 or later. Make its tables first, see below.
 DATABASE_URL=
 
 # Lets you call the scheduled jobs under /api/cron.
@@ -101,8 +101,12 @@ CRON_SECRET=
 OWNER_ACCESS_KEY=
 ```
 
+- **Database:** the app never makes or changes a table. Do that before you start
+  it, and again after a pull that brings a migration, with a login that owns the
+  database and may make roles:
+  `DATABASE_OWNER_URL=<connection string> pnpm --filter bot exec tsx ../../packages/db/scripts/migrate.ts`
 - **Private key:** put it on one line, with `\n` for each line break.
-- **Files:** without a Blob store, development keeps its files in
+- **Files:** without a bucket or a Blob store, development keeps its files in
   `data/documents/`. Git ignores that folder too.
 - **Production build on your machine:** set `OWNER_ACCESS_KEY`, or start it with
   `OWNER_LOCK=off`.
@@ -229,8 +233,10 @@ up most:
 | [Platform](docs/platform.md)         | The design for many customers                         |
 | [Bot](docs/bot.md)                   | Settings, limits, commands and what the tests prove   |
 | [Agent](docs/agent.md)               | The in-app agent, MCP, the command line and its rules |
+| [Reports](docs/reports.md)           | The statement of the account at Kalshi, and its PDF   |
 | [Scheduled jobs](docs/jobs.md)       | The scheduled jobs and when they run                  |
 | [Running it](docs/operations.md)     | What watches what, and what to do when it fails       |
+| [After a loss](docs/restore.md)      | How the database and the documents come back          |
 | [Recorder](apps/recorder/README.md)  | What is recorded, and how to run it                   |
 | [Decisions](docs/adr/README.md)      | What was decided, why, and what was turned down       |
 | [Brand](docs/brand/README.md)        | Logo, colors, voice and templates                     |

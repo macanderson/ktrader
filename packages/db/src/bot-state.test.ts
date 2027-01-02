@@ -397,6 +397,28 @@ describe("the bot's saved state", () => {
     }
   })
 
+  it("keeps what a rule with a pace of its own remembers, and does without it for every other rule", async () => {
+    const paced = { ...NEW_RULE_STATE, lineTurn: NOW, recent: [NOW, NOW + 1] }
+    for (const state of [paced, NEW_RULE_STATE]) {
+      const rules = { [TICKER]: state }
+      await write({ ...busy(), lease, rules })
+      const { saved, problem } = await readBotState(store, owner)
+      expect(problem).toBeNull()
+      expect(saved?.rules).toEqual(rules)
+    }
+    for (const wrong of [
+      { recent: "many" },
+      { recent: [-1] },
+      { lineTurn: "x" },
+    ]) {
+      await write({
+        ...{ ...busy(), lease },
+        rules: { [TICKER]: { ...paced, ...wrong } },
+      })
+      expect((await readBotState(store, owner)).saved).toBeNull()
+    }
+  })
+
   it("comes back without the kept fills when an older bot saved it, and is refused when they are damaged", async () => {
     const good: BotSaved = { ...busy(), lease }
     const { trades, ...older } = good.account

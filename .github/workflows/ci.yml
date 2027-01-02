@@ -111,7 +111,11 @@ jobs:
         if: github.event_name == 'pull_request'
         run: |
           git diff --name-only --diff-filter=d -z HEAD^1 HEAD > changed.txt
-          xargs -0 -r pnpm exec prettier --check --ignore-unknown < changed.txt
+          xargs -0 -r pnpm exec prettier --check --ignore-unknown < changed.txt && exit 0
+          # The check names a file alone. Print the change that it asks for: `git apply` takes it.
+          xargs -0 -r pnpm exec prettier --write --log-level error --ignore-unknown < changed.txt
+          git --no-pager diff
+          exit 1
       - run: pnpm exec turbo run build --ui=stream
 
   research:
@@ -127,19 +131,65 @@ jobs:
           uv run -q --no-project --python 3.13 --with httpx==0.29.0 --with pandas==3.1.2 --with pyarrow==27.0.0 \
             --with scipy==1.18.1 --with numpy==2.6.0 --with pytest==9.2.0 pytest research
 
+  migrations:
+    # Every other test of the database runs on PGlite, which has one session. This one runs on
+    # a real Postgres of the version of production: packages/db/scripts/upgrade-check.ts. The
+    # job always runs, because the check below needs its result, but does nothing when a
+    # change leaves the database alone.
+    name: Migrations on a real Postgres
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        # To renew the hash: docker buildx imagetools inspect postgres:18
+        image: postgres:18@sha256:6ffe8a1f493d046f17c6ba72238347d9b9c63bf90d1dd385ecee394942eaf8bc
+        env:
+          POSTGRES_PASSWORD: made-up
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --health-cmd "pg_isready --host 127.0.0.1 --username postgres"
+          --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # HEAD^1 is main without this change: the base of a pull request's merge, or
+          # the commit before on main.
+          fetch-depth: 2
+      - name: Does this change the database?
+        id: db
+        run: |
+          changed=$(git diff --name-only HEAD^1 HEAD -- packages/db .github/workflows/ci.yml)
+          echo "changed=${changed:+yes}" >> "$GITHUB_OUTPUT"
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.db.outputs.changed == 'yes'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.db.outputs.changed == 'yes'
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter "@ktrader/db..."
+        if: steps.db.outputs.changed == 'yes'
+      - name: The database of the commit before takes the new migrations
+        if: steps.db.outputs.changed == 'yes'
+        run: >-
+          pnpm --filter @ktrader/db exec tsx scripts/upgrade-check.ts
+          HEAD^1 postgres://postgres:made-up@127.0.0.1:5432/postgres
+
   check:
-    # One name for the parts, the build and the research tests, so that main can require it however many parts there are.
+    # One name for the parts, the build, the research tests and the migrations, so that main can require it however many parts there are.
     name: Lint, type-check, test, build
-    needs: [part, build, research]
+    needs: [part, build, research, migrations]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - run: test "$PARTS $BUILD $RESEARCH" = "success success success"
+      - run: test "$PARTS $BUILD $RESEARCH $MIGRATIONS" = "success success success success"
         env:
           PARTS: ${{ needs.part.result }}
           BUILD: ${{ needs.build.result }}
           RESEARCH: ${{ needs.research.result }}
+          MIGRATIONS: ${{ needs.migrations.result }}
 
   browser:
     # The production build in a real browser. Each part builds and starts its own
@@ -180,6 +230,14 @@ jobs:
       # One test at a time. Four servers run next to the browser, and the tests that look
       # for a jump in the layout need a machine that is not busy with a second browser.
       - run: pnpm --filter web exec playwright test --forbid-only --workers=1 --shard=${{ matrix.part }}/4
+      # What the Lab looks like, in light and dark, for whoever reviews a change. All of it is made-up data.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success()
+        with:
+          name: lab-pictures-${{ matrix.part }}
+          path: apps/web/test-results/screens/*/lab-*.png
+          retention-days: 7
+          if-no-files-found: ignore
       # What the browser did in a test that failed. All of it is made-up data.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
@@ -352,16 +410,28 @@ jobs:
         run: |
           tf() { docker run --rm -v "$PWD:/repo:ro" -v "$PWD/terraform:/repo/terraform" -w "/repo/terraform/$1" hashicorp/terraform:1.17.2 "${@:2}"; }
           tf . fmt -check -recursive -diff
-          for root in live/platform live/stella live/data live/market live/backend live/frontend live/lake; do
+          for root in live/platform live/stella live/data live/market live/backend live/frontend live/lake live/studies live/cost; do
             tf "$root" init -backend=false -input=false -lockfile=readonly
             tf "$root" validate
             tf "$root" test
           done
-      - run: shellcheck terraform/run.sh terraform/live/platform/*.sh apps/stella/deploy/*.sh terraform/live/data/server/*.sh terraform/live/lake/server/*.sh terraform/live/lake/tests/*.sh apps/lake/door/*.sh apps/lake/ask/answer.sh apps/lake/ask/lake .github/checks/tape-*.sh
+      - run: shellcheck terraform/run.sh terraform/live/platform/*.sh apps/stella/deploy/*.sh terraform/live/data/server/*.sh terraform/live/data/tests/*.sh terraform/live/cost/*.sh terraform/live/lake/*.sh terraform/live/lake/server/*.sh terraform/live/lake/tests/*.sh terraform/live/studies/machine/*.sh apps/lake/door/*.sh apps/lake/ask/*.sh apps/lake/ask/lake .github/checks/tape-*.sh .github/checks/database-commit.sh
       - name: The owner hears of a recorder that stops
         run: bash .github/checks/tape-alarm.sh
       - name: The recorder of the coins that the machine builds knows its settings
         run: bash .github/checks/tape-coins-commit.sh
+
+  database-restore:
+    name: The database comes back from its backups
+    # The server in AWS has the same processor.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: A new server installs what is tried here
+        run: bash .github/checks/database-commit.sh
+      # Lost rows, a lost table, a lost machine and a lost disk, with the real Postgres and pgBackRest, no AWS.
+      - run: bash terraform/live/data/tests/restore.sh
 
   lake-server:
     name: The lake's server boots from an empty disk
@@ -392,7 +462,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      # The tests of apps/lake/reference/sql run in a real ClickHouse of this version.
+      # The tests of apps/lake/reference run in a real ClickHouse of this version.
       CLICKHOUSE_VERSION: 26.12.13.5
       CLICKHOUSE_SHA512: b2667c708fda384fe01ca5def8c2a8f42820dc09a2aa1d57ea968fe5baac2e149597bc03bb8bc6f1ee48a1f1a72b145f01aa15d91b3eafa83daa3b5703dd388b
     steps:
@@ -419,7 +489,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      # The tests of apps/lake/past/sql run in a real ClickHouse of this version.
+      # The tests of apps/lake/past run in a real ClickHouse of this version.
       CLICKHOUSE_VERSION: 26.12.13.5
       CLICKHOUSE_SHA512: b2667c708fda384fe01ca5def8c2a8f42820dc09a2aa1d57ea968fe5baac2e149597bc03bb8bc6f1ee48a1f1a72b145f01aa15d91b3eafa83daa3b5703dd388b
     steps:
@@ -465,11 +535,13 @@ jobs:
       - run: node --test "apps/lake/door/*.test.mjs"
       # The ten questions of apps/lake/README.md run here too, on made-up rows.
       - run: node --test "apps/lake/ask/*.test.mjs"
+      # The one command that switches the lake on, with a made-up aws and terraform.
+      - run: node --test "terraform/live/lake/tests/*.test.mjs"
 
   lake-loader:
     name: The lake's loader ends with the same rows wherever it is killed
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The same ClickHouse as the job "lake": clickhouse-version.txt names it.
@@ -490,7 +562,7 @@ jobs:
           test -z "$(gofmt -l .)" || { gofmt -d .; exit 1; }
           go mod verify
           go vet ./...
-          go test -race -timeout 20m ./...
+          go test -race -timeout 40m ./...
           CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -o /dev/null .
 
   bot-image:
@@ -591,6 +663,7 @@ jobs:
       - check
       - browser-tests
       - aws-templates
+      - database-restore
       - secrets
       - recorder-image
       - tape

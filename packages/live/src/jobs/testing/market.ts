@@ -7,7 +7,10 @@ import type { MinuteClose } from "@ktrader/core/pricing/volatility"
 import type { DocumentStore } from "@ktrader/db"
 import { memoryStore } from "@ktrader/db"
 import type { VenueQuote } from "@ktrader/feeds/exchanges/exchange"
-import type { WatchOptions } from "@ktrader/feeds/exchanges/watch"
+import type {
+  watchExchanges,
+  WatchOptions,
+} from "@ktrader/feeds/exchanges/watch"
 import { BITCOIN_15M } from "@ktrader/kalshi/coins"
 import type { UpDownSeries } from "@ktrader/kalshi/coins"
 import { vi } from "vitest"
@@ -25,7 +28,8 @@ const MINUTE = 60 * SECOND
 export interface FakeMarket {
   kalshi: FakeKalshi
   /** A hub of its own for every call, without a key and with both exchanges. */
-  openHub: () => Hub
+  openHub: (watch?: typeof watchExchanges) => Hub
+  watchExchanges: typeof watchExchanges
   /** Hubs that were started and not stopped. */
   hubsRunning(): number
   hubsStarted(): number
@@ -48,7 +52,7 @@ export function fakeMarket({
   const kalshi = fakeKalshi({ price })
   let [running, started] = [0, 0]
 
-  const watchExchanges = (watch: WatchOptions) => {
+  const quoteEverySecond = (watch: WatchOptions) => {
     const quote = (venue: string, middle: number): VenueQuote => ({
       venue,
       ts: Date.now(),
@@ -75,12 +79,13 @@ export function fakeMarket({
     kalshi,
     hubsRunning: () => running,
     hubsStarted: () => started,
-    openHub() {
+    watchExchanges: quoteEverySecond,
+    openHub(watch = quoteEverySecond) {
       const hub = createHub({
         rest: kalshi.rest,
         of,
         openFeed: null,
-        watchExchanges,
+        watchExchanges: watch,
       })
       return {
         ...hub,

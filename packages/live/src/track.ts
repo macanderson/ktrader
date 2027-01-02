@@ -20,7 +20,7 @@ import {
   shape,
 } from "@ktrader/db/check"
 
-import { type Caller, sealedFor } from "./jobs/seal"
+import { type Caller, sealedAfter } from "./jobs/seal"
 import { isDayTally } from "./strategies"
 
 export interface TrackMonth {
@@ -83,8 +83,8 @@ export async function trackMonths(
 }
 
 /** The first day (New York) with a sealed market. Behind every day when none is. */
-const sealedDay = (after: number | undefined): string =>
-  after === undefined ? "9999" : newYorkDay(after)
+const sealedDay = (after: number): string =>
+  after === Infinity ? "9999" : newYorkDay(after)
 
 /**
  * Every line that was written down, whole months at a time. A K Profit Score of an older way
@@ -99,7 +99,6 @@ export async function readTrack(
   deleted: readonly string[],
   caller: Caller
 ): Promise<TrackLine[]> {
-  const sealed = sealedFor(caller)
   const months = await trackMonths(store, viewer)
   const found = await Promise.all(
     months.map((month) => trackDocument(viewer, month).load(store))
@@ -111,7 +110,7 @@ export async function readTrack(
     )
     .filter(({ runs }) => !runs.some((run) => deleted.includes(run)))
     .map((line) =>
-      line.live.day >= sealedDay(sealed[line.series])
+      line.live.day >= sealedDay(sealedAfter(line.series, caller))
         ? { ...line, test: null, profit: null }
         : line
     )

@@ -156,6 +156,12 @@ import type {
   TradedLeg,
 } from "@ktrader/core/plan-legs"
 import type { Tails } from "@ktrader/core/pricing/fair-value"
+import { savedDecision } from "@ktrader/core/records/decision-log"
+import type {
+  DecisionMade,
+  SavedDecision,
+} from "@ktrader/core/records/decision-log"
+import type { EngineSpeed } from "@ktrader/core/records/engine-speed"
 import { numbersOf, onNight } from "@ktrader/core/pricing/nightly"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
 import { coinOf } from "@ktrader/core/pricing/volatility-coins"
@@ -164,6 +170,8 @@ import {
   latenessOf,
   speedReport,
 } from "@ktrader/core/records/speed"
+import { turnInput } from "@ktrader/core/records/study-log"
+import type { TurnNote } from "@ktrader/core/records/study-log"
 import {
   countLeg,
   countRun,
@@ -232,13 +240,14 @@ import {
   TURN_MS,
   bidOverTs,
   hasBidBought,
+  judgeTurn,
   sinceTurn,
   leavesAtLine,
   stepRule,
   withoutFuture,
 } from "@ktrader/core/sim/rule-engine"
 import type { RuleState } from "@ktrader/core/sim/rule-engine"
-import { turnsOf } from "@ktrader/core/sim/turn-reading"
+import { turnReading, turnsOf } from "@ktrader/core/sim/turn-reading"
 import {
   fillWords,
   heldOverWords,
@@ -248,6 +257,7 @@ import {
   withoutPrices,
 } from "@ktrader/core/sim/turn-words"
 import { bodyHash } from "@ktrader/core/strategy/catalog"
+import { paceProblem, planPaceProblem } from "@ktrader/core/strategy/pace-gate"
 import { ENGINE_VERSION } from "@ktrader/core/strategy/version"
 import type {
   BotHistory,
@@ -302,6 +312,7 @@ import { CashWatch } from "./cash"
 import { cashWords, exchangeName, NO_MOVES } from "./cash-lists"
 import type { OpenMove } from "./cash-lists"
 import { CashMoves } from "./cash-moves"
+import type { LookMeter } from "./change-meter"
 import { CLOCK_GAP_MS } from "./clock"
 import type { VenueSwitches } from "./config"
 import type { RunGain } from "./books"
@@ -342,6 +353,8 @@ import type { Level, Log, LogEvent } from "./log"
 import { reasonOf, sentence } from "./log"
 import { LogKeeper } from "./log-keeper"
 import { nightsProblem } from "./nights"
+import { isPaced, pacedView, triggerWords } from "./paced"
+import type { LiveSource } from "./paced"
 import { recordWith } from "./paper-record"
 import {
   booksOf,
@@ -359,6 +372,7 @@ import { lineTimes, timesTaken } from "./order-times"
 import type { OrderClock } from "./order-times"
 import { SentDates } from "./sent-dates"
 import { newChain, oldSignalsFolder, putSignalsAside } from "./signal-chain"
+import { quietly } from "./study-log"
 import { TurnTracer } from "./turn-trace"
 import type { ToldTurn } from "./turn-trace"
 
@@ -552,6 +566,14 @@ export interface TraderOptions {
   trace?: (line: TraceLine, runId: string | null) => void
   /** Hears once the state is saved what every turn is counted as, for the capture ledger. A turn that is taken again is told again. */
   turns?: (turn: RunTurn) => void
+  /** What the live feed has brought, for the rules with a pace of their own. Left out where nobody listens to it. */
+  live?: LiveSource
+  /** Measures how fast the bot follows the market: `change-meter.ts`. */
+  meter?: LookMeter & { report(now: number): EngineSpeed | null }
+  /** Hears once the state is saved what a rule with a pace saw when it sent or canceled an order. */
+  decisions?: (decision: SavedDecision) => void
+  /** Hears with it what every turn was decided by, and one look a minute of a rule without turns. For studies alone: `StudyLog`. */
+  study?: (note: TurnNote) => void
   timing?: Partial<TraderTiming>
 }
 
@@ -617,6 +639,13 @@ const OF_THE_BOT: ReadonlySet<News["kind"]> = new Set([
   "order",
   "saved history",
 ])
+
+/** A decision of one strategy about one market: what it saw, and what the rule remembered of the market before it. */
+interface Judged {
+  leg: TradedLeg
+  view: MarketView
+  before: RuleState
+}
 
 /** One look: the copy of the state it works on, and what it wants done once that copy is saved. */
 interface Look {
@@ -726,6 +755,16 @@ export const freshState = (
 const textOf = (saved: BotSaved): string =>
   JSON.stringify({ ...saved, lease: { ...saved.lease, leaseUntil: 0 } })
 
+/** A run with real money on a rule whose gate is closed, as after a version from before the gate comes back. It gets out of what it holds and opens nothing. */
+function paceWords({ mode, legs, rule }: TradedRun): string | null {
+  if (mode !== "live") return null
+  for (const one of legs ?? [{ rule }]) {
+    const problem = paceProblem(one.rule)
+    if (problem !== null) return problem
+  }
+  return null
+}
+
 /** The status as text, without the times that move on their own. They are written with the next sign of life. */
 const newsOf = (status: BotStatus & BotStatusDetails): string =>
   JSON.stringify({
@@ -737,6 +776,7 @@ const newsOf = (status: BotStatus & BotStatusDetails): string =>
     clockGapMs: Math.sign(status.clockGapMs ?? 0),
     pings: null,
     lateMessages: null,
+    engineSpeed: null,
   })
 
 /** Whether the cash is all that keeps an order from being sent. */
@@ -955,6 +995,8 @@ export class Trader {
   private usableAccounts: KalshiAccount[] | null = null
   /** Since when the books and the exchange hold something else on a market the bot follows. Null while they agree. */
   private apartSince: number | null = null
+  /** By strategy and market: the last minute that `keepSample` kept a look of. */
+  private readonly sampled = new Map<string, number>()
   /** By order that a turn sent: the rule's memory of its market before that turn, so that a refusal for lack of money gives the turn back. */
   private readonly tries = new Map<
     string,
@@ -1295,11 +1337,16 @@ export class Trader {
     this.decide(look)
     this.followMarkets(look)
     if (this.mayTrade(look)) {
+      this.options.meter?.begins()
       this.trade(look)
+      this.options.meter?.decided(look.sends.map(({ clientId }) => clientId))
       look.renews = ordersToRenew(look.draft.ledger, now).filter(({ order }) =>
         this.isDue(`renew:${order.clientId}`, now, AGAIN_MS)
       )
-    } else this.windDown(look)
+    } else {
+      this.options.meter?.skipped()
+      this.windDown(look)
+    }
     this.bringCash(look)
     this.countIdle(look)
     this.drawPoint(look)
@@ -2827,7 +2874,7 @@ export class Trader {
           `It cannot be found out what became of an order on ${doubt.ticker}.`
         )
       // The code under a run can change between two shifts. Then the run gets out of what it holds, and that is all.
-      const change = this.codeChange(run)
+      const change = this.codeChange(run) ?? paceWords(run)
       this.closingOnly = change ?? (loss === null ? null : DAY_PAUSE)
       if (this.closingOnly === wasClosingOnly) return
       if (this.closingOnly === null)
@@ -2856,7 +2903,7 @@ export class Trader {
     }
     if (!mayStart) return
     const { plan } = control
-    if (!plan || planProblem(plan) !== null) return
+    if (!plan || this.planTrouble() !== null) return
     // Before the place to trade is ready: it may be the old one that cannot be opened here.
     if (control.mode !== draft.mode) {
       this.changeMode(look)
@@ -3959,7 +4006,7 @@ export class Trader {
 
   /** The book of a market as the next order of this look finds it. Null when there is none. */
   private bookFor({ draft }: Look, view: MarketView): Book | null {
-    const book = this.books.get(view.spec.ticker) ?? null
+    const book = view.live?.book ?? this.books.get(view.spec.ticker) ?? null
     const left = book === null ? null : (this.venue?.left?.(book) ?? book)
     return bookLeft(view, left, openOrders(draft.ledger))
   }
@@ -3979,7 +4026,11 @@ export class Trader {
       const tally = tallyKey(run.mode, rule, leg.id ?? undefined)
       const seenNow = this.lookOf(look, run, traded)
       if (!seenNow) continue
-      const { view, isBlind, isPartial } = seenNow
+      const { isBlind, isPartial } = seenNow
+      const source = isPaced(rule) ? this.options.live : undefined
+      const view = source
+        ? pacedView(seenNow.view, source, look.limits.maxQuoteAgeMs)
+        : seenNow.view
       const spec = this.specs.get(view.spec.ticker) ?? view.spec
       const window = tradingWindow(rule, spec)
       const { ticker } = spec
@@ -4005,6 +4056,11 @@ export class Trader {
             : null
       const mayOpen = this.closingOnly === null && hindrance === null
       if (!mayOpen) {
+        if (rule.every === undefined)
+          this.keepSample(look, {
+            ...{ leg, view, before },
+            undecided: hindrance ?? "closing_only",
+          })
         this.cancelOpening(look, view, rule, held)
         // A rule that buys in turns sells at a stop line only. Its turn stays open until it is too late for it.
         if (hindrance !== null && rule.every !== undefined) {
@@ -4022,6 +4078,7 @@ export class Trader {
           const outcome = this.tell(look, view, leg, missed)
           if (outcome !== null) this.count(look, window, leg.id, outcome)
           this.keepTurn(look, leg, missed, outcome)
+          this.keepInput(look, { leg, view, before, told: missed, outcome })
           // What it holds can still go at its line. Whatever else the rule asks for below is not sent.
           if (!leavesAtLine(rule, before, view)) continue
         }
@@ -4068,7 +4125,10 @@ export class Trader {
         waitForMinute(view, turn) !== null
       const isWaiting =
         isMinuteDue ||
-        (waitsFor !== null && turn !== null && now - turn < LAST_TRY_MS)
+        (waitsFor !== null &&
+          turn !== null &&
+          // One that buys at every change has the whole turn for it.
+          (rule.pace?.entries === "change" || now - turn < LAST_TRY_MS))
       // Without a price the rule leaves its turn open. Decided now, the turn would be used up by an order that cannot go, or by odds without their newest minute.
       // The sale at a stop line waits for none of that: it goes by the bid, and decides no turn.
       const seen =
@@ -4076,6 +4136,7 @@ export class Trader {
           ? withoutPrices(view)
           : view
       const step = stepRule(rule, before, seen, sizer)
+      if (step.isCapped) this.options.meter?.capped()
       // A run that may only close buys in no turn, so there is no decision to tell.
       const told = mayOpen
         ? this.tracer(leg.id).look(
@@ -4110,6 +4171,11 @@ export class Trader {
       for (const planned of commands) {
         if (planned.kind === "cancel") {
           this.cancel(look, planned.clientId)
+          this.keepDecision(look, leg, before, seen, {
+            ...{ clientId: planned.clientId, kind: "cancel" },
+            ...{ price: null, qty: null },
+            reason: planned.reason,
+          })
           continue
         }
         // A buy of a rule that buys in turns is no sale, also when it sets off what the strategy holds.
@@ -4213,16 +4279,44 @@ export class Trader {
         this.options.orderClock?.decided(
           request.clientId,
           coinOf(spec),
-          view.indexTs
+          view.indexTs,
+          request.reduceOnly ? undefined : now
         )
         look.sends.push(request)
+        this.keepDecision(look, leg, before, seen, {
+          ...{ clientId: request.clientId, kind: isSale ? "sell" : "buy" },
+          ...{ price: request.price, qty: request.qty },
+          reason: request.reason,
+        })
       }
       // A turn that was given back after a refusal for lack of money is counted already.
       const isAgain = this.againAt.get(memory) === turn
       if (outcome !== null && !isAgain)
         this.count(look, window, leg.id, outcome)
       this.keepTurn(look, leg, told, outcome)
+      this.keepInput(look, { leg, view, before, told, outcome })
+      if (rule.every === undefined && mayOpen)
+        this.keepSample(look, {
+          ...{ leg, view, before, sizer, undecided: waitsFor },
+        })
     }
+  }
+
+  /** What a rule with a pace saw when it did something. Written once it is saved, and nobody waits for it. */
+  private keepDecision(
+    { draft: { run }, now, after }: Look,
+    { id, rule }: TradedLeg,
+    state: RuleState,
+    view: MarketView,
+    made: Pick<DecisionMade, "clientId" | "kind" | "price" | "qty" | "reason">
+  ): void {
+    const { decisions, live } = this.options
+    if (!decisions || !live || !run || !isPaced(rule)) return
+    const trigger = triggerWords(live.triggerOf(view.spec.ticker), now)
+    const all = { ...made, runId: run.id, leg: id, state, trigger }
+    after.push(() => {
+      decisions(savedDecision(rule, view, all))
+    })
   }
 
   private keepTurn(
@@ -4235,6 +4329,68 @@ export class Trader {
     const { ticker, turn } = told.reading
     const kept = { runId: run.id, leg: id, ticker, turn, outcome }
     after.push(() => this.options.turns?.(kept))
+  }
+
+  /** The same turn with what it was decided by, for studies. */
+  private keepInput(
+    look: Look,
+    {
+      leg,
+      view,
+      before,
+      told,
+      outcome,
+    }: Judged & { told: ToldTurn | null; outcome: TurnOutcome | null }
+  ): void {
+    if (told === null || outcome === null) return
+    const { words, reading } = told
+    this.study(look, { leg, view, before }, { outcome, words, reading })
+  }
+
+  /** A rule without turns decides at every look. One of them a minute is kept, with what the rule says to a purchase at that moment. */
+  private keepSample(
+    look: Look,
+    {
+      sizer,
+      undecided,
+      ...judged
+    }: Judged & { sizer?: EntrySizer; undecided: string | null }
+  ): void {
+    if (!this.options.study) return
+    const { leg, view } = judged
+    const key = `${leg.id ?? ""} ${view.spec.ticker}`
+    const minute = Math.floor(look.now / 60_000)
+    if (this.sampled.get(key) === minute) return
+    this.sampled.set(key, minute)
+    for (const [old, at] of this.sampled)
+      if (at < minute - 60) this.sampled.delete(old)
+    quietly(() => {
+      const turn = judgeTurn(leg.rule, view, look.now, sizer)
+      this.study(look, judged, {
+        outcome: null,
+        words: undecided,
+        reading: turnReading(leg.rule, view, look.now, turn),
+      })
+    })
+  }
+
+  private study(
+    { draft: { run }, now, after }: Look,
+    { leg, view, before }: Judged,
+    decision: Pick<TurnNote, "outcome" | "words" | "reading">
+  ): void {
+    const { study } = this.options
+    if (!study || !run) return
+    quietly(() => {
+      // Now and not after the save: the past that the view looks up moves on.
+      const note: TurnNote = {
+        ...{ kind: "turn", ts: now, runId: run.id, leg: leg.id },
+        ticker: decision.reading.ticker,
+        ...decision,
+        input: turnInput(leg.rule, view, before.entries),
+      }
+      after.push(() => quietly(() => study(note)))
+    })
   }
 
   /** Tells what became of a turn, in the live log and on the page. Gives back what it counts as. */
@@ -4642,6 +4798,7 @@ export class Trader {
     const going = this.unsent.filter(({ request }) => isWanted(request))
     this.unsent = this.unsent.filter(({ request }) => !isWanted(request))
     for (const { request, since } of going) {
+      this.options.meter?.left(request.clientId)
       this.tellSent(request)
       gateway.place(request).then(tell, (error: unknown) => {
         if (this.isDue("send failed", since, 60_000))
@@ -5333,6 +5490,12 @@ export class Trader {
     return permission(control, options.switches, lastEndOf(last, control), now)
   }
 
+  /** Why what the owner chose cannot be traded: by this code at all, or with real money yet. */
+  private planTrouble(): string | null {
+    const { plan, mode } = this.control
+    return planProblem(plan) ?? planPaceProblem(plan, mode)
+  }
+
   private stateOf(saved: Books, now: number): BotState {
     const { run } = saved
     const isReady = this.venueState === "ready"
@@ -5346,8 +5509,7 @@ export class Trader {
     )
     if (isCanceling) return "stopping"
     // Armed, and only the place to trade is missing, or `blocked` names what has to end first. It goes on by itself then.
-    const wants =
-      this.mayStart(run, now).ok && planProblem(this.control.plan) === null
+    const wants = this.mayStart(run, now).ok && this.planTrouble() === null
     if (wants) return "starting"
     const byBot =
       run?.stopReason != null && !OWNER_STOPS.includes(run.stopReason)
@@ -5380,12 +5542,12 @@ export class Trader {
         // It would go on by itself. Why it does not says more than the end of the run alone.
         const { switches } = this.options
         const allowed = permission(this.control, switches, 0, now)
-        const why = allowed.ok ? planProblem(this.control.plan) : allowed.reason
+        const why = allowed.ok ? this.planTrouble() : allowed.reason
         return why === null ? words : `${sentence(words)} ${why}`
       }
       case "off": {
         const allowed = this.mayStart(run, now)
-        if (allowed.ok) return planProblem(this.control.plan) ?? "Starting."
+        if (allowed.ok) return this.planTrouble() ?? "Starting."
         // An arm that is older than the end of the last run: why that run ended says more.
         return (allowed.stop === null && run?.note) || allowed.reason
       }
@@ -5471,6 +5633,7 @@ export class Trader {
     const clockGapMs = this.options.clockGapMs?.() ?? 0
     const learnerOutOfMemoryTs = this.options.learnerOutOfMemoryTs?.() ?? null
     const allotment = this.options.allotment?.() ?? null
+    const engineSpeed = this.options.meter?.report(now) ?? null
     const state = this.stateOf(saved, now)
     const orders = openOrders(ledger)
     const [first] = signals.outbox
@@ -5575,6 +5738,7 @@ export class Trader {
       ...(this.options.lateMessages && {
         lateMessages: this.options.lateMessages(),
       }),
+      ...(engineSpeed && { engineSpeed }),
     }
   }
 

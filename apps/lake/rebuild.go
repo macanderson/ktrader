@@ -51,13 +51,10 @@ func (l *loader) rebuild(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var all, later []table
-	for _, s := range l.sources {
-		for _, t := range s.tables {
-			all = append(all, t)
-			if noted, known := from[t.name]; known && noted.Before(l.firstFast(t)) {
-				later = append(later, t)
-			}
+	var later []table
+	for _, t := range l.tables() {
+		if noted, known := from[t.name]; known && noted.Before(l.firstFast(t)) {
+			later = append(later, t)
 		}
 	}
 	if len(later) > 0 {
@@ -82,17 +79,15 @@ func (l *loader) rebuild(ctx context.Context) error {
 	if err := l.swap(ctx, open.database, "loaded_fast"); err != nil {
 		return err
 	}
-	for _, s := range l.sources {
-		for _, t := range s.tables {
-			for _, k := range kinds {
-				if err := l.refill(ctx, k, t); err != nil {
-					return fmt.Errorf("%s.%s: %w", k.database, t.name, err)
-				}
+	for _, t := range l.tables() {
+		for _, k := range kinds {
+			if err := l.refill(ctx, k, t); err != nil {
+				return fmt.Errorf("%s.%s: %w", k.database, t.name, err)
 			}
 		}
 	}
 	// Every fast table holds its window whole now, and the start below has nothing to fill.
-	if err := l.noteFastFrom(ctx, all); err != nil {
+	if err := l.noteFastFrom(ctx, l.tables()); err != nil {
 		return err
 	}
 	if err := l.ensure(ctx); err != nil {

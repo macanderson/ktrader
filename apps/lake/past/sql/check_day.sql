@@ -9,7 +9,7 @@
 -- A trade can stand in `trades` more than once, from the tape and from REST, or from the files
 -- of two hours (../trades.go): it counts once by market and `trade_id`. One without a `trade_id`
 -- cannot be told from another, so each row of it counts.
--- A minute belongs to the day in which it starts, as in past_candles.sql.
+-- A minute belongs to the day in which it starts, as in ../../sql/past_candles.sql.
 WITH
     -- A column can hold more than a count can be: below zero, and above what ../check.go can add up.
     number -> if(number >= 0 AND number <= toDecimal64('4611686018427.38', 2), number, NULL) AS count_of,
@@ -60,7 +60,7 @@ SELECT
     asked.1 AS markets_listed,
     -- Markets with a stored trade that the list lacked: the list was not whole.
     asked.2 AS traded_not_listed,
-    -- Lines of the day's files that no table took (`lake: ...` in past_notes.sql).
+    -- Lines of the day's files that no table took (`lake: ...` in ../../sql/past_notes.sql).
     stray AS lines_without_a_table,
     24 - files.1 AS hours_without_trades,
     24 - files.2 AS hours_without_candles,

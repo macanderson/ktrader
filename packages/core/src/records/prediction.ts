@@ -3,7 +3,13 @@
  * results afterwards. Learning and every score start from that join.
  */
 import type { Plan } from "../desk"
-import type { OddsSource, Outcome, Prediction, SavedPick } from "../journal"
+import type {
+  OddsSource,
+  Outcome,
+  Prediction,
+  SavedPick,
+  SavedSpot,
+} from "../journal"
 import type { IndexTick, MarketSpec, Quote } from "../market"
 import type { Score } from "../score"
 
@@ -20,6 +26,8 @@ export interface PredictionInputs {
   /** What the card says about the contract, by the same odds as `score`. */
   plan: Plan | null
   index: Pick<IndexTick, "value" | "source">
+  /** The coin's price on an exchange at this moment. */
+  spot: SavedSpot | null
   /** What the odds rest on, from the engine's `features`. */
   features: readonly number[]
   featureVersion: number
@@ -56,6 +64,7 @@ export function buildPrediction(inputs: PredictionInputs): Prediction | null {
     capStrike: spec.capStrike,
     index: index.value,
     indexSource: index.source,
+    spot: inputs.spot,
     bid: quote?.bid ?? null,
     ask: quote?.ask ?? null,
     model: score.model,
@@ -70,7 +79,7 @@ export function buildPrediction(inputs: PredictionInputs): Prediction | null {
   }
 }
 
-/** The odds of YES from one source. Null when Kalshi had no price. */
+/** The odds of YES from one source. Null when that source had none. */
 export const oddsOf = (
   prediction: Prediction,
   source: OddsSource

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto"
+
 import { getDocuments } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db"
 
@@ -13,9 +15,11 @@ import {
   showAgent,
   testCredential,
 } from "../../../../server/agent/provider"
+import { writtenDown } from "../../../../server/agent/written-down"
 import { no, yes } from "../../../../server/capabilities/handler"
-import { route } from "../../../../server/http"
+import { type Answer, route } from "../../../../server/http"
 import { sharedLimiter } from "../../../../server/limits"
+import { recorded } from "../../../../server/record/account"
 
 export const maxDuration = 60
 
@@ -55,12 +59,18 @@ export const POST = route(
       return no(403, "not_a_page", "A key is entered on ktrader's own page.")
     const tools = toolsFor(viewer)
     if (body.kind === "test") return testCredential(tools, body.id)
-    const done =
-      body.kind === "save"
-        ? await saveCredential(tools, body)
-        : body.kind === "remove"
-          ? await removeCredential(tools, body.id)
-          : await orderCredentials(tools, body.ids)
+    const done = await recorded(
+      { ...tools, newId: randomUUID },
+      "page",
+      "agent_settings_save",
+      await writtenDown(tools, body),
+      (): Promise<Answer<unknown>> =>
+        body.kind === "save"
+          ? saveCredential(tools, body)
+          : body.kind === "remove"
+            ? removeCredential(tools, body.id)
+            : orderCredentials(tools, body.ids)
+    )
     return done.ok ? yes(await showAgent(tools)) : done
   }
 )

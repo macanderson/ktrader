@@ -27,7 +27,12 @@ const planned = (args) => {
       execFileSync(
         "pnpm",
         ["exec", "turbo", "run", ...args.split(" "), "--dry=json"],
-        { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }
+        {
+          ...{ cwd: ROOT, encoding: "utf8" },
+          stdio: ["ignore", "pipe", "ignore"],
+          // The plan names every file that goes into a task, and has outgrown Node's 1 MiB.
+          maxBuffer: 64 * 1024 * 1024,
+        }
       )
     )
     // Turbo also lists a workspace that has no script for the task.
@@ -176,11 +181,11 @@ describe("the research programs", () => {
 describe("the last job", () => {
   const last = job("check")
 
-  it("waits for the parts, the build and the research tests, under the name that main requires", () => {
+  it("waits for the parts, the build, the research tests and the migrations, under the name that main requires", () => {
     assert.match(last, /^ {4}name: Lint, type-check, test, build$/m)
     assert.match(
       last,
-      /^ {4}needs: \[part, build, research\]\n {4}if: always\(\)$/m
+      /^ {4}needs: \[part, build, research, migrations\]\n {4}if: always\(\)$/m
     )
     // An image goes to its server only when this job is green.
     assert.match(job("release"), /^ {6}- check$/m)
@@ -220,14 +225,14 @@ describe("the last job", () => {
 
   it("is green only when all of them are", () => {
     const [, command = ""] = /^ {6}- run: (.+)$/m.exec(last) ?? []
-    const isGreen = (PARTS, BUILD, RESEARCH) =>
-      spawnSync("bash", ["-ec", command], { env: { PARTS, BUILD, RESEARCH } })
-        .status === 0
-    assert.ok(isGreen("success", "success", "success"))
-    for (const result of ["failure", "cancelled", "skipped", ""]) {
-      assert.equal(isGreen(result, "success", "success"), false, result)
-      assert.equal(isGreen("success", result, "success"), false, result)
-      assert.equal(isGreen("success", "success", result), false, result)
-    }
+    const isGreen = (PARTS, BUILD, RESEARCH, MIGRATIONS) =>
+      spawnSync("bash", ["-ec", command], {
+        env: { PARTS, BUILD, RESEARCH, MIGRATIONS },
+      }).status === 0
+    const all = ["success", "success", "success", "success"]
+    assert.ok(isGreen(...all))
+    for (const result of ["failure", "cancelled", "skipped", ""])
+      for (const at of all.keys())
+        assert.equal(isGreen(...all.with(at, result)), false, result)
   })
 })

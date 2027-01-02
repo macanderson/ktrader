@@ -91,9 +91,10 @@ const kalshi = (
 }
 
 async function read(
-  rest: Pick<KalshiRest, "markets"> = kalshi()
+  rest: Pick<KalshiRest, "markets"> = kalshi(),
+  asked?: Parameters<typeof readBotsSummary>[2]
 ): Promise<BotsSummary> {
-  const answer = await readBotsSummary(tools, rest)
+  const answer = await readBotsSummary(tools, rest, asked)
   if (!answer.ok) throw new Error(answer.refusal.error)
   return answer.value
 }
@@ -150,7 +151,7 @@ describe("readBotsSummary", () => {
     expect(problems).toEqual([])
   })
 
-  it("counts each bot by itself, and keeps what one made that was put away", async () => {
+  it("has the main paper bot alone in the sum for paper, and lists the others only when asked", async () => {
     const id = "b00001"
     await changeBotList(tools.store, OWNER, (bots) =>
       addBot(bots, {
@@ -160,21 +161,33 @@ describe("readBotsSummary", () => {
     )
     await traded({ side: "paper" }, HOUR)
     await traded({ side: "paper", id }, 2 * HOUR, "no")
-    const before = await read()
+    const before = await read(kalshi(), { everyPaperBot: true })
     expect(before.bots.map(({ name, made }) => [name, made?.all])).toEqual([
       ["Real money", 0],
       ["Paper", 4 * DOLLAR],
       ["Second", -6 * DOLLAR],
     ])
-    expect(before.sides.paper).toMatchObject({
-      ...{ bots: 2, made: { all: -2 * DOLLAR } },
-    })
+    const main = { bots: 1, made: { all: 4 * DOLLAR } }
+    expect(before.sides.paper).toMatchObject(main)
+    const short = await read()
+    expect(short.bots.map(({ name }) => name)).toEqual(["Real money", "Paper"])
+    expect(short.sides.paper).toMatchObject(main)
+  })
+
+  it("keeps what a bot with real money made that was put away", async () => {
+    const id = "b00001"
+    await changeBotList(tools.store, OWNER, (bots) =>
+      addBot(bots, {
+        ...{ id, name: "Second", side: "real", series: "KXETH15M" },
+        ...{ share: 0, version: null, createdTs: NOW - DAY },
+      })
+    )
+    await traded({ side: "real" }, HOUR)
+    await traded({ side: "real", id }, 2 * HOUR, "no")
     await changeBotList(tools.store, OWNER, (bots) => putAway(bots, id, NOW))
-    const after = await read()
-    expect(after.bots).toHaveLength(2)
-    expect(after.sides.paper).toMatchObject({
-      ...{ bots: 1, made: { all: -2 * DOLLAR } },
-    })
+    const { sides, bots } = await read()
+    expect(bots).toHaveLength(2)
+    expect(sides.real).toMatchObject({ bots: 1, made: { all: -2 * DOLLAR } })
   })
 
   it("tells what the open trades would bring now, and leaves out those with a result", async () => {

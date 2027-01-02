@@ -2,8 +2,9 @@
  * How late Kalshi's messages reached this thread, and whether the thread kept up, for the status
  * and the log alone. Nothing is decided by it.
  *
- * Every connection is late at once when the thread itself is: its event loop is the only one
- * that reads the messages, and it runs all bots on paper (`threads.ts`). Two numbers tell why.
+ * Every connection of a thread is late at once when the thread itself is: its event loop is the
+ * only one that reads their messages, and it runs every bot of the thread, up to ten on paper
+ * (`PAPER_BOTS_A_THREAD` in `crew.ts`). Another thread can be in time. Two numbers tell why.
  * `busy` is how much of the time the loop had work, and `processor` how much of it the thread
  * had a processor. Both near 100: our code has too much to do. Only `busy`: something else on
  * the server took the processor. Neither: the messages were late before they came here.

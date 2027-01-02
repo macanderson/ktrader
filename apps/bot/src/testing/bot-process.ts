@@ -13,6 +13,7 @@ import type {
   Rule,
 } from "@ktrader/core"
 import { CONTRACT } from "@ktrader/core"
+import type { MarketEvent } from "@ktrader/core/variables/events"
 import type { DocumentStore } from "@ktrader/db"
 import { changeBotControl, memoryStore, readBotState } from "@ktrader/db"
 import { coinOfTicker } from "@ktrader/kalshi/coins"
@@ -136,7 +137,7 @@ export function processWith(
   }
   const hub = hubFor(BITCOIN)
   const seen = { databases: 0, minutes: 0 }
-  const shown = { bid: 4_800, ask: 5_000 }
+  const shown = { bid: 4_800, ask: 5_000, isBookWhole: true }
   /** The official index of the other coins: whether it arrives, and what it says. */
   const index = { isAway: false, price: OTHER_PRICE }
 
@@ -152,12 +153,17 @@ export function processWith(
   /** The latest time that a hub told a price with. */
   let toldTs = -Infinity
 
+  const bookOf = (ts: number) => ({
+    ts,
+    bids: [{ price: shown.bid, qty: 100 * CONTRACT }],
+    asks: [{ price: shown.ask, qty: 100 * CONTRACT }],
+  })
   const prices = (series: string): LiveEvent[] => {
     const ts = step.now()
     toldTs = hubNow()
     const ticker = tickerOf(series)
-    const bid = { price: shown.bid, qty: 100 * CONTRACT }
-    const ask = { price: shown.ask, qty: 100 * CONTRACT }
+    const { bids, asks } = bookOf(ts)
+    const [bid, ask] = [bids[0]!, asks[0]!]
     const quote = {
       ticker,
       ts: hubNow(),
@@ -169,7 +175,7 @@ export function processWith(
     }
     return [
       { type: "quotes", quotes: [quote] },
-      { type: "book", book: { ticker, ts, bids: [bid], asks: [ask] } },
+      { type: "book", book: { ticker, ts, bids, asks } },
       // A coin other than Bitcoin is traded on its official index only.
       ...(series === BITCOIN || index.isAway
         ? []
@@ -224,6 +230,8 @@ export function processWith(
           return () => one.listeners.delete(listener)
         },
         snapshot: () => standing(series),
+        book: (ticker) =>
+          shown.isBookWhole ? { ticker, ...bookOf(step.now()) } : null,
       }
     },
     rest: {
@@ -300,6 +308,16 @@ export function processWith(
     tellPrices(series: string = BITCOIN): void {
       for (const event of prices(series))
         for (const listener of hubFor(series).listeners) listener(event)
+    },
+    /** The book of a series changed just now, as the connection tells it before any hub does. */
+    tellChange(series: string = BITCOIN): void {
+      const event: MarketEvent = {
+        ...{ type: "change", ticker: tickerOf(series), side: "ask" },
+        ...{ price: shown.ask, delta: CONTRACT },
+        ...{ ts: step.now(), seenTs: step.now() },
+      }
+      for (const { of, onMarketEvent } of hubs)
+        if ((of?.series ?? BITCOIN) === series) onMarketEvent?.(event)
     },
     /** Lets time pass without a word from the exchange. */
     async wait(ms: number): Promise<void> {
