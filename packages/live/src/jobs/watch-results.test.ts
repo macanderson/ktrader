@@ -37,8 +37,9 @@ import type { MarketFilter, MarketRow } from "@ktrader/kalshi/rest"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { readGapSigns } from "../gap-signs"
-import { readResultSigns } from "../result-signs"
+import { readResultSigns, resultSignDocuments } from "../result-signs"
 import type { SavedResultStream } from "../result-signs"
+import { readWatchRecords, signTests } from "../sign-tests"
 import {
   addSignals,
   closeAt,
@@ -48,7 +49,7 @@ import {
 } from "../testing/bot-log"
 import type { Wanted } from "../testing/bot-log"
 import { windowSpec } from "../testing/specs"
-import { watchStateDocument } from "../watch-state"
+import { forgetRun, watchStateDocument } from "../watch-state"
 import { blobLike } from "./testing/market"
 import { clockAt } from "./testing/scores"
 import { runWatch } from "./watch"
@@ -471,6 +472,34 @@ describe("what the signs never read", () => {
       expect(runs).toEqual(["run-2"])
     }
   })
+
+  it("leaves a sign failed whose false alarms were of a run that is deleted", async () => {
+    await startRun(FAVORITES)
+    await addSignals(store, rounds(1, 2, holds))
+    await look(closeAt(2) + 4 * MINUTE)
+    const rang = [closeAt(1), closeAt(1) + 60 * DAY]
+    const judged = rang.map((ts) => ({ ts, count: 40, sum: 5, weight: 40 }))
+    const { value } = await resultSignDocuments.results.load(store)
+    const [[key, stream] = ["", undefined]] = Object.entries(
+      value?.streams ?? {}
+    )
+    if (!value || !stream) throw new Error("There is no stream.")
+    await resultSignDocuments.results.save(store, {
+      ...value,
+      streams: { [key]: { ...stream, rang, judged } },
+    })
+    // The run goes from the database alone, as when the store did not answer.
+    await deleteWholeRun(db, OWNER, "run-1")
+    await startRun(FAVORITES, "run-2")
+    const later = 130 * 96
+    await addSignals(store, rounds(later, later, holds, { runId: "run-2" }))
+    const now = closeAt(later) + 4 * MINUTE
+    await look(now)
+    expect((await only("results")).rang).toEqual([])
+    expect(signTests(await readWatchRecords(store), now).results).toMatchObject(
+      { falseAlarms: 2, failedTs: rang[1]! + 57 * DAY }
+    )
+  })
 })
 
 describe("the bots that were made for the list", () => {
@@ -817,6 +846,36 @@ describe("the owner's number", () => {
     const ids = more.map(({ id }) => id)
     expect(news.every(({ id }) => ids.includes(id))).toBe(true)
   })
+})
+
+it("judges an alarm by the rounds after it, and begins again with the stream", async () => {
+  await startRun(FAVORITES)
+  await addSignals(
+    store,
+    rounds(1, 40, () => false, { blended: 0.95 })
+  )
+  await look(closeAt(40) + 4 * MINUTE)
+  const { rang, judged } = await only("odds")
+  expect(rang.length).toBeGreaterThan(0)
+  expect(judged?.map(({ ts }) => ts)).toEqual(rang)
+  const [lost] = judged ?? []
+  const atRound = rounds(1, 40).findIndex(({ closeTs }) => closeTs === rang[0])
+  expect(lost?.count).toBe(40 - atRound - 1)
+  // Every window was lost, so the results lie on the side of the price.
+  expect(lost?.sum).toBeGreaterThan(0)
+
+  await addSignals(
+    store,
+    rounds(41, 60, () => true, { blended: 0.95 })
+  )
+  await look(closeAt(60) + 4 * MINUTE)
+  const won = (await only("odds")).judged?.[0]
+  expect(won?.count).toBe((lost?.count ?? 0) + 20)
+  expect(won?.sum).toBeLessThan(lost?.sum ?? 0)
+
+  await deleteWholeRun(db, OWNER, "run-1")
+  await forgetRun(store, "run-1", closeAt(61))
+  expect((await only("odds")).judged).toBeUndefined()
 })
 
 describe("what is broken", () => {

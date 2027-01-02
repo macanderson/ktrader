@@ -41,10 +41,13 @@ import type {
   ResultSignName,
   RoundSignal,
 } from "@ktrader/core/watch/result-sign"
+import { addJudged, startJudged } from "@ktrader/core/watch/sign-test"
+import type { AlarmJudged } from "@ktrader/core/watch/sign-test"
 import type { DocumentStore, JsonDocument } from "@ktrader/db"
 import { botIdOf, jsonDocument } from "@ktrader/db"
 import {
   type Check,
+  isAmount,
   isBoolean,
   isCount,
   isId,
@@ -132,6 +135,8 @@ export interface SavedResultStream extends StreamId {
   /** When the rounds closed on which it rang, and on which it got into doubt, oldest first. */
   rang: number[]
   doubted: number[]
+  /** What the rounds after each of those alarms say about it, in the order of `rang` (`@ktrader/core/watch/sign-test`). Left out before the first one. */
+  judged?: AlarmJudged[]
   /** The runs whose rounds are in it. When one of them is deleted, the stream begins again. */
   runs: string[]
 }
@@ -156,14 +161,14 @@ export interface ResultSignsRecord {
   streams: Record<string, SavedResultStream>
 }
 
-const isSide = oneOf<BotSide>({ paper: true, real: true })
+export const isSide = oneOf<BotSide>({ paper: true, real: true })
 const isPair: Check<[number, number]> = (value): value is [number, number] =>
   Array.isArray(value) && value.length === 2 && value.every(isNumber)
-const isPlace = shape<LogPlace>({ seq: isCount, hash: isId })
+export const isLogPlace = shape<LogPlace>({ seq: isCount, hash: isId })
 
 const isRecord = shape<ResultSignsRecord>({
-  read: recordOf(isPlace),
-  waits: recordOf(recordOf(orNull(isPlace))),
+  read: recordOf(isLogPlace),
+  waits: recordOf(recordOf(orNull(isLogPlace))),
   streams: recordOf(
     shape<SavedResultStream>({
       side: isSide,
@@ -191,6 +196,16 @@ const isRecord = shape<ResultSignsRecord>({
       ),
       rang: listOf(isMoment),
       doubted: listOf(isMoment),
+      judged: orMissing(
+        listOf(
+          shape<AlarmJudged>({
+            ts: isMoment,
+            count: isCount,
+            sum: isNumber,
+            weight: isAmount,
+          })
+        )
+      ),
       runs: listOf(isId),
     })
   ),
@@ -368,6 +383,7 @@ export const withoutRunsOf = (
         rounds: [],
         rang: [],
         doubted: [],
+        judged: undefined,
         runs: [],
       }
     : stream
@@ -394,6 +410,8 @@ function takeRound(
   )
   if (!taken) return stream
   const { share, alarm, doubt } = taken
+  const judged = addJudged(stream.judged ?? [], closeTs, read.judged)
+  if (alarm) judged.push(startJudged(closeTs))
   return {
     ...stream,
     state: taken.sign,
@@ -411,6 +429,7 @@ function takeRound(
     doubted: doubt
       ? newest(stream.doubted, closeTs, ALARMS_KEPT)
       : stream.doubted,
+    ...(judged.length > 0 ? { judged: judged.slice(-ALARMS_KEPT) } : {}),
     runs: [...new Set([...stream.runs, ...round.runs])],
   }
 }

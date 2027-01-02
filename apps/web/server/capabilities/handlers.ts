@@ -35,6 +35,7 @@ import { strategyHistoryReaders } from "./strategy-history"
 import { strategyRecordChanges } from "./strategy-records"
 import { underlyingReaders } from "./underlyings"
 import { userChanges, userReaders } from "./users"
+import { watchChanges } from "./watch-judge"
 import { webReaders } from "./web"
 
 export const READERS: Readers = {
@@ -88,4 +89,5 @@ export const CHANGES: Changes = {
   ...factoryChanges,
   ...sharingChanges,
   ...userChanges,
+  ...watchChanges,
 }

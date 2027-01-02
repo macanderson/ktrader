@@ -10,6 +10,7 @@ import {
   streamKey,
 } from "@ktrader/live/result-signs"
 import type { SavedResultStream } from "@ktrader/live/result-signs"
+import { verdictsDocument } from "@ktrader/live/sign-tests"
 import { planOf, signAfter, steady } from "@ktrader/live/testing/gap-days"
 import { saveWatchChoice } from "@ktrader/live/watch-state"
 import { expect, it } from "vitest"
@@ -20,6 +21,7 @@ import { dueWake, NEVER_AWAKE } from "./wake"
 const DAY = 86_400_000
 /** 29 December 2026, in days since 1970. */
 const PLACE = Date.UTC(2026, 11, 29) / DAY
+const NOW = (PLACE + 2) * DAY
 
 const signWith = (dataset: string, alarms: number[]) => ({
   ...signAfter(planOf(dataset), steady(3)),
@@ -34,7 +36,7 @@ it("reads each alarm of the watch with the end of its day and the contracts it i
       "sol-15m": signWith("sol-15m", []),
     },
   })
-  const alarms = await readAlarms(store)
+  const alarms = await readAlarms(store, NOW)
   expect(alarms.map(({ id, ts }) => ({ id, ts }))).toEqual(
     [PLACE - 40, PLACE].map((place) => ({
       id: `faded-gap-eth-15m-${(place + 1) * DAY}`,
@@ -71,8 +73,8 @@ it("wakes it for an alarm of a sign that reads a bot, and for no doubt", async (
     streams: { [streamKey(stream)]: stream },
   })
   // The owner wants to hear of doubts. That is about messages to the owner.
-  await saveWatchChoice(store, { falseAlarmsAYear: 1, tellsDoubt: true })
-  const alarms = await readAlarms(store)
+  await saveWatchChoice(store, { falseAlarmsAYear: 1, tellsDoubt: true }, NOW)
+  const alarms = await readAlarms(store, NOW)
   expect(alarms.map((one) => one.ts)).toEqual([ts])
   expect(alarms[0]?.text).toContain(RESULT_SIGN_SAYS.results)
   expect(alarms[0]?.text).toContain("the bot with real money")
@@ -80,5 +82,27 @@ it("wakes it for an alarm of a sign that reads a bot, and for no doubt", async (
 })
 
 it("reads none while the watch has written nothing down", async () => {
-  expect(await readAlarms(memoryStore())).toEqual([])
+  expect(await readAlarms(memoryStore(), NOW)).toEqual([])
+})
+
+it("is not woken by a sign that two false alarms have failed", async () => {
+  const store = memoryStore()
+  const first = PLACE + 10
+  await gapSignsDocument.save(store, {
+    signs: {
+      "eth-15m": signWith("eth-15m", [first, first + 80]),
+      "sol-15m": signWith("sol-15m", [first + 70]),
+    },
+  })
+  const verdict = (dataset: string, place: number) => ({
+    ...{ sign: "gap" as const, dataset, place, verdict: "false" as const },
+    ...{ why: "The trades went on.", ts: (place + 60) * DAY },
+  })
+  const now = (first + 140) * DAY
+  await verdictsDocument.save(store, { verdicts: [verdict("eth-15m", first)] })
+  expect(await readAlarms(store, now)).toHaveLength(3)
+  await verdictsDocument.save(store, {
+    verdicts: [verdict("eth-15m", first), verdict("sol-15m", first + 70)],
+  })
+  expect(await readAlarms(store, now)).toEqual([])
 })

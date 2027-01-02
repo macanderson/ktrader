@@ -17,6 +17,7 @@ import { OLD_BOTS } from "@ktrader/core/bots/list"
 import type { BotList, ListedBot } from "@ktrader/core/bots/list"
 import { endingOf } from "@ktrader/core/market"
 import { legsOf } from "@ktrader/core/plan-legs"
+import type { TradedLeg } from "@ktrader/core/plan-legs"
 import type { WatchChoice } from "@ktrader/core/watch/false-alarms"
 import { watchChoiceOf, yearsForEach } from "@ktrader/core/watch/false-alarms"
 import {
@@ -37,6 +38,7 @@ import {
   updateDocument,
   withoutRuns,
 } from "@ktrader/db"
+import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import type { KalshiRest } from "@ktrader/kalshi/rest"
 
 import { watchWaitsUntil } from "../gap-signs"
@@ -66,6 +68,7 @@ import type {
   TakeRules,
   WaitsUntil,
 } from "../result-signs"
+import { keepFailedSigns } from "../sign-tests"
 
 const NO_BOT_LIST =
   "The list of the bots is damaged. Only the signs of the two old bots were fed, and those of the others wait."
@@ -111,7 +114,7 @@ const isReal = ({ side }: Pick<ListedBot, "side">): number =>
  * The bots that the signs read, those with real money first. One that was put away is
  * read for as long as its streams share the owner's number: its last rounds still close.
  */
-const watchedBots = (bots: BotList, now: number): ListedBot[] =>
+export const watchedBots = (bots: BotList, now: number): ListedBot[] =>
   bots
     .filter(
       ({ archivedTs }) =>
@@ -120,7 +123,7 @@ const watchedBots = (bots: BotList, now: number): ListedBot[] =>
     .toSorted((a, b) => isReal(b) - isReal(a))
 
 /** The lines after `place`, or all of them when the log there is another one: the bot puts a broken log aside and begins at line 1. */
-async function readLog(
+export async function readLog(
   store: DocumentStore,
   viewer: Viewer,
   listed: ListedBot,
@@ -175,23 +178,19 @@ export const readWatchChoice = async (
   viewer: Viewer
 ): Promise<WatchChoice> => watchChoiceOf(await readSettings(db, viewer))
 
-const ruleKey = (runId: string, leg: string | null): string =>
-  `${runId} ${leg ?? ""}`
-
 /**
- * The rule of every leg of these runs. A run that the database does not have is left out:
+ * What these runs trade, leg by leg, with the series of each as the bot takes them. A run that the database does not have is left out:
  * the bot could not save its history yet.
  */
-async function rulesOfRuns(
+export async function rulesOfRuns(
   db: Db,
   viewer: Viewer,
   runIds: readonly string[]
-): Promise<Map<string, Rule>> {
-  const rules = new Map<string, Rule>()
+): Promise<Map<string, TradedLeg[]>> {
+  const rules = new Map<string, TradedLeg[]>()
   for (const runId of runIds) {
     const run = await getRun(db, viewer, runId)
-    for (const { id, rule } of run ? legsOf(run.plan, {}) : [])
-      rules.set(ruleKey(runId, id), rule)
+    if (run) rules.set(runId, legsOf(run.plan, DEFAULT_SERIES))
   }
   return rules
 }
@@ -320,6 +319,8 @@ export async function feedResults({
   signal,
 }: FeedRequest): Promise<FeedAnswer> {
   const deleted = (await listDeletedRuns(db, viewer)).map(({ runId }) => runId)
+  // Before `withoutRunsOf` takes the alarms of a deleted run away.
+  await keepFailedSigns(store, now)
   const kept = logs.map((log) => ({
     ...log,
     lines: withoutRuns(log.entries, deleted),
@@ -334,7 +335,7 @@ export async function feedResults({
     ),
   ])
   const ruleOf = (runId: string, leg: string | null): Rule | null =>
-    rules.get(ruleKey(runId, leg)) ?? null
+    rules.get(runId)?.find(({ id }) => id === leg)?.rule ?? null
   const parts: LogPart[] = kept.map(({ bot, from, entries, lines }) => ({
     bot,
     from,

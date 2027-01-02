@@ -106,9 +106,9 @@ round's evidence is fair given everything before it. The signs on results and od
 once a day does not: the rules below say what holds for it (`day-sign.ts`). The owner sets how rare a false alarm
 has to be. Nobody sets a threshold in cents, counts or seconds.
 
-Three rows of the table have code: "Results", "Our odds", and of "Chances" the gap. The price afterwards, the
-number of signals a day, "Orders" and "Inputs" have none yet: they ring for nothing. `bot_review` tells the first
-three for some days, with their margins ("A look at some days" in `docs/bot.md`).
+Three rows of the table have code: "Results", "Our odds" and "Chances". The price afterwards, "Orders" and
+"Inputs" have none yet: they ring for nothing. `bot_review` tells the price afterwards and the orders
+for some days, with their margins ("A look at some days" in `docs/bot.md`).
 
 | Sign                 | Stream, one value a round or a day                                                   | Evidence                          | What it shows, and how soon                                                                                                                                                                         |
 | -------------------- | ------------------------------------------------------------------------------------ | --------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -187,6 +187,24 @@ Rules that every use of the watch keeps:
   before it. A sign fills its past with the days before its first day, so this one would read those weeks as
   soon as a first day stood there. It gets one when that test has run: one line at `WATCH_WAITS` in
   `gap-signs.ts`.
+- **Every sign has a test of twelve months, and two false alarms fail it.** `sign-test.ts` in the core holds the
+  rule, and `signTests` in `packages/live/src/sign-tests.ts` how each sign stands. It is for a kind of sign, over all
+  its series and bots, from its first day on. An alarm is judged by the 56 days after it. Results, odds and signals a day judge
+  themselves. What the gap signs need is in the research tables, which the app does not have, so whoever
+  reads them gives the verdict with `watch_judge`, once for each alarm. A sign that failed goes on reading, sends no
+  message and wakes nobody (`watchNews`). Nothing brings it back: another try is a new sign under its own name.
+  Deleting a run takes the alarms of its streams away, and damaged verdicts count as none. So that a sign failed is
+  written down by itself and only added to (`keepFailedSigns`), before either can undo it.
+- **The sign on the fall of the gap is the one that keeps the owner's number on days that move by themselves.**
+  `fall-sign.ts` in the core and `packages/live/src/fall-signs.ts`, one for each gap sign, whose days it reads. It asks
+  how far the gap fell in the last days and not which place a day has, so a level that moves by itself
+  rarely reaches its line. The price: it sees a fall to half and misses many smaller ones. It is on trial while the gap
+  sign holds. When that one has failed, it takes its place from that moment on, messages and all.
+- **The sign on signals a day is on trial.** `packages/live/src/signal-days.ts`: in how many windows a day a strategy
+  wants to buy, for each bot, strategy and 15-minute series that has a gap sign. Only days on which a run traded the
+  strategy on that series count: on another series alone it did not run. It has no part in the owner's number
+  and tells nobody of an alarm until days that nobody has seen have tested it. Pages and capabilities show how
+  far it is and never how many signals a day had: for a bot in a blind test that would be a look at the test.
 - **Two signs read each running bot: its results and its odds.** `packages/core/src/watch/result-sign.ts` says
   what a round gives each of them, and `packages/live/src/result-signs.ts` keeps their state. There is one
   detector for each bot, strategy (`bodyHash` of its rule) and series, so a change of the strategy begins a new
@@ -218,7 +236,7 @@ Rules that every use of the watch keeps:
   `packages/live/src/watch-state.ts`). It follows from the alarms that the signs keep in their documents and
   from no report of a run, which can miss one or name one twice. `GET /api/jobs/health` passes it on for a week without
   calling it a fault, and the bots' server sends each one once ("Messages" in `docs/bot-on-aws.md`).
-- **Every alarm wakes the shepherd as well** (section 4), of a gap sign and of the two signs on a bot.
+- **Every alarm that the owner hears of wakes the shepherd as well** (section 4).
   `apps/web/server/shepherd/alarms.ts` works them out with `watchNews` from the documents of the signs, so it
   reads the same words as the owner, and the shepherd keeps a mark of its own for what woke it. A doubt wakes nobody,
   also when the owner gets a message for it.
@@ -232,13 +250,15 @@ Rules that every use of the watch keeps:
   given no signal on the series for 30 days, and a strategy that has given none since the signs were set is not
   named. `readWatchStanding` in `packages/live/src/gap-sign-standing.ts` says for each sign whether it has
   begun, fills its past or watches, how far its level is on its way to the alarm, whether it is in doubt, on
-  which days it rang, what its newest days measured and how many of them in a row had no reading. It reads only
+  which days it rang, what its newest days measured and how many of them in a row had no reading. `onTrial` has
+  the signs that count for nothing yet, and `tests` how the test of each sign stands. It reads only
   what the watch job stored, and it says so when that cannot be read. A sign starts again at zero on the day it rings, so the days of its alarms are part
   of the answer. The numbers are worked out from Kalshi's prices: the capability needs an account that may read
   the journal.
 - **The Bot page shows the same standing** under "Profit and loss", below the trades found against the tests
   (`apps/web/components/bot/watch.tsx`, `GET /api/bot/watch`): the gap signs, which are the same for every bot, and
-  the two signs of that bot. A sign that its strategy cannot have and one that is `idle` are left out there.
+  the two signs of that bot, and folded below them those on trial. A sign that its strategy cannot have and one
+  that is `idle` are left out there.
 - **`roundsToSee` says how long a drop takes to show.** `watch_read` tells it beside the level of each sign that
   reads a bot, and a page that shows such a level shows it too.
 - **Results show a lost edge only as fast as the rule's odds differ from the price.** `oddsRoundsToSee` works
