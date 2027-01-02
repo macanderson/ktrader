@@ -25,9 +25,18 @@ import {
   LEARNED_ODDS,
   PATIENT_FAVORITE,
 } from "../rules/learned-odds"
+import {
+  ENTRIES_BY_CHANGE,
+  ENTRIES_BY_TURN,
+  EXITS_BY_CHANGE,
+  EXITS_BY_TURN,
+} from "../rules/pace-test"
 import { toBody } from "./body"
 import { contentHash } from "./canonical"
 import { engineGap } from "./version"
+
+/** The strategy whose versions are only there to be compared in pairs: `rules/pace-test.ts`. */
+export const PACE_TEST = "pace-test"
 
 export interface CatalogVersion {
   /** `<strategy>@<n>`, for example `learned-odds@2`. Names this version everywhere. */
@@ -434,6 +443,35 @@ export const STRATEGIES: readonly CatalogStrategy[] = [
         name: "Once an hour",
         note: "Looks at four levels every minute in the last quarter of the hour. The first time one is good enough, it buys the best and holds to the result. Pays more only while the edge is still there.",
         rule: LADDER_ABOVE_98,
+      },
+    ]
+  ),
+  strategy(
+    {
+      id: PACE_TEST,
+      name: "Test of the pace",
+      note: "Two pairs of rules to compare on paper. In each pair one looks once a minute and one at every change of the market. Nobody knows yet whether looking faster earns more.",
+    },
+    [
+      {
+        name: "Buys once a minute",
+        note: "The side that costs 70¢ or more, when it looks at least 1¢ too cheap after the fee. Looks at the end of every minute, buys once a window and holds to the result.",
+        rule: ENTRIES_BY_TURN,
+      },
+      {
+        name: "Buys at every change",
+        note: "The same as version 1, and it looks at every change of the order book, every trade and every reading of the index.",
+        rule: ENTRIES_BY_CHANGE,
+      },
+      {
+        name: "Out at 50¢, looks once a minute",
+        note: "Buys as version 1 does, with a bid below the offer for 5 seconds first. Once a minute it looks whether the bid for what it holds is at 50¢ or less, and then sells everything.",
+        rule: EXITS_BY_TURN,
+      },
+      {
+        name: "Out at 50¢, looks at every change",
+        note: "The same as version 3. It looks at every change whether to sell, and it takes its first bid back as soon as the odds no longer beat its price.",
+        rule: EXITS_BY_CHANGE,
       },
     ]
   ),

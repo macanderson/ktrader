@@ -10,17 +10,21 @@
  * (`packages/core/src/records/reaction.ts`). They go along here, so that they cost no save of
  * their own. A bot from before them leaves them out, and drops those of an hour that it writes to.
  *
+ * `decisions` are what a rule with a pace of its own saw at each order and each cancel
+ * (`packages/core/src/records/decision-log.ts`), by the moment and the order. The same holds for them.
+ *
  * Two processes can write while one hands over, so it is saved with compare and swap and
  * both are merged. A process that dies loses its last minute.
  */
 import { TURN_OUTCOMES } from "@ktrader/core/records/turn-counts"
+import type { SavedDecision } from "@ktrader/core/records/decision-log"
 import type { HeardFrame } from "@ktrader/core/records/reaction"
 import type { KeptTurn, TurnOutcome } from "@ktrader/core/records/turn-counts"
 
 import type { DocumentStore } from "./blob"
 import { botFolder } from "./bot-owner"
 import type { BotOwner } from "./bot-owner"
-import { isInteger, isMoment, isText, recordOf, shape } from "./check"
+import { isInteger, isMoment, isText, oneOf, recordOf, shape } from "./check"
 import { jsonDocument } from "./documents"
 import type { JsonDocument } from "./documents"
 
@@ -38,11 +42,14 @@ export interface SavedTurns {
   runs: Record<string, Record<string, Record<string, ByTurn>>>
   /** By the moment that the bot heard it: `lateMs`, `waitMs` and `clockGapMs`. `framesOf` reads it. */
   frames?: unknown
+  /** By moment, order and kind: a `SavedDecision`. `readDecisions` reads it. */
+  decisions?: unknown
 }
 
 const isSaved = shape<SavedTurns>({
   // Any value, so that damaged samples cost no turn.
   frames: (_): _ is unknown => true,
+  decisions: (_): _ is unknown => true,
   // A newer bot may have an outcome that this code does not know, so it is any text.
   runs: recordOf(recordOf(recordOf(recordOf(isText)))),
 })
@@ -60,14 +67,18 @@ export const turnHourOf = (
     (saved) => (isSaved(saved) ? saved : null)
   )
 
-const samplesIn = ({ frames }: SavedTurns): object =>
-  typeof frames === "object" && frames !== null ? frames : {}
+const objectOf = (saved: unknown): object =>
+  typeof saved === "object" && saved !== null ? saved : {}
+
+const nameOf = ({ ts, clientId, kind }: SavedDecision): string =>
+  `${ts} ${clientId} ${kind}`
 
 /** Both together. Of a turn that both know, the fresh one counts. */
 export function mergeTurns(
   kept: SavedTurns,
   fresh: readonly RunTurn[],
-  frames: readonly HeardFrame[] = []
+  frames: readonly HeardFrame[] = [],
+  decisions: readonly SavedDecision[] = []
 ): SavedTurns {
   const { runs } = structuredClone(kept)
   for (const { runId, leg, ticker, turn, outcome } of fresh) {
@@ -79,14 +90,21 @@ export function mergeTurns(
     ({ ts, lateMs, waitMs, clockGapMs }) =>
       [String(ts), [lateMs, waitMs, clockGapMs].map(Math.round)] as const
   )
-  return kept.frames === undefined && heard.length === 0
-    ? { runs }
-    : { runs, frames: { ...samplesIn(kept), ...Object.fromEntries(heard) } }
+  const made = decisions.map((one) => [nameOf(one), one] as const)
+  return {
+    runs,
+    ...((kept.frames !== undefined || heard.length > 0) && {
+      frames: { ...objectOf(kept.frames), ...Object.fromEntries(heard) },
+    }),
+    ...((kept.decisions !== undefined || made.length > 0) && {
+      decisions: { ...objectOf(kept.decisions), ...Object.fromEntries(made) },
+    }),
+  }
 }
 
 /** What cannot be read is left out. */
 function framesOf(saved: SavedTurns): HeardFrame[] {
-  return Object.entries(samplesIn(saved)).flatMap(([moment, one]) => {
+  return Object.entries(objectOf(saved.frames)).flatMap(([moment, one]) => {
     const ts = Number(moment)
     if (!isMoment(ts) || !Array.isArray(one)) return []
     const [lateMs, waitMs, clockGapMs] = one as unknown[]
@@ -168,6 +186,30 @@ export async function readFrames(
   return hours
     .flatMap(framesOf)
     .filter(({ ts }) => ts >= span.fromTs && ts < span.toTs)
+}
+
+const isDecision = shape<
+  Pick<SavedDecision, "ts" | "runId" | "clientId" | "kind" | "reason">
+>({
+  ts: isMoment,
+  runId: isText,
+  clientId: isText,
+  kind: oneOf({ buy: true, sell: true, cancel: true }),
+  reason: isText,
+})
+
+/** What its rules with a pace saw when they sent or canceled an order, oldest first. What is damaged is left out. */
+export async function readDecisions(
+  store: DocumentStore,
+  owner: BotOwner,
+  span: Span
+): Promise<SavedDecision[]> {
+  const hours = await readHours(store, owner, span)
+  return hours
+    .flatMap(({ decisions }) => Object.values(objectOf(decisions)) as unknown[])
+    .filter((one): one is SavedDecision => isDecision(one))
+    .filter(({ ts }) => ts >= span.fromTs && ts < span.toTs)
+    .sort((a, b) => a.ts - b.ts)
 }
 
 /**

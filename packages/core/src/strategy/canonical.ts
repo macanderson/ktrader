@@ -45,6 +45,7 @@ const DECIMALS: Readonly<Record<number, Decimals>> = {
     "exit.stop": CENTS,
     // Added later. No body before had this field, so no hash changed.
     "exit.stopLine": CENTS,
+    "pace.moveBy": CENTS,
   },
 }
 

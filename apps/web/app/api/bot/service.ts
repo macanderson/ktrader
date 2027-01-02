@@ -81,6 +81,7 @@ import {
   withMove,
 } from "@ktrader/core/release"
 import { tradedParts } from "@ktrader/core/strategy/traded-parts"
+import { planPaceProblem } from "@ktrader/core/strategy/pace-gate"
 import { engineGap } from "@ktrader/core/strategy/version"
 import { PRICE_ONE } from "@ktrader/core/units"
 import type { BotRun, Db, DeletedRun, DocumentStore } from "@ktrader/db"
@@ -1221,6 +1222,15 @@ export function mustKnowPlan(
     throw new Refused("old_bot", OLD_FOR_GROWTH)
 }
 
+/**
+ * A rule that follows every change of the market trades real money only once its pace has
+ * passed its test: `strategy/pace-gate.ts`. The bot refuses it for itself too.
+ */
+export function mustHavePassed(side: BotSide, plan: BotPlan): void {
+  const problem = side === "real" ? planPaceProblem(plan, "live") : null
+  if (problem !== null) throw new Refused("bad_plan", problem)
+}
+
 /** The rule that a command names. */
 async function ruleNamed(strategy: string, tools: BotTools): Promise<Rule> {
   const rule = await ruleOf(strategy, tools)
@@ -1299,6 +1309,7 @@ async function carryOut(
         )
       const problem = plan === null ? null : planProblem(plan)
       if (problem !== null) throw new Refused("bad_plan", problem)
+      mustHavePassed(sideOf(viewer), plan ?? defaultPlan())
       await mustHaveSeries(tools, plan ?? defaultPlan())
       const status = await spokesmanOf(tools)
       const missing = noBotForReal(
@@ -1394,6 +1405,7 @@ async function carryOut(
     }
     case "assign": {
       const rule = await ruleNamed(command.strategy, tools)
+      mustHavePassed(sideOf(viewer), planFor(rule))
       mustKnowRules(await spokesmanOf(tools), [rule])
       await mustHaveSeries(tools, planFor(rule))
       await controlNow(store, viewer)
@@ -1421,6 +1433,7 @@ async function carryOut(
     case "assign_set": {
       const { plan: held } = await controlNow(store, viewer)
       const plan = await planNamed(command.legs, held, tools)
+      mustHavePassed(sideOf(viewer), plan)
       mustKnowPlan(await spokesmanOf(tools), plan)
       await mustHaveSeries(tools, plan)
       await (plan.kind === "rule"

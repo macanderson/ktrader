@@ -12,10 +12,12 @@ import type {
 } from "@ktrader/core/records/bot-look"
 import { pairsOf } from "@ktrader/core/records/bot-pairs"
 import type { LookPairs } from "@ktrader/core/records/bot-pairs"
+import { pairedOf } from "@ktrader/core/records/paired"
+import type { Paired } from "@ktrader/core/records/paired"
 import { isDay } from "@ktrader/core/records/period"
 import { againstTest } from "@ktrader/core/strategy/against-test"
 import type { AgainstTest } from "@ktrader/core/strategy/against-test"
-import { can } from "@ktrader/db"
+import { can, readTurns } from "@ktrader/db"
 import type { Db } from "@ktrader/db"
 import { coinOfTicker, seriesOf } from "@ktrader/kalshi/coins"
 import { seriesOfPlan } from "@ktrader/core/plan-legs"
@@ -36,7 +38,8 @@ const DAY = 24 * HOUR
 /** An order goes out this long before its market closes at most. */
 const BEFORE = 2 * HOUR
 const WEEK = 7
-export const MOST_LOOK_DAYS = 31
+/** Long enough for a test of two paces that needs a month of windows. */
+export const MOST_LOOK_DAYS = 45
 /** The throws of luck are the same for the same days, whoever asks. */
 const SEED = 101
 
@@ -56,6 +59,8 @@ export interface Look extends BotLook {
   /** Series that the bot traded and whose prices after a signal are not told, because a test waits. */
   waiting: string[]
   pairs: LookPairs | null
+  /** This bot as the fast one and the other as the slow one, window by window. Null unless one of them traded a rule with a pace of its own. */
+  windows: Paired | null
 }
 
 /**
@@ -135,6 +140,28 @@ async function testsOf(
     .sort((a, b) => b.fromTs - a.fromTs)
 }
 
+const hasPace = (runs: readonly RunIn[]): boolean =>
+  runs.some(({ legs }) =>
+    legs.some(({ version }) => version.rule.pace !== undefined)
+  )
+
+/** The two bots window by window, for the test of a pace. The turns are a file an hour, so nobody else waits for them. */
+async function windowsOf(
+  [tools, own]: [BotTools, RunIn[]],
+  [against, other]: [BotTools, RunIn[]],
+  span: LookSpan
+): Promise<Paired | null> {
+  if (!hasPace(own) && !hasPace(other)) return null
+  const turnsOf = ({ store, viewer }: BotTools) =>
+    readTurns(store, viewer, span)
+  const [mine, theirs] = await Promise.all([turnsOf(tools), turnsOf(against)])
+  return pairedOf(
+    { runs: own.map(looked), turns: mine },
+    { runs: other.map(looked), turns: theirs },
+    span
+  )
+}
+
 export async function readLook(
   tools: BotTools,
   { against, ...asked }: LookRequest
@@ -177,6 +204,10 @@ export async function readLook(
           ...new Set(traded.filter((one) => !isOpen(one)).map(seriesOf)),
         ].sort(),
         pairs: other && pairsOf(runs, other.map(looked), span, seriesOf),
+        windows:
+          other && against
+            ? await windowsOf([tools, own], [against, other], span)
+            : null,
       })
     } catch (error) {
       logError("looking at what a bot traded", error)
