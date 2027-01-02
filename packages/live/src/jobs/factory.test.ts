@@ -145,7 +145,10 @@ describe("the job of the factory", () => {
     const { run, add, clock, store } = await factory()
     await add(idea("a"))
     expect((await run()).did.copied).toEqual([])
-    clock.pass(DAY)
+    // A row from just before midnight may still be on its way.
+    clock.pass(15 * HOUR + 1)
+    expect((await run()).did.copied).toEqual([])
+    clock.pass(9 * HOUR)
     await add(idea("b"))
     expect((await run()).did.copied).toEqual(["2026-11-02"])
     expect((await run()).did.copied).toEqual([])

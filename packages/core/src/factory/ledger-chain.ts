@@ -49,7 +49,7 @@ export function nextRows(
 
 /**
  * What is wrong with rows that follow each other, or null. `before` is the last row that is known to be good. It cannot
- * see that the newest rows were cut off: the daily copies are the witness for that (`@ktrader/live/factory-copies`).
+ * see that the newest rows were cut off: the daily copies are the witness for that (`@ktrader/live/factory-loop/copies`).
  */
 export function chainProblem(
   before: LastRow | null,

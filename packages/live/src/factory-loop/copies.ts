@@ -17,6 +17,8 @@ import type { NoFactoryLedger } from "@ktrader/db/factory-ledger"
 
 const FOLDER = "factory/ledger/"
 const DAY = 86_400_000
+/** A row takes its time before it is written down. One from just before midnight has to be there by then. */
+const WAIT_MS = 30 * 60_000
 /** How many rows are read at once. */
 const ROWS = 5_000
 
@@ -57,13 +59,13 @@ export type Copied =
   /** The ledger is not the one that was copied, or its chain is broken. Nothing was copied then. */
   | { days: string[]; problem: string }
 
-/** Copies every day that has ended since the last copy. Days without a row get none. */
+/** Copies every day that ended half an hour ago or longer since the last copy. Days without a row get none. */
 export async function copyLedger(
   store: DocumentStore,
   db: Db,
   now: number
 ): Promise<Copied | NoFactoryLedger> {
-  const today = Math.floor(now / DAY) * DAY
+  const end = Math.floor((now - WAIT_MS) / DAY) * DAY
   const newest = await newestCopy(store)
   let last = newest === null ? null : await lastRowOf(store, newest)
   if (last && newest !== null) {
@@ -95,7 +97,7 @@ export async function copyLedger(
   }
   for (;;) {
     const rows = await listLedger(db, {
-      ...{ after: last?.place ?? 0, before: today, limit: ROWS },
+      ...{ after: last?.place ?? 0, before: end, limit: ROWS },
     })
     if (rows === NO_FACTORY_LEDGER) return rows
     const problem = chainProblem(last, rows)
