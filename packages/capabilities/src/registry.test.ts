@@ -33,6 +33,9 @@ const CHANGES = [
   "strategy_delete",
   "strategy_restore",
   "gap_scan_switch",
+  "strategy_share",
+  "shared_strategy_start",
+  "shared_strategy_stop",
   "backtest_look",
   "candidate_write",
   "experiment_register",
@@ -56,6 +59,15 @@ const CHANGES = [
   "issue_create",
   "issue_update",
   "issue_comment",
+  "user_add",
+  "user_invite_again",
+  "user_rename",
+  "user_switch_off",
+  "user_switch_on",
+  "artifact_create",
+  "artifact_revise",
+  "artifact_rename",
+  "artifact_delete",
 ]
 
 it("knows what changes something", () => {
@@ -71,6 +83,8 @@ it("knows what changes something", () => {
 /** The changes that ask for no reason and no expected result (`why.ts`), each with what has it instead. */
 const WITHOUT_WHY: Readonly<Record<string, string>> = {
   bot_rename: "a name changes nothing else",
+  shared_strategy_start: "is a user's own start, and none of the Lab's",
+  shared_strategy_stop: "a user's stop is never held up",
   own_price_save: "a note of what the owner paid",
   job_run: "a job runs on its schedule anyway",
   rule_commit: "saves a rule for a test, and the test is the reason",
@@ -98,6 +112,15 @@ const WITHOUT_WHY: Readonly<Record<string, string>> = {
     "is a text for people and agents, and changes nothing that trades",
   issue_update: "changes a text, and nothing that trades",
   issue_comment: "is a text, and changes nothing that trades",
+  user_add: "is the owner's own request, and changes nothing that trades",
+  user_invite_again: "sends a mail once more",
+  user_rename: "a name changes nothing else",
+  user_switch_off: "is the owner's own request",
+  user_switch_on: "is the owner's own request",
+  artifact_create: "is a text to keep, and changes nothing that trades",
+  artifact_revise: "adds a version of a text, and the older ones stay",
+  artifact_rename: "a name changes nothing else",
+  artifact_delete: "tidies a list, and the log of changes stays",
 }
 
 it("asks for the reason and the expected result of every change to a bot, a strategy or a setting", () => {

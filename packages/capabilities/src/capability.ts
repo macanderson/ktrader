@@ -12,6 +12,8 @@ export type Needs =
   | "journal"
   | "backtest"
   | "practice_bot"
+  /** What the super user shared, for everybody but the super user. */
+  | "shared_strategies"
   | "signed_in"
   /** The super user alone. It is neither listed to a member's agent nor accepted from it. */
   | "system"

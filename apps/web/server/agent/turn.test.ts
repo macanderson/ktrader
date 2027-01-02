@@ -247,12 +247,20 @@ it("tells the agent of a member of no tool that is the super user's alone", asyn
     const offered = asked[0]?.tools as { function: { name: string } }[]
     return offered.map(({ function: { name } }) => name)
   }
-  // The owner's agent has them all.
-  expect(await offeredTo(OWNER)).toEqual([...NAMES, "ask_owner"])
+  const forUsers = NAMES.filter((name) => name.startsWith("shared_strateg"))
+  expect(forUsers).toHaveLength(3)
+  // The owner's agent has all but those with which a user starts what the owner shared with them.
+  expect(await offeredTo(OWNER)).toEqual([
+    ...NAMES.filter((name) => !forUsers.includes(name)),
+    "ask_owner",
+  ])
   const anna: Viewer = { accountId: "anna", userId: "user-a", role: "member" }
   const names = await offeredTo(anna)
-  expect(names).toContain("settings_read")
-  for (const name of ["issue_create", "issues_list", "coding_start"])
+  expect(names).toEqual(expect.arrayContaining(["settings_read", ...forUsers]))
+  for (const name of [
+    ...["issue_create", "issues_list", "coding_start"],
+    ...["strategy_sharing_read", "strategy_share"],
+  ])
     expect(names).not.toContain(name)
 })
 

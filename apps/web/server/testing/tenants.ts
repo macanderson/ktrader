@@ -19,6 +19,7 @@ import {
 } from "@ktrader/db"
 import { activityOf } from "@ktrader/db/bot-activity"
 import { ownerOfBot } from "@ktrader/db/bot-owner"
+import { setOnlyConnection } from "@ktrader/db/connections"
 import { registerExperiment } from "@ktrader/db/experiments"
 import {
   recordTrial,
@@ -27,7 +28,8 @@ import {
   saveSetting,
 } from "@ktrader/db/personal"
 import { registerStrategy } from "@ktrader/db/strategies"
-import { withOperator } from "@ktrader/db/tenancy"
+import { withAccount, withOperator } from "@ktrader/db/tenancy"
+import { tenantOf } from "@ktrader/db/tenant"
 import { createTenant } from "@ktrader/db/tenant-users"
 import {
   experimentWish,
@@ -40,6 +42,7 @@ import {
 
 import { recordEnd, recordStart } from "../../lib/backtest/server/record"
 import { type Answer, chatsOf } from "../agent/chats"
+import { saveVersion } from "../artifacts/store"
 import { saveAnswer } from "../capabilities/backtest-answers"
 import { changeApprovals } from "../capabilities/store"
 import { saveWake } from "../shepherd/store"
@@ -90,8 +93,32 @@ export const idsOf = ({ mark, bot }: Person) => ({
   /** A conversation with the agent, and its one message, which is answered. */
   chat: `chat-${mark}`,
   turn: `turn-${mark}`,
+  /** A report in the library, with two versions. */
+  artifact: `report-${mark}`,
 })
 export type Ids = ReturnType<typeof idsOf>
+
+/** Their report in the library. Also for a test that runs after the ones that delete it. */
+export async function fillLibrary(
+  store: DocumentStore,
+  { viewer, mark, bot }: Person
+): Promise<void> {
+  const ids = idsOf({ viewer, mark, bot })
+  for (const number of [1, 2])
+    await saveVersion(
+      { store, viewer },
+      {
+        ...{ id: ids.artifact, conversation: ids.chat },
+        after: number === 1 ? null : 1,
+        begins: `Wrote ${mark}`,
+        artifact: {
+          ...{ title: `Report ${mark}`, kind: "performance", period: null },
+          ...{ account: mark, cover: null, madeTs: NOW + number },
+          blocks: [{ id: "b1", type: "text", text: `Wrote ${mark} ${number}` }],
+        },
+      }
+    )
+}
 
 /** Everything of a person that `read` of the tests can come across. */
 async function fillDocuments(
@@ -160,6 +187,7 @@ async function fillDocuments(
   } satisfies Answer
   await chats.replaceAnswer(key, answer, null)
   await chats.over(key, answer)
+  await fillLibrary(store, { viewer, mark, bot })
   const started = {
     ...{ id: ids.trial, ts: NOW, datasetVersion: mark, ruleHash: mark },
     ...{ rule: plan.rule, reaction: BOT_REACTION },
@@ -257,6 +285,17 @@ export async function fillTenants(db: Db, store: DocumentStore): Promise<void> {
     await fillDocuments(own.store, person)
     const ownDb = await own.openDb()
     if (ownDb) await fillRows(ownDb, person)
+    await withAccount(
+      { ...viewer, accountId: tenantOf(viewer) },
+      (scope) =>
+        setOnlyConnection(scope, "kalshi", {
+          ...{ id: `connection-${mark}`, exchange: "kalshi", keyName: mark },
+          ...{ scopes: ["read"], subaccount: null, checkedTs: NOW },
+          ...{ keyType: "ed25519", keyHint: mark, addedTs: NOW },
+          encryptedKey: `sealed-${mark}`,
+        }),
+      db
+    )
   }
   await fillSystem(db, store)
 }

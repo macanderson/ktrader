@@ -40,6 +40,8 @@ const OPEN = [
   "KTRADER_JOBS",
   "KTRADER_MCP_HOST",
   "KTRADER_SAMPLE_RECORDS",
+  // The address that ktrader's mails come from. Everybody who gets one sees it.
+  "MAIL_FROM",
   // Next.js says with it where the code runs: "nodejs" or "edge".
   "NEXT_RUNTIME",
   "NODE_ENV",
@@ -47,6 +49,7 @@ const OPEN = [
   "RECORDER_SHIFT_MINUTES",
   "SHEPHERD_RESEARCH_HOURS",
   "SHEPHERD_WAKE_LIMIT_USD",
+  "SITE_URL",
   "SOURCE_CONTACT",
   "STELLA_URL",
   "VERCEL_DEPLOYMENT_ID",

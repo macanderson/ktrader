@@ -14,6 +14,7 @@ export const TENANT_AREAS = {
   bot: "The bots: their list, commands, state, status, signals, turns, record of trades and own trades.",
   agent:
     "The agent: keys of model providers, chats, refusals, changes and the days of Shepherd.",
+  artifacts: "The reports of the library, every version of each.",
   backtest: "Backtests and their answers.",
   strategies: "Results of strategies, and which ones somebody put away.",
 } as const
