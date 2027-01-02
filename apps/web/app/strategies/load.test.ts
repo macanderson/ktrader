@@ -40,10 +40,12 @@ import {
   startOver,
 } from "@ktrader/db/testing/database"
 import { fill, outcome, trial } from "@ktrader/db/testing/samples"
+import { isVersionFollowed, seriesOfMarket } from "@ktrader/live/strategies"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
 import { type BotTools, readBot, sendCommand } from "../api/bot/service"
+import { testWords } from "../../components/strategy-results/words"
 import type { BotSide } from "../bot/side"
 import { recordEnd, recordStart } from "../../lib/backtest/server/record"
 import {
@@ -162,6 +164,29 @@ describe("the Strategies page", () => {
         // What a bot trades to which nothing was assigned.
         assigned: row.ref === "version:learned-odds@5" ? ["paper", "real"] : [],
       })
+  })
+
+  it("says of a version that nothing ever tests that no test comes, and why", async () => {
+    const found = await readStrategiesPage(
+      toolsFor(blobStore(), () => Promise.resolve(null))
+    )
+    const rows = found.strategies.flatMap((one) => one.rows)
+    const wordsOf = (id: string) => {
+      const row = rows.find(({ ref }) => ref === `version:${id}`)
+      if (!row) throw new Error(`No row for ${id}.`)
+      return testWords(row)
+    }
+    // It decides at every change of the market, and the saved prices are one a minute.
+    expect(wordsOf("pace-test@2")).toMatch(/^No test\. This data has one price/)
+    expect(wordsOf("big-orders@1")).toMatch(/^No test\. The saved days do not/)
+    expect(wordsOf("pace-test@1")).toContain("The scheduled jobs work them out")
+    // The promise stands at the versions that are followed somewhere, and at no other.
+    for (const { id, rule, hash } of STRATEGY_VERSIONS)
+      expect(wordsOf(id).includes("yet"), id).toBe(
+        seriesOfMarket(rule.market).some((series) =>
+          isVersionFollowed({ hash, rule }, series)
+        )
+      )
   })
 
   it("lists no strategy that the owner deleted, and names the bots that keep it", async () => {

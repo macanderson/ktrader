@@ -1,7 +1,7 @@
 /**
  * The `data` and `id` of each server-sent event of a body, as they arrive, until `signal` aborts.
  *
- * Give the signal that the request was made with. In Node 22 `fetch` holds its own end of it weakly:
+ * Give the signal that the request was made with. The `fetch` of Node holds its own end of it weakly:
  * once the memory was cleaned up it no longer hears an abort, and a body that is being read stays
  * open for ever. So the reader listens as well.
  */

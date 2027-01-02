@@ -66,6 +66,7 @@ import { sealedAfter } from "@ktrader/live/jobs/seal"
 import { readScores, type StrategyScore } from "@ktrader/live/scores"
 import {
   isVersionFollowed,
+  neverFollowedProblem,
   readStrategies,
   seriesOfMarket,
 } from "@ktrader/live/strategies"
@@ -179,6 +180,11 @@ export interface StrategyRow {
   coins: OnCoin[]
   /** One for every series with saved days that the strategy trades, Bitcoin first. None for a rule that is not in the catalog. */
   nightly: NightlyTest[]
+  /**
+   * Why no scheduled test of it ever comes (`neverFollowedProblem`). Null for one that gets a test
+   * and for a rule that is not in the catalog. An older backend leaves it out.
+   */
+  neverTested?: string | null
   backtested: Backtested | null
   /** The bots that trade it, or will from their next start on. */
   assigned: BotSide[]
@@ -950,6 +956,7 @@ export async function readEverything(
             rule: version.rule,
           }),
           nightly: nightlyOf(version, nightly),
+          neverTested: neverFollowedProblem(version),
         })
       )
       .filter(({ isDeleted }) => !isDeleted),

@@ -1,7 +1,7 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
   "ui": "tui",
-  "globalDependencies": ["tsconfig.json", "turbo.json"],
+  "globalDependencies": [".nvmrc", "tsconfig.json", "turbo.json"],
   "globalEnv": ["NODE_ENV"],
   "globalPassThroughEnv": [
     "AGENT_*",
@@ -83,7 +83,11 @@
     "@ktrader/live#test": {
       "dependsOn": ["transit"],
       "env": ["SIM_SEEDS"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/lake/ask/lake",
+        "$TURBO_ROOT$/scripts/tests-stay-here.mjs"
+      ]
     },
     "cli#test": {
       "dependsOn": ["transit"],
@@ -213,6 +217,7 @@
         "apps/lake/door/**",
         "apps/lake/sql/**",
         "apps/lake/testdata/**",
+        "packages/live/src/variables/lake/**",
         "terraform/live/lake/**",
         "terraform/run.sh"
       ]
@@ -232,6 +237,7 @@
         "apps/lake/door/door.*",
         "apps/lake/sql/**",
         "apps/lake/testdata/**",
+        "packages/live/src/variables/lake/**",
         "packages/share-out/share-out.mjs"
       ]
     },

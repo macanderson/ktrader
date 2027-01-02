@@ -15,6 +15,8 @@
  *   `margin` times the root of the number that is expected, since it grows with that root: a fixed number would end
  *   an honest judge sooner or later. Left out, the margin is nothing. A canary that alarms switches it off at once.
  *   `PROGRAM_BATCH` in `settings.ts` holds the numbers that were tested.
+ * - A fake has no worthless copy of the variables (`../variables`): what guards them is in `README.md` there,
+ *   "The guard for fakes".
  * - A plant is missed twice when the same plant is missed in two checks with no find between them.
  */
 import type { MarketBars } from "../backtest"

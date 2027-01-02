@@ -45,7 +45,7 @@ the answer.
 
 ## Local development
 
-You need [Node.js 22](https://nodejs.org) and Git. You don't need a Kalshi
+You need [Node.js 26](https://nodejs.org) (`.nvmrc`) and Git. You don't need a Kalshi
 account, a database or any keys.
 
 **1. Get the code**
@@ -57,10 +57,10 @@ cd ktrader
 
 **2. Install**
 
-Corepack comes with Node.js 22. It picks the pnpm version this repository uses.
+The first line installs the pnpm version this repository uses.
 
 ```bash
-corepack enable
+npm install --global "$(node -p 'require("./package.json").packageManager')"
 pnpm install
 ```
 

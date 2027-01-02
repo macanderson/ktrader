@@ -202,10 +202,12 @@ describe("a test that reads outside its package", () => {
       "apps/web/server/capabilities/boundary.test.ts",
       "apps/web/server/secrets.test.ts",
       "packages/db/src/restore-documents.test.ts",
+      "packages/live/src/variables/ask-lake.ts",
       "packages/ui/src/unused.test.ts",
     ])
     assert.deepEqual(found.map(told), [
       'packages/db/src/restore-documents.test.ts reads terraform/live/data/buckets.tf. Add "$TURBO_ROOT$/terraform/live/data/buckets.tf" to the "inputs" of "@ktrader/db#test".',
+      'packages/live/src/variables/ask-lake.ts reads apps/lake/ask/lake. Add "$TURBO_ROOT$/apps/lake/ask/lake" to the "inputs" of "@ktrader/live#test".',
       ...["app", "components", "lib", "worker"].map(
         (name) =>
           `packages/ui/src/unused.test.ts reads apps/web/${name}. Add "$TURBO_ROOT$/apps/web/${name}/**" to the "inputs" of "@ktrader/ui#test".`
@@ -262,7 +264,12 @@ describe("a test that reads outside its package", () => {
 
   it("may read what counts for every task", () => {
     // The lint rule "turbo/no-undeclared-env-vars" reads turbo.json, and tsx the root tsconfig.json.
-    assert.deepEqual(forAll.toSorted(), ["tsconfig.json", "turbo.json"])
+    // .nvmrc is the Node that all of it runs on: what passed on another one has to run again.
+    assert.deepEqual(forAll.toSorted(), [
+      ".nvmrc",
+      "tsconfig.json",
+      "turbo.json",
+    ])
   })
 
   it("keeps what every test has: what it waits for, and its settings", () => {

@@ -8,7 +8,7 @@
  *
  * The branch is origin/main unless another one is given. Ends with 0 when the order
  * is fine, with 1 and the name of the migration when it is not, and with 2 when it
- * could not look. Runs on plain Node 22: no build, no packages.
+ * could not look. Runs on plain Node: no build, no packages.
  */
 import { execFileSync } from "node:child_process"
 import { readFileSync, realpathSync } from "node:fs"

@@ -54,6 +54,19 @@ export const sealedFor = (caller: Caller): Readonly<Record<string, number>> =>
 export const sealedAfter = (series: string, caller: Caller): number =>
   isSealedFor(caller) && saysOf(series) === "covered" ? SEALED_AFTER : Infinity
 
+/**
+ * For who knows of a market only its series and when it closes: whether it may be sealed. So also when the name of the
+ * series leaves that open, or nobody knows the close. Whoever has the market itself asks `isSealedSpec`.
+ */
+export const mayBeSealed = (
+  series: string,
+  closeTs: number | null,
+  caller: Caller
+): boolean =>
+  isSealedFor(caller) &&
+  saysOf(series) !== "not" &&
+  (closeTs ?? Infinity) > SEALED_AFTER
+
 /** What an agent is told in place of what rests on sealed markets. */
 export const SEALED_WORDS =
   "Markets on Bitcoin's price that run 15 minutes or less and closed after 6 December 2026, 00:00 UTC, are kept unseen for agents until the January test has run and its result is recorded."

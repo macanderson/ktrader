@@ -58,6 +58,9 @@ const plainSums = (sums: CaptureSums) => ({
   ...plainDelays(sums.delays),
 })
 
+const NOT_KEPT =
+  "Every series that it trades is sealed on this day, or nobody saves its prices."
+
 export function plainCapture(
   { day, growth, coverage, ledger, series, ...rest }: CaptureDay,
   { cause, most }: { cause?: MissCause; most: number }
@@ -86,13 +89,17 @@ export function plainCapture(
     coverage: {
       marketsWithTrades: coverage.traded,
       marketsPriced: coverage.priced,
+      marketsWithUntestedOdds: coverage.untested,
       percent: inPercent(coverage.share),
     },
     capture: plainSums(all),
-    parts: missedMost.slice(0, most).map(({ version, series, ...sums }) => ({
-      ...{ strategy: strategyName(version), series },
-      ...plainSums(sums),
-    })),
+    parts: missedMost
+      .slice(0, most)
+      .map(({ version, series, isReplayed, ...sums }) => ({
+        ...{ strategy: strategyName(version), series },
+        ...(!isReplayed && { onlyWhatTheBotWroteDown: true }),
+        ...plainSums(sums),
+      })),
     partsNotShown: Math.max(0, parts.length - most),
     ...(cause !== undefined && {
       signals: asked.slice(0, most).map((one) => ({
@@ -104,23 +111,31 @@ export function plainCapture(
       })),
       signalsNotShown: Math.max(0, asked.length - most),
     }),
-    series: series.map(({ leftOut, why, traded, priced, ...one }) => ({
-      ...one,
-      marketsWithTrades: traded,
-      marketsPriced: priced,
-      notReadBecause: why,
-      strategiesLeftOut: leftOut.map(({ version, why }) => ({
-        strategy: strategyName(version),
-        why,
-      })),
-    })),
+    series: series.map(
+      ({ leftOut, why, traded, priced, untested, series }) => ({
+        ...{ series, marketsWithTrades: traded, marketsPriced: priced },
+        marketsWithUntestedOdds: untested,
+        notReadBecause: why,
+        strategiesLeftOut: leftOut.map(({ version, why }) => ({
+          strategy: strategyName(version),
+          why,
+        })),
+      })
+    ),
     ownTradesElsewhere: rest.ownTrades.map(({ pnl, ...one }) => ({
       ...one,
       madeDollars: inDollars(pnl),
     })),
     ...(rest.sealed.length > 0 && { sealed: SEALED_WORDS }),
     seriesNotShown: rest.shut,
-    strategiesNotReplayed: rest.notReplayed.map(strategyName),
+    strategiesNotReplayed: rest.notReplayed.map(({ version, why, own }) => ({
+      strategy: strategyName(version),
+      why: why ?? NOT_KEPT,
+      // Nobody knows what else it wanted, so there is no part of anything here.
+      signalsTheBotWroteDown: own.signals,
+      taken: own.taken,
+      takenDollars: inDollars(own.profit),
+    })),
     signalsAtRecordedPrices: rest.atRecordedPrice,
   }
 }
