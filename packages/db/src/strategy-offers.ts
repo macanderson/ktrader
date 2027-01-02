@@ -11,7 +11,11 @@
  */
 import type { Rule } from "@ktrader/core"
 import { bodyHash } from "@ktrader/core/strategy/catalog"
+import type { Made } from "@ktrader/core/strategy/shared"
 import { newRuleToStore, readRule } from "@ktrader/core/strategy/upgrade"
+import { and, asc, eq, isNotNull, isNull, or } from "drizzle-orm"
+
+import { noteForOperator } from "./audit"
 import {
   exactly,
   isAmount,
@@ -21,38 +25,26 @@ import {
   isText,
   orNull,
 } from "./check"
-import { and, asc, eq, isNotNull, isNull, or } from "drizzle-orm"
-
-import { noteForOperator } from "./audit"
 import { strategyOffers, strategyShares } from "./schema"
 import { endStrategyShare, shareStrategy } from "./strategy-shares"
 import type { AccountScope, OperatorScope } from "./tenancy"
 
-/** What one contract made on average after fees, in millionths of a dollar. Never what an account made. */
-export interface OfferMade {
-  trades: number
-  /** New York days with a trade. */
-  days: number
-  net: number
-  /** How far chance can move `net` either way, 95 times out of 100. */
-  margin: number
-}
-
-/** What a strategy made on the contracts that a user's bot trades with it. */
+/** What a strategy made on the contracts that a user's bot trades with it, and never what an account made. */
 export interface OfferResults {
   /** When this was written down. */
   asOfTs: number
   /** What a person calls the contracts: "Bitcoin". */
   contracts: string
   /** Null where there is no trade. */
-  test: OfferMade | null
-  paper: OfferMade | null
-  real: OfferMade | null
+  test: Made | null
+  paper: Made | null
+  real: Made | null
 }
 
-const isMade = exactly<OfferMade>({
+const isMade = exactly<Made>({
   trades: isCount,
   days: isCount,
+  paid: isAmount,
   net: isNumber,
   margin: isAmount,
 })

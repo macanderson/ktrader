@@ -106,7 +106,7 @@ describe("what the super user shares", () => {
 
 describe("a tenant", () => {
   it("reads what a strategy made, and keeps it while nobody can say it anew", async () => {
-    const made = { trades: 140, days: 30, net: 12_100, margin: 9_500 }
+    const made = { trades: 140, days: 30, paid: 7_000, net: 121, margin: 95 }
     const results: OfferResults = {
       ...{ asOfTs: NOW, contracts: "Bitcoin" },
       ...{ test: made, paper: null, real: null },
@@ -115,9 +115,9 @@ describe("a tenant", () => {
       saveOfferResults(scope, new Map([["calm-river@1", results]]))
     )
     await save({ users: [named(two)], results: null })
-    expect(
-      await withAccount(two, listSharedStrategies, test.db)
-    ).toMatchObject([{ versionId: "calm-river@1", results }])
+    expect(await withAccount(two, listSharedStrategies, test.db)).toMatchObject(
+      [{ versionId: "calm-river@1", results }]
+    )
   })
 
   it("can neither read a rule nor share something with itself", async () => {
