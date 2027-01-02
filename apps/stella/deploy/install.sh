@@ -79,6 +79,9 @@ install -d -o coding -g stella -m 0750 /srv/stella/sessions
 install -d -o stella -g stella -m 0750 /srv/stella/trees /srv/stella/home
 # The last 5% of the disk are the server's. A session that fills it must not stop the others.
 tune2fs -u coding "$(findmnt --noheadings --output SOURCE /srv/stella)" >/dev/null
+# The line above counts from the next mount on only, and the disk is mounted already. On 2 January
+# 2027 the server could not write that a session had failed, with these 5% free.
+mount -o "remount,resuid=$(id -u coding)" /srv/stella
 # For everybody on this machine. `gh` finds the sign-in in GH_CONFIG_DIR, where `src/github.ts` keeps it fresh.
 git config --system credential.https://github.com.helper '!gh auth git-credential'
 
