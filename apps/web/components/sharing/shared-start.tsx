@@ -108,7 +108,7 @@ export function SharedStart({
           )}
         </>
       )}
-      <p className="text-ui text-soft">{RISK}</p>
+      {isReal && <p className="text-ui text-soft">{RISK}</p>}
       {whyNotNow && (
         <p role="status" className="text-ui font-medium">
           {whyNotNow}

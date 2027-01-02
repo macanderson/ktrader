@@ -82,8 +82,8 @@ export const STATE_WORDS: Record<
   off: { title: "Off", text: "You stopped it. It buys nothing." },
 }
 
-/** "It still has 2 open trades." */
+/** "It has 2 open trades." */
 export const holdsWords = (holds: number): string | null =>
   holds === 0
     ? null
-    : `It still has ${counted(holds, "open trade")}. Each ends with its contract, mostly within the hour.`
+    : `It has ${counted(holds, "open trade")}. ${holds === 1 ? "It" : "Each"} ends with its contract, mostly within the hour.`

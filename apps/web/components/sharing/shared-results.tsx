@@ -32,7 +32,8 @@ export function SharedResults({ results }: { results: ToldResults | null }) {
       </dl>
       <p className="text-xs text-muted-foreground">
         {results.contracts && `${results.contracts}. `}Counted on{" "}
-        {dayOfYear(results.asOfTs)}. {SIMULATED_NOTICE}
+        {dayOfYear(results.asOfTs)}. In tests and with play money:{" "}
+        {SIMULATED_NOTICE}
       </p>
     </div>
   )
