@@ -30,7 +30,7 @@ const OPEN: Record<string, string> = {
 
 /** Made with the helper, with the feature written out where this test can read it. */
 const WITH_HELPER =
-  /^export const \w+(?:: \w+)? = route\(\s*\{\s*feature: "(?:live|journal|backtest|practice_bot|real_money|signed_in|system)",?\s/
+  /^export const \w+(?:: \w+)? = route\(\s*\{\s*feature: "(?:live|journal|backtest|practice_bot|real_money|shared_strategies|signed_in|system)",?\s/
 const WITH_OPEN_HELPER = /^export const \w+(?:: \w+)? = openRoute\(/
 /** A handler that changes something says so. Otherwise the helper would not look at its sender. */
 const SAYS_CHANGES = /^[^]*?feature: "\w+",\s*changes: true[\s,]/
