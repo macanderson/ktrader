@@ -241,6 +241,30 @@ describe("the runner fails", () => {
   })
 })
 
+describe("a look", () => {
+  it("reads no second that had not ended by its own time", async () => {
+    const one = await wanting()
+    feeder(one)(NOON + 100 * SECOND + 1)
+    const look = one.clock.now() - 1_500
+    const answer = one.variables.oddsOf(one.hash, TICKER, look, 0.5)
+    expect([answer.odds, answer.reading?.second]).toEqual([null, null])
+  })
+
+  it("does not throw when the runner cannot be asked", async () => {
+    const one = await wanting({
+      create: (of) => ({
+        ...createSeconds(of),
+        latest: () => {
+          throw new Error("no rows")
+        },
+      }),
+    })
+    feeder(one)(NOON + 10 * SECOND)
+    expect(one.at()).toMatchObject({ odds: null, problem: "no rows." })
+    expect(one.lines).toEqual(["The variables: no rows."])
+  })
+})
+
 describe("the clock is set back", () => {
   it("goes on over two seconds and starts anew over more", async () => {
     const one = await wanting()

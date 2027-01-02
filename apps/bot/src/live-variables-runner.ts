@@ -318,8 +318,6 @@ export class VariablesRunner {
   fail(why: string, now: number): void {
     const old = new Set(this.markets)
     this.drop()
-    // A clock that went back would otherwise put the next read off by as much.
-    this.retryTs.clear()
     this.failed = { old, why: sentence(why) }
     this.options.tell(this.failed.why, now)
   }

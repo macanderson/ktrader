@@ -270,15 +270,14 @@ export class LiveVariables {
     // A row of a second that has not ended by this look is one that a study would not have seen.
     const before = (row: SecondRow | null): SecondRow | null =>
       row && row.ts < now ? row : null
-    const rows = {
-      ticker,
-      registry: model.registry.id,
-      columns,
-      market: before(runner.latest(ticker)),
-      index: use.index === null ? null : before(runner.latest(use.index)),
-    }
     try {
-      return answer(hash, model, pricing, rows)
+      return answer(hash, model, pricing, {
+        ticker,
+        registry: model.registry.id,
+        columns,
+        market: before(runner.latest(ticker)),
+        index: use.index === null ? null : before(runner.latest(use.index)),
+      })
     } catch (error) {
       runner.fail(reasonOf(error), now)
       return none(sentence(reasonOf(error)))
