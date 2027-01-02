@@ -183,6 +183,8 @@ export interface Standing {
 
 export interface Book {
   firstReading: Review["firstReading"]
+  /** Every reading that counts no more, by its `at`, whether its candidates have a later one or not. */
+  doubted: Map<number, Doubt["why"]>
   candidates: Map<string, Standing>
 }
 
@@ -347,6 +349,12 @@ export function bookOf(
   const review = reviews.get(settings.form)
   return {
     firstReading: review?.firstReading ?? "on",
+    doubted: new Map(
+      readingsIn(lines).flatMap((line) => {
+        const why = doubtOf(line)
+        return why === null ? [] : [[line.at, why] as const]
+      })
+    ),
     candidates,
   }
 }
@@ -474,6 +482,33 @@ export const readersOn = (
     return ids.map((id) => ({ id, isDoubted }))
   })
 
+/**
+ * Who the days of a candidate may be at fault with: everybody in a batch of it that was put in doubt by live days, or
+ * because the first reading was switched off. The days themselves may have been saved wrong or be kind by luck, so what
+ * one of them has read stays shut, also after the candidate was frozen again for another judge. A doubt of its batch alone
+ * comes from the checks of that batch and shuts nothing.
+ */
+export function shutWith(
+  lines: readonly JudgeLine[],
+  { doubted }: Book,
+  id: string
+): Set<string> {
+  const replays = new Set(
+    lines.flatMap((line) =>
+      line.kind === "started" && line.isReplay ? [line.at] : []
+    )
+  )
+  return new Set(
+    readingsIn(lines).flatMap(({ at, of, results }) => {
+      const why = doubted.get(at)
+      const isShut = why === "live days" || why === "first reading off"
+      return isShut && !replays.has(of) && results.some((one) => one.id === id)
+        ? results.map((one) => one.id)
+        : []
+    })
+  )
+}
+
 /** Why this candidate gets no first reading on these days, as far as the ledger says it. Null when it may. */
 export function readingProblem(
   lines: readonly JudgeLine[],
@@ -481,7 +516,8 @@ export function readingProblem(
   days: readonly number[],
   settings: BookSettings
 ): string | null {
-  const { firstReading, candidates } = bookOf(lines, settings)
+  const book = bookOf(lines, settings)
+  const { firstReading, candidates } = book
   const one = candidates.get(id)
   if (!one) return "It was never frozen."
   if (firstReading === "off")
@@ -493,9 +529,11 @@ export function readingProblem(
     return `A reading takes ${MIN_DAYS.toString()} different days at least.`
   if (openUntil !== null && days.some((day) => !(day >= openUntil)))
     return "One of these days was open when it was made."
+  // The days of its own batch. `readings-due.ts` also leaves out what the others of that batch have read elsewhere.
+  const isShut = shutWith(lines, book, id).has(id)
   for (const reader of readersOn(lines, days, settings)) {
     if (reader.id === id) {
-      if (reader.isDoubted) continue
+      if (reader.isDoubted && !isShut) continue
       return "It has read one of these days."
     }
     if (candidates.get(reader.id)?.frozen.key === key)

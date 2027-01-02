@@ -16,7 +16,10 @@ import { dirname, resolve } from "node:path"
 
 import { bookOf } from "@ktrader/core/factory/book"
 import type { FreezeLine, JudgeLine } from "@ktrader/core/factory/book"
-import { readingsDue } from "@ktrader/core/factory/readings-due"
+import {
+  readingsDue,
+  readingsUnderWay,
+} from "@ktrader/core/factory/readings-due"
 import type { Seal } from "@ktrader/core/factory/sealed"
 import { FIRST_READING_ADMITS } from "@ktrader/core/factory/settings"
 import { summarize } from "@ktrader/core/sim/stats"
@@ -199,6 +202,10 @@ function list(): void {
       ].join(" | ")
     )
   const day = (ts: number): string => new Date(ts).toISOString().slice(0, 10)
+  for (const { at, ids } of readingsUnderWay(lines, BOOK))
+    say(
+      `has begun and has no answer: ${ids.join(" ")} | do the same start again: ${new Date(at).toISOString()}`
+    )
   for (const { id, why, waitsFor, readDays } of readingsDue(lines, BOOK))
     say(
       [

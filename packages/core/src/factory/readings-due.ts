@@ -5,7 +5,7 @@
  * It says who and on which days not, never when: whoever starts a reading picks days that have ended and that no
  * seal shuts. `readingProblem` has the last word.
  */
-import { bookOf, readersOn } from "./book"
+import { bookOf, readersOn, shutWith } from "./book"
 import type { BookSettings, Doubt, JudgeLine } from "./book"
 
 export interface ReadingDue {
@@ -19,21 +19,26 @@ export interface ReadingDue {
    */
   waitsFor: "another judge" | "a new freeze" | null
   /**
-   * Days that it may not read, as far as the ledger knows, the oldest first: those that it or its key has read. After a
-   * doubt of its batch the days of that batch are free again, because the checks were at fault. After any other doubt the
-   * days may be at fault or kind by luck, so they stay shut, and so does every day that somebody of its batch has read.
+   * Days that it may not read, as far as the ledger knows, the oldest first: those that it or its key has read, and those
+   * of everybody in `shutWith`. After a doubt of its batch alone the days of that batch are free again.
    */
   readDays: readonly number[]
 }
 
-export function readingsDue(
+/** A reading that has begun and has no answer yet: `at` of its start, and the candidates that wait for one. */
+export interface ReadingUnderWay {
+  at: number
+  ids: readonly string[]
+}
+
+/**
+ * The readings that have begun. A start without an answer is done again as it is, and never begun a second time. One
+ * of an earlier form of the judge is none of them: the judge of today refuses it, so no answer will ever come.
+ */
+export function readingsUnderWay(
   lines: readonly JudgeLine[],
-  settings: BookSettings
-): ReadingDue[] {
-  const { candidates, firstReading } = bookOf(lines, settings)
-  const started = lines.flatMap((line) =>
-    line.kind === "started" && !line.isReplay ? [line] : []
-  )
+  { form }: Pick<BookSettings, "form">
+): ReadingUnderWay[] {
   const answered = new Set(
     lines.flatMap((line) => (line.kind === "reading" ? [line.of] : []))
   )
@@ -42,35 +47,41 @@ export function readingsDue(
       line.kind === "refused" ? [`${line.of.toString()} ${line.id}`] : []
     )
   )
-  /** A start without an answer is done again as it is, and never begun a second time. */
-  const isUnderWay = (id: string): boolean =>
-    started.some(
-      ({ at, ids }) =>
-        ids.includes(id) &&
-        !answered.has(at) &&
-        !refused.has(`${at.toString()} ${id}`)
-    )
+  return lines.flatMap((line): ReadingUnderWay[] => {
+    if (line.kind !== "started" || line.isReplay || line.form !== form)
+      return []
+    const { at } = line
+    if (answered.has(at)) return []
+    const ids = line.ids.filter((id) => !refused.has(`${at.toString()} ${id}`))
+    return ids.length === 0 ? [] : [{ at, ids }]
+  })
+}
+
+export function readingsDue(
+  lines: readonly JudgeLine[],
+  settings: BookSettings
+): ReadingDue[] {
+  const book = bookOf(lines, settings)
+  const { candidates, firstReading } = book
+  const started = lines.flatMap((line) =>
+    line.kind === "started" && !line.isReplay ? [line] : []
+  )
+  const underWay = new Set(
+    readingsUnderWay(lines, settings).flatMap(({ ids }) => ids)
+  )
   const allDays = [...new Set(started.flatMap(({ days }) => days))]
   const readers = allDays
     .sort((a, b) => a - b)
     .map((day) => ({ day, by: readersOn(lines, [day], settings) }))
   const keyOf = (id: string): string | undefined =>
     candidates.get(id)?.frozen.key
-  const batchOf = (reading: number): readonly string[] => {
-    const line = lines.find(
-      (one) => one.kind === "reading" && one.at === reading
-    )
-    return line?.kind === "reading" ? line.results.map(({ id }) => id) : []
-  }
   return [...candidates.values()].flatMap(
     ({ frozen, state, doubt }): ReadingDue[] => {
       const { id, form } = frozen
       if (state !== "frozen" && state !== "in doubt") return []
-      if (isUnderWay(id)) return []
+      if (underWay.has(id)) return []
       const isNew = state === "frozen" || doubt === null
-      const shut = new Set(
-        isNew || doubt.why === "its batch" ? [] : batchOf(doubt.reading)
-      )
+      const shut = shutWith(lines, book, id)
       return [
         {
           id,
