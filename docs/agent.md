@@ -470,6 +470,9 @@ stored with a version: they are found by the hash of its body, so a version and 
 trade the same show the same. `experiment_record_result` links an experiment to versions with `strategies`, and
 `strategy_version_add` with `experimentId`. `strategy-records.ts` and `strategy-history.ts` do the work.
 
+`strategy_sharing_read` and `strategy_share` say which users may trade a version, and change it. A user's own agent has
+`shared_strategies_list`, `shared_strategy_start` and `shared_strategy_stop` instead. [shared-strategies.md](shared-strategies.md) has the rules.
+
 ## The Lab
 
 The Lab is the one home of the research (`docs/adr/0015-experiments-live-in-the-lab-alone-and-its-first-page-shows.md`).
