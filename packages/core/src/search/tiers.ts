@@ -84,14 +84,14 @@ export function barOf(
   return { t: barOfTries(effectiveEver), effective, effectiveEver }
 }
 
+/** Whether enough stands behind a rule for the first bar to say anything. */
+export const isThick = (one: { trades: number; days: number }): boolean =>
+  one.trades >= MIN_TRADES && one.days >= MIN_DAYS
+
 export const isScoredWell = (
   one: { net: number; t: number; trades: number; days: number },
   bar: Bar
-): boolean =>
-  one.net > 0 &&
-  one.t >= bar.t &&
-  one.trades >= MIN_TRADES &&
-  one.days >= MIN_DAYS
+): boolean => one.net > 0 && one.t >= bar.t && isThick(one)
 
 /**
  * The share of orders that come after every move of the minute that follows. Bars say that

@@ -161,6 +161,23 @@ describe("a round", () => {
     expect(opened).toBe(state.toCheck.length > 0 ? 1 : 0)
   })
 
+  it("counts a rule that is too thin to pass, and asks no more of the others for it", async () => {
+    // On five days no rule has the days that the first bar needs.
+    const short = looksOf(
+      markets.filter(({ closeTs }) => closeTs <= FIRST + 5 * DAY)
+    )
+    const ledger = empty()
+    const round = roundSteps(
+      { ...inputOf(ledger), looks: short, scorer: scorerOf(short) },
+      first
+    )
+    while (await round.step());
+    const { bar, passed, scored } = round.state()
+    expect(scored).toBeGreaterThanOrEqual(200)
+    expect(passed).toBe(0)
+    expect(bar?.effective).toBe(1)
+  })
+
   it("ends the same when it was stopped and stored in between", async () => {
     const whole = await runFrom(first, empty())
     const ledger = empty()

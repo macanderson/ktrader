@@ -30,6 +30,7 @@ import {
   BROAD,
   checkProblem,
   isScoredWell,
+  isThick,
   MOST_CHECKS,
   MOST_CHECKS_EVER,
   MOST_REPLAYS,
@@ -257,7 +258,8 @@ export function roundSteps(input: RoundInput, started: RoundState): RoundSteps {
       return
     }
     ledger.prints.add(print)
-    into.add(score)
+    // Too thin to pass whatever it made, so it cannot win by luck. In a drawing a few trades on a few days can look endlessly good.
+    if (isThick({ trades, days })) into.add(score)
     const worst = state.kept.at(-1)
     if (!(t > 0) || (state.kept.length >= MOST_KEPT && t <= (worst?.t ?? 0)))
       return

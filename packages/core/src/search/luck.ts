@@ -11,6 +11,9 @@
  * buys at 98 cents and rarely loses has longer tails than a normal curve, and those are
  * in the drawings.
  *
+ * Rules with too few trades or days to pass the first bar stay out (`isThick` in `tiers.ts`):
+ * they cannot win by luck, and in a drawing a few trades on one day look endlessly good.
+ *
  * ALL ROUNDS. The height that one round in twenty of worthless rules reaches says how many
  * independent tries the round was worth (`effectiveTries`): that many draws of a normal
  * curve reach it as often. The bar of a round is what the sum of these numbers over every
