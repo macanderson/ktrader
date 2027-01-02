@@ -421,7 +421,7 @@ describe("the search", () => {
     const page = await shownAs(practiceSearch)
     for (const words of [
       "46,980",
-      "The next round has its time.",
+      "It waits for the time of the next round.",
       "Passed the check",
       "+0.90¢ a contract",
       "Candidate 2.",

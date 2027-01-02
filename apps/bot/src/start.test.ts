@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { CONTRACT, DEFAULT_MONEY, DOLLAR } from "@ktrader/core"
+import type { Pace } from "@ktrader/core/rule"
 import { openPositions } from "@ktrader/core/risk/account"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import type { BotOwner, DocumentStore } from "@ktrader/db"
@@ -1227,5 +1228,82 @@ describe("the way from a price to an order", () => {
     expect(times).toMatchObject({ priceTs: ts, decidedTs: ts })
     expect(times?.savedTs).toBe(ts + STORE_MS)
     expect(times?.sentTs).toBe(ts + 2 * STORE_MS)
+  })
+})
+
+describe("a bot with a rule that follows every change", () => {
+  const atPace = (entries: Pace["entries"]) => {
+    const rule = ruleWith({
+      every: 60,
+      filters: { price: { min: 10, max: 60 } },
+      pace: { entries, exits: "turn", perMinute: 30 },
+    })
+    return onEther(rule)
+  }
+  /** On since a turn that is long over, with a price that is no good. */
+  async function between(entries: Pace["entries"]): Promise<Started> {
+    const bot = processWith({})
+    bot.shown.ask = 8_000
+    await bot.arm({ plan: atPace(entries) })
+    await bot.run(20_000)
+    expect(bot.events()).toContain("run_started")
+    return bot
+  }
+  const hasSent = (bot: Started): boolean =>
+    bot.lines.some(({ message }) => message.includes("Sent: buy"))
+
+  it("acts on a change between two turns at once, and the same rule in turns does not", async () => {
+    const [fast, slow] = [await between("change"), await between("turn")]
+    for (const bot of [fast, slow]) {
+      bot.shown.ask = 5_000
+      bot.tellPrices(ETHER)
+      bot.tellChange(ETHER)
+      await bot.wait(LOOK_MS)
+    }
+    await until(() => hasSent(fast))
+    await slow.run(10_000)
+    expect(hasSent(slow)).toBe(false)
+    await slow.run(40_000)
+    expect(hasSent(slow)).toBe(true)
+  })
+
+  it("sends nothing while the connection does not know the whole book", async () => {
+    const bot = await between("change")
+    bot.shown.isBookWhole = false
+    bot.shown.ask = 5_000
+    bot.tellChange(ETHER)
+    await bot.run(10_000)
+    expect(hasSent(bot)).toBe(false)
+    bot.shown.isBookWhole = true
+    await bot.run(2 * LOOK_MS)
+    await until(() => hasSent(bot))
+  })
+
+  /** What the bot says of its first whole minute, in which `tell` happened. */
+  const minuteWith = async (tell: (bot: Started) => void) => {
+    const bot = await between("change")
+    tell(bot)
+    await bot.run(50_000)
+    const speed = (await readBotStatus(bot.store, OWNER))?.engineSpeed
+    if (!speed) throw new Error("It did not say how fast it is.")
+    return speed
+  }
+
+  it("answers a burst with one look on the newest state, and counts what it joined", async () => {
+    const quiet = await minuteWith(() => undefined)
+    const busy = await minuteWith((bot) => {
+      for (let n = 0; n < 5_000; n++) bot.tellChange(ETHER)
+    })
+    expect(busy.events - quiet.events).toBe(5_000)
+    expect(busy.looks - quiet.looks).toBeLessThanOrEqual(1)
+    expect(busy.joined - quiet.joined).toBeGreaterThanOrEqual(4_999)
+  })
+
+  it("is not started by what happens on contracts that it does not trade", async () => {
+    const quiet = await minuteWith(() => undefined)
+    const other = await minuteWith((bot) => {
+      bot.tellChange(BITCOIN)
+    })
+    expect(other.events).toBe(quiet.events)
   })
 })

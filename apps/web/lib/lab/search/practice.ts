@@ -25,7 +25,7 @@ export const practiceSearch: SearchSummary = {
     ...{ emptyRounds: 120, emptyPassed: 2, plantedRounds: 30 },
     plantedFound: 21,
   },
-  waitsFor: "The next round has its time.",
+  waitsFor: "It waits for the time of the next round.",
   nextTs: NOW + DAY / 2,
   round: null,
   reached: {
@@ -37,12 +37,12 @@ export const practiceSearch: SearchSummary = {
     {
       id: "known-edge",
       words: "Around an edge that is known.",
-      ...{ tried: 30_000, size: 64_008 },
+      ...{ tried: 30_000, size: 90_000 },
     },
     {
       id: "open",
       words: "Everything else that minute bars hold.",
-      ...{ tried: 15_000, size: 146_548 },
+      ...{ tried: 15_000, size: 120_000 },
     },
   ],
   regions: 412,

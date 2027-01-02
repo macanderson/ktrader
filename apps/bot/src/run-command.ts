@@ -9,6 +9,7 @@
 import process from "node:process"
 
 import { planProblem } from "@ktrader/core"
+import { planPaceProblem } from "@ktrader/core/strategy/pace-gate"
 import { hasOldLines, paperRunStart } from "@ktrader/core/go-live/paper-run"
 import type { BotOwner, DocumentStore } from "@ktrader/db"
 import {
@@ -79,7 +80,10 @@ async function start(
   // A run with the lines of before is replaced by a new one, so its rule does not matter.
   const isReplaced = isPaperRun && hasOldLines(control)
   const wrong =
-    control.plan === null || isReplaced ? null : planProblem(control.plan)
+    control.plan === null || isReplaced
+      ? null
+      : (planProblem(control.plan) ??
+        planPaceProblem(control.plan, control.mode))
   if (wrong !== null) return failed(wrong, "Nothing was changed.")
   // `armBot` would end a paper run and put a new account in its place.
   if (isPaperRun) {

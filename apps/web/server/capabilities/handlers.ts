@@ -15,12 +15,15 @@ import { experimentChanges } from "./experiments"
 import { experimentImport } from "./experiments-import"
 import { experimentReaders } from "./experiments-read"
 import type { Changes, Readers } from "./handler"
+import { issueChanges, issueReaders } from "./issues"
 import { readOverview } from "./lab-overview"
 import { marketReaders } from "./market"
+import { positionReaders } from "./positions"
 import { readRecord } from "./record-read"
 import { recordReaders } from "./records"
 import { searchChanges, searchReaders } from "./search"
 import { readShepherd } from "./shepherd"
+import { statementReaders } from "./statement"
 import { strategyReaders } from "./strategies"
 import { strategyHistoryReaders } from "./strategy-history"
 import { strategyRecordChanges } from "./strategy-records"
@@ -30,6 +33,8 @@ import { webReaders } from "./web"
 export const READERS: Readers = {
   ...marketReaders,
   ...recordReaders,
+  ...positionReaders,
+  ...statementReaders,
   ...strategyReaders,
   ...strategyHistoryReaders,
   ...backtestReaders,
@@ -39,6 +44,7 @@ export const READERS: Readers = {
   ...searchReaders,
   ...changeReaders,
   ...codingReaders,
+  ...issueReaders,
   ...botListReaders,
   arxiv_search: searchArxiv,
   ...webReaders,
@@ -59,5 +65,6 @@ export const CHANGES: Changes = {
   ...strategyRecordChanges,
   ...searchChanges,
   ...codingChanges,
+  ...issueChanges,
   ...botListChanges,
 }

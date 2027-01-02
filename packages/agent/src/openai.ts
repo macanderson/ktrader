@@ -42,6 +42,7 @@ export function askOpenAi({
 
   return async (request, { text: onText, signal }) => {
     const silence = new AbortController()
+    const over = AbortSignal.any([signal, silence.signal])
     let timer = setTimeout(() => silence.abort(), silenceMs)
     const heard = (): void => {
       clearTimeout(timer)
@@ -70,7 +71,7 @@ export function askOpenAi({
         }),
         // An address that sends the request on could send the key along.
         redirect: "error",
-        signal: AbortSignal.any([signal, silence.signal]),
+        signal: over,
       })
       if (!answer.ok || !answer.body) {
         const said = wordsIn(await answer.text().catch(() => ""))
@@ -81,7 +82,13 @@ export function askOpenAi({
         )
       }
       hasBegun = true
-      return await readAnswer(answer.body, model, { key, onText, heard, kept })
+      return await readAnswer(answer.body, model, {
+        key,
+        onText,
+        heard,
+        kept,
+        over,
+      })
     } catch (error) {
       if (error instanceof ModelError) throw error
       signal.throwIfAborted()
@@ -164,11 +171,13 @@ async function readAnswer(
     onText,
     heard,
     kept,
+    over,
   }: {
     key: string
     onText: (piece: string) => void
     heard: () => void
     kept: Map<string, Thoughts>
+    over: AbortSignal
   }
 ): Promise<ModelAnswer> {
   let text = ""
@@ -177,7 +186,7 @@ async function readAnswer(
   const calls = new Map<number, { id: string; name: string; json: string }>()
   const thoughts: Thoughts = { reasoning_details: [], reasoning_content: "" }
 
-  for await (const { data } of readEvents(body)) {
+  for await (const { data } of readEvents(body, over)) {
     heard()
     if (data === "[DONE]") break
     const chunk = JSON.parse(data) as Chunk

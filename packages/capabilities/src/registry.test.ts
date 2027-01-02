@@ -48,6 +48,9 @@ const CHANGES = [
   "coding_start",
   "coding_send",
   "coding_stop",
+  "issue_create",
+  "issue_update",
+  "issue_comment",
 ]
 
 it("knows what changes something", () => {
@@ -82,6 +85,10 @@ const WITHOUT_WHY: Readonly<Record<string, string>> = {
   coding_start: "has a task of its own",
   coding_send: "belongs to a task",
   coding_stop: "belongs to a task",
+  issue_create:
+    "is a text for people and agents, and changes nothing that trades",
+  issue_update: "changes a text, and nothing that trades",
+  issue_comment: "is a text, and changes nothing that trades",
 }
 
 it("asks for the reason and the expected result of every change to a bot, a strategy or a setting", () => {

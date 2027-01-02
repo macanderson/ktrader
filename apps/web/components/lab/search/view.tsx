@@ -141,7 +141,7 @@ export function SearchView({
 
       <Panel
         title="Passed the check"
-        explain="What each of them earned on the later days, in cents for one contract after fees, with its standard error. Overlap is the share of trades that it shares with a strategy that is traded today."
+        explain="What each of them earned on the later days, in cents for one contract after fees, with its standard error. Overlap is the share of trades that it shares with a strategy that is traded today. Same days and worst days say how their daily profits move together, from −1 to 1, on all days and on the worst tenth. Unknown means that too few days have trades of both."
       >
         {survivors.length > 0 ? (
           <ul className="divide-y rounded-xl border bg-card">

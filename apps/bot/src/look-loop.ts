@@ -7,7 +7,8 @@
  * Looks never overlap. What happens during a look starts one more right after it,
  * however much it was. Events that arrive together make one look.
  */
-import type { LiveEvent, MarketSpec } from "@ktrader/core"
+import type { LiveEvent, MarketSpec, Rule } from "@ktrader/core"
+import { followsChanges } from "@ktrader/core/rule"
 import { sinceTurn } from "@ktrader/core/sim/rule-engine"
 import type { Clock } from "@ktrader/live/clock"
 
@@ -127,6 +128,19 @@ export interface TurnRule {
   rule: { every?: number | undefined }
   markets: readonly { series: string }[]
 }
+
+/** The series on which a rule follows every change of the market, and not its turns alone. */
+export const seriesAtChanges = (
+  legs: readonly {
+    rule: Pick<Rule, "pace">
+    markets: readonly { series: string }[]
+  }[]
+): Set<string> =>
+  new Set(
+    legs
+      .filter(({ rule }) => followsChanges(rule))
+      .flatMap(({ markets }) => markets.map(({ series }) => series))
+  )
 
 /** The markets of the stream, as far as the looks need them. */
 export class FollowedMarkets {

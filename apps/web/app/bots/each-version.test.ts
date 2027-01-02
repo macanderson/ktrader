@@ -18,7 +18,10 @@ const nothing = {
 }
 const versionsOf = (found: ReturnType<typeof versionBots>) =>
   found.map(({ version }) => version)
-const every = STRATEGY_VERSIONS.map(({ id }) => id)
+// One with a pace of its own is a bot of a test, and that is set up in pairs.
+const every = STRATEGY_VERSIONS.filter(
+  ({ rule }) => rule.pace === undefined
+).map(({ id }) => id)
 
 describe("the paper bots that are missing", () => {
   it("are one for each version, on every contract type that it is tested on, with a whole stake", () => {

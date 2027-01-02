@@ -241,7 +241,8 @@ export class OrderNotes {
   private askIn(one: Followed, ms: number): void {
     if (!asksExchange(one)) return
     one.stopWaiting = this.options.clock.after(ms, () => {
-      this.ask(one, one.queue.length === 0 ? "first" : "waiting", (limited) => {
+      const phase = one.queue.length === 0 ? "first" : "waiting"
+      this.ask(one, phase, (limited, triedTs) => {
         // Its note was given away while the question was out.
         if (this.followed.get(one.request.clientId) !== one) return
         if (one.overTs !== null) {
@@ -249,8 +250,7 @@ export class OrderNotes {
         } else if (one.queue.length < MOST_READINGS) {
           const everyMs =
             one.queue.length < OFTEN ? READ_EVERY_MS : READ_SELDOM_MS
-          const askedTs = one.queue.at(-1)?.askedTs ?? 0
-          const leftMs = askedTs + everyMs - this.options.clock.now()
+          const leftMs = triedTs + everyMs - this.options.clock.now()
           this.askIn(one, Math.max(limited ? STAY_AWAY_MS : 0, leftMs))
         }
       })
@@ -280,12 +280,13 @@ export class OrderNotes {
   private ask(
     one: Followed,
     phase: QueueReading["phase"],
-    then: (isLimited: boolean) => void
+    then: (isLimited: boolean, triedTs: number) => void
   ): void {
     const { clock } = this.options
     const { gateway, order } = one
     const reading = missing(one, phase, "There was no answer in time.")
-    reading.askedTs = clock.now()
+    const triedTs = clock.now()
+    reading.askedTs = triedTs
     one.queue.push(reading)
     one.isAsking = true
     let isDone = false
@@ -295,17 +296,21 @@ export class OrderNotes {
       stop()
       one.isAsking = false
       if (answer) {
-        const { position, error, isLimited } = answer
-        // One that stayed here was not asked at all, and one without a word has no time of an answer.
-        reading.answeredTs = position === null && isLimited ? null : clock.now()
+        const { position, error, reach } = answer
+        // A gateway gives up on a slow exchange by itself, and that is no answer.
+        if (reach === "answered") reading.answeredTs = clock.now()
+        if (reach === "kept") reading.askedTs = null
         Object.assign(reading, { position, error })
       }
       reading.book = this.bookOf(one.request)
-      then(answer?.isLimited ?? false)
+      then(answer?.isLimited ?? false, triedTs)
     }
     const stop = clock.after(NO_ANSWER_MS, () => answered(null))
     const failed = (error: unknown): void =>
-      answered({ position: null, error: String(error), isLimited: false })
+      answered({
+        ...{ position: null, error: String(error) },
+        ...{ reach: "sent", isLimited: false },
+      })
     try {
       const asked = gateway.queuePositionOf?.(order?.orderId ?? "")
       if (asked) asked.then(answered, failed)

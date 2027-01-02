@@ -224,7 +224,7 @@ describe("the loop of the search", () => {
     await run(store, clock)
     const second = await run(store, clock)
     expect(second.did.state).toBe("waiting")
-    expect(second.left).toBe("The next round has its time.")
+    expect(second.left).toBe("It waits for the time of the next round.")
     const lanes: string[] = []
     let last = ""
     for (let day = 1; day <= 12 && !last.startsWith("Every lane"); day++) {

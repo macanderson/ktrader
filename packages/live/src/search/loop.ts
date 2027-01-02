@@ -238,7 +238,7 @@ async function openLoop(
         state = { ...state, plan: planName(plan), cuts: {}, lanes: {} }
       const nextTs = state.roundTs + settings.hoursBetween * HOUR
       if (state.roundTs > 0 && nextTs > now)
-        return wait("The next round has its time.", nextTs)
+        return wait("It waits for the time of the next round.", nextTs)
       if (laneOf(plan, state) === null)
         return wait(
           "Every lane is through: all its rules were tried on these days. It goes on with a new plan or with new days.",

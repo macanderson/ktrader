@@ -7,6 +7,11 @@ import { ThinDays, plantsFor, readBatch } from "./batch"
 import { ruleProgram } from "./rule-program"
 import { PROGRAM_BATCH } from "./settings"
 
+/**
+ * How long a test here may take. The first one is about 45 seconds of sums alone, and it
+ * ran out of 60 on a CI machine that ran the other files beside it (2 January 2027).
+ */
+const SLOW = 180_000
 const DAY = 86_400_000
 const DAYS = 28
 const FIRST = Date.UTC(2026, 0, 1)
@@ -43,14 +48,23 @@ const readOn = (trades: readonly MarketBars[]) =>
     ],
   })
 
-it("reads a program on ladders that overlap for days, and finds its plants there", () => {
-  const { words, check, numbers } = readOn(ladders)
-  expect(words.get("late")).toBe("not passed")
-  expect(numbers["candidate: late"]?.stats?.days).toBeGreaterThan(20)
-  expect(check).toMatchObject({
-    ...{ canary: "quiet", fakesPassed: [], fakesBroken: [], plantsMissed: [] },
-  })
-}, 60_000)
+it(
+  "reads a program on ladders that overlap for days, and finds its plants there",
+  () => {
+    const { words, check, numbers } = readOn(ladders)
+    expect(words.get("late")).toBe("not passed")
+    expect(numbers["candidate: late"]?.stats?.days).toBeGreaterThan(20)
+    expect(check).toMatchObject({
+      ...{
+        canary: "quiet",
+        fakesPassed: [],
+        fakesBroken: [],
+        plantsMissed: [],
+      },
+    })
+  },
+  SLOW
+)
 
 it("refuses one ladder a day before anybody has run: four weeks of it hold 28 results", () => {
   const one = ladders.filter(({ openTs }) => openTs % DAY === 0)
@@ -71,12 +85,16 @@ const firstPlantAt = (life: number, gapOf: (ladder: number) => number) => {
 }
 const HOUR = 3_600_000
 
-it("plants in the time since the settlement before, whether a contract lives for 12 hours or for exactly a day", () => {
-  for (const life of [12 * HOUR, DAY])
-    expect(firstPlantAt(life, (ladder) => ladder * 4 * HOUR)).toBe(3_240)
-  expect(firstPlantAt(DAY, (ladder) => ladder * HOUR * 0.5)).toBe(1_620)
-  // Two ladders within ten minutes are one settlement.
-  const pairs = (ladder: number): number =>
-    Math.floor(ladder / 2) * 8 * HOUR + (ladder % 2) * 300_000
-  expect(firstPlantAt(DAY, pairs)).toBe(3_240)
-}, 60_000)
+it(
+  "plants in the time since the settlement before, whether a contract lives for 12 hours or for exactly a day",
+  () => {
+    for (const life of [12 * HOUR, DAY])
+      expect(firstPlantAt(life, (ladder) => ladder * 4 * HOUR)).toBe(3_240)
+    expect(firstPlantAt(DAY, (ladder) => ladder * HOUR * 0.5)).toBe(1_620)
+    // Two ladders within ten minutes are one settlement.
+    const pairs = (ladder: number): number =>
+      Math.floor(ladder / 2) * 8 * HOUR + (ladder % 2) * 300_000
+    expect(firstPlantAt(DAY, pairs)).toBe(3_240)
+  },
+  SLOW
+)
