@@ -16,6 +16,8 @@
  * `nightly` keeps the tallies of finished days in the document store (`nightly.ts`), and asks the lake by itself with the
  * role of the judge. It ends with 1 when something is wrong. `describe` and `fill` reach no store.
  * Rows come in and go out as one JSON object a line (`JSONEachRow`).
+ * `--start 2029-12-31T23:00:00Z` of `fill`: when the books and trades begin that it gets, if what was said of contracts and
+ * their minute bars begin long before (`startTs` in `second-table.ts`).
  * Rows of sealed markets are left out (`without-sealed.ts`), and `sealedRowsLeftOut` counts them.
  */
 import { once } from "node:events"
@@ -43,6 +45,7 @@ const { positionals, values } = parseArgs({
     settings: { type: "string" },
     from: { type: "string" },
     until: { type: "string" },
+    start: { type: "string" },
     tallies: { type: "string" },
     "save-tallies": { type: "string" },
     days: { type: "string" },
@@ -60,6 +63,14 @@ const readJson = (path: string): unknown =>
 const midnight = (day: string): number => {
   const ts = Date.parse(`${day}T00:00:00Z`)
   if (Number.isNaN(ts)) throw new Error(`Write the day like 2030-01-01: ${day}`)
+  return ts
+}
+
+const startOf = (time: string): number => {
+  const ts = Date.parse(time)
+  // Without a zone it would be a time of this machine.
+  if (Number.isNaN(ts) || !time.endsWith("Z"))
+    throw new Error(`Write the start like 2029-12-31T23:00:00Z: ${time}`)
   return ts
 }
 
@@ -130,6 +141,7 @@ async function main(): Promise<void> {
     registry,
     from: midnight(need("from")),
     until: midnight(need("until")),
+    ...(values.start !== undefined && { startTs: startOf(values.start) }),
     tallies:
       values.tallies === undefined
         ? []
