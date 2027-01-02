@@ -7,12 +7,15 @@
  *
  *   start, message, news -> queued -> working -> done | failed | stopped -> queued -> ...
  */
+import { setTimeout as sleep } from "node:timers/promises"
+
 import type {
   CodingAsked,
   CodingEntry,
   CodingList,
   CodingRead,
   CodingSession,
+  CodingTail,
 } from "@ktrader/agent/sessions"
 
 import type { Checkouts } from "./checkout"
@@ -59,10 +62,14 @@ export class Refusal extends Error {
 
 export interface Sessions {
   list(): CodingList
-  read(id: string, after: number): CodingRead
+  read(id: string, after: number, tail?: CodingTail): CodingRead
   start(asked: CodingAsked, parent: string | null): CodingSession
   send(id: string, text: string): Promise<CodingSession>
   stop(id: string): CodingSession
+  /** The session asks its owner something. It waits for a message once its turn is over. */
+  question(id: string, text: string): CodingSession
+  /** Stops it and forgets it. What it pushed stays on GitHub. */
+  remove(id: string): Promise<void>
   /** Lets everything go on that was cut off. Once, at the start. */
   goOn(): void
   /** Looks at every open pull request. Every minute. */
@@ -84,6 +91,8 @@ const PART_OF_REST = 1 / 20
 const LONGEST_PAUSE_MS = 15 * 60_000
 const KEEP_CHECKOUT_MS = 3 * DAY_MS
 const LETTERS_OF_TITLE = 40
+/** A turn that is stopped is over after 10 seconds, one whose checkout is being made later. Callers wait 20. */
+const ENDS_WITHIN_MS = 14_000
 
 export function openSessions(tools: Tools): Sessions {
   const { store, checkouts, github, secrets, now } = tools
@@ -91,6 +100,10 @@ export function openSessions(tools: Tools): Sessions {
   const running = new Map<string, Place>()
   /** Checkouts that are being deleted. */
   const removing = new Map<string, Promise<void>>()
+  /** Turns until they are over, for `remove`. */
+  const endings = new Map<string, Promise<void>>()
+  /** Sessions that are being forgotten. They take no message any more. */
+  const leaving = new Set<string>()
   /** When the pull request of a session was looked at. */
   const looked = new Map<string, number>()
 
@@ -149,7 +162,10 @@ export function openSessions(tools: Tools): Sessions {
     if (lacks().length > 0) return
     const waiting = store
       .all()
-      .filter(({ id, state }) => state === "queued" && !running.has(id))
+      .filter(
+        ({ id, state }) =>
+          state === "queued" && !running.has(id) && !leaving.has(id)
+      )
       .sort((a, b) => a.queuedTs - b.queuedTs)
     for (const { id, turns } of waiting.slice(
       0,
@@ -157,7 +173,7 @@ export function openSessions(tools: Tools): Sessions {
     )) {
       const place = newPlace()
       running.set(id, place)
-      void work(id, place)
+      const ending = work(id, place)
         .catch((error: unknown) => {
           tools.report(`session ${id}`, error)
           guard(`session ${id}`, () => {
@@ -168,8 +184,10 @@ export function openSessions(tools: Tools): Sessions {
         })
         .then((isStuck) => {
           running.delete(id)
+          endings.delete(id)
           if (!isStuck) guard("the next session", fill)
         })
+      endings.set(id, ending)
     }
   }
 
@@ -235,8 +253,8 @@ export function openSessions(tools: Tools): Sessions {
     if (!github.isSignedIn()) return
     looked.set(id, now())
     const { pull, key, news, isOver } = await lookAt(github, need(id), now())
-    const session = need(id)
-    if (session.state !== "done") return
+    const session = store.get(id)
+    if (session?.state !== "done") return
     // Checks are added one after the other. What was the same twice has settled.
     const isSettled = session.seen === key
     const isIdle = now() - session.updatedTs > WATCH_MS
@@ -259,7 +277,10 @@ export function openSessions(tools: Tools): Sessions {
     if (!isWatched || session.told === key) tellParent(id)
   }
 
+  /** News of a pull request and of a session that it started go through here too, and answer no question. */
   async function send(id: string, text: string): Promise<Saved> {
+    if (leaving.has(id))
+      throw new Refusal(409, "This session is being deleted.")
     const session = need(id)
     const place = running.get(id)
     if (session.state !== "working" || !place) {
@@ -282,18 +303,38 @@ export function openSessions(tools: Tools): Sessions {
         .map(shown),
       lacks: lacks(),
     }),
-    read(id, after) {
+    read(id, after, tail) {
+      const all = store.entries(id)
+      if (tail) {
+        const end = Math.min(tail.before ?? all.length, all.length)
+        let from = end
+        let held = 0
+        while (from > 0 && end - from < Math.min(tail.last, MOST_ENTRIES)) {
+          held += all[from - 1]?.text.length ?? 0
+          if (held > MOST_LETTERS && from < end) break
+          from -= 1
+        }
+        return {
+          session: shown(need(id)),
+          next: end,
+          from,
+          entries: all.slice(from, end),
+        }
+      }
       const entries: CodingEntry[] = []
       let letters = 0
-      for (const entry of store
-        .entries(id)
-        .slice(after, after + MOST_ENTRIES)) {
+      for (const entry of all.slice(after, after + MOST_ENTRIES)) {
         letters += entry.text.length
         if (letters > MOST_LETTERS && entries.length > 0) break
         entries.push(entry)
       }
       // `next` in front: whoever cuts a long answer off still has it.
-      return { session: shown(need(id)), next: after + entries.length, entries }
+      return {
+        session: shown(need(id)),
+        next: after + entries.length,
+        from: Math.min(after, all.length),
+        entries,
+      }
     },
     start({ repository, prompt, title, model, effort, base }, parent) {
       const [missing] = lacks()
@@ -318,6 +359,7 @@ export function openSessions(tools: Tools): Sessions {
         costUsd: 0,
         isCostReported: true,
         pull: null,
+        question: null,
         stella: null,
         next: [],
         queuedTs: at,
@@ -330,7 +372,14 @@ export function openSessions(tools: Tools): Sessions {
       fill()
       return shown(need(id))
     },
-    send: async (id, text) => shown(await send(id, text)),
+    async send(id, text) {
+      const { question } = need(id)
+      await send(id, text)
+      // The same question stays until somebody answers, and a new one that came meanwhile stays too.
+      if (question && need(id).question === question)
+        store.save({ ...need(id), question: null })
+      return shown(need(id))
+    },
     stop(id) {
       const { state, stella, next } = need(id)
       if (state === "queued" || state === "working")
@@ -339,6 +388,28 @@ export function openSessions(tools: Tools): Sessions {
       else change(id, { isWatched: false })
       running.get(id)?.turn?.stop()
       return shown(need(id))
+    },
+    question: (id, text) => shown(change(id, { question: text })),
+    async remove(id) {
+      need(id)
+      leaving.add(id)
+      try {
+        this.stop(id)
+        const isOver = await Promise.race([
+          (endings.get(id) ?? Promise.resolve()).then(() => true),
+          sleep(ENDS_WITHIN_MS, false, { ref: false }),
+        ])
+        if (!isOver)
+          throw new Refusal(
+            409,
+            "The session was stopped and needs a moment to end. Delete it in a minute."
+          )
+        await removing.get(id)
+        await checkouts.remove(id)
+        store.remove(id)
+      } finally {
+        leaving.delete(id)
+      }
     },
     goOn() {
       for (const { id, state } of store.all())
@@ -366,7 +437,9 @@ export function openSessions(tools: Tools): Sessions {
     async tidy() {
       for (const { id } of store.all()) {
         // As it stands now: a message can have come while another checkout was deleted.
-        const { state, updatedTs } = need(id)
+        const session = store.get(id)
+        if (session === null || leaving.has(id)) continue
+        const { state, updatedTs } = session
         if (
           running.has(id) ||
           state === "working" ||
@@ -409,6 +482,7 @@ const shown = ({
   costUsd,
   isCostReported,
   pull,
+  question,
 }: Saved): CodingSession => ({
   id,
   title,
@@ -425,4 +499,5 @@ const shown = ({
   costUsd,
   isCostReported,
   pull,
+  question: question ?? null,
 })

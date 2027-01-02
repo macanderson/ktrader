@@ -548,3 +548,75 @@ it("never deletes the checkout of a session that a message woke meanwhile", asyn
   expect(turns.slice(3).map(({ asked }) => asked.cwd)).toEqual(["/trees/id01"])
   expect(ids.map(stateOf)).toEqual(["working", "working"])
 })
+
+it("gives the last entries of a long log, and those before them", async () => {
+  const { sessions, turns } = openBench()
+  const { id } = sessions.start(ASKED, null)
+  await settled()
+  for (let n = 1; n <= 9; n++)
+    turns[0]?.heard.onEntry({ kind: "said", text: `Word ${n}` })
+  const last = sessions.read(id, 0, { last: 3 })
+  expect(last.entries.map(({ text }) => text)).toEqual([
+    "Word 7",
+    "Word 8",
+    "Word 9",
+  ])
+  expect(last).toMatchObject({ from: 7, next: 10 })
+  const before = sessions.read(id, 0, { last: 50, before: 7 })
+  expect(before.entries).toHaveLength(7)
+  expect(before).toMatchObject({ from: 0, next: 7 })
+  expect(before.entries[0]).toEqual({ kind: "asked", text: ASKED.prompt })
+  // One entry can be longer than an answer may be.
+  turns[0]?.heard.onEntry({ kind: "said", text: "a".repeat(19_000) })
+  turns[0]?.heard.onEntry({ kind: "said", text: "b".repeat(19_000) })
+  expect(sessions.read(id, 0, { last: 3 })).toMatchObject({ from: 11 })
+})
+
+it("keeps a question for the owner until somebody answers it", async () => {
+  const bench = openBench()
+  const { sessions, turns } = bench
+  const { id } = sessions.start(ASKED, null)
+  await settled()
+  sessions.question(id, "Mint or blue?")
+  expect(sessions.read(id, 0).session).toMatchObject({
+    state: "working",
+    question: "Mint or blue?",
+  })
+  await turns[0]?.end()
+  expect(sessions.list().sessions[0]).toMatchObject({
+    state: "done",
+    question: "Mint or blue?",
+  })
+  // News of its pull request is no answer.
+  pullOnGitHub(bench, { check: "failure" })
+  await sessions.watch()
+  bench.clock.ts += 60_000
+  await sessions.watch()
+  await settled()
+  expect(sessions.read(id, 0).session.question).toBe("Mint or blue?")
+  expect(await sessions.send(id, "Mint.")).toMatchObject({ question: null })
+})
+
+it("forgets a session with its checkout, and stops its turn first", async () => {
+  const { sessions, turns, removed, dir, problems } = openBench({ atOnce: 1 })
+  const { id } = sessions.start(ASKED, null)
+  const next = sessions.start(ASKED, null)
+  await settled()
+  const removal = sessions.remove(id)
+  await expect(sessions.send(id, "Wait.")).rejects.toThrow("being deleted")
+  await removal
+  expect(turns[0]?.isStopped).toBe(true)
+  expect(removed).toEqual([id])
+  expect(() => sessions.read(id, 0)).toThrow("There is no session")
+  // Its place is free, and it does not come back with the next start of the server.
+  await settled()
+  expect(sessions.list().sessions).toMatchObject([
+    { id: next.id, state: "working" },
+  ])
+  expect(
+    openBench({ dir })
+      .sessions.list()
+      .sessions.map((one) => one.id)
+  ).toEqual([next.id])
+  expect(problems).toEqual([])
+})
