@@ -48,7 +48,7 @@ async function type(
   words: string[],
   answers: Record<string, [number, unknown]> = {},
   env: Record<string, string> = SETTINGS,
-  { home = NO_HOME, isTerminal = false } = {}
+  { home = NO_HOME, isTerminal = false, input = "" } = {}
 ) {
   const asked: { path: string; init: Sent }[] = []
   const out: string[] = []
@@ -57,6 +57,7 @@ async function type(
     env,
     home,
     isTerminal,
+    read: () => Promise.resolve(input),
     send: ({ pathname }, init) => {
       asked.push({ path: pathname, init })
       const [status, body] = answers[pathname] ?? [200, LIST]
@@ -75,6 +76,17 @@ describe("ktrader", () => {
     })
     expect(code).toBe(EXIT.done)
     expect(JSON.parse(out)).toEqual({ a: 1 })
+  })
+
+  it("takes the whole input from the standard input, for one that is too long for a word", async () => {
+    const given = async (input: string) =>
+      type(["bot-start", "--json", "-"], {}, SETTINGS, { input })
+    const { asked, code } = await given('{"bot":"paper","minutes":5}')
+    expect(code).toBe(EXIT.done)
+    expect(JSON.parse(String(asked.at(-1)?.init.body))).toEqual({
+      ...{ bot: "paper", minutes: 5 },
+    })
+    expect(await given("")).toMatchObject({ code: EXIT.usage })
   })
 
   it("makes a change at once, and prints what was done", async () => {

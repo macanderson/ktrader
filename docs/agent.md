@@ -653,6 +653,7 @@ answers again. A new key starts with the newest Opus at medium effort.
    | `AGENT_TURN_LIMIT_USD`    | Optional. The most that one message may cost. 2 unless set                                                                                   |
    | `SHEPHERD_WAKE_LIMIT_USD` | Optional. Switches the shepherd on: what one wake may spend on models, like `2`                                                              |
    | `LAB_GITHUB_TOKEN`        | Optional. For `experiment_run_start`: a GitHub token with "Actions: read and write" and "Contents: read" on `macanderson/ktrader-data` alone |
+   | `SHEPHERD_TAKES_TICKETS`  | Optional. `yes` lets a ticket of the factory wake it. None does without it                                                                   |
    | `SHEPHERD_RESEARCH_HOURS` | Optional. Hours between two turns of its research, like `4`. None without it                                                                 |
 
    Then open Settings, Agent, press Add a key, enter it and press Save. It asks the model for one

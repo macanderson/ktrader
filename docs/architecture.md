@@ -346,6 +346,13 @@ and compares the results, so an input that is added to the page has to be added 
   new try. The answers are in `backtest/<userId>/answers/<run>.json` (`backtest-answers.ts`).
   The command line waits as long as the function may run (`apps/cli/src/send.ts`). An MCP client
   waits as long as it was set to, so over MCP a long run is a job.
+- **A long test from the page.** "Run on the server" is the same job, asked for by a person:
+  `POST /api/backtest/jobs` starts it and `GET /api/backtest/jobs/<run>` has its result
+  (`backtest-jobs.ts`). It has routes of its own because a capability runs as an agent, for whom
+  sealed days are left out. The whole result lies as `page` in the answer of the run, and only the
+  page gets that part. It holds no looks at order books: they are read again each time, so those of
+  a deleted run do not come back. A run with `onServer` in the record can be opened under "Rules
+  tried", one of an agent too. A look at the locked weeks is no job.
 - **The checks.** They come after the result and take as long again or longer. The result is in the
   record, and the answer without the checks is kept, before they begin (`runTicket` waits for
   that). A run that is cut off during them loses only them.
@@ -1129,6 +1136,7 @@ A scheduled job writes its own line, `job_run`: see `docs/jobs.md`.
 | `AGENT_TURN_LIMIT_USD`                                | web      | Another limit for one message to the agent                          |
 | `SHEPHERD_WAKE_LIMIT_USD`                             | web      | The shepherd, and what one wake may cost                            |
 | `SHEPHERD_RESEARCH_HOURS`                             | web      | How often the shepherd does research                                |
+| `SHEPHERD_TAKES_TICKETS`                              | web      | `yes`: the shepherd works for the factory too                       |
 | `SOURCE_CONTACT`                                      | web      | News and release dates from BLS (`docs/jobs.md`)                    |
 | `JOURNAL_LIMIT_MB`                                    | web      | How far the database may fill (`docs/jobs.md`)                      |
 | `RECORDER_*`                                          | web      | The record and pack jobs (`docs/recorder-on-vercel.md`)             |

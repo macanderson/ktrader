@@ -956,6 +956,17 @@ describe("the versions", () => {
     expect(look({ release: { ...release, ready } })).toEqual([])
   })
 
+  it("tells a new private package once, by its version, also on the same commit", () => {
+    const { look } = owner()
+    expect(look({ release: { ...release, ready } })).toHaveLength(1)
+    const more = { ...ready, package: "0.2.0", changes: [], count: 0 }
+    const [message] = look({ release: { ...release, ready: more } })
+    expect(message?.id).toBe(`ready-${COMMIT}-0.2.0`)
+    expect(message?.text).toContain("version 0.2.0 of the private package")
+    expect(message?.text).not.toContain("0 changes")
+    expect(look({ release: { ...release, ready: more } })).toEqual([])
+  })
+
   it("tells a move that failed once, and one that went well not at all", () => {
     const { look } = owner()
     const move = {

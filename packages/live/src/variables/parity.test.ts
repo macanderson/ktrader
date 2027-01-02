@@ -18,7 +18,7 @@ import {
   inOrder,
   madeUpMarket,
   NOON,
-  TEST_SETTINGS,
+  MORE_SETTINGS,
   TICKER,
 } from "@ktrader/core/variables/testing"
 import { closeOf } from "@ktrader/kalshi/tickers"
@@ -39,7 +39,7 @@ const MINUTE = 60_000
 const HOUR = 3_600
 const MIDNIGHT = NOON - (NOON % DAY_MS)
 const OTHER = "KXTEST15M-30JAN021230-30"
-const registry = createRegistry(TEST_SETTINGS)
+const registry = createRegistry(MORE_SETTINGS)
 
 /** Two contracts of one series and the index. */
 const hourFrom = (from: number, seconds: number, seed: number) =>

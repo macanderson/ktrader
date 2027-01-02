@@ -22,6 +22,9 @@ echo "== A new version is fetched by itself, and moved to only when the owner as
 # As the administrator, because it installs the script and the units like on the server.
 sudo bash .github/checks/bot-releases.sh
 
+echo "== With a private package in the images, from a private registry"
+sudo bash .github/checks/bot-private-images.sh
+
 echo "== The image"
 docker build -f apps/bot/deploy/Dockerfile -t ktrader-bot \
   --label "commit=$GITHUB_SHA" \

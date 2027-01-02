@@ -711,16 +711,21 @@ export function plainReading(
       })) ?? null,
     versions: release && {
       trades: release.current.commit,
+      /** The version of the private package in it. Left out for an image without, here and below. */
+      tradesPackage: release.current.package,
       ready: release.ready && {
         commit: release.ready.commit,
+        package: release.ready.package,
         changes: release.ready.changes,
       },
       previous: release.previous?.commit ?? null,
+      previousPackage: release.previous?.package,
       strategies: release.strategies,
       /** Why the server cannot fetch new versions. What came of a move is in `lastMove`. */
       problem: release.problem,
       lastMove: release.move && {
         commit: release.move.commit,
+        package: release.move.package,
         /** The new strategies that were asked for with it. Null: the bot keeps what it has. */
         strategies: release.move.strategies,
         askedAt: at(release.move.askedTs),

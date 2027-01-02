@@ -26,6 +26,7 @@
     "app/api/mcp/route.ts": {
       "maxDuration": 800
     },
+    "app/api/backtest/jobs/route.ts": { "maxDuration": 800 },
     "app/api/agent/chat/route.ts": {
       "maxDuration": 300,
       "supportsCancellation": true

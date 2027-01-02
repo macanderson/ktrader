@@ -4,8 +4,11 @@ import { isKind } from "../ledger"
 import type { Draft, LedgerRow, Link, RunCost } from "../ledger"
 import { reportTicket, stepOf, takeTicket, waitsFor } from "../loop"
 import type { LoopView, LoopWish, Report, Spender, Spent } from "../loop"
-import { pickTicket } from "../loop-pick"
+import { answerTicket } from "../loop-answer"
+import { limitOf, pickTicket } from "../loop-pick"
 import { BOOK, LOOP } from "../settings"
+import { workOf } from "../ticket-work"
+import type { Present, WorkerCan } from "../workers"
 
 export const ON: LoopWish = {
   ...{ isOn: true, workers: 2 },
@@ -65,6 +68,16 @@ export function viewOf(rows: readonly LedgerRow[], now: number): LoopView {
     },
     dearest,
     got: [...got.values()],
+    authors: [
+      ...new Map(
+        rows
+          .filter(
+            (row) =>
+              isKind(row, "idea") && (row.rev === 1 || row.state === "new")
+          )
+          .map(({ id, by }) => [`${id} ${by}`, { id, by }])
+      ).values(),
+    ],
     last: {
       test: last(
         (row) =>
@@ -92,8 +105,8 @@ export function madeUpLoop(start: number) {
     now: () => now,
     wait: (ms: number): void => void (now += ms),
     /** One run of the loop. Answers the ids of what it wrote. */
-    step(): string[] {
-      const steps = stepOf(view(), BOOK, now)
+    step(there: readonly Present[] = []): string[] {
+      const steps = stepOf(view(), BOOK, now, there)
       write(...steps.map(({ draft }) => draft))
       links.push(...steps.flatMap((one) => one.links))
       return steps.map(({ draft }) => `${draft.id} ${draft.state}`)
@@ -102,10 +115,20 @@ export function madeUpLoop(start: number) {
     take(
       holder = "worker-1",
       wish = ON,
-      jobs?: Parameters<typeof pickTicket>[2]
+      jobs?: Parameters<typeof pickTicket>[2],
+      can?: WorkerCan
     ) {
-      const ticket = pickTicket(view(), wish, jobs)
-      if (ticket) write(takeTicket(ticket, holder, now))
+      const asking = { name: holder, ...(can && { can }) }
+      const ticket = pickTicket(view(), wish, jobs, asking)
+      if (ticket)
+        write(
+          takeTicket(
+            ticket,
+            holder,
+            now,
+            limitOf(view(), wish.budget, ticket.body.job)
+          )
+        )
       return ticket?.id ?? null
     },
     /** Answers why it was not taken, or null. */
@@ -114,6 +137,26 @@ export function madeUpLoop(start: number) {
       if (typeof draft === "string") return draft
       write(draft)
       return null
+    },
+    /** Ends a ticket with an answer in its form. Answers what the worker hears: nothing when all is well. */
+    answer(
+      id: string,
+      answer: unknown,
+      holder = "worker-1",
+      cost: RunCost = { cost: 1_000, usage: 10 }
+    ): string[] {
+      const report = { how: "done", ...cost, answer } as const
+      const said = answerTicket(view(), { id, holder }, report, BOOK, now)
+      if (typeof said === "string") return [said]
+      write(...said.steps.map(({ draft }) => draft))
+      links.push(...said.steps.flatMap((one) => one.links))
+      return said.says
+    },
+    /** What a worker is told about its ticket. */
+    workOf(id: string) {
+      const row = rows.findLast((one) => one.id === id)
+      if (!row || !isKind(row, "ticket")) throw new Error(`no ticket ${id}`)
+      return workOf(row, view().rows)
     },
     /** What a thing is now. */
     of: (id: string): LedgerRow | undefined =>

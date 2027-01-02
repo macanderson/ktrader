@@ -5,163 +5,8 @@
 # real, so this needs an administrator, and a machine that is thrown away afterwards.
 set -euo pipefail
 
-folder=$(mktemp -d)
-PATH=$folder/bin:$PATH
-export STATE=$folder/state CALLS=$folder/calls
-# Where systemd notes what starts with the server. The script reads it there.
-export WANTS=/etc/systemd/system/multi-user.target.wants
-mkdir -p "$folder/bin" "$STATE/images" "$STATE/registry"
-
-cat >"$folder/bin/docker" <<'STUB'
-#!/bin/bash
-# An image is a file with the commit that it was made from.
-echo "docker $*" >>"$CALLS"
-file() { echo "$STATE/images/${1//\//_}"; }
-case "$1 ${2:-}" in
-"image inspect") cat "$(file "${*: -1}")" ;;
-"pull --quiet")
-  [[ ! -e $STATE/private ]] || { echo "Error response from daemon: denied" >&2 && exit 1; }
-  [[ -e $STATE/registry/${3##*:} ]] || { echo "Error response from daemon: manifest unknown" >&2 && exit 1; }
-  cp "$STATE/registry/${3##*:}" "$(file "$3")"
-  ;;
-"tag "*) cp "$(file "$2")" "$(file "$3")" ;;
-"rmi "*) rm "$(file "$2")" ;;
-"rm -f") rm -f "$STATE/container-$3" ;;
-"build "*)
-  [[ ! -e $STATE/unbuildable ]] || exit 1
-  git -C /opt/ktrader rev-parse HEAD >"$(file ktrader-bot:next)"
-  ;;
-"run "*)
-  all=$*
-  # The whole signal log adds up, or it does not.
-  if [[ $all == *src/check-log.ts ]]; then
-    [[ ! -e $STATE/killed ]] || exit 137
-    # Like Docker, it takes a name once only.
-    name=${all#*--name } && name=$STATE/container-${name%% *}
-    [[ ! -e $name ]] || { echo "docker: Error response from daemon: Conflict." >&2 && exit 125; }
-    touch "$name"
-    # A move has to find its lock free all the while.
-    flock --nonblock /run/ktrader/release.lock true || touch "$STATE/in-the-way"
-    while [[ -e $STATE/long-log ]]; do /usr/bin/sleep 0.1; done
-    rm "$name"
-    [[ ! -e $STATE/broken-log ]]
-    exit
-  fi
-  told=${all#*src/release.ts }
-  if [[ $told == look ]]; then
-    [[ ! -e $STATE/speechless ]] || exit 1
-    cat >"$STATE/facts"
-    if [[ -e $STATE/asked ]]; then cat "$STATE/asked" && rm "$STATE/asked"; fi
-  elif [[ $told == trades* ]]; then
-    [[ ! -e $STATE/mute ]] || exit 1
-    [[ ! -e $STATE/idle ]] || exit 3
-  else
-    echo "$told" >>"$STATE/told"
-  fi
-  ;;
-esac
-STUB
-cat >"$folder/bin/systemctl" <<'STUB'
-#!/bin/bash
-echo "systemctl $*" >>"$CALLS"
-unit=${*: -1}
-case $1 in
-enable) [[ $unit != ktrader-bot@? ]] || ln -sf /etc/systemd/system/ktrader-bot@.service "$WANTS/$unit.service" ;;
-disable) rm -f "$WANTS/$unit.service" ;;
-start) [[ ! -e $STATE/broken ]] ;;
-show)
-  if [[ $* != *ActiveState* ]]; then
-    echo 4242
-  elif [[ -L $WANTS/$unit.service ]]; then
-    if [[ -e $STATE/stopped ]]; then echo inactive; else echo active; fi
-  elif [[ -e $STATE/left-behind ]]; then
-    rm "$STATE/left-behind"
-    echo activating
-  else
-    echo inactive
-  fi
-  ;;
-esac
-STUB
-cat >"$folder/bin/journalctl" <<'STUB'
-#!/bin/bash
-# What the bots that wait for the lease have said: the two that are always there, one more
-# of the owner's list, and other lines.
-echo '{"event":"bot_started","message":"The bot starts."}'
-echo 'A line that is not JSON'
-echo '{"event":"lease_waiting","message":"Ether: Another process trades. Waiting for its lease."}'
-[[ -e $STATE/no-paper ]] ||
-  echo '{"event":"lease_waiting","message":"Another process trades. Waiting for its lease."}'
-[[ -e $STATE/one-sided ]] ||
-  echo '{"event":"lease_waiting","message":"Real money: Another process trades. Waiting for its lease."}'
-STUB
-# Time passes only here. After the seconds in "busy" the memory is as in "meminfo-later".
-cat >"$folder/bin/sleep" <<'STUB'
-#!/bin/bash
-[[ -e $STATE/busy ]] || exit 0
-left=$(($(<"$STATE/busy") - $1))
-echo "$left" >"$STATE/busy"
-((left > 0)) || { rm "$STATE/busy" && mv "$STATE/meminfo-later" "$MEMORY_INFO"; }
-STUB
-# What the recorder of this server says about itself.
-# shellcheck disable=SC2016
-printf '#!/bin/bash\ncat "$STATE/recorder"\nprintf "\\n200"\n' >"$folder/bin/curl"
-# The free memory: enough for a second bot, from both lines together.
-export MEMORY_INFO=$folder/meminfo
-memory() { printf 'MemTotal: 1900000 kB\nMemFree: 1 kB\nMemAvailable: %s kB\nSwapFree: %s kB\n' "$1" "$2" >"$MEMORY_INFO"; }
-memory 820000 200000
-# A moment between two decisions of the bot.
-# shellcheck disable=SC2016
-printf '#!/bin/bash\n[[ $1 != +%%-S ]] || { echo 20 && exit; }\nexec /usr/bin/date "$@"\n' >"$folder/bin/date"
-chmod +x "$folder"/bin/*
-
-# main, with what the server needs of it.
-main=$folder/main
-git init --quiet --initial-branch main "$main"
-git -C "$main" config user.name ci
-git -C "$main" config user.email ci@example.com
-mkdir -p "$main/apps/bot/deploy" "$main/docs"
-cp -R apps/bot/deploy/aws "$main/apps/bot/deploy/aws"
-commit() { # Changes one file and names the commit.
-  echo "$2" >>"$main/$1"
-  git -C "$main" add .
-  git -C "$main" commit --quiet -m "$2"
-  git -C "$main" rev-parse HEAD
-}
-passes() { echo "$1" >"$STATE/registry/$1"; }
-
-first=$(commit apps/bot/code "The first version")
-rm -rf /opt/ktrader
-git clone --quiet "$main" /opt/ktrader
-mkdir -p "$WANTS"
-ln -sf /etc/systemd/system/ktrader-bot@.service "$WANTS/ktrader-bot@a.service"
-echo "$first" | tee "$STATE/images/ktrader-bot:a" >"$STATE/images/ktrader-bot:next"
-
-look() {
-  : >"$CALLS"
-  : >"$STATE/told"
-  bash /opt/ktrader/apps/bot/deploy/aws/ktrader-bot.sh releases
-}
-fact() { jq -r "$1" "$STATE/facts"; }
-is() {
-  if [[ $1 != "$2" ]]; then
-    echo "Expected \"$2\" and got \"$1\"."
-    cat "$CALLS"
-    exit 1
-  fi
-}
-in_use() { # The places that start with the server: one, unless a move was cut off.
-  for one in a b; do
-    [[ ! -L $WANTS/ktrader-bot@$one.service ]] || echo "$one"
-  done | paste -sd ' ' -
-}
-image() { cat "$STATE/images/ktrader-bot:$1"; }
-none() { # Nothing of this kind was called, or is in the file that is named.
-  if grep -E "$1" "${2:-$CALLS}"; then
-    echo "This must not happen here."
-    exit 1
-  fi
-}
+# shellcheck source-path=SCRIPTDIR source=bot-server.sh
+. "$(dirname "$0")/bot-server.sh"
 
 echo "Without anything new, nothing happens."
 look
@@ -599,4 +444,9 @@ echo "While an update is under way it says so, and looks at nothing."
   is "$(grep -c "the version is changing right now" "$folder/said")" 1
   test ! -s "$CALLS"
 )
+echo "The public images are fetched by their own name."
+grep -q "^docker pull --quiet ghcr\.io/macanderson/ktrader-bot:[0-9a-f]\{40\}$" "$STATE/all"
+none 'docker pull --quiet :' "$STATE/all"
+echo "None of this asked a private registry, or an image for a package."
+none 'aws ecr|--config|Labels "package"' "$STATE/all"
 echo "All as it should be."

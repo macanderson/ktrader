@@ -163,7 +163,13 @@ it("answers what the loop goes by, as its own tests work it out", async () => {
       NOW + 2,
       ticket("t", {}, { rev: 2 }),
       ticket("j", { job: "judge" }),
-      idea("b", {}, { rev: 3, state: "probation" }),
+      idea("b", {}, { rev: 3, state: "probation", by: "judge" }),
+      idea("s", {}, { rev: 2, state: "new", by: "factory-loop" }),
+      idea(
+        "s",
+        { sleep: { why: "x", wake } },
+        { rev: 3, state: "asleep", by: "coder" }
+      ),
     ],
     [
       NOW + 2,
@@ -191,11 +197,20 @@ it("answers what the loop goes by, as its own tests work it out", async () => {
   if (view === NO_FACTORY_LEDGER) throw new Error(view)
   const expected = viewOf(await everything(), NOW + 3)
   const byPlace = [...expected.rows].sort((a, b) => a.place - b.place)
-  const places = (got: typeof view.got) =>
-    [...got].sort((a, b) => a.place - b.place)
-  expect({ ...view, got: places(view.got) }).toEqual({
-    ...{ ...expected, rows: byPlace, got: places(expected.got) },
+  const sorted = ({ got, authors }: typeof view) => ({
+    got: [...got].sort((a, b) => a.place - b.place),
+    authors: [...authors].sort((a, b) =>
+      `${a.id} ${a.by}`.localeCompare(`${b.id} ${b.by}`)
+    ),
   })
+  expect({ ...view, ...sorted(view) }).toEqual({
+    ...{ ...expected, rows: byPlace, ...sorted(expected) },
+  })
+  // Who wrote it first and who wrote it anew, and nobody who only said what came of it.
+  expect(sorted(view).authors.filter(({ id }) => id === "s")).toEqual([
+    { id: "s", by: "engine" },
+    { id: "s", by: "factory-loop" },
+  ])
   expect(view.spent.monthCost.unsaid).toEqual({ row: 2, repair: 2 })
   // What is under way and has cost nothing so far says nothing, and what was long ago is forgotten.
   expect(view.dearest).toEqual({

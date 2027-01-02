@@ -55,12 +55,13 @@ function emptyWords({ missing, problems }: BacktestSetup) {
 }
 
 const tried = ({ runs, tries }: DatasetView): TriedRuns => ({
-  list: runs.map(({ id, ts, rule, locked, missing, end }) => ({
+  list: runs.map(({ id, ts, rule, locked, missing, onServer, end }) => ({
     id,
     ts,
     rule,
     locked,
     missing,
+    onServer,
     outcome:
       end?.kind === "result"
         ? { stats: end.stats, verdict: end.verdict, account: end.account }
@@ -198,6 +199,15 @@ export function Bench({
       }
       draft={rule}
       runs={tried(dataset)}
+      onOpen={
+        progress.phase === "idle"
+          ? (run) => {
+              void bench.open(run)
+              // Its result and how it stands are further up the page.
+              runRow.current?.scrollIntoView({ block: "start" })
+            }
+          : null
+      }
       trading={
         outcome &&
         !tools && (
@@ -243,6 +253,10 @@ export function Bench({
             runRow={runRow}
             onRun={() => {
               if (made.ok) void bench.start(made.request, made.account)
+            }}
+            onServer={() => {
+              if (made.ok && !made.request.locked)
+                void bench.startOnServer(made.request, made.account)
             }}
             onRecount={canRecount ? () => bench.recount(made.account) : null}
             onStop={bench.stop}

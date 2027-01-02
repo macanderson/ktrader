@@ -93,6 +93,10 @@ export class LiveInputs {
           known.last = { type, seenTs }
         }
         return
+      // No rule with a pace of its own sees these two, so they are no newer state of a market.
+      case "facts":
+      case "minute":
+        return
       case "end":
         this.markets.delete(event.ticker)
     }
