@@ -66,7 +66,12 @@ func segmentName(stream string, at int64) string {
 	return fmt.Sprintf("date=%s/hour=%s/stream=%s/%d", t.Format("2006-01-02"), t.Format("15"), stream, at)
 }
 
-func (w *tapeWriter) write(f frame) error {
+// write puts down a frame of the connection, aside a note that comes from elsewhere. Such a note can overtake frames that were
+// received before it and wait, so it does not count for `upto`.
+func (w *tapeWriter) write(f frame) error { return w.put(f, true) }
+func (w *tapeWriter) aside(f frame) error { return w.put(f, false) }
+
+func (w *tapeWriter) put(f frame, counts bool) error {
 	if w.seg != nil && f.at >= w.seg.until {
 		if err := w.close(); err != nil {
 			return err
@@ -81,7 +86,9 @@ func (w *tapeWriter) write(f frame) error {
 		return err
 	}
 	w.seg.unsaved++
-	w.seg.last = f.at
+	if counts {
+		w.seg.last = f.at
+	}
 	return w.syncIfDue(f.at)
 }
 
@@ -120,7 +127,11 @@ func (w *tapeWriter) sync() error {
 	if w.now != nil {
 		now = w.now
 	}
-	saved := note(now(), "saved", map[string]any{"upto": s.last, "lines": s.unsaved})
+	said := map[string]any{"lines": s.unsaved}
+	if s.last > 0 {
+		said["upto"] = s.last
+	}
+	saved := note(now(), "saved", said)
 	s.unsaved = 0
 	return s.add(saved)
 }

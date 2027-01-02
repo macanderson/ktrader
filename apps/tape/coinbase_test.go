@@ -20,7 +20,11 @@ func answerAsCoinbase(asked chan<- string, knows bool) func(context.Context, *we
 			}
 			asked <- string(data)
 			if knows && strings.Contains(string(data), `"type":"subscribe"`) && strings.Contains(string(data), "level2") {
-				say(ctx, conn, `{"type":"snapshot","product_id":"BTC-USD","asks":[["2","1"]],"bids":[["1","1"]]}`)
+				if strings.Contains(string(data), "level2_batch") {
+					say(ctx, conn, `{"type":"snapshot","product_id":"BTC-USD","asks":[["2","1"]],"bids":[["1","1"]]}`)
+				} else {
+					say(ctx, conn, `{"channel":"l2_data","events":[{"type":"snapshot","product_id":"BIP-20DEC30-CDE","updates":[]}]}`)
+				}
 			}
 			say(ctx, conn, `{"type":"heartbeat"}`)
 		}
@@ -84,6 +88,39 @@ func TestAProductThatCoinbaseDoesNotKnowIsAProblem(t *testing.T) {
 	why, _, leave := heed([]byte(`{"type":"error","message":"Failed to subscribe","reason":"NOPE-USD is not a valid product"}`))
 	if !leave || why != "refused: Failed to subscribe NOPE-USD is not a valid product" {
 		t.Errorf("a refusal of the Exchange: %q, leave %v", why, leave)
+	}
+}
+
+// The full hour gives the book up and asks for it again. When that is not answered the heartbeat goes on, and only a new connection
+// brings the book back. The last trades begin with a `snapshot` too, and they are no book.
+func TestABookThatDoesNotComeBackMakesTheConnectionAnew(t *testing.T) {
+	s := coinbaseFutureSource("BIP-20DEC30-CDE")
+	s.url = exchange(t, "", func(ctx context.Context, conn *websocket.Conn, visit int) {
+		books := 0
+		for {
+			_, data, err := conn.Read(ctx)
+			if err != nil {
+				return
+			}
+			if strings.Contains(string(data), `"type":"subscribe"`) && strings.Contains(string(data), `"level2"`) {
+				if books++; books == 1 {
+					say(ctx, conn, `{"channel":"l2_data","events":[{"type":"snapshot","updates":[]}]}`)
+				}
+			}
+			say(ctx, conn, `{"channel":"market_trades","events":[{"type":"snapshot","trades":[]}]}`)
+		}
+	}).URL
+	s.pause, s.owedWithin = time.Millisecond, 200*time.Millisecond
+	strike, struck := strikes(s), false
+	tape := listen(t, s, func(tape []string) bool {
+		if has(tape, "l2_data") && !struck {
+			struck = true
+			strike()
+		}
+		return has(tape, "disconnected")
+	})
+	if !has(tape, "within 200ms") || !has(tape, "l2_data\\\" within") {
+		t.Errorf("the tape says %v", tape)
 	}
 }
 

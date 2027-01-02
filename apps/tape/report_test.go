@@ -92,6 +92,11 @@ func TestThePageSaysWhichConnectionsLackBooks(t *testing.T) {
 	if got := page(); len(got) != 0 {
 		t.Errorf("with every book: %v lack some", got)
 	}
+	trades.stats.channelsRefused.Store(1)
+	if got := page(); !slices.Equal(got, []string{"trades"}) {
+		t.Errorf("with a channel that Kalshi does not give: %v, wanted trades", got)
+	}
+	trades.stats.channelsRefused.Store(0)
 	trades.stats.connected.Store(false)
 	if got := page(); !slices.Equal(got, []string{"trades"}) {
 		t.Errorf("with a connection down: %v, wanted trades", got)

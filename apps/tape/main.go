@@ -153,6 +153,12 @@ func record(set settings) error {
 	for _, l := range books {
 		l.unlisted = &unlisted
 	}
+	for _, l := range lines {
+		if l.name == perpsBooks {
+			l.unlisted = &atomic.Int32{}
+			l.unlisted.Store(1)
+		}
+	}
 	of := func(ticker string) *line { return books[shardOf(ticker, len(books))] }
 
 	var running sync.WaitGroup
@@ -275,7 +281,7 @@ func drain(frames <-chan frame, w *tapeWriter) error {
 				return err
 			}
 		case f := <-w.notes:
-			if err := w.write(f); err != nil {
+			if err := w.aside(f); err != nil {
 				return err
 			}
 		case now := <-tick.C:
@@ -313,7 +319,8 @@ func keepListing(ctx context.Context, kalshi rest, mve string, every time.Durati
 				}
 			})
 			log.Printf("list %s %s: %d markets in %s, problem: %v", mve, status, count, time.Since(began).Round(time.Second), err)
-			whole = whole && err == nil
+			// Kalshi always has open markets. A list without one is an answer that went wrong.
+			whole = whole && err == nil && (count > 0 || status != "open")
 		}
 		if whole && !read {
 			read = true
@@ -328,7 +335,7 @@ func keepListing(ctx context.Context, kalshi rest, mve string, every time.Durati
 // keepListingPerps finds new perpetual futures. Their news does not name them. One that has
 // ended is taken out by its absence: Kalshi gives this list whole or not at all.
 func keepListingPerps(ctx context.Context, kalshi rest, every time.Duration, l *line) {
-	for {
+	for read := false; ; {
 		found, err := kalshi.listPerps(ctx)
 		log.Printf("list perps: %d markets, problem: %v", len(found), err)
 		if err == nil && len(found) > 0 {
@@ -337,6 +344,10 @@ func keepListingPerps(ctx context.Context, kalshi rest, every time.Duration, l *
 				tickers[i] = m.Ticker
 			}
 			l.keepOnly(tickers)
+			if !read && l.unlisted != nil {
+				read = true
+				l.unlisted.Add(-1)
+			}
 		}
 		if !sleep(ctx, every) {
 			return

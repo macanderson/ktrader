@@ -214,7 +214,16 @@ func (l *line) command(ctx context.Context, conn *websocket.Conn, answers <-chan
 		l.stats.want.Store(int64(len(l.books.want)))
 		l.stats.have.Store(int64(len(l.books.have)))
 		l.stats.refused.Store(int64(len(l.books.refused)))
-		whole := !l.whole && c.sid != 0 && len(l.books.todo) == 0 && len(c.suspects) == 0 && l.listsUnread() == 0
+		if l.askedAll.IsZero() && c.sid != 0 && len(l.books.todo) == 0 && len(c.suspects) == 0 && l.listsUnread() == 0 {
+			l.askedAll = time.Now()
+		}
+		whole := !l.whole && !l.askedAll.IsZero() && time.Since(l.askedAll) >= l.settle
+		if l.torn && len(l.stale) == 0 {
+			if l.mended.IsZero() {
+				l.mended = time.Now()
+			}
+			l.torn = time.Since(l.mended) < l.settle
+		}
 		l.whole = l.whole || whole
 		have, missing := len(l.books.have), len(l.books.todo)
 		lacking := !l.whole && (len(l.books.want) > 0 || l.unlisted != nil) && time.Since(l.lacked) >= l.lackingEvery

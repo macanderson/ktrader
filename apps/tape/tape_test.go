@@ -146,6 +146,30 @@ func TestSegmentsRotateAndKeepEveryByte(t *testing.T) {
 	}
 }
 
+// The note of the clock can overtake a frame that was received before it and waits in the queue.
+func TestANoteFromElsewhereDoesNotSayThatEverythingBeforeItIsSaved(t *testing.T) {
+	var closed []string
+	w := &tapeWriter{dir: t.TempDir(), stream: "trades", closed: func(path string) { closed = append(closed, path) }}
+	start := time.Date(2026, 12, 30, 5, 0, 0, 0, time.UTC)
+	for _, err := range []error{w.write(frame{start.UnixNano(), []byte(`{"a":1}`)}), w.aside(note(start.Add(time.Millisecond), "clock", nil)), w.close()} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if text, err := read(t, closed[0]); err != nil || !strings.Contains(text, fmt.Sprintf(`"upto":%d`, start.UnixNano())) {
+		t.Errorf("%v, and the file says %s", err, text)
+	}
+	if err := w.aside(note(start, "clock", nil)); err != nil {
+		t.Fatal(err)
+	}
+	if err := w.close(); err != nil {
+		t.Fatal(err)
+	}
+	if text, err := read(t, closed[1]); err != nil || strings.Contains(text, "upto") {
+		t.Errorf("no message was saved, and the file says %s (%v)", text, err)
+	}
+}
+
 func TestACrashKeepsWhatWasSynced(t *testing.T) {
 	dir := t.TempDir()
 	w := &tapeWriter{dir: dir, stream: "ticker", closed: func(string) { t.Fatal("not closed") }}

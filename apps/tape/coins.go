@@ -75,8 +75,9 @@ type source struct {
 	// In every frame that has an order, for an exchange whose heartbeat does not say that orders still come.
 	// Empty: it does (`watchOrders`).
 	orders string
-	// What has to come within `owedWithin` of connecting, for an exchange that does not say when it refuses. Empty: nothing.
-	owed       string
+	// What has to come within `owedWithin` of connecting and of each `again`, for an exchange that does not say when it
+	// refuses: text that stands near the start of a whole book and of nothing else. Empty: nothing.
+	owed       []string
 	owedWithin time.Duration
 	// Runs at every full hour. Tests strike the hour themselves.
 	hour func(ctx context.Context, run func())
@@ -285,10 +286,18 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 		}
 		return nil
 	}
+	// When the book was asked for that has not come. 0: none is owed.
+	var owedSince atomic.Int64
+	owe := func() {
+		if len(s.owed) > 0 {
+			owedSince.Store(time.Now().UnixNano())
+		}
+	}
 	s.mu.Lock()
 	s.held, s.trading, s.refused = wanted, nil, map[string]string{}
 	s.order, s.orderAt = nil, time.Now()
 	s.mu.Unlock()
+	owe()
 	if err := say(s.subscribe(wanted)); err != nil {
 		return err
 	}
@@ -299,6 +308,7 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 		defer asking.Unlock()
 		held, trading, wanted := pairs()
 		if s.again != nil && (s.pairs == nil || len(wanted) > 0) {
+			owe()
 			if say(s.again(held, trading, wanted)) != nil {
 				conn.CloseNow()
 			}
@@ -332,21 +342,18 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 			}
 		})
 	}
-	owed := make(chan struct{})
-	if s.owed != "" {
+	if len(s.owed) > 0 {
 		workers.Go(func() {
-			late := time.NewTimer(s.owedWithin)
-			defer late.Stop()
-			select {
-			case <-ctx.Done():
-			case <-owed:
-			case <-late.C:
-				s.refusal.Store("no book came")
-				giveUp(fmt.Errorf("no %s within %s: the exchange may not know the pair", s.owed, s.owedWithin))
+			for sleep(ctx, min(time.Second, s.owedWithin/4)) {
+				if since := owedSince.Load(); since > 0 && time.Since(time.Unix(0, since)) > s.owedWithin {
+					s.refusal.Store("no book came")
+					giveUp(fmt.Errorf("no %s within %s: the exchange may not know the pair", strings.Join(s.owed, " with "), s.owedWithin))
+					return
+				}
 			}
 		})
 	}
-	came := s.owed == ""
+	came := len(s.owed) == 0
 	if s.orders != "" {
 		for _, pair := range wanted {
 			workers.Go(func() {
@@ -381,9 +388,9 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 			s.order, s.orderAt, s.orderless = data, time.Now(), ""
 			s.mu.Unlock()
 		}
-		if !came && bytes.Contains(data[:min(len(data), 500)], []byte(s.owed)) {
+		if owedSince.Load() > 0 && s.isOwed(data) {
 			came = true
-			close(owed)
+			owedSince.Store(0)
 		}
 		why, pair, leave := heed(data)
 		if pair != "" {
@@ -404,6 +411,12 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 			s.stats.connected.Store(true)
 		}
 	}
+}
+
+// isOwed is true for a whole book. Only the start of it is read: a book has megabytes.
+func (s *source) isOwed(data []byte) bool {
+	head := data[:min(len(data), 500)]
+	return !slices.ContainsFunc(s.owed, func(part string) bool { return !bytes.Contains(head, []byte(part)) })
 }
 
 // nextHour says which pairs have a book on this connection, which have their trades on it, and which are
@@ -902,19 +915,25 @@ func recordCoins(set coinSettings) error {
 // something is lost. `/health/complete` is 503 while `complete` is false: the connections record, but not
 // every pair: an exchange refuses one, a whole book does not come, or Kraken's list of tokens cannot be read.
 type coinHealth struct {
-	OK       bool         `json:"ok"`
-	Problems []string     `json:"problems"`
-	Complete bool         `json:"complete"`
-	Missing  []string     `json:"missing"`
-	Waiting  int64        `json:"filesWaiting"`
-	Sent     int64        `json:"filesSent"`
-	Stored   int64        `json:"bytesStored"`
-	Lines    []lineReport `json:"lines"`
+	OK       bool     `json:"ok"`
+	Problems []string `json:"problems"`
+	Complete bool     `json:"complete"`
+	Missing  []string `json:"missing"`
+	// The connections that have not given what they begin with. For `/health/whole`: the upgrade of the other machine waits for it.
+	Lacking []string     `json:"lacking"`
+	Waiting int64        `json:"filesWaiting"`
+	Sent    int64        `json:"filesSent"`
+	Stored  int64        `json:"bytesStored"`
+	Lines   []lineReport `json:"lines"`
 }
+
+// settledAfter: every exchange sends its whole books within seconds of a subscription, and a minute is the longest that
+// a pair of Kraken's tokens waits for its turn.
+const settledAfter = 3 * time.Minute
 
 // lookAtCoins: `tokens` is nil when no token is wanted.
 func lookAtCoins(now, started time.Time, sources []*source, tokens *tokenList, waiting, took int64) coinHealth {
-	h := coinHealth{Problems: []string{}, Missing: []string{}, Waiting: waiting}
+	h := coinHealth{Problems: []string{}, Missing: []string{}, Lacking: []string{}, Waiting: waiting}
 	if tokens != nil {
 		switch pairs, why := tokens.state(); {
 		case pairs == 0:
@@ -944,6 +963,10 @@ func lookAtCoins(now, started time.Time, sources []*source, tokens *tokenList, w
 			if age := now.Sub(since); age > bookWithin {
 				h.Problems = append(h.Problems, fmt.Sprintf("%s has had no full book for %d minutes", s.name, int(age.Minutes())))
 			}
+		}
+		// A pair that is refused stands in `missing`. It holds up no upgrade, or nobody could take it out of the list.
+		if (s.pairs == nil || len(wanted) > 0) && (!r.Connected || now.Sub(started) < settledAfter || s.stats.heard.Load() == 0 || s.book != nil && s.booked.Load() == 0) {
+			h.Lacking = append(h.Lacking, s.name)
 		}
 		h.Missing = append(h.Missing, missing...)
 		h.Lines = append(h.Lines, r)
@@ -979,6 +1002,7 @@ func reportCoins(ctx context.Context, set coinSettings, sources []*source, token
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", page(func(h coinHealth) bool { return h.OK }))
 	mux.HandleFunc("GET /health/complete", page(func(h coinHealth) bool { return h.Complete }))
+	mux.HandleFunc("GET /health/whole", page(func(h coinHealth) bool { return h.OK && len(h.Lacking) == 0 }))
 	server := &http.Server{Addr: fmt.Sprintf("127.0.0.1:%d", set.port), Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		if err := server.ListenAndServe(); err != nil && ctx.Err() == nil {
