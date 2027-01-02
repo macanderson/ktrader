@@ -65,6 +65,20 @@ const secondsOf = (series: string, closeTs: number) => ({
   closeTs,
 })
 
+/**
+ * The ticker of the event whose chart shows the newest seconds at `now`: the one that
+ * closes next. At the moment of a close that is the event which begins then, and its chart
+ * also holds the three quarters of an hour before. Null for a row without seconds. Whether
+ * the market is open is for the caller to say: Kalshi draws a closed one too.
+ */
+export const runningEventOf = (
+  { seconds }: UnderlyingChart,
+  now: number
+): string | null =>
+  seconds === null
+    ? null
+    : secondsOf(seconds, (Math.floor(now / QUARTER) + 1) * QUARTER).ticker
+
 /** The last quarter of an hour in each part of the day whose contracts could close, in the parts that have one. */
 function lastCloses(day: number, open: Open, part: number): number[] {
   const closes: number[] = []
