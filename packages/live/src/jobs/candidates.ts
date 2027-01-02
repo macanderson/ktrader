@@ -201,8 +201,24 @@ async function standingOf(
 export interface CandidatesDue {
   /** The UTC day that the judge takes next, in days since 1970. Null when none waits: no candidate takes rounds, or that day has not ended. */
   due: number | null
-  /** The parts that the judge leaves out right now (`ongoingCandidateGaps`). */
+  /** The parts that the judge leaves out right now (`ongoingCandidateGaps`) and that take rounds away from somebody (`seriesJudgedOnLastDay`). */
   ongoing: CandidateGap[]
+}
+
+/**
+ * The series of the candidates that were judged on the last day that the judge took and
+ * still are. When the last of them is dropped while a part is missing, the judge takes no
+ * further day, so the gap never ends: without this it would be told for good.
+ */
+function seriesJudgedOnLastDay({ record, planOf }: Standing): Set<string> {
+  const { through, judged } = record
+  return new Set(
+    judged.flatMap(({ place, stopped, from }) =>
+      stopped === null && through !== null && from < through
+        ? (planOf.get(place)?.series ?? [])
+        : []
+    )
+  )
 }
 
 /**
@@ -215,12 +231,14 @@ export async function readCandidatesDue(
   now: number
 ): Promise<CandidatesDue | null> {
   const standing = await standingOf(store)
-  return "problem" in standing
-    ? null
-    : {
-        due: nextPlaceOf(standing.record, now),
-        ongoing: ongoingCandidateGaps(standing.record),
-      }
+  if ("problem" in standing) return null
+  const judgedOn = seriesJudgedOnLastDay(standing)
+  return {
+    due: nextPlaceOf(standing.record, now),
+    ongoing: ongoingCandidateGaps(standing.record).filter(({ series }) =>
+      judgedOn.has(series)
+    ),
+  }
 }
 
 /**

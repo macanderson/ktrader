@@ -766,6 +766,42 @@ it("tells each candidate its own test, newest first and on every page", async ()
   )
 })
 
+it("names no day on which a test that has ended is dropped, whatever ended it", async () => {
+  const [first, second] = await threeWrittenDown()
+  if (!first || !second) throw new Error("The entries were not written down.")
+  const dropped = candidateDropsAt(NOW)
+  await candidateTestsDocument.save(tools.store, {
+    ...startCandidateTests(),
+    through: dropped,
+    judged: [
+      {
+        ...startJudgedCandidate(first, null),
+        stopped: { ts: dropped, why: "time_over" },
+      },
+      {
+        ...startJudgedCandidate(second, null),
+        last: NOW + 20 * MINUTE,
+        stopped: { ts: NOW + 20 * MINUTE, why: "below_least" },
+      },
+    ],
+  })
+
+  const { candidates } = await list()
+
+  expect(
+    candidates.map(({ place, test, dropsAt }) => [
+      place,
+      test?.state,
+      test?.ended?.why,
+      dropsAt,
+    ])
+  ).toEqual([
+    [3, "not_met", undefined, new Date(dropped).toISOString()],
+    [2, "ended", "below_least", null],
+    [1, "ended", "time_over", null],
+  ])
+})
+
 it("shows the list without a test, and says why, when the stored tests cannot be used", async () => {
   const [first, second] = await threeWrittenDown()
   if (!first || !second) throw new Error("The entries were not written down.")

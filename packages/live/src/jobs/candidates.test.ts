@@ -58,7 +58,7 @@ import {
 } from "../testing/candidate-days"
 import { windowAt } from "../testing/fake-past"
 import { placeAt, saveDays } from "../testing/gap-days"
-import { CANDIDATES_LEASE } from "./candidates"
+import { CANDIDATES_LEASE, readCandidatesDue } from "./candidates"
 import { readHistoryState, runHistory } from "./history"
 import { takeLease } from "./lease"
 import {
@@ -661,6 +661,52 @@ describe("runCandidates: a candidate that had its time", () => {
       [null, 24],
       [{ ts: momentOf(LAST + 2), why: "time_over" }, 16],
     ])
+  })
+
+  it("ends the alarm about a part that never came when nobody is left who reads it", async () => {
+    const store = blobLike()
+    // The last saved day of the series. The eight days after it never come.
+    const SAVED = LAST - 8
+    await saveDays(store, ONE.id, [windowsOf(SAVED)], { from: SAVED })
+    const entry = await writeDown(store, momentOf(1), wish(ALWAYS))
+    await candidateTestsDocument.save(store, {
+      ...startCandidateTests(),
+      through: momentOf(SAVED),
+      judged: [startJudgedCandidate(entry, null)],
+    })
+    const gap = {
+      ...{ series: SERIES, who: "every", why: "no_days", waited: true },
+      first: placeAt(SAVED + 1),
+    }
+    await judge(store, momentOf(SAVED + 2, 5 * MINUTE))
+
+    // A week later the days are taken without the series, all but the last one.
+    await judge(store, momentOf(LAST + 1, 5 * MINUTE))
+
+    expect(
+      await readCandidatesDue(store, momentOf(LAST + 1, 5 * MINUTE))
+    ).toEqual({
+      due: placeAt(LAST),
+      ongoing: [{ ...gap, last: placeAt(LAST - 1) }],
+    })
+
+    const { did } = await judge(store, momentOf(LAST + 1, 12 * HOUR))
+
+    expect(did).toEqual({ ...tookDays(1), stopped: [1], leftOut: 1 })
+    const { record } = await readCandidateTests(store)
+    expect(record?.gaps).toEqual([{ ...gap, last: placeAt(LAST) }])
+    for (const day of [LAST + 10, LAST + 400])
+      expect(await readCandidatesDue(store, momentOf(day))).toEqual({
+        due: null,
+        ongoing: [],
+      })
+
+    // Nor does a new candidate bring it back: it was not judged on those days.
+    await writeDown(store, momentOf(LAST + 400), wish(ALWAYS_NO))
+    expect(await readCandidatesDue(store, momentOf(LAST + 401))).toEqual({
+      due: placeAt(LAST + 400),
+      ongoing: [],
+    })
   })
 })
 

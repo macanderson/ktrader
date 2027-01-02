@@ -1059,7 +1059,8 @@ interface JobsHealth {
   (`readCandidatesDue`), and names that day once it ended more than eight days ago: longer
   than a judge that never stopped waits for a part, and a run that waits fails long before. A
   part that the judge leaves out right now and that could have come is named too, with its
-  reason and whose rounds it takes, for thirty days from its first day. A series can end for
+  reason and whose rounds it takes, for thirty days from its first day and only while a
+  candidate on the series takes rounds (`seriesJudgedOnLastDay`). A series can end for
   good, and an alarm that never ends would hide the next one. After that `candidates_list`
   goes on saying for each candidate what it is left out for. What cannot come is no alarm: a
   day that is set aside for a test, or one whose calendar nobody kept.
