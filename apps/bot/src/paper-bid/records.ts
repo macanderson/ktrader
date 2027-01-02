@@ -22,6 +22,7 @@ export type EndReason =
   | "restart"
 
 export type BidEvent =
+  | StrangerBid
   | {
       type: "placed" | "refused"
       id: string
@@ -90,6 +91,30 @@ export type BidEvent =
       /** Trades may be missing: the line to Kalshi had a hole. */
       isIncomplete: boolean
     }
+
+/** A best bid of a stranger, from when it came into a book that the rule wanted to bid in. */
+export interface StrangerBid {
+  type: "stranger"
+  ticker: string
+  side: Side
+  /** When it came, and what it was: the price is that of `side`. */
+  ts: number
+  price: Price
+  qty: Qty
+  /** Until a better bid came. Null: none by `endedTs`. */
+  toppedMs: number | null
+  /** Who would have had the next seller, had the bid stayed. Null: nobody came by `endedTs`. */
+  next: "it" | "better" | null
+  /** Until that seller came, and what it was. */
+  nextMs: number | null
+  nextBy: "trade" | "offer" | null
+  /** When the watch was over. */
+  endedTs: number
+  /** Why it ended before both were known. Null: both are known. */
+  reason: EndReason | null
+  /** Data may be missing: leave it out. */
+  isIncomplete: boolean
+}
 
 /** A line as it is in the file. */
 export type BidLine = BidEvent & { form?: typeof FORM }

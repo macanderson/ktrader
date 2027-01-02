@@ -22,6 +22,7 @@ import type { Book, Price, Print, Qty, Side } from "@ktrader/core"
 import { FORM } from "./records"
 import type { BidEvent, BidLine, EndReason } from "./records"
 import { isCrossed, keyOf, MOST, offeredTo } from "./rule"
+import { Strangers } from "./strangers"
 
 /** An order and a cancel need this long to the exchange. Trades until then still count. */
 export const ON_THE_WAY = 500
@@ -63,11 +64,13 @@ export class PaperBids {
   private readonly filled = new Map<string, Qty>()
   private readonly filledWithOffers = new Map<string, Qty>()
   private readonly write: (event: BidEvent) => void
+  private readonly strangers: Strangers
 
   constructor(write: (line: BidLine) => void) {
     this.write = (event) => {
       write({ ...event, form: FORM })
     }
+    this.strangers = new Strangers(this.write)
   }
 
   /** Goes on from the lines of an earlier start: the limit of a day holds over it. */
@@ -120,6 +123,7 @@ export class PaperBids {
     now: number
   ): void {
     const key = keyOf(of)
+    this.strangers.want(of, typeof wanted !== "string")
     this.coming.delete(key)
     const standing = this.standing().find((bid) => keyOf(bid) === key)
     if (typeof wanted === "string") {
@@ -145,6 +149,7 @@ export class PaperBids {
   ): void {
     for (const [key, { ticker }] of this.coming)
       if (of(ticker)) this.coming.delete(key)
+    this.strangers.pull(reason, now, of)
     const isHole = reason === "stale_data" || reason === "missed_messages"
     for (const bid of this.open) {
       if (!of(bid.ticker)) continue
@@ -164,9 +169,11 @@ export class PaperBids {
         if (book) this.arrive(key, order, book, now)
       }
     this.finish(now - LATE_TRADE)
+    this.strangers.finish(now - LATE_TRADE)
   }
 
   hearTrade(print: Print): void {
+    this.strangers.hearTrade(print)
     // Block trades are agreed on privately and meet no bid.
     if (print.block) return
     const side = print.taker === "yes" ? "no" : "yes"
@@ -211,6 +218,7 @@ export class PaperBids {
    * can say when what is new in it came, so it fills nothing.
    */
   hearBook(book: Book, isAnew = false): void {
+    this.strangers.hearBook(book, isAnew)
     // One side of a crossed book is already gone, and the next change says which.
     if (isCrossed(book)) return
     for (const bid of this.open) {
@@ -246,6 +254,7 @@ export class PaperBids {
   close(now: number): void {
     this.pull("stopped", now)
     this.finish(Infinity)
+    this.strangers.finish(Infinity)
   }
 
   private standing(): OpenBid[] {
