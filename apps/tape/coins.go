@@ -287,11 +287,10 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 		}
 		return nil
 	}
-	// When the book was asked for that has not come. 0: none is owed.
-	var owedSince atomic.Int64
+	var due debt
 	owe := func() {
 		if len(s.owed) > 0 {
-			owedSince.Store(time.Now().UnixNano())
+			due.owe(time.Now().UnixNano())
 		}
 	}
 	s.mu.Lock()
@@ -346,7 +345,7 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 	if len(s.owed) > 0 {
 		workers.Go(func() {
 			for sleep(ctx, min(time.Second, s.owedWithin/4)) {
-				if since := owedSince.Load(); since > 0 && time.Since(time.Unix(0, since)) > s.owedWithin {
+				if since := due.since.Load(); since > 0 && time.Since(time.Unix(0, since)) > s.owedWithin {
 					s.refusal.Store("no book came")
 					giveUp(fmt.Errorf("no %s within %s: the exchange may not know the pair", strings.Join(s.owed, " with "), s.owedWithin))
 					return
@@ -389,9 +388,9 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 			s.order, s.orderAt, s.orderless = data, time.Now(), ""
 			s.mu.Unlock()
 		}
-		if owedSince.Load() > 0 && s.isOwed(data) {
+		if due.since.Load() > 0 && s.isOwed(data) {
 			came = true
-			owedSince.Store(0)
+			due.pay(at)
 		}
 		why, pair, leave := heed(data)
 		if pair != "" {
@@ -411,6 +410,19 @@ func (s *source) connect(parent context.Context, wanted []string) error {
 			s.refusal.Store("")
 			s.stats.connected.Store(true)
 		}
+	}
+}
+
+// debt is the book that was asked for and has not come. since: when it was asked for, 0 when none is owed.
+type debt struct{ since atomic.Int64 }
+
+func (d *debt) owe(at int64) { d.since.Store(at) }
+
+// pay is for a book that came `at`. One from before the last question pays nothing: the hour can strike while the
+// reader still holds the book of the hour before, and a book that never comes would then be missed for an hour.
+func (d *debt) pay(at int64) {
+	if since := d.since.Load(); at > since {
+		d.since.CompareAndSwap(since, 0)
 	}
 }
 
