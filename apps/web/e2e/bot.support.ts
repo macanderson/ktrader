@@ -96,6 +96,25 @@ export async function looksRight(page: Page, name: string): Promise<void> {
 export const panel = (main: Locator, name: string): Locator =>
   main.getByRole("region", { name, exact: true })
 
+/**
+ * Has the page ask the server again, as it does when somebody comes back to it, until `holds`
+ * is true. By itself it asks every 10 or 15 seconds, and a test that waits for that costs CI as
+ * much. `lib/poll.test.ts` proves the seconds, and the move to another account in `bot.e2e.ts`
+ * waits for them in a real page. Not for a scene without a database on the Bot page itself: that
+ * one then also asks for its runs, and the answer is an error.
+ */
+export async function askUntil(
+  page: Page,
+  holds: (soon: { timeout: number }) => Promise<void>
+): Promise<void> {
+  await expect(async () => {
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("visibilitychange"))
+    )
+    await holds({ timeout: 500 })
+  }).toPass({ timeout: 30_000 })
+}
+
 /** The switch between the bots. Its value is the id of the one that is shown. */
 export const botSwitch = (main: Locator): Locator =>
   main.getByLabel("Which bot to show", { exact: true })

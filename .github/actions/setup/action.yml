@@ -1,0 +1,30 @@
+name: Set up
+description: pnpm, Node and the packages of this repository. Every job of ci.yml that runs its code begins with this, after the checkout.
+
+inputs:
+  only:
+    description: The one workspace whose packages are needed. Left out, all of them.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    # Reads the pnpm version from the "packageManager" field of package.json.
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 22
+        # One workspace is downloaded sooner than the packages of all are unpacked.
+        cache: ${{ inputs.only == '' && 'pnpm' || '' }}
+        package-manager-cache: false
+    # pnpm asks the registry about every package of the lockfile, which takes 6 seconds, and
+    # writes down that this lockfile passed. Only main keeps that (the job `plan`), and a branch
+    # with the same lockfile reads it.
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/pnpm/lockfile-verified.jsonl
+        key: pnpm-verified-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+    - shell: bash
+      env:
+        ONLY: ${{ inputs.only }}
+      run: pnpm install --frozen-lockfile ${ONLY:+--filter "$ONLY"}

@@ -2,7 +2,8 @@
  * Whether the bot's container has room for what runs in it, and the server for the
  * container. Without room the kernel ends the process that learns in place of the web app
  * first, and then the bots go by old numbers. The sizes are in MB, measured with stand-ins
- * for Kalshi and the store ("How much memory it has" in docs/bot-on-aws.md).
+ * for Kalshi and the store ("How much memory it has" in docs/bot-on-aws.md). That CI starts the
+ * container with as much is checked in .github/checks/bot-memory.test.mjs.
  */
 import { readFile } from "node:fs/promises"
 import { URL } from "node:url"
@@ -58,14 +59,6 @@ it("moves the bot only when a second one of that size fits beside the first", as
   expect(room).toBe(ONE_BOT)
   // A full server still has that much without any swap, so it never keeps an update away for good.
   expect(room).toBeLessThanOrEqual(SERVER - SYSTEM - ONE_BOT - LEARNER)
-})
-
-it("starts in CI with as much as on the server", async () => {
-  const [limit] = limitsIn(await read("ktrader-bot@.service"))
-  const ci = await read("../../../../.github/workflows/ci.yml")
-  const [, start = ""] =
-    /refuses\(\) \{([^}]*?ktrader-bot \\\n[^}]*?src\/main\.ts)/.exec(ci) ?? []
-  expect(limitsIn(start)).toEqual([limit])
 })
 
 it("ends at once after a crash: no service keeps a copy of its memory", async () => {

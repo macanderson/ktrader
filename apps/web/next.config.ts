@@ -19,6 +19,9 @@ const nextConfig: NextConfig = {
     turbopackRustReactCompiler: true,
   },
   typedRoutes: true,
+  // Half of a build is the check of the types. The parts of the browser tests leave it out: the
+  // same run of CI has it in "web#typecheck" and in "web#build". Every other build has it.
+  typescript: { ignoreBuildErrors: process.env.E2E_NO_TYPES === "1" },
   // For good: bookmarks and old records of the agents name the addresses that research had
   // before the Lab was its one home. The query goes along by itself.
   redirects: async () => [
