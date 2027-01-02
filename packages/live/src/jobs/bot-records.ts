@@ -1,6 +1,7 @@
 /**
  * Copies what the bots write down into files that the lake loads: each line of the signal
- * logs (decisions, orders, fills), what became of each turn, and the notes for studies. The
+ * logs (decisions, orders, fills), what became of each turn, the notes for studies and the
+ * predictions (both with the type `study`, and their own `kind` tells them apart). The
  * lake (`apps/lake`) turns them into its table `bot_log`, beside the order books of the same moment.
  *
  * One file holds one hour of all bots: `lake/v1/date=<day>/hour=<hour>/stream=bots/<ns>.tsv.zst`
@@ -359,14 +360,19 @@ async function readHour(
         ...{ ts: Number(ts), type: "frame", bot, run: "", ticker: "" },
         msg: sample,
       })
-  return [...kept, ...(await readStudy(store, owner, hour, gone))]
+  const [study, predictions] = await Promise.all([
+    readLinesOf("study", store, owner, hour, gone),
+    readLinesOf("predictions", store, owner, hour, gone),
+  ])
+  return [...kept, ...study, ...predictions]
 }
 
 /**
- * `study/<yyyy-mm-dd>/<hh-mm-ss.mmm>.jsonl` in the folder of the bot. A file is written once, and its
+ * `<folder>/<yyyy-mm-dd>/<hh-mm-ss.mmm>.jsonl` in the folder of the bot. A file is written once, and its
  * name is the moment that it was saved: a line in it can be about an order that was sent hours earlier.
  */
-async function readStudy(
+async function readLinesOf(
+  folder: "study" | "predictions",
   store: DocumentStore,
   owner: BotOwner,
   hour: number,
@@ -374,7 +380,7 @@ async function readStudy(
 ): Promise<Kept[]> {
   const bot = botIdOf(owner)
   const [day, of] = nameOfHour(hour).split("T")
-  const prefix = `${botFolder(owner)}study/${day}/${of}-`
+  const prefix = `${botFolder(owner)}${folder}/${day}/${of}-`
   const names: string[] = []
   let next: string | null = null
   do {

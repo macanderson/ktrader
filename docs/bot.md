@@ -237,25 +237,26 @@ bots share a command, a book or a log. The owner's own prices are about contract
 list of them, beside the paper bot's documents. Shapes are in `packages/core/src/bot.ts`
 and `packages/db/src/bot*.ts`. In the database, runs with real money have the mode `live`.
 
-| Document                       | Written by    | Holds                                                                |
-| ------------------------------ | ------------- | -------------------------------------------------------------------- |
-| `control.json`                 | the owner     | `BotControl`: on or off, mode, plan, limits, money, the permission   |
-| `status.json`                  | the bot       | `BotStatus`: what it is doing, its numbers, why it is stopped        |
-| `state.json`                   | the bot       | `BotSaved`: the lease, the books, every order, the log's end         |
-| `signals/<first seq>.jsonl`    | the bot       | The signal log, 200 lines to a file                                  |
-| `signals/months/*.jsonl.gz`    | the bot       | The signal log of past months, one compressed file for each          |
-| `signals/checkpoints.json`     | a check       | How far the signal log was checked                                   |
-| `activity.json`                | the bot       | The live log: its newest 500 lines                                   |
-| `turns/<hour>.json`            | the bot       | What every turn was counted as, for the capture ledger               |
-| `study/<day>/<time>.jsonl`     | the bot       | What studies of its fills need: "Notes for studies" below            |
-| `command-record/<number>.json` | the web app   | The list of commands: who told the bot what, and the outcome         |
-| `commands/<year>-<month>.json` | nobody        | The same from before January 2027. Read, and never written again     |
-| `account-record/<number>.json` | the web app   | What else was changed on a page or by an agent. One for the account  |
-| `bots.json`                    | the Bot page  | The list of bots, and which commands are new. One for all of them    |
-| `list-record/<number>.json`    | the web app   | What was done to the list, and the outcome. One for all of them      |
-| `list-changes/<month>.json`    | nobody        | The same from before January 2027. Read, and never written again     |
-| `own-trades.json`              | the Bot page  | What the owner paid when they bought by hand. The bot never reads it |
-| `books-check.json`             | the books job | What the comparison with Kalshi found. No bot ever reads it          |
+| Document                         | Written by    | Holds                                                                |
+| -------------------------------- | ------------- | -------------------------------------------------------------------- |
+| `control.json`                   | the owner     | `BotControl`: on or off, mode, plan, limits, money, the permission   |
+| `status.json`                    | the bot       | `BotStatus`: what it is doing, its numbers, why it is stopped        |
+| `state.json`                     | the bot       | `BotSaved`: the lease, the books, every order, the log's end         |
+| `signals/<first seq>.jsonl`      | the bot       | The signal log, 200 lines to a file                                  |
+| `signals/months/*.jsonl.gz`      | the bot       | The signal log of past months, one compressed file for each          |
+| `signals/checkpoints.json`       | a check       | How far the signal log was checked                                   |
+| `activity.json`                  | the bot       | The live log: its newest 500 lines                                   |
+| `turns/<hour>.json`              | the bot       | What every turn was counted as, for the capture ledger               |
+| `study/<day>/<time>.jsonl`       | the bot       | What studies of its fills need: "Notes for studies" below            |
+| `predictions/<day>/<time>.jsonl` | the bot       | What each decision on paper was made from: "Predictions" below       |
+| `command-record/<number>.json`   | the web app   | The list of commands: who told the bot what, and the outcome         |
+| `commands/<year>-<month>.json`   | nobody        | The same from before January 2027. Read, and never written again     |
+| `account-record/<number>.json`   | the web app   | What else was changed on a page or by an agent. One for the account  |
+| `bots.json`                      | the Bot page  | The list of bots, and which commands are new. One for all of them    |
+| `list-record/<number>.json`      | the web app   | What was done to the list, and the outcome. One for all of them      |
+| `list-changes/<month>.json`      | nobody        | The same from before January 2027. Read, and never written again     |
+| `own-trades.json`                | the Bot page  | What the owner paid when they bought by hand. The bot never reads it |
+| `books-check.json`               | the books job | What the comparison with Kalshi found. No bot ever reads it          |
 
 The list of commands is the web app's audit log (`apps/web/app/api/bot/audit.ts`).
 The bot never reads it, and ends its run as `stopped_by_owner` after any stop that it is told, also one by
@@ -1694,6 +1695,31 @@ Four traps for who reads it:
 Decided on 2 January 2027 by the agent that built it, no ADR number: cloud session. The notes have files of their
 own and are no field in `turns/<hour>.json`: that document is written whole every minute, and with the inputs in it
 the save would take time from the thread that trades.
+
+## Predictions
+
+A bot on paper writes down one row for each decision: which model gave which odds, from which inputs, how old each
+was, and Kalshi's price at the same moment. Each field: `packages/core/src/records/prediction-row.ts`. The rows say
+later how good the odds were, and show that they can be made again.
+
+- _Where_: `bot/<owner>/predictions/<yyyy-mm-dd>/<hh-mm-ss.mmm>.jsonl` in the shared store, in UTC. A file is written
+  once (`apps/bot/src/prediction-log.ts`), and nothing changes or removes it. The name is when it was saved: 15 seconds
+  before the market closes or earlier, so nobody knew the result. A row that was made after that is saved 3 seconds later.
+  The `bot-records` job copies the rows to the lake, as `kind: "prediction"` of the type `study` in `bot_log`.
+- _Which decisions_: every turn that is counted, with an order or not, and every order and cancel of a rule without
+  turns. Of its other looks one a minute is kept (`use: "sample"`). No row stands for a moment at which no bot
+  decided: for odds at fixed moments there is the web app's journal, which has one for each contract and minute.
+- _Made again_: `inputs` holds the numbers themselves, and `inputsHash` is over their names, versions and values.
+  `rebuildProblem` makes the odds again with the code of today and compares to a billionth. Odds of a package, or of an
+  older version of the engine, cannot be made again, and it says so. Whoever changes how the engine works out odds
+  changes `ENGINE_VERSION`.
+- _`state: "fallback"`_: the odds are Kalshi's price and nothing else, and `why` says what was missing.
+- _Ranges_: `low` and `high` are null. `shareError` is no range of the odds: it says how well their share is known.
+- _Never in the way_: the trader hands over what it saw after the orders of the look have left. The rows are made
+  after the look, a few at a time, and nobody waits for a save. A prediction that fails or does not fit is counted in a
+  line of `kind: "predictions_lost"`. A bot with real money writes none.
+- _For readers_: `readPredictions` of `@ktrader/db` asks for a rule on what may be read. A row about a market under the
+  test of January stays unread until then (`mayBeSealed` in `packages/live/src/jobs/seal.ts`).
 
 ## The demo exchange
 
