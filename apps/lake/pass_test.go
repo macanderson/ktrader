@@ -39,8 +39,8 @@ func TestARoundTakesTheNewestFirstAndThenTheBacklog(t *testing.T) {
 			t.Errorf("the round worked: %v and listed %v, wanted %v and %v", worked, listed, wantWork, wantListed)
 		}
 	}
-	// The first round lists both young days whole, and the newest day of the backlog.
-	round(true, "date=2030-01-05", "date=2030-01-04", "date=2030-01-03")
+	// The first round lists the two newest hours, then both young days whole, and the newest day of the backlog.
+	round(true, "date=2030-01-05/hour=00", "date=2030-01-04/hour=23", "date=2030-01-05", "date=2030-01-04", "date=2030-01-03")
 	// From then on the two newest hours, and the backlog goes on a day a round.
 	w.clock = start.Add(time.Minute)
 	round(true, "date=2030-01-05/hour=00", "date=2030-01-04/hour=23", "date=2030-01-02")
@@ -57,10 +57,10 @@ func TestARoundTakesTheNewestFirstAndThenTheBacklog(t *testing.T) {
 	round(false, "date=2030-01-05/hour=00", "date=2030-01-04/hour=23")
 	// A quarter of an hour later both young days are listed whole again.
 	w.clock = start.Add(16 * time.Minute)
-	round(false, "date=2030-01-05", "date=2030-01-04")
+	round(false, "date=2030-01-05/hour=00", "date=2030-01-04/hour=23", "date=2030-01-05", "date=2030-01-04")
 	// A day later every day of the backlog is listed again: a file can come late.
 	w.clock = start.Add(25 * time.Hour)
-	round(true, "date=2030-01-06", "date=2030-01-05", "date=2030-01-04")
+	round(true, "date=2030-01-06/hour=01", "date=2030-01-06/hour=00", "date=2030-01-06", "date=2030-01-05", "date=2030-01-04")
 
 	var report healthReport
 	report.read(context.Background(), w.boss(), w.clock)
@@ -70,6 +70,61 @@ func TestARoundTakesTheNewestFirstAndThenTheBacklog(t *testing.T) {
 }
 
 // The fast tables hold the newest days. An older day is read from the bucket, through the same view.
+// A day that takes long does not keep the newest hour waiting: it goes on for a while in each round, and a file of
+// the newest hour is loaded before the next part of it.
+func TestAWholeDayIsLoadedInPartsAndTheNewestHourComesBeforeEach(t *testing.T) {
+	w := newWorld(t)
+	w.clock = w.set.since.Add(9*time.Hour + 30*time.Minute)
+	for hour := range 10 {
+		w.put("a", "ticker", 60*hour, madeUp(t, "ticker", 60*hour, 0))
+	}
+	l := w.loader()
+	if err := l.start(context.Background()); err != nil {
+		t.Fatal(explain(err))
+	}
+	// Each file takes a little less than a whole day gets in one round, so that two fit.
+	l.db.before = func(statement string) error {
+		if strings.HasPrefix(statement, "INSERT INTO lake.loaded_fast ") {
+			w.clock = w.clock.Add(dayFor - time.Second)
+		}
+		return nil
+	}
+	hours := func() string {
+		return strings.ReplaceAll(w.ask("SELECT toUInt8(extract(src_key, 'hour=([0-9]+)')) AS hour FROM lake.loaded ORDER BY hour DESC"), "\n", " ")
+	}
+	round := func(want string) {
+		t.Helper()
+		worked, err := l.round(context.Background())
+		if err != nil {
+			t.Fatal(explain(err))
+		}
+		if got := hours(); got != want || !worked {
+			t.Errorf("after the round the hours %q are loaded (work left: %v), wanted %q", got, worked, want)
+		}
+	}
+	round("9 8 7 6")
+	late := 60*9 + 20
+	w.put("a", "ticker", late, madeUp(t, "ticker", late, 0))
+	round("9 9 8 7 6 5 4")
+	round("9 9 8 7 6 5 4 3 2")
+	round("9 9 8 7 6 5 4 3 2 1 0")
+	if said, err := w.check(); err != nil {
+		t.Errorf("the check of the day: %v\n%s", err, said)
+	}
+}
+
+// What the match list says shuts rows of other streams, so its source comes before the tape.
+func TestTheSourceWithAMatchListComesFirst(t *testing.T) {
+	l := newLoader(settings{nodes: []string{"a"}}, "test")
+	var names []string
+	for _, s := range l.inOrder() {
+		names = append(names, s.name)
+	}
+	if strings.Join(names, " ") != "poly tape coins reference past" {
+		t.Errorf("the sources come in the order %v", names)
+	}
+}
+
 func TestOldDaysLeaveTheFastDiskAndStayInTheView(t *testing.T) {
 	w := newWorld(t)
 	w.put("a", "books-00", 0, madeUp(t, "books-00", 0, 0))
@@ -237,7 +292,7 @@ func TestANodeWhoseFileCannotBeReadIsNotTheHoursNode(t *testing.T) {
 		t.Fatal(explain(err))
 	}
 	for try, wantWork := range []bool{true, false} {
-		worked, failures, err := l.pass(context.Background(), scope{l.today(), -1})
+		worked, failures, err := l.pass(context.Background(), scope{day: l.today(), hour: -1})
 		if err != nil {
 			t.Fatal(explain(err))
 		}

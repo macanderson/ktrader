@@ -136,6 +136,55 @@ describe("the scanner", () => {
     expect(over.closed[0]?.ending?.why).toBe("closed")
   })
 
+  it("goes on with a gap when its ladder gets a new level, and looks at what stands there", () => {
+    const bench = withGap()
+    bench.pass(700)
+    bench.scanner.setLines([lineOf(ladder([5, 10, 20]))], bench.now)
+    expect(bench.closed).toEqual([])
+    expect(bench.opened).toHaveLength(1)
+    bench.pass(300)
+    // The legs have other places now. It still ends by its own.
+    bench.change(HIGH, "bid", 50, -20)
+    expect(bench.closed).toMatchObject([
+      { closedTs: START + 1_000, ending: { why: "offer_gone", ticker: HIGH } },
+    ])
+
+    const late = two()
+    late.scanner.setLines([lineOf(ladder([10]))], late.now)
+    late.book(LOW, [[38, 20]], [[40, 30]])
+    const other = lineOf([...ladder([10]), contract("IN-1-10", above(10))])
+    late.scanner.setLines([other], late.now)
+    late.book("IN-1-10", [[50, 20]], [[55, 20]])
+    expect(late.opened).toHaveLength(1)
+    late.scanner.setLines([lineOf(ladder([10]))], late.now)
+    expect(late.closed[0]?.ending?.why).toBe("closed")
+  })
+
+  it("finds a gap between books that it knew before they were on one line", () => {
+    const bench = new Bench(lineOf(ladder([10]), { id: "one" }))
+    const [low, high] = ladder([10, 20])
+    if (!low || !high) throw new Error("no ladder")
+    bench.scanner.setLines(
+      [lineOf([low], { id: "one" }), lineOf([high], { id: "two" })],
+      bench.now
+    )
+    bench.book(HIGH, [[50, 20]], [[55, 20]])
+    bench.book(LOW, [[38, 20]], [[40, 30]])
+    expect(bench.opened).toEqual([])
+    bench.scanner.setLines([lineOf([low, high], { id: "one" })], bench.now)
+    expect(bench.opened).toHaveLength(1)
+  })
+
+  it("ends a gap when its rules are read anew", () => {
+    const bench = withGap()
+    bench.scanner.setLines(
+      [lineOf(ladder([10, 20]), { version: 2 })],
+      bench.now
+    )
+    expect(bench.closed[0]?.version).toBe(1)
+    expect(bench.opened[1]?.version).toBe(2)
+  })
+
   it("checks a gap against fresh copies of its books", () => {
     const right = withGap()
     expect(right.doubted).toEqual([[LOW, HIGH]])

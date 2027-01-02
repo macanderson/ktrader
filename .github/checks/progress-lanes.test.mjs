@@ -452,6 +452,40 @@ describe("the lanes", () => {
     )
   })
 
+  it("have no note that only names a repository, or a branch with a longer name", () => {
+    const note = (name, text) => ({
+      ...{ name, status: "working", where: "", text: `# ${name}\n${text}\n` },
+      changedAt: NOW - 3600_000,
+    })
+    const branches = ["ktrader-data", "claude/a", "claude/b.c"]
+    const lanes = lanesOf(
+      facts({
+        saves: [save("session_1", { folders: branches.map((b) => folder(b)) })],
+        notes: [
+          note("repository", "In ktrader-data, see ktrader-data#1."),
+          note(
+            "longer",
+            "Branches claude/a-b, claude/a/b, x/claude/a and claude/b"
+          ),
+          note("other-dot", "Branch claude/bxc"),
+          note("sentence", "It is on claude/a."),
+          note("remote", "See origin/claude/a"),
+          note("dot", "`claude/b.c`"),
+        ],
+      }),
+      NOW
+    )
+    assert.deepEqual(
+      Object.fromEntries(lanes.map((l) => [l.id, l.notes.map((n) => n.name)])),
+      {
+        session_1: ["sentence", "remote", "dot"],
+        "note-repository": ["repository"],
+        "note-longer": ["longer"],
+        "note-other-dot": ["other-dot"],
+      }
+    )
+  })
+
   it("are no empty lane for a merged branch whose note belongs to a session", () => {
     const lanes = lanesOf(
       facts({

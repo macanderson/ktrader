@@ -321,6 +321,8 @@ before(async () => {
       HOLD_DAYS: "28",
     },
   })
+  // What the loader does at its start when every file is sorted: until then nobody else reads a row (../hidden.go).
+  await boss("TRUNCATE TABLE lake_load.unsorted")
 
   // The machine as terraform/live/lake/server/install.sh leaves it: a user for each login who reads
   // that login's password and no other. Here a folder stands for what a user can read. The machine

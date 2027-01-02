@@ -73,13 +73,16 @@ Every relation has one doubt that no rule takes away: Kalshi may review an outco
 - A gap is written down with its legs, prices, depth, the age of each book, fees, profit, the money that is
   tied up, when it pays, when it opened and closed, and why. A fresh copy of its books is asked for at
   once: a gap that the copy does not show is counted as unconfirmed by Kalshi.
+- The list of open contracts is read again every ten minutes. A gap goes on when its line got another contract, and
+  ends when the rules of the line changed or one of its legs is gone.
 
 ## Tries on paper
 
 Each gap that is not `unconfirmed` and pays within 7 days is tried with $100 and with $1,000, at two speeds:
 `bot`, about what the bot needs (`DELAYS` in `record.ts`), and `slow`, about ten times as long. The orders
 arrive one leg after another, and each is filled from the book as it stands when it arrives, up to the limit
-that the gap had. What one try took is gone for the next one.
+that the gap had. What one try took is gone for the next one while that offer stands. When it has left the book, what
+comes at its price is a new offer. It can be from the same maker, and after a real trade they might not have put it there.
 
 A leg that was filled without the others is a lone leg. It is counted as sold at once at the bid, after
 fees, and once the results are known also as held. **What was on offer is no proof of a fill**: others see
@@ -130,6 +133,7 @@ a number of books takes of the processor and the memory.
 ## Data
 
 Under `gap-scan/` in the document store, which one process writes. A run of a bot, the journal and a balance have none of it.
+It is the super user's alone ([tenants.md](tenants.md)): the page, both capabilities and the route of the switch need `system`.
 
 | Document              | What it holds                                                         |
 | --------------------- | --------------------------------------------------------------------- |
