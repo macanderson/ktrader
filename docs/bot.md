@@ -1595,7 +1595,7 @@ is over still gets an answer until Kalshi archives it. The socket says nothing o
 the budget for reads, and orders and cancels spend another budget. The bot asks only while half of its own read
 budget is left and no other read waits (`Call.spare` in `packages/kalshi/src/rest.ts`), and tries once.
 
-Three traps for who reads it:
+Four traps for who reads it:
 
 - `seq` is Kalshi's number of the last message in the book. It counts within one subscription of one connection, so
   the recorder has another number for the same message. Match by `ts`, which is Kalshi's.
@@ -1604,6 +1604,9 @@ Three traps for who reads it:
 - On paper `ahead` is what the pretend exchange assumes: the whole size at the price when the order arrived, less
   the trades there and what a newer book shows to be gone. It is `null` where the market came without a book and the
   order stands behind the best price.
+- A bot of a version from before pull request 459 wrote an `answeredTs` also where no answer came. Leave it out in a
+  reading with the error "Kalshi did not answer in time." or "The connection to Kalshi failed.". Such a bot also wrote
+  an `askedTs` with "Not asked: the rate limit is near.", and no `answeredTs` with an error that begins with 429.
 
 Decided on 2 January 2027 by the agent that built it, no ADR number: cloud session. The notes have files of their
 own and are no field in `turns/<hour>.json`: that document is written whole every minute, and with the inputs in it
