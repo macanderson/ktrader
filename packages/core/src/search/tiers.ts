@@ -1,0 +1,108 @@
+/**
+ * The bars between the tiers, all in one place. They were written down before the first
+ * search. To change one is to start another search: raise `TIERS_VERSION`, say why, and run
+ * the made-up days again (`trial.ts`) before the loop goes on.
+ *
+ * 1. SCORED. Every rule counts, with the ones that lose. A rule passes when its average
+ *    profit on the search days is so many standard errors above zero that the best of all
+ *    rules ever scored gets there by luck one time in twenty (`luck.ts`), and when enough
+ *    trades and days stand behind it.
+ * 2. REPLAYED, 50 a round at most, one for each group of near-copies. It passes when half
+ *    of the rules one step beside it reach half the bar, when both halves of the search days
+ *    made money, when it still earns with late orders and no fill at a price that was gone,
+ *    and when it still earns with every fill one step of the price worse. What is left with
+ *    every fill a whole cent worse is shown and is no bar: near 99 cents a cent is ten steps.
+ * 3. CHECKED, 10 a round and 200 in all at most, each idea once, on days that chose
+ *    nothing. It passes when luck alone does as well in one of twenty rounds: the 5% are
+ *    shared out over the rules that the round checks. Older research has seen these days, and
+ *    every round wears them out a little. So this is a filter and no proof.
+ * 4. CANDIDATE, 5 in any 7 days at most. Only markets that open after it was written down
+ *    judge it, with a paper account of its own (`watch/candidate.ts`).
+ *
+ * Nothing here touches real money.
+ */
+import { studentCdf } from "../math/student"
+import type { BacktestStats } from "../backtest"
+import { MIN_DAYS, MIN_TRADES } from "../sim/stats"
+import type { Confirmed } from "./confirm"
+import { barOfTries, effectiveTries, heightOf, LUCK_CHANCE } from "./luck"
+
+export const TIERS_VERSION = 1
+
+export const MOST_REPLAYS = 50
+export const MOST_CHECKS = 10
+export const MOST_CHECKS_EVER = 200
+export const MOST_CANDIDATES = 5
+export const CANDIDATE_DAYS = 7
+/** How often a round without any edge may send a rule past the check. The loop stays off above it. */
+export const NO_EDGE_LEVEL = 0.05
+/** The share of neighbours that has to reach half the bar. */
+export const BROAD = 0.5
+/** Trades on the check days, below which nothing is said. */
+export const FEWEST_CHECK_TRADES = 30
+
+/** The first bar of a round, with what it was worked out from. */
+export interface Bar {
+  /** Standard errors above zero. */
+  t: number
+  /** Independent tries that this round was worth, and all rounds so far with it. */
+  effective: number
+  effectiveEver: number
+}
+
+/** @param before Independent tries of all rounds before. */
+export function barOf(maxima: readonly number[], before: number): Bar {
+  const effective = effectiveTries(heightOf(maxima))
+  const effectiveEver = before + effective
+  return { t: barOfTries(effectiveEver), effective, effectiveEver }
+}
+
+export const isScoredWell = (
+  one: { net: number; t: number; trades: number; days: number },
+  bar: Bar
+): boolean =>
+  one.net > 0 &&
+  one.t >= bar.t &&
+  one.trades >= MIN_TRADES &&
+  one.days >= MIN_DAYS
+
+/** Why a rule stops at the replay, in one sentence. Null when it goes on. */
+export function replayProblem(
+  { plain, late, stepWorse, halves }: Confirmed,
+  counted: { trades: number; pnl: number }
+): string | null {
+  if (plain.trades !== counted.trades || plain.pnl !== counted.pnl)
+    return `The backtest made ${plain.trades} trades and the search counted ${counted.trades}, or their profit differs.`
+  if (!(late.net > 0)) return "It earns nothing with late orders."
+  if (!(stepWorse.net > 0))
+    return "It earns nothing when every fill is a step of the price worse."
+  if (halves.some(({ net }) => !(net > 0)))
+    return "One half of the search days made nothing."
+  return null
+}
+
+/** How likely a rule that earns nothing does at least as well on these days. */
+export const chanceOf = ({ t, days }: BacktestStats): number =>
+  // `studentCdf` counts in standard deviations of its own curve, which is wider than one.
+  days < 5 ? 1 : 1 - studentCdf(t * Math.sqrt((days - 3) / (days - 1)), days - 1)
+
+/**
+ * Why a rule stops at the check. Null when it goes on.
+ *
+ * @param together How many rules this round checks. It is known before the first of them is.
+ */
+export function checkProblem(
+  plain: BacktestStats,
+  late: BacktestStats,
+  together: number
+): string | null {
+  if (plain.trades < FEWEST_CHECK_TRADES || plain.days < MIN_DAYS)
+    return `It made ${plain.trades} trades on ${plain.days} days there, too few to say.`
+  const most = LUCK_CHANCE / together
+  const chance = chanceOf(plain)
+  if (chance > most)
+    return `Luck alone does as well ${percent(chance)} of the time there, and ${percent(most)} is the most.`
+  return late.net > 0 ? null : "It earns nothing there with late orders."
+}
+
+const percent = (share: number): string => `${(100 * share).toPrecision(2)}%`

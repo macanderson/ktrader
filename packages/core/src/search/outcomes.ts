@@ -102,7 +102,7 @@ export function outcomeAt(
   for (let at = look + 1; at < each; at++) {
     const now = endOfLook(bars, at)
     const bid = bidAt(bars, at, side)
-    isLeaving ||= isOver(exit, paid, bid, now - since, bars.closeTs - now)
+    isLeaving ||= wantsOut(exit, paid, bid, now - since, bars.closeTs - now)
     if (bid === 0 || !(isLeaving || (target !== null && bid >= target)))
       continue
     const sellFee = feeOnFill(
@@ -136,7 +136,7 @@ export function outcomeAt(
 }
 
 /** Whether a trade ends now, whatever it takes. The target is no such reason: it waits for its price. */
-function isOver(
+export function wantsOut(
   { stop, stopLine, after, beforeClose }: SearchExit,
   paid: Price,
   bid: Price,
