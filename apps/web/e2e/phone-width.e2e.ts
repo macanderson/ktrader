@@ -87,8 +87,9 @@ test("the event strip stays close to the call, also in the grid of a contract's 
   )
   await expect(strip).toBeVisible()
   const gap = await strip.evaluate((element) => {
-    // The sample has no grid around it, the page does: `grid gap-8` in `views/contract.tsx`.
-    const around = element.parentElement?.parentElement
+    // The page has a grid around its live part, `grid gap-8` in `views/contract.tsx`. The sample
+    // has none, so the box that holds its heading and the live part becomes one.
+    const around = element.closest<HTMLElement>(":has(> h1)")
     const next = element.nextElementSibling
     if (!around || !next) throw new Error("Nothing follows the strip.")
     around.style.cssText = "display: grid; gap: 32px"
