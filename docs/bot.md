@@ -246,6 +246,7 @@ and `packages/db/src/bot*.ts`. In the database, runs with real money have the mo
 | `signals/checkpoints.json`     | a check       | How far the signal log was checked                                   |
 | `activity.json`                | the bot       | The live log: its newest 500 lines                                   |
 | `turns/<hour>.json`            | the bot       | What every turn was counted as, for the capture ledger               |
+| `study/<day>/<time>.jsonl`     | the bot       | What studies of its fills need: "Notes for studies" below            |
 | `command-record/<number>.json` | the web app   | The list of commands: who told the bot what, and the outcome         |
 | `commands/<year>-<month>.json` | nobody        | The same from before January 2027. Read, and never written again     |
 | `account-record/<number>.json` | the web app   | What else was changed on a page or by an agent. One for the account  |
@@ -969,6 +970,7 @@ no limit and no gate.
 - _Turns_: the signal log has only the turns that wanted an order, so the bot keeps the rest in
   `turns/<hour>.json` (`apps/bot/src/turn-log.ts`), about once a minute, and no trade waits for it. For
   a bot from before that, a signal that is not in its log is `filtered_out` and counted in `assumed`.
+  What each turn was decided by is in "Notes for studies".
 - _Totals_ count one side of one contract in one minute once, however many versions wanted it: taken
   when one took it, and otherwise missed for the cause that is nearest to a trade. `parts` has each strategy
   on each series by itself, so the parts add up to more than the totals.
@@ -1471,6 +1473,56 @@ order does not. The trade record of the real-money bot is what shows the differe
 The paper exchange pays a market out when the stream shows its result. The stream
 does that for a few minutes only. A result that the bot looks up after that goes
 to the paper exchange too, when the books take it (`Venue.settle`).
+
+## Notes for studies
+
+The bot saves what studies of fills need to know of its own orders and decisions, for real money, on the demo
+exchange and on paper. Nothing in the app reads it, and the bot decides nothing from it. Each field, its unit and
+whose clock it is on: `packages/core/src/records/study-log.ts`.
+
+- _Where_: `bot/<owner>/study/<yyyy-mm-dd>/<hh-mm-ss.mmm>.jsonl` in the shared store, in UTC, in the folder of each
+  bot (`botFolder`). One line of JSON each. A file is written once (`apps/bot/src/study-log.ts`), and nothing
+  changes or removes it. `readStudyLog` of `@ktrader/db` reads a span of time. A process that is killed loses what
+  it had not saved: up to five minutes of turns, and a minute of orders that are over. Lines about a sealed day
+  are sealed like everything else of that day.
+- _`kind: "turn"`_: one for every turn that `turns/<hour>.json` counts, of every strategy and series, whether it
+  wanted an order or not: the outcome, the reason in words, what the rule worked out for both sides (`reading`) and
+  what it saw (`input`). When a turn is taken again, the last line counts. A rule without turns decides at every
+  look, several times a second. Of it one look a minute is kept, with `outcome: null`, and the capture ledger does
+  not count those. A turn while the bot was off has no line: nothing was decided.
+- _`kind: "order"`_: one for every order that left, once it is over: its moments (`times`, the same as in
+  `order_times`), what the bot's own book held at its price before it was sent (`before`) and after it was accepted
+  (`accepted`), and one of these two:
+  - `queue`, at a real exchange: Kalshi's word on the place in the line. It is asked when the order is accepted,
+    every half a second for the first 20 times and then every 10 seconds, and a quarter of a second after its end. A
+    reading that is missing has `position: null` and an `error`, and never a zero. `askedTs` is null when nothing was
+    sent, and `answeredTs` when no answer came. An order that was still out, or had just ended, when the bot stopped
+    has no reading at its end.
+  - `paper`: when the order reached the pretend exchange, which delay that assumes and from where, the book it met
+    there, how many contracts waited ahead and what moved them, and the book or trade of each fill. Kalshi never
+    hears of such an order, so nothing here is called `exchangeTs`.
+- _`kind: "lost"`_: so many lines were dropped, because the store did not answer for too long.
+
+What Kalshi says of a place in the line (its API documentation, January 2027):
+`GET /portfolio/orders/{order_id}/queue_position` answers `queue_position_fp`, the contracts that trade before the
+order at its own price, by price and then time. Better prices are not in it, and `0.00` is the front. An order that
+is over still gets an answer until Kalshi archives it. The socket says nothing of it. A question costs 10 tokens of
+the budget for reads, and orders and cancels spend another budget. The bot asks only while half of its own read
+budget is left and no other read waits (`Call.spare` in `packages/kalshi/src/rest.ts`), and tries once.
+
+Three traps for who reads it:
+
+- `seq` is Kalshi's number of the last message in the book. It counts within one subscription of one connection, so
+  the recorder has another number for the same message. Match by `ts`, which is Kalshi's.
+- The bot hears of its book at most every tenth of a second. `accepted` and the books after it can have the order
+  itself in them, so the quantity at its price is not the quantity ahead of it.
+- On paper `ahead` is what the pretend exchange assumes: the whole size at the price when the order arrived, less
+  the trades there and what a newer book shows to be gone. It is `null` where the market came without a book and the
+  order stands behind the best price.
+
+Decided on 2 January 2027 by the agent that built it, no ADR number: cloud session. The notes have files of their
+own and are no field in `turns/<hour>.json`: that document is written whole every minute, and with the inputs in it
+the save would take time from the thread that trades.
 
 ## The demo exchange
 

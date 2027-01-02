@@ -130,6 +130,17 @@ export interface CashMover {
 /** How far an order got: `kept` when the gateway turned it down itself, `sent` while or because the exchange never said anything of it. */
 export type OrderReach = "kept" | "sent" | "answered"
 
+/** What the exchange said of an order's place in the line. */
+export interface QueueAnswer {
+  /** As the exchange wrote it: contracts ahead at the same price, "12.00". Null when there is none, and then `error` says why. */
+  position: string | null
+  error: string | null
+  /** `kept` when nothing was sent, and `sent` when no answer came. So neither counts as an answer, however late. */
+  reach: OrderReach
+  /** The request stayed here or was turned away, because of the rate limit. */
+  isLimited: boolean
+}
+
 export interface OrderGateway {
   readonly mode: RunMode
   /** Why an order that could open a position would be refused right now, as one sentence. Null when all is well. */
@@ -149,6 +160,12 @@ export interface OrderGateway {
   reachOf?(clientId: string): OrderReach
   /** When the exchange says it took in an order placed here, by its own clock. For the measuring of delays alone. Null as long as it has not said so. Left out on paper, where no exchange hears of it. */
   exchangeTsOf?(clientId: string): number | null
+  /**
+   * Asks the exchange how many contracts wait ahead of an order placed here. For the notes of
+   * studies alone (`records/study-log.ts`): it never rejects, tries once, and stays back while
+   * the rate limit is near. Left out on paper, where no exchange hears of the order.
+   */
+  queuePositionOf?(orderId: string): Promise<QueueAnswer>
   /** Keeps a waiting order alive until `expiresTs`. Resolves with the order as it is afterwards. One that could not be renewed ends on time. */
   renew(order: Pick<Order, "clientId">, expiresTs: number): Promise<Order>
   cancel(order: Pick<Order, "clientId" | "orderId" | "ticker">): Promise<void>
