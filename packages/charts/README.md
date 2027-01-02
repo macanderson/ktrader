@@ -24,6 +24,7 @@ a report saves it. It gets new fields only as optional ones, because old convers
 - **Without the script a chart is still there**, with its words and its table. The script makes it one that can be used.
 - **A chart for the screen prints as the version for paper** by itself: white, thin dark lines, dashes, marks and hatching.
 - **Colours follow `color-scheme`** of the element around it. A white bubble or page says `color-scheme: light`.
+- **A sandboxed frame** needs `allow-scripts` for the script and `allow-downloads` for the PNG and CSV buttons. `apps/web/e2e/chart-report.e2e.ts` shows a whole report.
 - **Words of a chart are escaped.** `chartHtml` takes names from anywhere.
 
 ## Change it

@@ -561,6 +561,9 @@ importers:
       '@ktrader/typescript-config':
         specifier: workspace:*
         version: link:../typescript-config
+      '@playwright/test':
+        specifier: 1.63.0
+        version: 1.63.0
       '@types/node':
         specifier: 'catalog:'
         version: 22.20.8

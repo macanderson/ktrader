@@ -24,6 +24,7 @@
   "devDependencies": {
     "@ktrader/eslint-config": "workspace:*",
     "@ktrader/typescript-config": "workspace:*",
+    "@playwright/test": "1.63.0",
     "@types/node": "catalog:",
     "@types/react": "^19",
     "esbuild": "0.28.2",

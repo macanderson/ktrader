@@ -4,18 +4,14 @@
  * `pnpm --filter @ktrader/charts shoot <folder> [sample]`.
  */
 import { mkdirSync } from "node:fs"
-import { createRequire } from "node:module"
 import { join } from "node:path"
 import process from "node:process"
 
+import { chromium } from "@playwright/test"
 import { build } from "esbuild"
 
 import { bundle } from "./build.mjs"
 
-const ROOT = join(import.meta.dirname, "../../../..")
-const { chromium } = createRequire(join(ROOT, "apps/web/package.json"))(
-  "@playwright/test"
-)
 const folder = process.argv[2]
 const wanted = process.argv[3]
 if (!folder) throw new Error("Say where the pictures go: pnpm shoot <folder>")
