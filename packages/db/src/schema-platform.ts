@@ -169,6 +169,8 @@ export const strategyOffers = ktrader.table(
     rule: jsonb("rule").$type<unknown>().notNull(),
     /** `bodyHash` of the rule. The bots compare what they trade with it. */
     ruleHash: text("rule_hash").notNull(),
+    /** What it made in tests and since, as `OfferResults` of `strategy-offers.ts`. Null while nobody wrote it down. */
+    results: jsonb("results").$type<unknown>(),
     /** Since when every user may use it. Null while only those in `strategy_shares` may. */
     forAllTs: moment("for_all_ts"),
     updatedTs: moment("updated_ts").notNull(),

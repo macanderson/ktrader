@@ -1978,6 +1978,7 @@ GRANT SELECT ON "ktrader"."outcomes", "ktrader"."market_payouts" TO "ktrader_app
 	"explanation" text NOT NULL,
 	"rule" jsonb NOT NULL,
 	"rule_hash" text NOT NULL,
+	"results" jsonb,
 	"for_all_ts" timestamp with time zone,
 	"updated_ts" timestamp with time zone NOT NULL,
 	CONSTRAINT "strategy_offers_version" CHECK ("ktrader"."strategy_offers"."version_id" ~ '^[^@]+@[1-9][0-9]*$'),
@@ -1991,9 +1992,9 @@ CREATE POLICY "operator" ON "ktrader"."strategy_offers" AS PERMISSIVE FOR ALL TO
 --> statement-breakpoint
 ALTER TABLE "ktrader"."strategy_offers" FORCE ROW LEVEL SECURITY;
 --> statement-breakpoint
--- A tenant reads what was shared with it in words, and the hash by which its bot knows the rule.
+-- A tenant reads what was shared with it in words, what it made, and the hash by which its bot knows the rule.
 -- Not the rule itself: a query for that is refused.
-GRANT SELECT ("version_id", "name", "explanation", "rule_hash", "for_all_ts", "updated_ts") ON "ktrader"."strategy_offers" TO "ktrader_app";
+GRANT SELECT ("version_id", "name", "explanation", "rule_hash", "results", "for_all_ts", "updated_ts") ON "ktrader"."strategy_offers" TO "ktrader_app";
 --> statement-breakpoint
 GRANT SELECT, INSERT, UPDATE, DELETE ON "ktrader"."strategy_offers" TO "ktrader_operator";
 `,

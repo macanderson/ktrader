@@ -6,9 +6,11 @@ import { strategyOffers } from "./schema"
 import {
   listSharedStrategies,
   listStrategyOffers,
+  type OfferResults,
   type OfferWish,
   ownVersionId,
   readOfferedRule,
+  saveOfferResults,
   saveStrategyOffer,
 } from "./strategy-offers"
 import { type OperatorScope, withAccount, withOperator } from "./tenancy"
@@ -42,6 +44,7 @@ const WISH: OfferWish = {
   name: "Calm river",
   explanation: "Buys when the price is steady.",
   rule: RULE,
+  results: null,
   isForAll: false,
   users: [],
 }
@@ -102,6 +105,21 @@ describe("what the super user shares", () => {
 })
 
 describe("a tenant", () => {
+  it("reads what a strategy made, and keeps it while nobody can say it anew", async () => {
+    const made = { trades: 140, days: 30, net: 12_100, margin: 9_500 }
+    const results: OfferResults = {
+      ...{ asOfTs: NOW, contracts: "Bitcoin" },
+      ...{ test: made, paper: null, real: null },
+    }
+    await asOperator((scope) =>
+      saveOfferResults(scope, new Map([["calm-river@1", results]]))
+    )
+    await save({ users: [named(two)], results: null })
+    expect(
+      await withAccount(two, listSharedStrategies, test.db)
+    ).toMatchObject([{ versionId: "calm-river@1", results }])
+  })
+
   it("can neither read a rule nor share something with itself", async () => {
     const refused = (work: Promise<unknown>) => work.then(() => null, sqlState)
     for (const work of [

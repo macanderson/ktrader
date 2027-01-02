@@ -68,10 +68,10 @@ function sharing(...rules: Rule[]) {
     }))
   const orders = async () =>
     openOrders((await readBotState(store, PAPER)).saved?.ledger ?? {})
-  const held = async () =>
-    openPositions(
-      (await readBotState(store, PAPER)).saved?.account.positions ?? {}
-    )
+  const held = async () => {
+    const { saved } = await readBotState(store, PAPER)
+    return saved ? openPositions(saved.account) : []
+  }
   return { shared, store, started, arm, orders, held }
 }
 
@@ -165,7 +165,7 @@ describe("the bot of a member", () => {
         {
           ...{ versionId: "calm-river@1", name: "Calm river" },
           ...{ explanation: "Waits for a good price.", rule: WAITS },
-          ...{ isForAll: false, users: [anna] },
+          ...{ results: null, isForAll: false, users: [anna] },
         },
         START
       )

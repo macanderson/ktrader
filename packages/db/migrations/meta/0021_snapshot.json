@@ -6305,6 +6305,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "results": {
+          "name": "results",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "for_all_ts": {
           "name": "for_all_ts",
           "type": "timestamp with time zone",

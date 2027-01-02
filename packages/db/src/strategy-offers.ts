@@ -12,6 +12,15 @@
 import type { Rule } from "@ktrader/core"
 import { bodyHash } from "@ktrader/core/strategy/catalog"
 import { newRuleToStore, readRule } from "@ktrader/core/strategy/upgrade"
+import {
+  exactly,
+  isAmount,
+  isCount,
+  isMoment,
+  isNumber,
+  isText,
+  orNull,
+} from "./check"
 import { and, asc, eq, isNotNull, isNull, or } from "drizzle-orm"
 
 import { noteForOperator } from "./audit"
@@ -19,11 +28,50 @@ import { strategyOffers, strategyShares } from "./schema"
 import { endStrategyShare, shareStrategy } from "./strategy-shares"
 import type { AccountScope, OperatorScope } from "./tenancy"
 
+/** What one contract made on average after fees, in millionths of a dollar. Never what an account made. */
+export interface OfferMade {
+  trades: number
+  /** New York days with a trade. */
+  days: number
+  net: number
+  /** How far chance can move `net` either way, 95 times out of 100. */
+  margin: number
+}
+
+/** What a strategy made on the contracts that a user's bot trades with it. */
+export interface OfferResults {
+  /** When this was written down. */
+  asOfTs: number
+  /** What a person calls the contracts: "Bitcoin". */
+  contracts: string
+  /** Null where there is no trade. */
+  test: OfferMade | null
+  paper: OfferMade | null
+  real: OfferMade | null
+}
+
+const isMade = exactly<OfferMade>({
+  trades: isCount,
+  days: isCount,
+  net: isNumber,
+  margin: isAmount,
+})
+const isResults = exactly<OfferResults>({
+  asOfTs: isMoment,
+  contracts: isText,
+  test: orNull(isMade),
+  paper: orNull(isMade),
+  real: orNull(isMade),
+})
+const resultsIn = (saved: unknown): OfferResults | null =>
+  isResults(saved) ? saved : null
+
 /** What a user reads of a strategy that is shared with them. */
 export interface SharedStrategy {
   versionId: string
   name: string
   explanation: string
+  results: OfferResults | null
   /** `bodyHash` of the rule, for the bot and the server. No page gets it. */
   ruleHash: string
 }
@@ -47,6 +95,7 @@ export interface OfferWish {
   name: string
   explanation: string
   rule: Rule
+  results: OfferResults | null
   isForAll: boolean
   /** Everybody who shall have it by name. Somebody who is missing loses it. */
   users: readonly Sharer[]
@@ -73,6 +122,7 @@ export async function listStrategyOffers({
   ])
   return offers.map(({ versionId, name, explanation, ...offer }) => ({
     ...{ versionId, name, explanation, ruleHash: offer.ruleHash },
+    results: resultsIn(offer.results),
     isForAll: offer.forAllTs !== null,
     users: shares
       .filter((share) => share.versionId === versionId)
@@ -87,7 +137,7 @@ export async function listStrategyOffers({
  */
 export async function saveStrategyOffer(
   scope: OperatorScope,
-  { versionId, name, explanation, rule, isForAll, users }: OfferWish,
+  { versionId, name, explanation, rule, results, isForAll, users }: OfferWish,
   now: number
 ): Promise<void> {
   const { db } = scope
@@ -100,7 +150,12 @@ export async function saveStrategyOffer(
   if (before && before.ruleHash !== ruleHash)
     throw new Error(`${versionId} was shared with another rule.`)
   const forAllTs = isForAll ? (before?.forAllTs ?? now) : null
-  const said = { name: name.trim(), explanation: explanation.trim() }
+  const said = {
+    name: name.trim(),
+    explanation: explanation.trim(),
+    // What could not be read now does not wipe out what is known.
+    results: results ?? resultsIn(before?.results),
+  }
   await db
     .insert(strategyOffers)
     .values({
@@ -133,15 +188,27 @@ export async function saveStrategyOffer(
     })
 }
 
+/** Writes down what shared strategies made since. Who may use them stays as it is. */
+export async function saveOfferResults(
+  { db }: OperatorScope,
+  results: ReadonlyMap<string, OfferResults>
+): Promise<void> {
+  for (const [versionId, made] of results)
+    await db
+      .update(strategyOffers)
+      .set({ results: made })
+      .where(eq(strategyOffers.versionId, versionId))
+}
+
 /** What whoever asks may use now, and nothing about any other strategy. */
 export async function listSharedStrategies({
   db,
   accountId,
   viewer,
 }: AccountScope): Promise<SharedStrategy[]> {
-  const { versionId, name, explanation, ruleHash } = strategyOffers
-  return db
-    .selectDistinct({ versionId, name, explanation, ruleHash })
+  const { versionId, name, explanation, ruleHash, results } = strategyOffers
+  const rows = await db
+    .select({ versionId, name, explanation, ruleHash, results })
     .from(strategyOffers)
     .leftJoin(
       strategyShares,
@@ -156,6 +223,7 @@ export async function listSharedStrategies({
       or(isNotNull(strategyOffers.forAllTs), isNotNull(strategyShares.userId))
     )
     .orderBy(asc(name), asc(versionId))
+  return rows.map((row) => ({ ...row, results: resultsIn(row.results) }))
 }
 
 /**
