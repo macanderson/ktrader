@@ -915,7 +915,7 @@ describe("a bot that trades several strategies at once", () => {
 
   it("lets Assign on an older page undo nothing, and says what the bot trades now", async () => {
     const store = blobStore()
-    const tools = toolsFor("late", store, () => Promise.resolve(null))
+    const tools = toolsFor(store, () => Promise.resolve(null))
     const planOf = async (side: BotSide) => {
       const read = await readBot(tools[side])
       if (!read.ok) throw new Error(read.refusal.error)
@@ -968,7 +968,7 @@ describe("a bot that trades several strategies at once", () => {
 
   it("lets Assign undo nothing either when the backend is too old to name the plan", async () => {
     const store = blobStore()
-    const tools = toolsFor("older", store, () => Promise.resolve(null))
+    const tools = toolsFor(store, () => Promise.resolve(null))
     const { onPlan, ...older } = await readStrategiesPage(tools)
     const press = (named: string) =>
       sendCommand(tools.real, {
@@ -986,7 +986,7 @@ describe("a bot that trades several strategies at once", () => {
 
   it("asks about the paper run once it was started behind the page, before a press can end it", async () => {
     const store = blobStore()
-    const tools = toolsFor("behind", store, () => Promise.resolve(null))
+    const tools = toolsFor(store, () => Promise.resolve(null))
     const page = await readStrategiesPage(tools)
     expect(page.paperRunEnds).toBeNull()
     await startPaperRun(store, tools.paper.viewer, NOW, true)
