@@ -6,8 +6,9 @@
  *   It waits for nothing. Without a usable answer the rule has no odds and buys nothing,
  *   as one that goes by the nightly numbers does without a night.
  * - `package-odds-main.ts`: the one thread of the process that loads the packages and
- *   answers, with `package-models.ts`. A model that works for seconds, never comes back,
- *   throws or runs out of memory can stop that thread and no other.
+ *   answers, with `package-models.ts`. A model that works for seconds, never comes back or
+ *   throws can stop that thread and no other. One that runs out of memory can end the whole
+ *   process, trading threads included: Node does not always keep that to the thread.
  * - `package-thread.ts`: the first thread starts that one at the first question, and ends
  *   one that hangs. While no run has such a rule nobody asks, so nothing is started.
  *
