@@ -384,8 +384,9 @@ export class KalshiSocket {
           this.loseFacts()
           this.emit({ type: "missed" })
         },
-        onBreak: () => {
-          this.loseFacts()
+        onBreak: (why) => {
+          // The feed was given one that cannot be read, and doubts only what that one spoke of.
+          if (why === "missing") this.loseFacts()
           // After a disconnect `onOpen` says so, once the news is coming in again.
           if (this.connection.has(NEWS)) this.emit({ type: "missed" })
         },

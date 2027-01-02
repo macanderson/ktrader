@@ -314,6 +314,81 @@ describe("what a review found", () => {
     expect(facts?.floorStrike).toBe(3_010.5)
   })
 
+  it.each([
+    ["its words", { yes_sub_title: "Target Price: $3,000.50" }],
+    ["a strike in full", { custom_strike: { floor_strike: "3000.5" } }],
+  ])("takes %s over a wrong number of the same message", (_, rest) => {
+    const both = update(A, { floor_strike: 0.300_05, ...rest }, AT_OPEN)
+    expect(lastOfA([created(A), both])?.floorStrike).toBe(3_000.5)
+  })
+
+  it("keeps the words of a contract that gets a cap later", () => {
+    const facts = lastOfA([
+      created(A),
+      update(A, { yes_sub_title: "Target Price: $3,000.25" }, AT_OPEN),
+      update(A, { cap_strike: 4_000 }, AT_OPEN + 1),
+    ])
+    expect(facts).toMatchObject({ floorStrike: 3_000.25, capStrike: 4_000 })
+  })
+
+  describe("of a coin with more decimals than Kalshi's number holds", () => {
+    const COIN = "KXDOGE15M-MADEUP-A"
+    const number = { floor_strike: 0.061_234 }
+    const words = { yes_sub_title: "Target Price: $0.0612349" }
+    const full = { custom_strike: { floor_strike: "0.0612349" } }
+    /** The strikes that were told, of these messages one after the other. */
+    const strikesOf = (...said: object[]) => {
+      const feed = createFactsFeed()
+      return [
+        created(COIN, { event: "KXDOGE15M-MADEUP" }),
+        ...said.map((fields, i) => update(COIN, fields, AT_OPEN + i)),
+      ].flatMap((one) =>
+        feed.hear(one, SEEN).map(({ facts }) => facts.floorStrike)
+      )
+    }
+
+    it.each([
+      ["words", words],
+      ["full strike", full],
+    ])("keeps the %s beside the same number, in any order", (_, exact) => {
+      for (const said of [
+        [{ ...number, ...exact }],
+        [exact, number],
+        [number, exact],
+        [exact, number, number],
+      ])
+        // The cap asks for the facts once more: they have to be there still.
+        expect(strikesOf(...said, { cap_strike: 1 })).toEqual([
+          null,
+          ...[0.061_234_9, 0.061_234_9],
+        ])
+    })
+
+    it("has no facts while the strike is known only cut short", () => {
+      expect(strikesOf(number)).toEqual([null])
+      // The words of before are of another strike.
+      const moved = { floor_strike: 0.071_234 }
+      expect(strikesOf(words, moved, { cap_strike: 1 })).toEqual([
+        null,
+        0.061_234_9,
+      ])
+    })
+  })
+
+  it.each([
+    ["close", "close_date_updated"],
+    ["prices", "price_level_structure_updated"],
+  ])("has no facts after a new %s that cannot be read", (_, kind) => {
+    const feed = createFactsFeed()
+    feed.hear(created(A), SEEN)
+    const unreadable = { event_type: kind, market_ticker: A }
+    expect(feed.hear(message(unreadable, AT_OPEN), SEEN)).toEqual([])
+    expect(feed.hear(strikeOf(A, 3_000, AT_OPEN + 1), SEEN)).toEqual([])
+    const again = { close_ts: CLOSE, price_level_structure: "linear_cent" }
+    const readable = message({ ...unreadable, ...again }, AT_OPEN + 2)
+    expect(feed.hear(readable, SEEN)).toHaveLength(1)
+  })
+
   it("gives no facts while an event's fees are of a kind that nobody knows", () => {
     const feed = createFactsFeed()
     feed.hear(created(A), SEEN)

@@ -16,7 +16,8 @@
  *   in words or in full from before the newest number does not count, nor do price ranges from before the newest
  *   name of the ladder.
  * - No facts, rather than a guess, while the prices that a market can trade at are not known (only `linear_cent`
- *   says them by its name), or an event's own fees are of a kind that nobody here knows.
+ *   says them by its name), an event's own fees are of a kind that nobody here knows, or all that is known of a
+ *   strike is a number that is cut short.
  * - Fees are no part of a lifecycle message, except an event's own (`event_fee_update`). All else is the fee of
  *   the series, which nobody announces here: `seriesFees`.
  * - `eventStrikes` is given of up-or-down contracts alone, whose events have one market. No message says how many
@@ -68,6 +69,12 @@ const SAYS: Readonly<Record<string, readonly string[]>> = {
   price_level_structure_updated: ["price_level_structure", "price_ranges"],
   determined: ["result"],
 }
+/** Kinds that say one thing anew, the first of `SAYS`. Without it, what was known of that no longer holds. */
+const RENEWS: ReadonlySet<string> = new Set([
+  "close_date_updated",
+  "price_level_structure_updated",
+  "determined",
+])
 
 const SERIES = new Set(KALSHI_SERIES.map(({ series }) => series))
 
@@ -121,7 +128,7 @@ function termsOf(known: Known): Terms | null {
   if (known.terms !== undefined) return known.terms
   try {
     const saidAt = (field: string) => known.saidTs.get(field) ?? -Infinity
-    const row = countingFields(known.row, saidAt)
+    const row = countingFields(known.row, known.series, saidAt)
     known.terms = row && termsFrom(row, known.series)
   } catch (error) {
     if (!(error instanceof WireError)) throw error
@@ -246,6 +253,7 @@ export function createFactsFeed({
     const ticker = textOf(msg, "market_ticker")
     const kind = textOf(msg, "event_type")
     const says = kind === null ? undefined : SAYS[kind]
+    const renews = kind !== null && RENEWS.has(kind)
     if (ticker === null || !says) return []
     const known = marketOf(ticker, series)
     known.touchedTs = newestOf(series)
@@ -256,7 +264,8 @@ export function createFactsFeed({
     }
     for (const field of says) {
       const value = all[field]
-      if (value === undefined || value === null || value === "") continue
+      const isEmpty = value === undefined || value === null || value === ""
+      if (isEmpty && !(renews && field === says[0])) continue
       // Without a time it only fills what nobody has said yet.
       const saidTs = ts ?? -Infinity
       if (saidTs < (known.saidTs.get(field) ?? -Infinity)) continue

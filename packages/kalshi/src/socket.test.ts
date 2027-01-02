@@ -785,6 +785,40 @@ describe("the facts of markets", () => {
     expect(factsIn(heard)).toEqual([])
   })
 
+  it("are kept when a message cannot be read, for none is missing", async () => {
+    const { exchange, heard, only } = await listen()
+    const { listed, strike } = news()
+    exchange.announce(listed)
+    exchange.announce(
+      {
+        event_ticker: "KXBTC15M-MADEUP",
+        fee_type_override: "unheard_of",
+        fee_multiplier_override: 1,
+      },
+      "event_fee_update"
+    )
+    exchange.announce({ event_type: "close_date_updated", market_ticker: A })
+    await eventually(() => expect(only("missed")).toHaveLength(3))
+    exchange.announce(strike)
+    await eventually(() =>
+      expect(factsIn(heard).map(({ facts }) => facts.floorStrike)).toEqual([
+        null,
+        60_250.5,
+      ])
+    )
+  })
+
+  it("that a feed had before the channel opened are forgotten, of the socket's series alone", async () => {
+    const feed = createFactsFeed()
+    const { listed } = news()
+    const other = { ...listed, market_ticker: "KXETH15M-MADEUP-A" }
+    for (const msg of [listed, other])
+      feed.hear({ type: "market_lifecycle_v2", msg, sentTs: NOON }, NOON)
+    expect(feed.held.markets).toBe(2)
+    await listen({ factsFeed: feed })
+    expect(feed.held.markets).toBe(1)
+  })
+
   it("are forgotten when news was missed", async () => {
     const feed = createFactsFeed()
     const { exchange, only } = await listen({ factsFeed: feed })

@@ -186,10 +186,12 @@ export function termsFrom(
 
 /**
  * Of fields that the lifecycle messages said at different times, those that still count: one that a newer one
- * overtook is left out. Null while the prices that the market can trade at are not known.
+ * overtook is left out. Null while the prices that the market can trade at are not known, or of a strike only
+ * the number that is cut short (`NUMBER_DECIMALS`).
  */
 export function countingFields(
   row: Row,
+  series: string,
   saidAt: (field: string) => number
 ): Row | null {
   const current = { ...row }
@@ -198,14 +200,35 @@ export function countingFields(
     typeof full === "object" && full !== null ? { ...(full as Row) } : null
   for (const edge of ["floor_strike", "cap_strike"]) {
     if (row[edge] === undefined) continue
+    const number = optional(readNumber, row, edge)
+    /** An older strike that is the same one with more decimals was not overtaken. */
+    const isOvertaken = (older: number | null): boolean =>
+      number === null ||
+      older === null ||
+      cutNumber(older) !== cutNumber(number)
     // The words say the floor of an up-or-down contract, and no cap.
-    if (edge === "floor_strike" && saidAt("yes_sub_title") < saidAt(edge))
+    if (
+      edge === "floor_strike" &&
+      saidAt("yes_sub_title") < saidAt(edge) &&
+      isOvertaken(amountIn(optional(readText, row, "yes_sub_title") ?? ""))
+    )
       delete current.yes_sub_title
-    if (custom && saidAt("custom_strike") < saidAt(edge)) {
+    if (
+      custom &&
+      saidAt("custom_strike") < saidAt(edge) &&
+      isOvertaken(customAmount(row, edge))
+    ) {
       delete custom[edge]
       current.custom_strike = custom
     }
   }
+  const isCutShort =
+    KINDS[series] === "updown" &&
+    row.floor_strike !== undefined &&
+    decimalsFrom(row, series) > NUMBER_DECIMALS &&
+    customAmount(current, "floor_strike") === null &&
+    amountIn(optional(readText, current, "yes_sub_title") ?? "") === null
+  if (isCutShort) return null
   const ranges = row.price_ranges
   const isRanged =
     Array.isArray(ranges) &&
@@ -305,6 +328,10 @@ const LOW_WORDS = 0.015
 
 /** Kalshi writes a strike as a number with this many decimals at most. */
 const NUMBER_DECIMALS = 6
+
+/** An amount as Kalshi's number would hold it, in steps of its last decimal. The small part is for the computer's rounding. */
+const cutNumber = (amount: number): number =>
+  Math.floor(amount * 10 ** NUMBER_DECIMALS + 1e-3)
 
 /**
  * Kalshi says the strike of an up-or-down contract up to three times: in full

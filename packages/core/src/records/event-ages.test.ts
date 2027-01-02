@@ -201,6 +201,38 @@ describe("the seconds that a late event makes wrong", () => {
     ])
   })
 
+  it("marks the gap of a silence only in the hours that it touched", () => {
+    // The first hour is still open when the silence of the second one ends.
+    expect(
+      indexGaps(HOUR + 12_000, HOUR - 2_000, HOUR + 1_000, HOUR + 10_000)
+    ).toEqual([false, true])
+    // The silence ends with a reading of the first hour that arrives in the second.
+    const { records, ages, hear } = counter()
+    hear(HOUR - 10_000, 0, "index")
+    hear(HOUR + 100, 200, "index")
+    hear(HOUR + 1_000, 0, "index")
+    ages.stop(T + HOUR + 2_000)
+    expect(records.map((record) => rowOf(record, "index").gap)).toEqual([
+      true,
+      false,
+    ])
+  })
+
+  it("does not take a reading dated ahead for one of that time", () => {
+    const { records, ages, hear } = counter()
+    hear(1_000, 0, "index")
+    hear(2_000, -4_000, "index")
+    ages.stop(T + 10_000)
+    expect(rowOf(records[0], "index").gap).toBe(true)
+  })
+
+  it("has no row in the hour that begins when the last market closes", () => {
+    const { records, ages } = counter()
+    ages.follow("S", "S-1", T + 1, T + HOUR)
+    ages.stop(T + 3 * HOUR)
+    expect(records.map(({ hourTs }) => hourTs)).toEqual([T])
+  })
+
   it("gives no row for an hour in which a series was neither followed nor heard", () => {
     const { records, ages } = counter()
     ages.follow("S", "S-1", T + 1, null)
@@ -336,6 +368,7 @@ describe("records put together", () => {
       ageMs: 1_500,
       wholeDays: 2,
       tornDays: 0,
+      missingDays: 0,
       events: 200_000,
     })
     expect(pickAge(days, { ...ask, share: 0.998 }).ageMs).toBe(1_000)
@@ -349,6 +382,7 @@ describe("records put together", () => {
       ageMs: 500,
       wholeDays: 1,
       tornDays: 1,
+      missingDays: 0,
       events: 100_000,
     })
     const quiet = day([87, 0, 0, 0, 0, 0, 0], { day: 2, events: 3 })
@@ -371,6 +405,35 @@ describe("records put together", () => {
       wholeDays: 1,
     })
     expect(pickAge([], { ...ask, leastDays: 0 }).ageMs).toBeNull()
+  })
+
+  it("says how many days have no record between others of the same watcher and series", () => {
+    const at = (days: number[], more: Partial<AgeDay> = {}) =>
+      days.map((one) => day(none, { day: one, ...more }))
+    const missing = (...days: AgeDay[]) => pickAge(days, ask).missingDays
+    expect(missing(...at([0, 1, 2, 5, 6]))).toBe(2)
+    // Another watcher, series or stream does not stand in for it.
+    expect(missing(...at([0, 2]), ...at([1], { watcher: "x" }))).toBe(1)
+    expect(missing(...at([0, 2]), ...at([1], { series: "R" }))).toBe(1)
+    expect(missing(...at([0, 1]), ...at([0, 2], { stream: "trades" }))).toBe(0)
+    // One that began later lacks nothing, and a day that two lack is one day.
+    expect(missing(...at([0, 1]), ...at([5], { series: "R" }))).toBe(0)
+    expect(missing(...at([0, 2]), ...at([0, 2], { watcher: "x" }))).toBe(1)
+    expect(missing()).toBe(0)
+  })
+
+  it("gives the second that ends at midnight to the day before, as its hour is", () => {
+    const records = dayOfEvents()
+    const reaching = (cutFromTs: number): AgeRecord[] =>
+      records.slice(0, 1).map((one) => ({
+        ...one,
+        hourTs: T + DAY,
+        rows: one.rows.map((row) => ({ ...row, cutFromTs })),
+      }))
+    const isWhole = (cutFromTs: number) =>
+      bookOf(mergeAges([...records, ...reaching(cutFromTs)]))[0]?.isWhole
+    expect(isWhole(T + DAY)).toBe(false)
+    expect(isWhole(T + DAY + SECOND)).toBe(true)
   })
 
   it("tears the day before when an event of the new day reached into it", () => {

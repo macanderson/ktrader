@@ -471,8 +471,26 @@ export interface AgePick {
   wholeDays: number
   /** Days with a watcher's day that is not whole. One day can be both. */
   tornDays: number
+  /**
+   * Days without any record of a watcher's series that has records before and after them. Nothing of them is in
+   * `ageMs`, and a watcher that was down or overloaded had its worst ages then.
+   */
+  missingDays: number
   /** The events of the watchers' days that vote. */
   events: number
+}
+
+function missingDaysOf(days: readonly AgeDay[]): number {
+  const seen = new Map<string, Set<number>>()
+  for (const { watcher, series, day } of days) {
+    const key = JSON.stringify([watcher, series])
+    seen.set(key, (seen.get(key) ?? new Set()).add(day))
+  }
+  const missing = new Set<number>()
+  for (const some of seen.values())
+    for (let day = Math.min(...some); day < Math.max(...some); day++)
+      if (!some.has(day)) missing.add(day)
+  return missing.size
 }
 
 /**
@@ -504,6 +522,7 @@ export function pickAge(
     ageMs: ageMs ?? null,
     wholeDays,
     tornDays: daysOf(ofStream.filter((day) => !day.isWhole)),
+    missingDays: missingDaysOf(ofStream),
     events: votes.reduce((sum, day) => sum + day.events, 0),
   }
 }
