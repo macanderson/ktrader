@@ -19,6 +19,10 @@
  * more row of `KALSHI_SERIES`. `coins.ts` has the questions that the rest of the code
  * asks.
  *
+ * A row of `COINS` whose `source` is "pyth" is a third case (`PACKAGE_SERIES` in
+ * `coins.ts`): a bot can follow it for the odds of a package, and no list of followed
+ * series has it.
+ *
  * A row of `COINS` is followed only when its settling price is one that code here reads
  * (`isFollowed` in `coins.ts`). Any other is a row and nothing more: its contracts get
  * no odds and no order, and nothing takes them for a coin's.
@@ -33,6 +37,8 @@
  * in its tests is on the pages that show results.
  */
 import type { TradingHours } from "@ktrader/core/trading-hours"
+
+import { CURRENCIES } from "./underlying-charts"
 
 /** The classes of what a contract is about, in the order of the pages. */
 export const CLASSES = [
@@ -74,7 +80,8 @@ export interface Coin {
   decimals: number
   /**
    * Who makes the price that settles its contracts. "cfbenchmarks" is Kalshi's
-   * `cfbenchmarks_value` channel, and the only one that is read here so far.
+   * `cfbenchmarks_value` channel, and the only one that `coins.ts` follows. "pyth" has
+   * no channel here: such a row is for the odds of a package alone.
    */
   source: string
   /** The id of that price at its source. */
@@ -133,6 +140,25 @@ export interface KalshiSeries {
    * series to trade.
    */
   tested?: boolean
+}
+
+/**
+ * An exchange rate, under the id of its chart in `underlying-charts.ts`. A contract is on
+ * the one value at its close, and a result has the decimals that the contract's terms
+ * name (a market says its own under `custom_strike`). Nothing reads `indexDecimals` of
+ * such a row: they are the usual ones of the source's feed and were not checked.
+ */
+function currency(
+  id: string,
+  name: string,
+  decimals: number,
+  indexDecimals: number
+): Coin {
+  return {
+    ...{ id, name, class: "currencies", unit: "dollars", source: "pyth" },
+    ...{ decimals, indexDecimals, index: id, settlesOn: "reading" },
+    ...{ tradingHours: CURRENCIES, chart: `KX${id}15M`, pair: null },
+  }
 }
 
 /** Bitcoin first: it is the coin for whoever names none. */
@@ -258,11 +284,15 @@ export const COINS: readonly Coin[] = [
     chart: "KXNEAR15M",
     pair: "NEAR",
   },
+  currency("EURUSD", "Euro", 4, 5),
+  currency("USDJPY", "US dollar in Japanese yen", 2, 3),
+  currency("GBPUSD", "British pound", 4, 5),
+  currency("USDCAD", "US dollar in Canadian dollars", 4, 5),
+  currency("AUDUSD", "Australian dollar", 4, 5),
 ]
 
 /** Everything else that a series here is about. */
 export const ASSETS: readonly Asset[] = [
-  { id: "EURUSD", name: "Euro", class: "currencies" },
   { id: "SPX", name: "S&P 500", class: "stock-indexes" },
   { id: "NDX", name: "Nasdaq-100", class: "stock-indexes" },
   { id: "GOLD", name: "Gold", class: "commodities" },
@@ -368,6 +398,34 @@ export const KALSHI_SERIES: readonly KalshiSeries[] = [
     kind: "above",
     minutes: 60,
     title: "EURUSD hourly",
+  },
+  {
+    series: "KXUSDJPY15M",
+    asset: "USDJPY",
+    kind: "updown",
+    minutes: 15,
+    title: "Fifteen-min USDJPY",
+  },
+  {
+    series: "KXGBPUSD15M",
+    asset: "GBPUSD",
+    kind: "updown",
+    minutes: 15,
+    title: "15-minute GBPUSD",
+  },
+  {
+    series: "KXUSDCAD15M",
+    asset: "USDCAD",
+    kind: "updown",
+    minutes: 15,
+    title: "15-minute USDCAD",
+  },
+  {
+    series: "KXAUDUSD15M",
+    asset: "AUDUSD",
+    kind: "updown",
+    minutes: 15,
+    title: "15-minute AUDUSD",
   },
   {
     series: "KXINX15M",

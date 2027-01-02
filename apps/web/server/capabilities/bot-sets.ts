@@ -7,8 +7,9 @@ import type { BotPlan, BotStatusDetails, Rule } from "@ktrader/core"
 import { knowsGrowth, knowsSets } from "@ktrader/core"
 import type { PlanLeg, PlanMarket } from "@ktrader/core/plan-legs"
 import { freeLegId, setProblem, someGrow } from "@ktrader/core/plan-legs"
+import { numbersOf } from "@ktrader/core/pricing/nightly"
 import { versionOf } from "@ktrader/core/strategy/catalog"
-import { coinOfTicker } from "@ktrader/kalshi/coins"
+import { coinOfTicker, PACKAGE_SERIES } from "@ktrader/kalshi/coins"
 
 import type { BotTools } from "../../app/api/bot/service"
 import type { SetLeg } from "../../app/bot/plan-set"
@@ -85,6 +86,12 @@ function seriesProblem(
   const fits = [
     ...seriesFor(rule.market),
     ...(side === "paper" ? (ON_PAPER[versionOf(rule)?.id ?? ""] ?? []) : []),
+    // No saved day has the odds of a package, so there is no test that could offer these.
+    ...(side === "paper" &&
+    rule.market === "updown" &&
+    numbersOf(rule) === "package"
+      ? PACKAGE_SERIES.map(({ series }) => series)
+      : []),
     ...(before ?? []).map(({ series }) => series),
   ]
   const wrong = markets.find(({ series }) => !fits.includes(series))
