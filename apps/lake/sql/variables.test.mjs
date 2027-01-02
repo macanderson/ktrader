@@ -1,5 +1,5 @@
 // The questions of the variables (packages/live/src/variables/lake/*.sql) on a real ClickHouse, over rows that the
-// SQL of this folder makes of made-up raw lines. What comes out is packages/live/src/variables/lake/made-up/rows.jsonl,
+// SQL of this folder makes of made-up raw lines. What comes out is packages/live/src/variables/lake/made-up/rows.txt,
 // which the parity test there sends through the lab and compares with the bot. ../variables_test.go asks a lake that the
 // loader filled, and counts which files are opened.
 //
@@ -140,7 +140,7 @@ const answers = async () =>
 
 test("the rows that the variables are made of are what the lake answers", async () => {
   const rows = `${(await answers()).join("\n")}\n`
-  const file = join(madeUp, "rows.jsonl")
+  const file = join(madeUp, "rows.txt")
   if (process.env.WRITE === "yes") writeFileSync(file, rows)
   assert.equal(rows, readFileSync(file, "utf8"))
   const tables = new Set(

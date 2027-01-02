@@ -83,7 +83,11 @@
     "@ktrader/live#test": {
       "dependsOn": ["transit"],
       "env": ["SIM_SEEDS"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/scripts/tests-stay-here.mjs"]
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/lake/ask/lake",
+        "$TURBO_ROOT$/scripts/tests-stay-here.mjs"
+      ]
     },
     "cli#test": {
       "dependsOn": ["transit"],

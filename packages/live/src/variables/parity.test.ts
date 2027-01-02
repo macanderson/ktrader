@@ -242,7 +242,7 @@ describe("one hour through the bot and through the lab", () => {
 
 /**
  * Rows that the lake's own SQL wrote, and not ours: `lake/made-up/tape` holds the raw lines of some made-up seconds around
- * the close of a market, and `apps/lake/sql/variables.test.mjs` turns them into `lake/made-up/rows.jsonl` with the
+ * the close of a market, and `apps/lake/sql/variables.test.mjs` turns them into `lake/made-up/rows.txt` with the
  * loader's SQL and with the two questions of `lake/`. Both are made again when something here changes:
  *
  *   (cd packages/live && npx vitest run src/variables/parity.test.ts -u)
@@ -261,7 +261,7 @@ describe("the rows as the lake writes them", () => {
     ],
     down: [from + 20_000, from + 21_000],
   })
-  const rows = readFileSync(join(made, "rows.jsonl"), "utf8")
+  const rows = readFileSync(join(made, "rows.txt"), "utf8")
     .split("\n")
     .filter((line) => line !== "")
   const fill = async (some: readonly LakeRow[]) => {
