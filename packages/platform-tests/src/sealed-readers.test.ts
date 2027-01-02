@@ -103,7 +103,7 @@ const READERS: Readonly<
 > = {
   "apps/web/app/api/bot/marks.ts": {
     uses: ["rest.books", "rest.markets"],
-    seal: "open: the book and the strike of the markets in which a bot holds contracts now",
+    seal: "sealed",
   },
   "apps/web/app/api/bot/newest-entries.ts": {
     uses: ["store.list"],
@@ -140,10 +140,6 @@ const READERS: Readonly<
   "apps/web/server/capabilities/market.ts": {
     uses: ["rest.books", "rest.event", "rest.markets", "rest.trades"],
     seal: "sealed",
-  },
-  "apps/web/server/capabilities/positions.ts": {
-    uses: ["rest.books", "rest.markets"],
-    seal: "open: the book and the strike of the markets in which a bot holds contracts now",
   },
   "apps/web/server/capabilities/store.ts": {
     uses: ["store.list"],

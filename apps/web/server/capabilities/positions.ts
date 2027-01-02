@@ -1,7 +1,11 @@
 /** `bot_positions`: what a bot holds with both sides of each market, in the units that a person says. Reads what `GET /api/bot/marks` reads. */
 import type { Side } from "@ktrader/core"
 
-import { createMarketsReader, readPositionMarks } from "../../app/api/bot/marks"
+import {
+  createMarketsReader,
+  kalshiSources,
+  readPositionMarks,
+} from "../../app/api/bot/marks"
 import type { PositionMark, SideBook, StrikeGap } from "../../app/bot/marks"
 import { tickerName } from "../../lib/records"
 
@@ -56,17 +60,9 @@ export const positionReaders: Pick<Readers, "bot_positions"> = {
   async bot_positions({ bot }, { tools }) {
     const listed = await tools.listedBot(bot)
     if (!listed.ok) return listed
-    const { rest } = tools
     const answer = await readPositionMarks(
       listed.value,
-      createMarketsReader({
-        specs: async (tickers) =>
-          (await rest.markets({ tickers: [...tickers] })).map(
-            ({ spec }) => spec
-          ),
-        books: (tickers) => rest.books([...tickers]),
-        prices: tools.coinPrices,
-      })
+      createMarketsReader(kalshiSources(tools.rest, tools.coinPrices))
     )
     if (!answer.ok) return answer
     const { now, marks, problems } = answer.value

@@ -191,14 +191,24 @@ export function createEntryReader() {
   }
 }
 
-const rest = new KalshiRest()
-
-const kalshiAndKraken = createMarketsReader({
+/**
+ * Kalshi's markets and order books through one client, beside the coins from wherever they are
+ * read. The one place that names these readers: `readPositionMarks` asks the seal before it
+ * calls them (`packages/platform-tests/src/sealed-readers.test.ts`).
+ */
+export const kalshiSources = (
+  rest: Pick<KalshiRest, "markets" | "books">,
+  prices: MarkSources["prices"]
+): MarkSources => ({
   specs: async (tickers) =>
     (await rest.markets({ tickers: [...tickers] })).map(({ spec }) => spec),
   books: (tickers) => rest.books([...tickers]),
-  prices: (coins) => loadKrakenPrices(coins),
+  prices,
 })
+
+const kalshiAndKraken = createMarketsReader(
+  kalshiSources(new KalshiRest(), (coins) => loadKrakenPrices(coins))
+)
 const fromTheLog = createEntryReader()
 
 /**
