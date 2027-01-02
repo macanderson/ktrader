@@ -114,7 +114,7 @@ describe("a user", () => {
 describe("a session", () => {
   it("counts for a member of an active tenant, and for nobody else", async () => {
     const who = (accountId: string, userId: string) =>
-      memberOfSession({ accountId, userId }, test.db)
+      memberOfSession({ accountId, userId, sinceTs: NOW }, test.db)
     expect(await who("tenant-1", "user-1")).toEqual(one)
     expect(await who("tenant-1", "user-2")).toBeNull()
     expect(await who("tenant-9", "user-1")).toBeNull()
@@ -130,7 +130,9 @@ describe("a session", () => {
       ["active", two],
     ] as const) {
       await asOperator((scope) => setAccountState(scope, two.accountId, state))
-      expect(await memberOfSession(two, test.db)).toEqual(expected)
+      expect(await memberOfSession({ ...two, sinceTs: NOW }, test.db)).toEqual(
+        expected
+      )
     }
   })
 })
