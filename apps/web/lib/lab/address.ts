@@ -13,6 +13,7 @@ export type LabTab =
   | "search"
   | "changes"
   | "strategies"
+  | "bench"
   | "gaps"
   | "odds"
 
@@ -22,6 +23,7 @@ const TABS: readonly LabTab[] = [
   "search",
   "changes",
   "strategies",
+  "bench",
   "gaps",
   "odds",
 ]
@@ -55,6 +57,8 @@ export const labTabPath = (tab: LabTab, practice = false): Route => {
       return changesPath(null, practice)
     case "strategies":
       return withPractice("/lab/strategies", practice)
+    case "bench":
+      return withPractice("/lab/bench", practice)
     case "gaps":
       return withPractice("/lab/gaps", practice)
     case "odds":

@@ -755,7 +755,7 @@ describe("the tests of a list", () => {
     await writeDown(store, momentOf(0), wish(ALWAYS))
     await store.write(TESTS_DOCUMENT, "{")
 
-    const standing = await readCandidatesStanding(store)
+    const standing = await readCandidatesStanding(store, "person")
 
     expect(standing).toEqual({
       list: await readCandidateList(store),
@@ -764,6 +764,7 @@ describe("the tests of a list", () => {
       found: null,
       problem: (await readCandidateTests(store)).problem,
       tests: null,
+      ...{ whyNoTest: [null], sealed: null },
     })
     expect(standing.list.entries).toHaveLength(1)
     expect(standing.problem).toMatch(/cannot be read/)
@@ -776,7 +777,7 @@ describe("the tests of a list", () => {
     await judge(store, momentOf(1, 5 * MINUTE))
     await store.write(LIST_DOCUMENT, "{")
 
-    const lost = await readCandidatesStanding(store)
+    const lost = await readCandidatesStanding(store, "person")
 
     expect(lost.list.entries).toEqual([])
     expect(lost.list.problem).toMatch(/cannot be read/)
@@ -791,7 +792,9 @@ describe("the tests of a list", () => {
     // The list comes first, as for the judge, also when the tests cannot be read either.
     await store.write(TESTS_DOCUMENT, "{")
     expect((await readCandidateTests(store)).problem).toMatch(/cannot be read/)
-    expect((await readCandidatesStanding(store)).problem).toBe(LIST_COMES_FIRST)
+    expect((await readCandidatesStanding(store, "person")).problem).toBe(
+      LIST_COMES_FIRST
+    )
   })
 
   it("shows no test beside a list whose entry was changed, also when its place and its hash still fit", async () => {
@@ -809,7 +812,7 @@ describe("the tests of a list", () => {
       JSON.stringify({ entries: [{ ...entry, body: other.body }] })
     )
 
-    const changed = await readCandidatesStanding(store)
+    const changed = await readCandidatesStanding(store, "person")
 
     expect(changed.list.entries).toHaveLength(1)
     expect(changed.list.problem).toMatch(/place 1\b/)
@@ -821,7 +824,7 @@ describe("the tests of a list", () => {
     })
     // The same tests are shown beside the list as it was written down.
     await store.write(LIST_DOCUMENT, JSON.stringify({ entries }))
-    expect(await readCandidatesStanding(store)).toMatchObject({
+    expect(await readCandidatesStanding(store, "person")).toMatchObject({
       problem: null,
       tests: [{ state: "running", rounds: 8 }],
     })
@@ -832,7 +835,7 @@ describe("the tests of a list", () => {
     await writeDown(plain, momentOf(0), wish(ALWAYS))
     const { store, asked, changed } = listening(plain)
 
-    await readCandidatesStanding(store)
+    await readCandidatesStanding(store, "person")
 
     expect(asked).toEqual([TESTS_DOCUMENT, LIST_DOCUMENT])
     expect(changed).toEqual([])
@@ -871,7 +874,7 @@ describe("the tests of a list", () => {
     // Written down after the judge took the day.
     await writeDown(store, momentOf(1, 10 * MINUTE), wish(ALWAYS_NO))
 
-    const standing = await readCandidatesStanding(store)
+    const standing = await readCandidatesStanding(store, "person")
 
     expect(standing.list).toEqual(await readCandidateList(store))
     const { record } = await readCandidateTests(store)

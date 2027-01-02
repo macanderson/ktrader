@@ -133,6 +133,7 @@ for (const scheme of SCHEMES)
     for (const [name, path] of [
       ["results", "/lab?practice"],
       ["unused", "/lab?show=unused&practice"],
+      ["bench", "/lab/bench?practice"],
       ["gaps", "/lab/gaps?practice"],
       ["experiments", "/lab/experiments?practice"],
       ["experiment", "/lab/experiments/sample-two-signals?practice"],
@@ -352,12 +353,14 @@ test("the tabs work with the keyboard at 375 pixels, and no page is wider", asyn
   await enter("Strategies", "/lab/strategies")
   await looksRight(page, "lab-375-strategies")
   await page.keyboard.press("Tab")
+  await enter("Bench", "/lab/bench")
+  await page.keyboard.press("Tab")
   await enter("Gaps", "/lab/gaps")
   await page.keyboard.press("Tab")
   await enter("Odds", "/lab/odds")
   await looksRight(page, "lab-375-odds")
   // From the last tab back to the first.
-  for (let n = 0; n < 6; n++) await page.keyboard.press("Shift+Tab")
+  for (let n = 0; n < 7; n++) await page.keyboard.press("Shift+Tab")
   await enter("Results", "/lab")
   await page.keyboard.press("Tab")
   await enter("Experiments", "/lab/experiments")
@@ -367,6 +370,7 @@ test("the tabs work with the keyboard at 375 pixels, and no page is wider", asyn
     "/lab/experiments/sample-two-signals?practice",
     "/lab/search?practice",
     "/lab/strategies/learned-odds",
+    "/lab/bench?practice",
     "/lab/gaps?practice",
   ]) {
     await open(page, path)

@@ -20,7 +20,7 @@ import {
   type CandidateTestTold,
   readCandidatesStanding,
 } from "@ktrader/live/candidate-standing"
-import { type Caller, SEALED_WORDS, sealedAfter } from "@ktrader/live/jobs/seal"
+import type { Caller } from "@ktrader/live/jobs/seal"
 
 import { type Context, type Readers, yes } from "./handler"
 import { at, plainRule } from "./plain"
@@ -86,7 +86,7 @@ const laterTold = (door: CandidateSeries, now: number) =>
 /** What the list is read with. The Shepherd page brings no more (`app/shepherd/candidates.ts`). */
 export interface CandidatesContext {
   tools: Pick<Context["tools"], "store" | "now">
-  /** An agent gets no test that is judged on sealed markets (`@ktrader/live/jobs/seal`). */
+  /** An agent gets no test that tells of sealed markets (`@ktrader/live/candidate-sealed`). */
   caller: Caller
 }
 
@@ -95,19 +95,17 @@ export async function candidatesPage(
   { before, most }: InputOf<"candidates_list">,
   { tools, caller }: CandidatesContext
 ) {
-  const [{ list, tests, ...judged }, door] = await Promise.all([
-    readCandidatesStanding(tools.store),
-    readCandidateDoor(tools.store),
-  ])
+  const [{ list, tests, whyNoTest, sealed, ...judged }, door] =
+    await Promise.all([
+      readCandidatesStanding(tools.store, caller),
+      readCandidateDoor(tools.store),
+    ])
   const { entries, problem } = list
   const upTo = Math.min(before === null ? Infinity : before - 1, entries.length)
   // By where an entry stands and not by the place it holds: a list that was changed
   // by hand is shown with its problem, and its pages still come to an end.
   const from = Math.max(0, upTo - most)
   const upOrDown = door("updown")
-  const isSealed = (one: CandidateEntry | undefined): boolean =>
-    one?.series.some((series) => sealedAfter(series, caller) < Infinity) ??
-    false
   // The candidates come last: a model is given the beginning of a long answer only
   // (`forModel`), and what is cut off is then the oldest of the page, never whether
   // the list goes on, its problem or where the judge stands.
@@ -121,9 +119,11 @@ export async function candidatesPage(
       // On every page, so that nobody has to read them all to hear of one. Null while no
       // test is shown. One whose test ended later holds its place no more.
       earnedPlaces:
-        tests?.flatMap(({ state }, at) =>
-          state === "earned" && !isSealed(entries[at]) ? [at + 1] : []
+        tests?.flatMap((test, at) =>
+          test?.state === "earned" ? [at + 1] : []
         ) ?? null,
+      // Which numbers are left out of every test, and why.
+      ...(sealed !== null && { sealed }),
     },
     // Empty for a kind of market on which no candidate is judged yet.
     replayedOn: {
@@ -139,12 +139,13 @@ export async function candidatesPage(
       // By where an entry stands, as its test is kept: `candidateTestsStanding`.
       // Null while `judged.problem` says why no test is shown.
       .map((entry, at) => {
-        const test = isSealed(entry) ? null : (tests?.[from + at] ?? null)
+        const test = tests?.[from + at] ?? null
+        const why = whyNoTest[from + at] ?? null
         return {
           ...told(entry),
           dropsAt: dropsAtTold(entry, test),
           test,
-          ...(isSealed(entry) && { whyNoTest: SEALED_WORDS }),
+          ...(why !== null && { whyNoTest: why }),
         }
       })
       .reverse(),

@@ -7,6 +7,10 @@
  * (`jobs/candidates.ts`). Nothing is replayed here. Whether the judge runs is not asked
  * here either: `jobsHealth` says that.
  *
+ * `readCandidatesStanding` is what a reader calls. It asks who the answer is for, and
+ * keeps from an agent what tells how a candidate on sealed markets stands
+ * (`candidate-sealed.ts`).
+ *
  * The numbers are worked out from Kalshi's prices, on ktrader's own list of candidates.
  * They are the owner's: `candidates_list` needs an account that may backtest, and its
  * test says what has to come first before a customer gets one. A result that is shown
@@ -45,11 +49,13 @@ import {
   startCandidateTests,
 } from "./candidate-tests"
 import type { CandidateGapReason } from "./candidate-gaps"
+import { candidatesShownTo, type CandidateTestsShown } from "./candidate-sealed"
 import type {
   CandidateTestsRead,
   CandidateTestsRecord,
 } from "./candidate-tests"
 import { dayOfClose } from "./jobs/saved-days"
+import type { Caller } from "./jobs/seal"
 
 const DAY = 86_400_000
 
@@ -109,15 +115,16 @@ export interface CandidateTestTold {
   /**
    * The wealth that it needs for its place, with the ideas that have earned one so far
    * (`candidateBar`, `ideasFoundBefore`). For one that has earned its place: what it
-   * needed at that moment. Null for one that can no longer earn it, and at a place that
-   * is none.
+   * needed at that moment. Null for one that can no longer earn it, at a place that
+   * is none, and where it would tell of a sealed candidate (`candidate-sealed.ts`).
    */
   needs: number | null
   /**
    * `wayToItsPlace`: from 0 to 1, counted in doublings of the wealth. Null for one that
    * can no longer earn its place. 1 while `state` is `running`: its bar fell to its
    * wealth after its last round, and it is asked for its place when its next round
-   * closes, with that round in its wealth.
+   * closes, with that round in its wealth. Null too where it would tell of a sealed
+   * candidate.
    */
   wayToItsPlace: number | null
   /** When it earned its place, with the numbers of that moment. Null otherwise. */
@@ -153,7 +160,7 @@ export interface CandidateTestsStanding {
   lastDay: string | null
   /** Of all candidates that earn their place, the share that may be false in the long run (`CANDIDATES_ACCEPTED`). */
   acceptedFalseShare: number
-  /** Candidates that have earned their place, copies of one idea each counted. Null while `problem` says why nothing is shown. */
+  /** Candidates that have earned their place, copies of one idea each counted. Null while `problem` says why nothing is shown, and for an agent where it would tell of a sealed candidate (`candidate-sealed.ts`). */
   found: number | null
   /** Why no test is shown, in plain words. Null when they are. */
   problem: string | null
@@ -323,13 +330,14 @@ export function candidateTestsStanding(
   }
 }
 
-export interface CandidatesStanding extends CandidateTestsStanding {
+export interface CandidatesStanding extends CandidateTestsShown {
   /** The whole list, and what is wrong with it: `readCandidateList`. */
   list: CandidateListRead
 }
 
 /**
- * The list and the tests of its entries as the store has them.
+ * The list and the tests of its entries as the store has them, as far as `caller` may
+ * know them.
  *
  * The tests are read first. The list only grows, so a list that is read after them
  * holds every entry that they know. The other way round, a candidate that is written
@@ -337,9 +345,18 @@ export interface CandidatesStanding extends CandidateTestsStanding {
  * entry, and nothing would be shown.
  */
 export async function readCandidatesStanding(
-  store: DocumentStore
+  store: DocumentStore,
+  caller: Caller
 ): Promise<CandidatesStanding> {
   const tests = await readCandidateTests(store)
   const list = await readCandidateList(store)
-  return { list, ...candidateTestsStanding(list, tests) }
+  return {
+    list,
+    ...candidatesShownTo(
+      caller,
+      candidateTestsStanding(list, tests),
+      list.entries,
+      tests.record
+    ),
+  }
 }

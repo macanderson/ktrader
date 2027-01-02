@@ -51,7 +51,7 @@ import {
   listRuns,
   listTrials,
   loadDataset,
-  notedPayouts,
+  readNotedPayouts,
 } from "@ktrader/db"
 import type { BotRun, Viewer } from "@ktrader/db"
 import { seriesOf } from "@ktrader/kalshi/coins"
@@ -233,6 +233,8 @@ const DATABASE_PROBLEM =
   "The database did not answer, so your saved rules, the backtests and what the bots traded are missing. Load the page again in a minute."
 const STORAGE_PROBLEM =
   "File storage did not answer, so some results are missing. Load the page again in a minute."
+const PAYOUTS_PROBLEM =
+  "What some contracts paid could not be read, so trades on them may be missing from the results. Load the page again in a minute."
 const COMMANDS_PROBLEM =
   "The commands of a bot could not be read, so the page cannot say which strategy it trades."
 
@@ -240,12 +242,14 @@ const COMMANDS_PROBLEM =
 export const lacksResults = ({
   problems,
 }: Pick<StrategiesRead, "problems">): boolean =>
-  problems.includes(DATABASE_PROBLEM) || problems.includes(STORAGE_PROBLEM)
+  [DATABASE_PROBLEM, STORAGE_PROBLEM, PAYOUTS_PROBLEM].some((one) =>
+    problems.includes(one)
+  )
 
 /** The bots in the order in which the page speaks of what the last days propose. */
 const REAL_FIRST = ["real", "paper"] as const
 
-/** Runs of all bots together that are looked through. */
+/** Runs of all bots together that the pages look through. A reader that needs each of them asks for `everyRun`. */
 const NEWEST = 500
 const DAY = 86_400_000
 
@@ -265,14 +269,18 @@ interface FromDatabase {
   oldBots: Record<BotSide, Runs[]>
   /** Every fill of those two, also those of a run whose strategy nobody can name. */
   fills: Record<BotSide, LegTally[]>
+  /** Whether the payouts that the database does not have yet could not be read, or not be used (`readNotedPayouts`). A trade on such a market then counts nowhere. */
+  lacksPayouts: boolean
 }
 
+/** In place of the database where there is none or it does not answer: `Everything.lacks` knows it by that. */
 const NOTHING: FromDatabase = {
   saved: [],
   backtests: new Map(),
   runs: { paper: [], real: [] },
   oldBots: { paper: [], real: [] },
   fills: { paper: [], real: [] },
+  lacksPayouts: false,
 }
 
 /** What each strategy traded in these runs. Every trade stands under the strategy that made it, also in a run of several. */
@@ -314,26 +322,35 @@ function byStrategyOf(
 
 async function readDatabase(
   { viewer, openDb, store }: Pick<BotTools, "viewer" | "openDb" | "store">,
-  now: number
+  now: number,
+  everyRun: boolean
 ): Promise<FromDatabase> {
   const db = await openDb()
   if (!db) return NOTHING
-  const noted = await notedPayouts(store).catch((error: unknown) => {
+  const noted = await readNotedPayouts(store).catch((error: unknown) => {
     logError("reading what markets paid", error)
-    return undefined
+    return null
   })
   const runsOf = async (
     side: BotSide
   ): Promise<{ all: Runs[]; old: Runs[]; fills: LegTally[] }> => {
     const modes = MODES_OF[side]
     const [all, old, filled] = await Promise.all([
-      listRuns(db, viewer, { limit: NEWEST, modes }),
+      everyRun
+        ? listEveryRun(db, viewer, { modes })
+        : listRuns(db, viewer, { limit: NEWEST, modes }).then(
+            ({ rows }) => rows
+          ),
       // `side` is the id of the bot from before the list.
       // All of them, as the track job reads them: with the newest alone, a page would say less than the record.
       listEveryRun(db, viewer, { modes, botId: side }),
       Promise.all(
         modes.map(async (mode) =>
-          (await listLegTallies(db, viewer, mode, { noted })).map((tally) => ({
+          (
+            await listLegTallies(db, viewer, mode, {
+              noted: noted ?? undefined,
+            })
+          ).map((tally) => ({
             tally,
             isOld: botOfRun({ id: tally.runId, mode }) === side,
           }))
@@ -344,7 +361,7 @@ async function readDatabase(
     const fills = tallies.flatMap(({ tally, isOld }) => (isOld ? [tally] : []))
     return {
       all: byStrategyOf(
-        all.rows,
+        all,
         tallies.map(({ tally }) => tally),
         now
       ),
@@ -387,6 +404,7 @@ async function readDatabase(
     runs: { paper: paper.all, real: real.all },
     oldBots: { paper: paper.old, real: real.old },
     fills: { paper: paper.fills, real: real.fills },
+    lacksPayouts: noted === null,
   }
 }
 
@@ -581,10 +599,16 @@ export interface OnDuty {
   isRunning: boolean
 }
 
-/** Everything that a bot trades or will trade, in the order of its plan. A strategy that only the run under way has comes last. */
-function onDutyOf(reading: BotReading | null): OnDuty[] {
+/**
+ * Everything that a bot trades or will trade, in the order of its plan. A strategy that only the run under way has comes last.
+ *
+ * @param status What the bot says of its run. The bench gives the last word of a silent one.
+ */
+export function onDutyOf(
+  reading: BotReading | null,
+  status: BotReading["status"] = runningStatus(reading)
+): OnDuty[] {
   const plan = assignedPlan(reading)
-  const status = runningStatus(reading)
   const planned = (plan ? legsOf(plan, DEFAULT_SERIES) : []).flatMap(
     ({ rule, markets }) => {
       const hash = hashOf(rule)
@@ -619,7 +643,9 @@ function onDutyOf(reading: BotReading | null): OnDuty[] {
 }
 
 /** What the bot says of its run while it is on one. Null else, and while the bot is silent. */
-function runningStatus(reading: BotReading | null): BotReading["status"] {
+export function runningStatus(
+  reading: BotReading | null
+): BotReading["status"] {
   const status = reading?.status
   return reading &&
     status?.state === "running" &&
@@ -690,6 +716,15 @@ export interface Everything extends StrategiesRead {
   readings: Record<BotSide, BotReading | null>
   /** The moment that all of this is about. */
   now: number
+  /** What is missing because it could not be read, and not because there is none. `problems` says it in words. */
+  lacks: {
+    /** What bots traded, and the saved rules. */
+    database: boolean
+    /** What some markets paid, and so trades of bots on them. */
+    payouts: boolean
+    /** Which strategies the owner deleted. */
+    deleted: boolean
+  }
 }
 
 /** Everything on the Strategies page. */
@@ -779,9 +814,18 @@ export async function readStrategyResults(
   })
 }
 
-/** What the pages take their parts from. `real` and `paper` are the tools of the two bots of one owner. */
+/** In place of the list of the deleted strategies when it cannot be read. */
+const DELETED_UNREAD: DeletedStrategy[] = []
+
+/**
+ * What the pages take their parts from. `real` and `paper` are the tools of the two bots of one owner.
+ *
+ * @param everyRun Counts what every run of every bot traded, and not the newest `NEWEST` of a side
+ *   alone. It costs one query more for each 500 runs, and no document.
+ */
 export async function readEverything(
-  bots: Record<BotSide, BotTools>
+  bots: Record<BotSide, BotTools>,
+  { everyRun = false }: { everyRun?: boolean } = {}
 ): Promise<Everything> {
   const problems: string[] = []
   const missing =
@@ -801,7 +845,7 @@ export async function readEverything(
     paper,
     real,
   ] = await Promise.all([
-    readDatabase(bots.paper, now).catch(
+    readDatabase(bots.paper, now, everyRun).catch(
       missing(DATABASE_PROBLEM, "reading what the strategies did", NOTHING)
     ),
     readFollowed(bots.paper, bots.paper.viewer, now).catch(
@@ -822,7 +866,7 @@ export async function readEverything(
       missing<DeletedStrategy[]>(
         STORAGE_PROBLEM,
         "reading which strategies were deleted",
-        []
+        DELETED_UNREAD
       )
     ),
     readBot(bots.paper),
@@ -846,6 +890,7 @@ export async function readEverything(
   }
   if (assigned.paper === null || assigned.real === null)
     problems.push(COMMANDS_PROBLEM)
+  if (found.lacksPayouts) problems.push(PAYOUTS_PROBLEM)
   const backtests = await withRecord(bots.paper, found.backtests).catch(
     missing(STORAGE_PROBLEM, "reading the record of backtests", found.backtests)
   )
@@ -1022,5 +1067,10 @@ export async function readEverything(
     gone: [...goneHashes],
     readings,
     now,
+    lacks: {
+      database: found === NOTHING,
+      payouts: found.lacksPayouts,
+      deleted: gone === DELETED_UNREAD,
+    },
   }
 }
