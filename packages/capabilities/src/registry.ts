@@ -403,13 +403,13 @@ const botName = z
   .min(1)
   .max(40)
   .describe("What the bot is called. No other bot has the same name.")
-const onPlan = z
+const planName = z
   .string()
   .regex(/^[\w-]{1,100}$/)
   .optional()
-  .describe(
-    "The plan that this change was made for, as a proposal of strategies_list names it. The change is refused when the bot has another plan by now, unless that is the plan asked for. Left out, it replaces any plan."
-  )
+const onPlan = planName.describe(
+  "The plan that this change was made for, as planName of bot_status and a proposal of strategies_list name it. The change is refused when the bot has another plan by now, unless that is the plan asked for. Left out, it replaces any plan."
+)
 
 export const CAPABILITIES = {
   /* The market */
@@ -1470,7 +1470,7 @@ export const CAPABILITIES = {
   bot_status: capability({
     title: "Read a bot's status",
     description:
-      "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, the newest commands it was given and who gave each, how often it looked and every reason it bought nothing, our best setups with the K scores of their tests, and whether another version is ready. tradesByContract has a row for each strategy on each series: what its contracts are, its share of the stake, and its trades, wins, profit and fees over all runs. With class, asset or kind, tradesByContract, positions and openOrders are about those contracts alone, and everyContract has the sums of all beside them. Everything else is always about the whole bot.",
+      "Whether a bot is on, its strategy, size, limits, positions, open orders, profit and problems, the newest commands it was given and who gave each, how often it looked and every reason it bought nothing, our best setups with the K scores of their tests, and whether another version is ready. versions.lastMove is the last move to another version, whoever asked for it: how far it is, and in problem what went wrong or which new strategy was not assigned and why, also when it is done. tradesByContract has a row for each strategy on each series: what its contracts are, its share of the stake, and its trades, wins, profit and fees over all runs. With class, asset or kind, tradesByContract, positions and openOrders are about those contracts alone, and everyContract has the sums of all beside them. Everything else is always about the whole bot.",
     needs: "practice_bot",
     effect: "read",
     input: z.strictObject({
@@ -1855,7 +1855,7 @@ export const CAPABILITIES = {
   bot_move: capability({
     title: "Move the bots to another version",
     description:
-      "Moves both bots to a version that is ready on their server. bot_status lists the ready ones.",
+      "Moves both bots to a version that is ready on their server. It takes minutes. bot_status lists the ready ones, and in versions.lastMove what came of the move.",
     needs: "practice_bot",
     effect: "power",
     actsOn: "several",
@@ -1874,6 +1874,12 @@ export const CAPABILITIES = {
         .nullable()
         .default(null)
         .describe("The same for real money."),
+      onPlan: z
+        .strictObject({ paper: planName, real: planName })
+        .optional()
+        .describe(
+          "The plan of each bot that gets a new strategy, as planName of bot_status names it. The new version assigns the strategy minutes later. A bot that has another plan by then keeps it, and the move still ends well: versions.lastMove.problem of bot_status then says so. Left out for a bot, its new strategy replaces any plan."
+        ),
     }),
   }),
   bot_run_delete: capability({

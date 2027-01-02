@@ -379,7 +379,7 @@ one strategy of a run that traded several. A page never sends a rule.
 
 **No button undoes a change that its page has not seen.** The editor of the strategies, "Assign",
 the setups with real money and the proposals name the plan that its page read (`onPlan`, by `planKey` in
-`apps/web/app/bot/plan-set.ts`). Once the bot has another plan, the server refuses the command
+`packages/core/src/plan-key.ts`). Once the bot has another plan, the server refuses the command
 with `plan_changed`, leaves the plan as it is, and answers with the bot as it stands (`botNow`).
 The page shows that plan beside what the person had entered, asks again about it, and the next
 press is made for it (`madeFor`). A proposal fits one plan only, so there the page brings new
@@ -388,9 +388,13 @@ proposals instead. The paper run has a name of its own, also when its rule was a
 A press that is repeated because its answer was lost finds the plan that it asks for in place. It
 is done then, and nothing changes: a paper run that began on that rule since goes on.
 
-**One way in does not check yet**: a strategy that is picked while both bots move to a new version
-(`move`) is assigned by the new version itself, minutes later, whatever the bot has by then
-(`assignPicks` in `apps/bot/src/release.ts`). Issue 472 is for that.
+"Move both bots" is checked twice, because the new version assigns a picked strategy itself, minutes
+after the press. The press names the plan of each bot that gets one (`moveTo` in
+`apps/web/app/bot/release.ts`), and the server refuses it as above, for both bots at once. The move
+keeps those names (`BotMove.onPlan`), and the new version compares them again at the end
+(`assignPicks` in `apps/bot/src/release.ts`). A bot that has another plan by then keeps it, the move
+still ends well, and the Bot page says which strategy was not assigned and why. An agent reads the same
+in `versions.lastMove.problem` of `bot_status`.
 
 Two commands name no plan, both on paper, because they replace everything on purpose:
 `start_over`, and `paper_run`, which puts its frozen rule, its limits and a new account in place

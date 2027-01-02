@@ -8,6 +8,7 @@ import {
   knowsGrowth,
   knowsSets,
 } from "@ktrader/core"
+import { planKey } from "@ktrader/core/plan-key"
 import { freeLegId, type PlanLeg, someGrow } from "@ktrader/core/plan-legs"
 import {
   BEST_SETUPS,
@@ -18,7 +19,7 @@ import {
 import { keyOfParts, partsOfSetup } from "@ktrader/kalshi/setup-parts"
 
 import type { BotCommand } from "./api"
-import { planKey, planOfLegs, strategyOf } from "./plan-set"
+import { planOfLegs, strategyOf } from "./plan-set"
 import type { BotSide } from "./side"
 
 export interface SetupPlan {
