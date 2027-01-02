@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest"
 
-import { averageByDay, errorsFor95, marginOf, tradingDay } from "./margins"
+import {
+  averageByDay,
+  errorsFor95,
+  marginOf,
+  tradingDay,
+  worthOf,
+} from "./margins"
 
 describe("errorsFor95", () => {
   it("matches the table of Student's t", () => {
@@ -20,6 +26,16 @@ describe("errorsFor95", () => {
 
   it("is infinite when there is nothing to compare a day with", () => {
     expect(errorsFor95(1)).toBe(Number.POSITIVE_INFINITY)
+  })
+})
+
+describe("worthOf", () => {
+  it("is their number when they weigh the same, and less when one weighs more", () => {
+    expect(worthOf([])).toBe(0)
+    expect(worthOf([3, 3, 3, 3, 3])).toBe(5)
+    expect(worthOf([4, 4, 2, 2])).toBe(3)
+    // One large day, and nine that hardly count.
+    expect(worthOf([300, ...Array<number>(9).fill(2)])).toBe(1)
   })
 })
 
