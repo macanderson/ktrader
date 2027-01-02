@@ -90,6 +90,7 @@ import {
   BOOK_DAYS_LISTED,
   type BotTools,
   LOG_LINES,
+  NEWEST_CHANGES,
   readBot,
   readHistory,
   saveOwnPrice,
@@ -2329,6 +2330,16 @@ describe("a command", () => {
       expect((await entriesOf(tools)).map(({ command }) => command)).toEqual([
         MOVE,
       ])
+    })
+
+    it("shows the newest changes of a long list, and how many there are in all", async () => {
+      const tools = bench()
+      const changes = Array.from({ length: 60 }, (_, n) => `Change ${60 - n}`)
+      const ready = RELEASE.ready && { ...RELEASE.ready, changes, count: 60 }
+      await changeBotRelease(tools.store, owner, () => ({ ...RELEASE, ready }))
+      const shown = valueOf(await readBot(tools)).release?.ready
+      expect(shown?.changes).toEqual(changes.slice(0, NEWEST_CHANGES))
+      expect(shown?.count).toBe(60)
     })
 
     it("names the plans that its strategies were picked for, and is refused once a bot has another one", async () => {

@@ -1026,6 +1026,16 @@ describe("the versions", () => {
     ])
   })
 
+  it("names every change of a day with more versions than a page shows", () => {
+    const { look } = owner()
+    expect(look(at(1))).toHaveLength(1)
+    const [message] = look(at(60), DAY)
+    expect(message?.text).toContain("It has 60 changes")
+    for (const change of nth(60).changes)
+      expect(message?.text).toContain(`- ${change}\n`)
+    expect(message?.text).not.toContain("more.")
+  })
+
   it("says how many changes the server's list leaves out", () => {
     const { look } = owner()
     const long = { ...nth(20), count: 57 }

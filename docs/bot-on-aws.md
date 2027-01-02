@@ -470,7 +470,8 @@ New versions reach the server by themselves, and the bot moves when you say so.
 A message says that a new version is ready, once a day at most (`newsOfVersion` in
 `apps/bot/deploy/aws/messages.mjs`). The first one is told at once. Those that come within a
 day after that message wait, and then one message names the newest, with what changed since
-the version that trades. A commit that changes nothing the bot is made of (`PARTS` in
+the version that trades. It names each change, up to 300 (`facts` in `ktrader-bot.sh`), and
+the Bot page the newest 20. A commit that changes nothing the bot is made of (`PARTS` in
 `ktrader-bot.sh`) is no new version. No other message waits for this one.
 
 The page also shows which version trades, and can go back to the one before while its
