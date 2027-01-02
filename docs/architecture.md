@@ -174,6 +174,11 @@ settles (`settlesOn`), what the exchanges call it or that they do not trade it
 that pages can only name is a row of `ASSETS` in the same file. A
 row whose settling price nobody here reads stays a row (`isFollowed` in `coins.ts`).
 
+Their price of this moment comes from `startUnderlyingRates` in `packages/live/src/underlying-rate.ts`, by
+the second and for the owner alone. Nothing starts it yet. How old it is on a machine, without showing a
+price: `pnpm --filter @ktrader/live rate EURUSD,GOLD 10 5`. The past of the same prices:
+`docs/jobs.md`, "The underlying-values job".
+
 - **A market that no row knows** is of the kind `other` and about no coin (`coinOf` in
   `pricing/volatility-coins.ts` gives null). It gets no odds and no order, and
   `modelProblem(null)` says why. A saved market of any other kind that names no coin is

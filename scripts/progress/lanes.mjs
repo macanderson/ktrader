@@ -32,6 +32,11 @@ export const safe = (text) =>
 /** What only the save has: folders, branches that no folder shows, and stashes. */
 export const workOf = (save) =>
   [...save.folders, ...save.rest].filter((row) => row.bundle)
+/** Whether a text names a branch whole: "claude/a" is not in "claude/a-b" or in "x/claude/a". */
+const names = (text, branch) =>
+  new RegExp(
+    `(?:^|[^\\w./+-]|\\b(?:origin|tree)/)${branch.replace(/[^\w/]/g, "\\$&")}(?![\\w/+-]|\\.\\w)`
+  ).test(text)
 const activeAt = (save) => Date.parse(save.activeAt)
 const newer = (a, b) => activeAt(b) - activeAt(a)
 
@@ -294,11 +299,10 @@ export function lanesOf(facts, now) {
     const [head] = note.text.split("\n## ")
     const top = note.where || head.slice(0, 2000)
     const key = [...byBranch.keys()].find((branch) =>
-      top.includes(branch.slice(branch.indexOf(":") + 1))
+      names(top, branch.slice(branch.indexOf(":") + 1))
     )
     // A branch that is on main already: its notes can still name work that is left.
-    const after =
-      !key && merged.find(({ branch }) => note.where.includes(branch))
+    const after = !key && merged.find(({ branch }) => names(note.where, branch))
     const ofSession = [...lanes.values()].find((l) =>
       l.saves.some((part) => !part.lane && head.includes(part.session))
     )
