@@ -444,6 +444,19 @@ echo "While an update is under way it says so, and looks at nothing."
   is "$(grep -c "the version is changing right now" "$folder/said")" 1
   test ! -s "$CALLS"
 )
+
+echo "A new version names every change since the one that trades, also when a day brought many."
+git -C "$main" checkout --quiet main
+before=$(git -C "$main" rev-list --first-parent --count "$third..main" -- apps/bot)
+for n in {1..40}; do newest=$(commit apps/bot/code "Change $n of a busy day"); done
+passes "$newest"
+look
+is "$(fact .ready.commit)" "$newest"
+is "$(fact .ready.count)" $((before + 40))
+is "$(fact '.ready.changes | length')" $((before + 40))
+is "$(fact '.ready.changes[0]')" "Change 40 of a busy day"
+is "$(fact '.ready.changes | index("Change 1 of a busy day")')" 39
+
 echo "The public images are fetched by their own name."
 grep -q "^docker pull --quiet ghcr\.io/macanderson/ktrader-bot:[0-9a-f]\{40\}$" "$STATE/all"
 none 'docker pull --quiet :' "$STATE/all"

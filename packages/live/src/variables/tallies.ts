@@ -49,7 +49,7 @@ export interface TalliedAsset {
   /** A series, or the id of an index. */
   asset: string
   of: "market" | "index"
-  /** The first day. The lake needs the last hour of the day before it, too. */
+  /** The first day. The lake needs the last hour of the day before it, too, and its minute bars as far back as they are read. */
   since: string
   /** Days that get no tally: the series had no market, or the lake will never have the day whole. */
   skip: string[]

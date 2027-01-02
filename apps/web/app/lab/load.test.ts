@@ -1,9 +1,11 @@
-import { type Db, memoryStore } from "@ktrader/db"
+import { skillDay, skillDayOf } from "@ktrader/core/learning/skill"
+import { type Db, memoryStore, updateDocument } from "@ktrader/db"
+import { skillDocument } from "@ktrader/live/odds-skill"
 import { beforeAll, describe, expect, it } from "vitest"
 
 import { sampleSources } from "../../e2e/journal-lab-samples"
 import type { Sources } from "../journal/sources"
-import { readLab, SCORES_PROBLEM, WEIGHTS_PROBLEM } from "./load"
+import { readLab, SCORES_PROBLEM, SKILL_PROBLEM, WEIGHTS_PROBLEM } from "./load"
 
 const DAY = 24 * 60 * 60_000
 /** The owner opened the sealed weeks on this day. */
@@ -63,6 +65,34 @@ describe("the lab and the sealed weeks", () => {
   })
 })
 
+describe("how our odds did by slice", () => {
+  it("adds up the days that the job scored", async () => {
+    const closeTs = opened.now - 2 * DAY
+    const day = skillDayOf(closeTs)
+    const sums = skillDay([
+      {
+        ...{ event: "A", coin: "ETH", closeTs, ts: closeTs - 90_000 },
+        ...{ ours: 0.8, kalshi: 0.7, liveliness: 1, won: 1 },
+      },
+    ])
+    const store = memoryStore()
+    await updateDocument(store, skillDocument(day), () => ({
+      ...{ day, sums, unsettled: 2, withoutSealed: true },
+    }))
+    const { skill, problems } = await readLab({ ...opened, store })
+    expect(problems).toEqual([])
+    expect(skill).toMatchObject({
+      ...{ unsettled: 2, days: { from: day, to: day, count: 1 } },
+    })
+    expect(skill?.lines).toHaveLength(22)
+    expect(skill?.lines[0]).toMatchObject({ id: "all", events: 1 })
+  })
+
+  it("says so when no day was scored", async () => {
+    expect((await readLab(opened)).skill).toMatchObject({ days: null })
+  })
+})
+
 describe("a lab that cannot be read", () => {
   it("has nothing to show when no storage is connected", async () => {
     const read = await readLab({
@@ -86,13 +116,19 @@ describe("a lab that cannot be read", () => {
 
     const { store } = await sampleSources("failed")
     const withoutStorage = await readLab({ ...stored, store })
-    expect(withoutStorage.problems).toEqual([WEIGHTS_PROBLEM])
+    // They are told as they come in, and both are read at once.
+    expect(withoutStorage.problems.toSorted()).toEqual(
+      [WEIGHTS_PROBLEM, SKILL_PROBLEM].toSorted()
+    )
+    expect(withoutStorage.skill).toBeNull()
     expect(withoutStorage.scores).toEqual((await readLab(stored)).scores)
     expect(withoutStorage.scores).not.toBeNull()
 
     const nothing = await readLab(await sampleSources("failed"))
     expect(nothing.scores).toBeNull()
     expect(nothing.weights).toEqual([])
-    expect(nothing.problems).toEqual([SCORES_PROBLEM, WEIGHTS_PROBLEM])
+    expect(nothing.problems.toSorted()).toEqual(
+      [SCORES_PROBLEM, WEIGHTS_PROBLEM, SKILL_PROBLEM].toSorted()
+    )
   })
 })

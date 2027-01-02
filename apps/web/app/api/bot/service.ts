@@ -299,6 +299,8 @@ export const TRADES_LISTED = 50
 export const NEWEST_COMMANDS = 20
 /** Days of the check against Kalshi in one answer. */
 export const BOOK_DAYS_LISTED = 30
+/** Changes of a new version on the page, which says how many more there are. The message to the owner names all. */
+export const NEWEST_CHANGES = 20
 const NOTHING_COMPARED: BooksCheck = { days: [], cash: null, problem: null }
 
 const MODE_WORDS: Record<Exclude<RunMode, "live">, string> = {
@@ -325,7 +327,7 @@ async function readFromFiles(tools: BotTools): Promise<Answer<BotReading>> {
   const { viewer, store, sample } = tools
   if (!can(viewer, "practice_bot")) return NOT_ALLOWED
   const now = tools.now()
-  const [{ control, problem, lost = [] }, release] = await Promise.all([
+  const [{ control, problem, lost = [] }, saved] = await Promise.all([
     readBotControl(store, viewer, (error) =>
       logError("reading the bot's commands", error)
     ),
@@ -333,6 +335,15 @@ async function readFromFiles(tools: BotTools): Promise<Answer<BotReading>> {
       unread("reading the versions of the bot")
     ),
   ])
+  const release = saved?.ready
+    ? {
+        ...saved,
+        ready: {
+          ...saved.ready,
+          changes: saved.ready.changes.slice(0, NEWEST_CHANGES),
+        },
+      }
+    : saved
   const offersPick =
     release?.ready != null &&
     newStrategies(release, release.ready.commit).length > 0

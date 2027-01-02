@@ -382,7 +382,7 @@ function GapList({
               {legs.map(({ ticker, side, price }) => (
                 <li
                   key={`${ticker}/${side}`}
-                  className="break-all tabular-nums"
+                  className="wrap-anywhere tabular-nums"
                 >
                   {side === "yes" ? "Yes" : "No"} on {ticker} at{" "}
                   {(price / 100).toFixed(price % 100 === 0 ? 0 : 1)}¢

@@ -47,7 +47,7 @@ export function withPackageOdds(
   problems.set(found.spec.seriesTicker, modelVersion, odds.problem, found.ts)
   return {
     ...found,
-    ...{ model, blended, minuteTs },
+    ...{ model, blended, minuteTs, basis: null },
     ...{ nightTs: null, indexDelayMs: null, indexTs: null, minuteAgeMs: null },
     isOfPackage: true,
   }

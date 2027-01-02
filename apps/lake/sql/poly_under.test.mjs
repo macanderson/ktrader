@@ -599,6 +599,38 @@ function levelOf(row, columns, at) {
     : fields(columns, level, at)
 }
 
+/** Coinbase names the side of the order that waited, the tables that of the order that took it. */
+const makerSide = (side) =>
+  side === null ? null : side === "buy" ? "sell" : "buy"
+/** The time as Coinbase's futures write it: without the zeros at its end. */
+const shortTime = (micros) =>
+  krakenTime(micros)?.replace(/\.?0*Z$/, "Z") ?? null
+
+/** A frame of Coinbase's futures: its own fields are in `_frame` of its first row, `_event` counts from 2. */
+function futureFrame(found, channel, at, columns) {
+  const isBook = channel === "l2_data"
+  const ordered = isBook
+    ? sorted(found, "part", "level")
+    : sorted(found, "part")
+  let around = {}
+  const events = []
+  for (const [i, row] of ordered.entries()) {
+    const { own, frame = {}, level } = extraOf(row)
+    const { _event: no, more, timestamp, sequence_num, ...left } = frame
+    assert.deepEqual(left, {}, `${at}: nobody put this back`)
+    if (i === 0) around = { timestamp, sequence_num }
+    const event = (events[Number(no?.digits ?? 1) - 1] ??= {
+      type: row.kind,
+      ...(more === undefined ? {} : { more }),
+      ...(isBook ? { product_id: row.pair, updates: [] } : { trades: [] }),
+    })
+    if (isBook && row.level > 0)
+      event.updates.push(fields(columns(row), level, at))
+    if (!isBook) event.trades.push(fields(columns(row), own, at))
+  }
+  return { channel, ...around, events }
+}
+
 const UNDER_BACK = {
   under_trades(found, at) {
     const first = found[0]
@@ -624,6 +656,29 @@ const UNDER_BACK = {
           ),
         },
         extraOf(first).frame,
+        at
+      )
+    if (first.exchange === "coinbase" && first.part > 0)
+      return futureFrame(found, "market_trades", at, (row) => ({
+        product_id: key(row.pair),
+        trade_id: row.trade_id,
+        price: row.price,
+        size: row.qty,
+        time: shortTime(row.ts_us),
+        side: makerSide(row.side)?.toUpperCase() ?? null,
+      }))
+    if (first.exchange === "coinbase")
+      return fields(
+        {
+          type: first.kind,
+          trade_id: num(first.trade_id),
+          side: makerSide(first.side),
+          size: first.qty,
+          price: first.price,
+          product_id: key(first.pair),
+          time: krakenTime(first.ts_us),
+        },
+        extraOf(first).own,
         at
       )
     assert.equal(found.length, 1, `${at}: Bitstamp sends one trade a frame`)
@@ -685,7 +740,38 @@ const UNDER_BACK = {
         at
       )
     }
+    if (first.exchange === "coinbase" && first.part > 0)
+      return futureFrame(found, "l2_data", at, (row) => ({
+        side: { bid: "bid", ask: "offer" }[row.side] ?? null,
+        event_time: shortTime(row.ts_us),
+        price_level: row.price,
+        new_quantity: row.qty,
+      }))
     const level = (row) => levelOf(row, [row.price, row.qty], at)
+    if (first.exchange === "coinbase") {
+      const change = (row) =>
+        levelOf(
+          row,
+          [row.side === "bid" ? "buy" : "sell", row.price, row.qty],
+          at
+        )
+      const levels = found.filter((row) => row.level > 0)
+      return fields(
+        {
+          type: first.kind,
+          product_id: key(first.pair),
+          time: krakenTime(first.ts_us),
+          ...(first.kind === "snapshot"
+            ? {
+                bids: side(levels, "bid", level),
+                asks: side(levels, "ask", level),
+              }
+            : { changes: sorted(levels, "level").map(change) }),
+        },
+        extraOf(first).own,
+        at
+      )
+    }
     return fields(
       {
         data: fields(
@@ -971,7 +1057,7 @@ test("the rows for notes have the columns of the table notes and nothing else", 
     )
 })
 
-test("every line of Kraken and Bitstamp that is not empty is in exactly one table", () => {
+test("every line of Kraken, Bitstamp and Coinbase that is not empty is in exactly one table", () => {
   assert.ok(
     underLines.length > 50,
     "the testdata of Kraken and Bitstamp is gone"
@@ -1028,16 +1114,23 @@ test("every frame comes back from its rows, field by field, extra included", () 
   assert.ok(frames >= 45, `only ${frames} frames were built from columns`)
 })
 
-test("every kind of event that the three sources send has a frame in the testdata, and it is in its table", () => {
+test("every kind of event that the sources send has a frame in the testdata, and it is in its table", () => {
   const kinds = (table, of) => new Set(rows[table].map(of))
   const both = (row) => `${row.exchange} ${row.kind}`
   assert.deepEqual([...kinds("under_trades", both)].sort(), [
     "bitstamp trade",
+    "coinbase last_match",
+    "coinbase match",
+    "coinbase snapshot",
+    "coinbase update",
     "kraken snapshot",
     "kraken update",
   ])
   assert.deepEqual([...kinds("under_book", both)].sort(), [
     "bitstamp data",
+    "coinbase l2update",
+    "coinbase snapshot",
+    "coinbase update",
     "kraken snapshot",
     "kraken update",
   ])
@@ -1084,6 +1177,56 @@ test("a frame as the docs describe it leaves extra empty: every field has its co
       checked++
     }
   assert.ok(checked >= 60, `only ${checked} rows`)
+})
+
+test("Coinbase: the side is the taker's, a change is a level, and only what has no column is in extra", () => {
+  const trade = only("under_trades", (row) => row.trade_id === "9002", "9002")
+  assert.deepEqual(
+    [trade.exchange, trade.pair, trade.side, trade.price, trade.qty],
+    ["coinbase", "BTC-USD", "buy", "50001", "0.18"]
+  )
+  assert.deepEqual(Object.keys(JSON.parse(trade.extra)).sort(), [
+    "maker_order_id",
+    "sequence",
+    "taker_order_id",
+  ])
+  const future = only("under_trades", (row) => row.trade_id === "502", "502")
+  assert.deepEqual(
+    [future.pair, future.side, future.part, future.ts_us],
+    ["BIP-20DEC30-CDE", "sell", 1, `${T0 + 3}000001`]
+  )
+  const changes = rows.under_book.filter(
+    (row) => row.kind === "l2update" && row.ts_us === `${T0 + 2}050000`
+  )
+  assert.deepEqual(
+    sorted(changes, "level").map((row) => [row.side, row.price, row.qty]),
+    [
+      ["bid", "50000.1", "0"],
+      ["ask", "50001", "0.12"],
+      ["bid", "49999", "4"],
+    ]
+  )
+  assert.ok(changes.every((row) => row.extra === "{}"))
+  const events = (stream) =>
+    rows.under_notes
+      .filter((row) => row.stream === stream)
+      .map((row) => row.event)
+  assert.deepEqual(events("coinbase-BTC"), [
+    "connected",
+    "subscriptions",
+    "heartbeat",
+    "lake: inexact number",
+    "error",
+    "lake: unknown type",
+    "lake: unknown type",
+  ])
+  assert.deepEqual(events("coinbase-BIP-20DEC30-CDE"), [
+    "connected",
+    "subscriptions",
+    "heartbeats",
+    "lake: unknown type",
+    "lake: unknown type",
+  ])
 })
 
 test("columns hold what the frame says: a trade of Kraken and one of Bitstamp", () => {
@@ -1724,14 +1867,22 @@ test("a number that no row could give back sends its frame to notes, whole (S1's
         return row.body
       })
   // Kraken: a price level in an unknown form, and a number inside an unknown field. Bitstamp: an id beyond 64 bits.
+  // Coinbase: an unknown field with more digits than a float holds.
   assert.deepEqual(
     whole("under_notes", underLines)
       .map(
         (body) =>
-          /64000\.123456789012345678|"trade_id":7300|"id":8100/.exec(body)?.[0]
+          /64000\.123456789012345678|"trade_id":7300|"id":8100|"trade_id":9004/.exec(
+            body
+          )?.[0]
       )
       .sort(),
-    ['"id":8100', '"trade_id":7300', "64000.123456789012345678"]
+    [
+      '"id":8100',
+      '"trade_id":7300',
+      '"trade_id":9004',
+      "64000.123456789012345678",
+    ]
   )
   // Polymarket: one event, a list of events (one note for the list), and a page of the list of events.
   assert.deepEqual(
@@ -1848,7 +1999,13 @@ test("notes: the recorder's own lines and what an exchange says beside prices, w
   )
   assert.ok(
     rows.under_notes.every((row) =>
-      ["kraken-BTC", "bitstamp-BTC", "kraken-instrument"].includes(row.stream)
+      [
+        "kraken-BTC",
+        "bitstamp-BTC",
+        "kraken-instrument",
+        "coinbase-BTC",
+        "coinbase-BIP-20DEC30-CDE",
+      ].includes(row.stream)
     )
   )
   assert.equal(

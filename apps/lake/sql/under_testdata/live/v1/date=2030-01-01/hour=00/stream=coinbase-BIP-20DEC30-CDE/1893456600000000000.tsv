@@ -1,0 +1,22 @@
+1893456001000000001	{"type":"tape","event":"connected"}
+
+1893456002000000002	{"channel":"l2_data","timestamp":"2030-01-01T00:00:00.12345678Z","sequence_num":0,"events":[{"type":"snapshot","product_id":"BIP-20DEC30-CDE","updates":[{"side":"bid","event_time":"2030-01-01T00:00:01.00025Z","price_level":"50000","new_quantity":"30"},{"side":"offer","event_time":"2030-01-01T00:00:01.000256Z","price_level":"50010","new_quantity":"12"}]}]}
+
+1893456003000000003	{"channel":"subscriptions","timestamp":"2030-01-01T00:00:01.5Z","sequence_num":1,"events":[{"subscriptions":{"level2":["BIP-20DEC30-CDE"]}}]}
+
+1893456004000000004	{"channel":"market_trades","timestamp":"2030-01-01T00:00:02.12345678Z","sequence_num":2,"events":[{"type":"snapshot","trades":[{"product_id":"BIP-20DEC30-CDE","trade_id":"501","price":"50010","size":"7","time":"2030-01-01T00:00:01.39Z","side":"SELL"},{"product_id":"BIP-20DEC30-CDE","trade_id":"500","price":"50010","size":"7","time":"2030-01-01T00:00:01Z","side":"BUY"}]}]}
+
+1893456005000000005	{"channel":"l2_data","timestamp":"2030-01-01T00:00:03.12345678Z","sequence_num":3,"events":[{"type":"update","product_id":"BIP-20DEC30-CDE","updates":[{"side":"bid","event_time":"2030-01-01T00:00:02.5Z","price_level":"50000","new_quantity":"0"}]}]}
+
+1893456006000000006	{"channel":"market_trades","timestamp":"2030-01-01T00:00:04.12345678Z","sequence_num":4,"events":[{"type":"update","trades":[{"product_id":"BIP-20DEC30-CDE","trade_id":"502","price":"50010","size":"7","time":"2030-01-01T00:00:03.000001Z","side":"BUY"}]},{"type":"update","trades":[{"product_id":"BIP-20DEC30-CDE","trade_id":"503","price":"50010","size":"7","time":"2030-01-01T00:00:03.000002Z","side":"SELL"}]}]}
+
+1893456007000000007	{"channel":"heartbeats","timestamp":"2030-01-01T00:00:04.1Z","sequence_num":5,"events":[{"current_time":"made up","heartbeat_counter":5}]}
+
+1893456008000000008	{"channel":"l2_data","timestamp":"2030-01-01T00:00:06.12345678Z","sequence_num":6,"events":[{"type":"update","product_id":"BIP-20DEC30-CDE","updates":[]},{"type":"update","product_id":"ELSE","more":[1],"updates":[{"side":"ask","event_time":"2030-01-01T00:00:02.50Z","price_level":"1","new_quantity":"2"},{"side":"bid","event_time":"2030-01-01T00:00:02.5Z","price_level":5,"new_quantity":null,"new":"x"}]}]}
+
+1893456009000000009	{"channel":"market_trades","timestamp":"2030-01-01T00:00:07.12345678Z","sequence_num":7,"events":[{"type":"update","more":"x","trades":[{"product_id":"BIP-20DEC30-CDE","trade_id":"007","price":1,"size":"-1","time":"soon","side":"HOLD","new":1}]}]}
+
+1893456010000000010	{"channel":"market_trades","timestamp":"2030-01-01T00:00:08.12345678Z","sequence_num":8,"events":[{"type":"update","trades":[]}]}
+
+1893456011000000011	{"channel":"l2_data","timestamp":"2030-01-01T00:00:09.12345678Z","sequence_num":9,"events":[{"type":"update","updates":[7]}]}
+

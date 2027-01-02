@@ -907,7 +907,8 @@ func TestAListThatIsEmptyAtTheFullHourTakesNoPairAway(t *testing.T) {
 	}
 }
 
-// The two pages are all that the alarms of the machine read: tape-heartbeat.sh asks for exactly these paths.
+// The alarms of the machine read the first two pages: tape-heartbeat.sh asks for exactly these paths. The third is for
+// terraform/live/platform/up.mjs.
 func TestThePagesSayWhetherAllIsRecordedAndWhetherEveryPairIs(t *testing.T) {
 	free, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -945,6 +946,28 @@ func TestThePagesSayWhetherAllIsRecordedAndWhetherEveryPairIs(t *testing.T) {
 	s.refuse("GONEx/USD", "refused: Currency pair not supported GONEx/USD")
 	if status, page := get("/health"); status != http.StatusOK || !page.OK {
 		t.Fatalf("a refused pair takes the sign of life away: %d, %+v", status, page)
+	}
+	if status, page := get("/health/whole"); status != http.StatusServiceUnavailable || len(page.Lacking) != 1 {
+		t.Fatalf("a source that has heard nothing is not whole: %d, %+v", status, page)
+	}
+	// Five minutes later it has its books. The refused pair holds no upgrade up.
+	s.stats.since.Store(time.Now().Add(-5 * time.Minute).UnixNano())
+	if h := lookAtCoins(time.Now(), time.Now().Add(-5*time.Minute), []*source{s}, nil, 0, 0); len(h.Lacking) != 0 || len(h.Missing) == 0 {
+		t.Fatalf("after five minutes: %+v", h)
+	}
+	s.stats.since.Store(time.Now().UnixNano())
+	if h := lookAtCoins(time.Now(), time.Now().Add(-time.Hour), []*source{s}, nil, 0, 0); len(h.Lacking) != 1 {
+		t.Fatalf("a connection that just began is not whole: %+v", h)
+	}
+	// Bitstamp's book comes over REST: one of the connection before does not count.
+	b := bitstampSource("btcusd")
+	b.stats.connected.Store(true)
+	b.stats.since.Store(time.Now().Add(-5 * time.Minute).UnixNano())
+	for ago, lacking := range map[time.Duration]int{time.Minute: 0, 10 * time.Minute: 1} {
+		b.booked.Store(time.Now().Add(-ago).UnixNano())
+		if h := lookAtCoins(time.Now(), time.Now().Add(-time.Hour), []*source{b}, nil, 0, 0); len(h.Lacking) != lacking {
+			t.Fatalf("its book came %s ago: %+v", ago, h)
+		}
 	}
 	if status, page := get("/health/complete"); status != http.StatusServiceUnavailable || page.Complete || !strings.Contains(strings.Join(page.Missing, " "), "GONEx/USD") {
 		t.Fatalf("a refused pair has to answer 503 and be named: %d, %+v", status, page)

@@ -169,6 +169,7 @@ import {
   latenessOf,
   speedReport,
 } from "@ktrader/core/records/speed"
+import type { PredictionSeen } from "@ktrader/core/records/prediction-row"
 import { turnInput } from "@ktrader/core/records/study-log"
 import type { TurnNote } from "@ktrader/core/records/study-log"
 import {
@@ -579,6 +580,11 @@ export interface TraderOptions {
   decisions?: (decision: SavedDecision) => void
   /** Hears with it what every turn was decided by, and one look a minute of a rule without turns. For studies alone: `StudyLog`. */
   study?: (note: TurnNote) => void
+  /**
+   * Hears what every decision was made from, once the orders of that look are on their way: `PredictionLog`. At every turn, every
+   * order and every cancel of a strategy, and one look a minute of a rule without turns. Nothing it does can reach an order.
+   */
+  predictions?: (seen: PredictionSeen) => void
   timing?: Partial<TraderTiming>
 }
 
@@ -669,6 +675,8 @@ interface Look {
   renews: { order: Order; expiresTs: number }[]
   /** Run once the copy is saved. */
   after: (() => void)[]
+  /** What this look decided by, for `TraderOptions.predictions`. */
+  predicted: PredictionSeen[]
   /** Why the books and the exchange disagree, when they do. */
   mismatch: string | null
   /** Why the gateway stopped trading by itself, when it did. */
@@ -703,6 +711,21 @@ interface PositionList {
   since: number
   /** The news that brought it. A look that is done again sees the same one. */
   from: object
+}
+
+/** Whether this is the first look of the minute at a market with a strategy. `known` has the minute of the last one. */
+function isFirstOfMinute(
+  known: Map<string, number>,
+  now: number,
+  { id }: TradedLeg,
+  { spec }: MarketView
+): boolean {
+  const key = `${id ?? ""} ${spec.ticker}`
+  const minute = Math.floor(now / 60_000)
+  if (known.get(key) === minute) return false
+  known.set(key, minute)
+  for (const [old, at] of known) if (at < minute - 60) known.delete(old)
+  return true
 }
 
 /** The most rows that wait for the history. With more, the oldest go. */
@@ -1006,6 +1029,8 @@ export class Trader {
   private apartSince: number | null = null
   /** By strategy and market: the last minute that `keepSample` kept a look of. */
   private readonly sampled = new Map<string, number>()
+  /** The same for `predict`. */
+  private readonly predictedAt = new Map<string, number>()
   /** By order that a turn sent: the rule's memory of its market before that turn, so that a refusal for lack of money gives the turn back. */
   private readonly tries = new Map<
     string,
@@ -1329,6 +1354,7 @@ export class Trader {
       cancels: [],
       renews: [],
       after: [],
+      predicted: [],
       mismatch: null,
       halt: null,
       started: false,
@@ -1385,6 +1411,7 @@ export class Trader {
       this.sendOpening(look)
       this.logKeeper.look(this.saved.signals.head, now)
     }
+    this.tellPredictions(look)
     if (isReleased) {
       // The last word of this shift. Nothing comes after it that could be late.
       await this.statusWrite?.catch(() => undefined)
@@ -4073,6 +4100,16 @@ export class Trader {
             ? "no_strike"
             : null
       const mayOpen = this.closingOnly === null && hindrance === null
+      const [sent, canceled] = [look.sends.length, look.cancels.length]
+      /** The turn that this look tells of, and what it is counted as. */
+      let missedTurn: ToldTurn | null = null
+      let missedOutcome: TurnOutcome | null = null
+      const predict = (
+        told: ToldTurn | null,
+        outcome: TurnOutcome | null
+      ): void => {
+        this.predict(look, { leg, view, told, outcome, sent, canceled })
+      }
       if (!mayOpen) {
         if (rule.every === undefined)
           this.keepSample(look, {
@@ -4090,17 +4127,25 @@ export class Trader {
                   before,
                   view,
                   undefined,
-                  { why: hindrance, view: known }
+                  { why: hindrance, view: known, whole: view }
                 )
               : null
           const outcome = this.tell(look, view, leg, missed)
           if (outcome !== null) this.count(look, window, leg.id, outcome)
           this.keepTurn(look, leg, missed, outcome)
           this.keepInput(look, { leg, view, before, told: missed, outcome })
+          missedTurn = missed
+          missedOutcome = outcome
           // What it holds can still go at its line. Whatever else the rule asks for below is not sent.
-          if (!leavesAtLine(rule, before, view)) continue
+          if (!leavesAtLine(rule, before, view)) {
+            predict(missed, outcome)
+            continue
+          }
         }
-        if (view.position.qty === 0) continue
+        if (view.position.qty === 0) {
+          predict(missedTurn, missedOutcome)
+          continue
+        }
       }
       const wanted = this.stakeOf(look, run, { leg, market, tally }, view, held)
       // An order that buys at once asks for no more than the book offers at prices that the rule still buys at,
@@ -4168,7 +4213,7 @@ export class Trader {
             sizer,
             // In the last second the rule goes by an old price, or by the other strikes. When it buys nothing then, the price is still the reason.
             isWaiting || isOld || isPartial
-              ? { why: waitsFor ?? "not_seen", view: known }
+              ? { why: waitsFor ?? "not_seen", view: known, whole: view }
               : null
           )
         : null
@@ -4316,11 +4361,64 @@ export class Trader {
         this.count(look, window, leg.id, outcome)
       this.keepTurn(look, leg, told, outcome)
       this.keepInput(look, { leg, view, before, told, outcome })
+      predict(told ?? missedTurn, outcome ?? missedOutcome)
       if (rule.every === undefined && mayOpen)
         this.keepSample(look, {
           ...{ leg, view, before, sizer, undecided: waitsFor },
         })
     }
+  }
+
+  /**
+   * Notes what one strategy decided by on one market in this look. It only keeps what is there already: the rest happens
+   * after the orders have left.
+   */
+  private predict(
+    look: Look,
+    about: {
+      leg: TradedLeg
+      view: MarketView
+      told: ToldTurn | null
+      outcome: TurnOutcome | null
+      /** How many orders and cancels the look had before this market. */
+      sent: number
+      canceled: number
+    }
+  ): void {
+    const { run } = look.draft
+    if (!this.options.predictions || !run) return
+    const { leg, view, told, outcome, sent, canceled } = about
+    const decisionOf = look.sends.slice(sent).map(({ clientId }) => clientId)
+    const of = { runId: run.id, leg: leg.id, rule: leg.rule }
+    if (told !== null && outcome !== null) {
+      const { earlier, reading } = told
+      look.predicted.push({
+        ...{ ...of, view: earlier ?? view, use: "turn", turn: reading.turn },
+        ...{ outcome, decisionOf: earlier ? [] : decisionOf },
+      })
+      if (!earlier) return
+      // The turn was over before this look. What the look itself did goes by what it saw.
+    }
+    const use =
+      decisionOf.length > 0
+        ? "order"
+        : look.cancels.length > canceled
+          ? "cancel"
+          : leg.rule.every === undefined &&
+              isFirstOfMinute(this.predictedAt, look.now, leg, view)
+            ? "sample"
+            : null
+    if (use === null) return
+    look.predicted.push({
+      ...{ ...of, view, use, turn: null, outcome: null, decisionOf },
+    })
+  }
+
+  /** Hands over what the look decided by. It comes after the orders of the look, and nobody waits for it. */
+  private tellPredictions({ predicted }: Look): void {
+    const { predictions } = this.options
+    if (!predictions) return
+    for (const seen of predicted) quietly(() => predictions(seen))
   }
 
   /** What a rule with a pace saw when it did something. Written once it is saved, and nobody waits for it. */
@@ -4379,12 +4477,7 @@ export class Trader {
   ): void {
     if (!this.options.study) return
     const { leg, view } = judged
-    const key = `${leg.id ?? ""} ${view.spec.ticker}`
-    const minute = Math.floor(look.now / 60_000)
-    if (this.sampled.get(key) === minute) return
-    this.sampled.set(key, minute)
-    for (const [old, at] of this.sampled)
-      if (at < minute - 60) this.sampled.delete(old)
+    if (!isFirstOfMinute(this.sampled, look.now, leg, view)) return
     quietly(() => {
       const turn = judgeTurn(leg.rule, view, look.now, sizer)
       this.study(look, judged, {

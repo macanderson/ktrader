@@ -58,7 +58,9 @@ type loader struct {
 	failing map[string]int
 	failed  map[string]string
 	checked map[string]time.Time
-	warm    time.Time
+	// By unit: its files and node when it was last looked through for what another node has (fill.go).
+	looked map[string]looked
+	warm   time.Time
 	// By the source's name: how far it is, and whether its `first` stream is loaded whole.
 	newest map[string]newest
 	ready  map[string]bool
@@ -185,7 +187,8 @@ func (l *loader) recover(ctx context.Context) error {
 					return err
 				}
 			}
-			sorted = loaded[0].Version == l.version(f, said)
+			version, _, _ := strings.Cut(loaded[0].Version, fillMark)
+			sorted = version == l.version(f, said)
 		}
 		if sorted {
 			if err := l.show(ctx, f); err != nil {
@@ -248,17 +251,17 @@ func (l *loader) unload(ctx context.Context, work string, f rawFile) error {
 }
 
 // fileCount is what a raw file holds: all lines, the empty ones, and the recorder's notes that
-// say it lost something or went away (`gap`, `disconnected`, `stopped`).
+// say it lost something or was away (`breakEvents`).
 type fileCount struct {
 	Lines  uint64 `json:"lines"`
 	Blank  uint64 `json:"blank"`
 	Breaks uint64 `json:"breaks"`
 }
 
-const countSQL = `SELECT count() AS lines, countIf(line = '') AS blank,
+var countSQL = `SELECT count() AS lines, countIf(line = '') AS blank,
     countIf(position(line, '"type":"tape"') > 0
         AND JSONExtractString(substring(line, position(line, '\t') + 1), 'type') = 'tape'
-        AND JSONExtractString(substring(line, position(line, '\t') + 1), 'event') IN ('gap', 'disconnected', 'stopped')) AS breaks
+        AND JSONExtractString(substring(line, position(line, '\t') + 1), 'event') IN (` + texts(breakEvents) + `)) AS breaks
 FROM `
 
 // readRaw is the raw file as a table of ClickHouse with the column `line`.
@@ -285,7 +288,12 @@ func (l *loader) see(ctx context.Context, f rawFile) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return count.Breaks, l.db.run(ctx, fmt.Sprintf("INSERT INTO lake_load.seen SELECT %s, %s, %d, %d, %d", text(f.key), text(f.etag), count.Lines, count.Blank, count.Breaks))
+	return count.Breaks, l.remember(ctx, f, count)
+}
+
+func (l *loader) remember(ctx context.Context, f rawFile, count fileCount) error {
+	return l.db.run(ctx, fmt.Sprintf("INSERT INTO lake_load.seen (src_key, etag, lines, blank, breaks, rule) SELECT %s, %s, %d, %d, %d, %d",
+		text(f.key), text(f.etag), count.Lines, count.Blank, count.Breaks, breakRule))
 }
 
 // stage puts a file's lines into the worker's `raw_lines`, numbered from 1, empty ones included.
@@ -342,8 +350,9 @@ func unknownOf(t table) string {
 }
 
 // loadFile does the steps at the top of this file. `held`: the file has a row in `loaded`.
-func (l *loader) loadFile(ctx context.Context, worker int, f rawFile, held bool) error {
-	work := workDB(worker)
+// Of a filler with holes only the lines are loaded that the picked node lacks: fill.go.
+func (l *loader) loadFile(ctx context.Context, worker int, one filler, held bool) error {
+	f, work := one.file, workDB(worker)
 	started := time.Now()
 	if err := l.mark(ctx, f, "began"); err != nil {
 		return err
@@ -356,6 +365,25 @@ func (l *loader) loadFile(ctx context.Context, worker int, f rawFile, held bool)
 	count, err := l.stage(ctx, work, f)
 	if err != nil {
 		return err
+	}
+	if one.uncounted {
+		// For the day when the other node's file comes after all.
+		var counts []fileCount
+		if err := l.db.rows(ctx, "", countSQL+work+".raw_lines", &counts); err != nil {
+			return err
+		}
+		if err := l.remember(ctx, f, counts[0]); err != nil {
+			return err
+		}
+	}
+	version := ""
+	if one.name != "" {
+		if count, err = l.onlyMissing(ctx, work, one); err != nil {
+			return err
+		}
+		if version = fillMark + one.name; count.Lines > 0 {
+			log.Printf("%s: %d messages that the picked node lacks are taken from it", f.key, count.Lines)
+		}
 	}
 	tables := f.source.feeds(f.stream)
 	var counting []string
@@ -429,7 +457,7 @@ func (l *loader) loadFile(ctx context.Context, worker int, f rawFile, held bool)
 		return err
 	}
 	row := fmt.Sprintf("SELECT %s AS src_key, %s AS etag, toUInt64(%d) AS lines, toUInt64(%d) AS blank, toUInt64(%d) AS rows, toUInt32(%d) AS unknown_fields, toUInt32(%d) AS ms, %s AS version",
-		text(f.key), text(f.etag), count.Lines, count.Blank, rows, len(unknown), min(time.Since(started).Milliseconds(), 1<<32-1), text(l.version(f, said)))
+		text(f.key), text(f.etag), count.Lines, count.Blank, rows, len(unknown), min(time.Since(started).Milliseconds(), 1<<32-1), text(l.version(f, said)+version))
 	if err := l.db.run(ctx, fmt.Sprintf("INSERT INTO FUNCTION s3(%s, 'Parquet') %s", text(l.set.url(l.set.lakeBucket, f.lakeKey(open.folder, "loaded"))), row)); err != nil {
 		return err
 	}

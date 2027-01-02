@@ -3,7 +3,8 @@
  * workflow of ktrader-data: the lake answers the judge's login there, and the app's server cannot reach the lake.
  *
  * A tally never changes once it is saved, so a day is only taken when the lake has it whole: it is over, its rows were
- * counted against the raw files, none of its files is hidden, and it has rows at all. Each asset goes by itself and from
+ * counted against the raw files, none of its files is hidden, the minute bars that it reads are there, those of the evening
+ * before too, and it has rows at all. Each asset goes by itself and from
  * its oldest day on, because volume bars are measured against the days before. The first day that cannot be made ends
  * the asset for this run. When it never will be there, name it in `skip` (`variables/settings.json`).
  *
@@ -17,7 +18,8 @@ import type { DocumentStore } from "@ktrader/db"
 
 import { mayBeSealed } from "../jobs/seal"
 import { readLakeState } from "../lake-state"
-import type { LakeRow } from "./lake-events"
+import { firstMinuteOf, isAskedFor, rowsFor, warmUpOf } from "./lake-rows"
+import type { Lake } from "./lake-rows"
 import { fillSecondTable } from "./second-table"
 import {
   dayNamed,
@@ -32,32 +34,8 @@ import {
 import type { TalliedAsset } from "./tallies"
 import { withoutSealed } from "./without-sealed"
 
-/** The tape asks for every book once an hour, so after an hour each one is known. */
-const WARM_UP_MS = 60 * 60_000
-/** An index is known from its next reading on, but its longest span has to be whole by midnight. */
-const warmUpOf = (
-  { settings: { indexSpansSeconds } }: Registry,
-  { of }: Pick<TalliedAsset, "of">
-): number =>
-  of === "market"
-    ? WARM_UP_MS
-    : Math.max(WARM_UP_MS, (indexSpansSeconds?.at(-1) ?? 0) * 1_000)
 /** The lake counts a day some hours after its end, one an hour. */
 const COUNTED_WITHIN_MS = 2 * DAY_MS
-
-export interface Lake {
-  check(day: number): Promise<{
-    /** Who asks. `author` gets no row of the last weeks, and is not told so. */
-    login: string
-    /** Files of the day and of the evening before whose rows nobody gets yet. */
-    hidden: number
-  }>
-  rows(
-    asset: Pick<TalliedAsset, "asset" | "of">,
-    from: number,
-    until: number
-  ): AsyncIterable<LakeRow>
-}
 
 export interface Kept {
   /** "KXMADEUP15M 2030-01-01", and of which registry when it is not the newest. */
@@ -76,50 +54,26 @@ async function* counting<T>(
   }
 }
 
-/** Several lists that are sorted by `recv_ns`, as one. */
-async function* inOneLine(
-  lists: readonly AsyncIterable<LakeRow>[]
-): AsyncGenerator<LakeRow> {
-  const readers = lists.map((list) => list[Symbol.asyncIterator]())
-  const heads = await Promise.all(readers.map((reader) => reader.next()))
-  for (;;) {
-    let next = -1
-    let least: bigint | null = null
-    heads.forEach((head, i) => {
-      const ns = head.done ? null : BigInt(String(head.value.recv_ns))
-      if (ns !== null && (least === null || ns < least)) [next, least] = [i, ns]
-    })
-    const [head, reader] = [heads[next], readers[next]]
-    if (!head || head.done || !reader) return
-    yield head.value
-    heads[next] = await reader.next()
-  }
-}
-
-/** The rows of an asset, and for an index those of the indexes that it is read against. */
-function rowsFor(
-  lake: Lake,
-  { settings }: Registry,
-  asset: TalliedAsset,
-  from: number,
-  until: number
-): AsyncIterable<LakeRow> {
-  const own = lake.rows(asset, from, until)
-  if (asset.of === "market") return own
-  const others = (settings.leadingIndexes ?? [])
-    .filter((id) => id !== asset.asset)
-    .map((id) => lake.rows({ asset: id, of: "index" }, from, until))
-  return others.length === 0 ? own : inOneLine([own, ...others])
-}
+const HOUR_MS = 60 * 60_000
+const firstHourOf = (ts: number): number => ts - (ts % HOUR_MS)
 
 /** Why the lake cannot give this day whole. */
-async function notWhole(lake: Lake, day: number): Promise<string | null> {
-  const { login, hidden } = await lake.check(day)
+async function notWhole(
+  lake: Lake,
+  day: number,
+  /** The first minute whose bar is needed. Null when none is. */
+  firstMinute: number | null
+): Promise<string | null> {
+  const minutesFrom = firstHourOf(firstMinute ?? day * DAY_MS)
+  const hours = ((day + 1) * DAY_MS - minutesFrom) / HOUR_MS
+  const { login, hidden, minuteHours } = await lake.check(day, minutesFrom)
   return login !== "judge"
     ? `the lake was asked as ${login}, which does not get every row: use the role of the judge`
     : hidden > 0
       ? `${hidden} of its files are hidden until the lake has sorted them`
-      : null
+      : firstMinute !== null && minuteHours < hours
+        ? `the lake has the minute bars of ${minuteHours} of the ${hours} hours that it needs, from ${new Date(minutesFrom).toISOString().slice(0, 13)}:00Z on. "ageSeconds.minutes" in packages/core/src/variables/README.md says where they come from`
+        : null
 }
 
 /** The tally of one finished day, or why there is none. */
@@ -133,13 +87,18 @@ async function tallyOf(
   const until = from + DAY_MS
   if (asset.of === "market" && mayBeSealed(asset.asset, until, "agent"))
     return "its markets are sealed, or its name does not say whether they are"
-  const before = await notWhole(lake, day)
+  const firstMinute =
+    asset.of === "market" && isAskedFor(registry, "minutes", true)
+      ? firstMinuteOf(registry, from)
+      : null
+  const before = await notWhole(lake, day, firstMinute)
   if (before !== null) return before
   let heard = 0
+  const startTs = from - warmUpOf(registry, asset)
   const { tallies } = await fillSecondTable(
     counting(
       withoutSealed(
-        rowsFor(lake, registry, asset, from - warmUpOf(registry, asset), until),
+        rowsFor(lake, registry, asset, startTs, until, { forTallies: true }),
         "agent",
         () => undefined
       ),
@@ -147,7 +106,7 @@ async function tallyOf(
     ),
     {
       registry,
-      ...{ from, until },
+      ...{ from, until, startTs },
       // Those that its first second needs are also all that its last one does.
       tallies: [
         ...(await readTallies(store, registry, asset, from)).tallies,
@@ -158,7 +117,7 @@ async function tallyOf(
     }
   )
   // A file can have been hidden while the day was read.
-  const after = await notWhole(lake, day)
+  const after = await notWhole(lake, day, firstMinute)
   if (after !== null) return after
   const tally = tallies.find((one) => one.asset === asset.asset)
   return tally === undefined || heard === 0

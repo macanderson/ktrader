@@ -1,6 +1,6 @@
 // The questions of the variables (packages/live/src/variables/lake/*.sql) on a real ClickHouse, over rows that the
-// SQL of this folder makes of made-up raw lines. What comes out is packages/live/src/variables/lake/made-up/rows.txt,
-// which the parity test there sends through the lab and compares with the bot. ../variables_test.go asks a lake that the
+// SQL of this folder makes of made-up raw lines. What comes out is `rows.txt` in packages/live/src/variables/lake/made-up
+// and made-up-facts, which the two parity tests there send through the lab and compare with the bot. ../variables_test.go asks a lake that the
 // loader filled, and counts which files are opened.
 //
 // Run: node --test apps/lake/sql/variables.test.mjs, with the ClickHouse of clickhouse-version.txt on the path or
@@ -104,14 +104,17 @@ async function openLake() {
       (table) =>
         `CREATE TABLE IF NOT EXISTS lake.${table}_older ENGINE = S3(${s3At(table, "**.parquet")});`
     ),
-    `CREATE TABLE IF NOT EXISTS lake.loaded_fast ENGINE = MergeTree ORDER BY src_key AS SELECT * FROM values('src_key String', ${[
+    `CREATE TABLE IF NOT EXISTS lake.loaded_fast ENGINE = MergeTree ORDER BY src_key AS SELECT * FROM values('src_key String, version String', ${[
       ...streams.map(({ key }) => key),
       ...streams.map(({ key }) => key.replace("node=a", "node=b")),
-    ].map((key) => `('${key}')`)});`,
+    ].map((key) => `('${key}', '1.0')`)});`,
   ].join("\n")
   return {
-    ask: (name, parameters) =>
-      local(`${tables}\n${question(name)}\nFORMAT JSONEachRow;`, parameters),
+    ask: (name, parameters, before = "") =>
+      local(
+        `${tables}\n${before}\n${question(name)}\nFORMAT JSONEachRow;`,
+        parameters
+      ),
     close() {
       s3.stop()
       rmSync(folder, { recursive: true, force: true })
@@ -175,4 +178,21 @@ test("another series and another hour are not in them", async () => {
     }),
     ""
   )
+})
+
+// The last one: it changes the list of files.
+test("what was filled in from the other recorder is left out, and trades stay", async () => {
+  const rows = await lake.ask(
+    "market-rows",
+    { asset: "KXTEST15M", ...day },
+    "ALTER TABLE lake.loaded_fast UPDATE version = '1.0.fill-0123' WHERE position(src_key, 'stream=books-') > 0 SETTINGS mutations_sync = 1;"
+  )
+  const tables = new Set(
+    rows
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line).table)
+  )
+  assert.ok(!tables.has("book_full") && !tables.has("book_changes"))
+  assert.ok(tables.has("trades"))
 })

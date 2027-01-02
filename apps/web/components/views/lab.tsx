@@ -7,12 +7,14 @@ import { ChartTable } from "@ktrader/ui/kit/plot"
 import { linePath, pad, scale } from "@ktrader/ui/lib/chart"
 import { decimal, percent, signedDecimal } from "@ktrader/ui/lib/format"
 import { cn } from "@ktrader/ui/lib/utils"
+import type { SkillRead } from "@ktrader/live/odds-skill"
 import * as React from "react"
 
 import { DataTable } from "@/components/data-table"
 import { HeldBackNote, Problems } from "@/components/held-back"
 import { MoreLink } from "@/components/more-link"
 import { RowsSkeleton } from "@/components/rows-skeleton"
+import { Skill } from "@/components/views/lab-skill"
 import {
   type HeldBack,
   isKalshi,
@@ -64,6 +66,7 @@ export function LabView({
   scores,
   setup,
   weights,
+  skill,
   held,
   problems = [],
   noWeights = "Every night ktrader works out anew how far its own odds can be trusted, from the contracts that finished before. The first night comes a day after the scheduled jobs start.",
@@ -73,6 +76,8 @@ export function LabView({
   setup?: React.ReactNode
   /** One entry for every series that something was learned about. Left out, the page says nothing about weights. */
   weights?: readonly LabWeights[]
+  /** How the odds did by slice, null when that cannot be read. Left out, the page says nothing about it. */
+  skill?: SkillRead | null
   /** Set while some days are held back: the page then says which, and until when. */
   held?: HeldBack | null
   /** What could not be read, and what to do about it. */
@@ -96,8 +101,8 @@ export function LabView({
       <div className="grid gap-x-10 gap-y-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,30rem)]">
         <div className="grid min-w-0 content-start gap-10">
           <HowItDecides />
+          {skill !== undefined && <Skill skill={skill} />}
           {weights && <Weights weights={weights} empty={noWeights} />}
-          <Credits />
         </div>
         <div className="grid min-w-0 content-start gap-10">
           <Panel
@@ -116,6 +121,8 @@ export function LabView({
           </Panel>
           {setup}
         </div>
+        {/* After both columns: on a phone they stand one below the other. */}
+        <Credits />
       </div>
     </>
   )
