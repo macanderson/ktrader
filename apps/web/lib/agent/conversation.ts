@@ -5,6 +5,7 @@
  */
 import { type Effort, isEffort, isModelName } from "@ktrader/agent/provider"
 import type { ApprovalCard } from "@ktrader/capabilities/approval"
+import type { ArtifactCard } from "@ktrader/capabilities/artifact"
 import type { Chart } from "@ktrader/capabilities/chart"
 
 import type { QueueShown } from "./queue"
@@ -71,6 +72,8 @@ export type TurnSent =
   /** Something that the owner has to know in the middle of an answer. */
   | { type: "notice"; text: string }
   | { type: "chart"; chart: Chart }
+  /** A report that was made or changed: it is in the library. */
+  | { type: "report"; report: ArtifactCard }
   /** A change that the agent made. */
   | { type: "approval"; approval: ApprovalCard }
   /** The agent asks the owner something, and the conversation waits for the next message. */

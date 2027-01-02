@@ -27,6 +27,8 @@ import { FALSE_ALARM_CHOICES } from "@ktrader/core/watch/false-alarms"
 import { RESULT_SIGN_SAYS } from "@ktrader/core/watch/result-sign"
 import { z } from "zod"
 
+import { artifactId, artifactInput, artifactRevision } from "./artifact"
+import { ARTIFACT_KINDS } from "./artifact-kind"
 import { DAYS_OF_A_BACKTEST } from "./backtest-days"
 import {
   capability,
@@ -462,6 +464,70 @@ export const CAPABILITIES = {
     needs: "live",
     effect: "read",
     input: chartInput,
+  }),
+
+  /* Reports that the agent makes: the library */
+  artifact_create: capability({
+    title: "Make a report",
+    description:
+      "Makes a report and puts it into the owner's library, where it can be read, printed and saved as a PDF. ktrader gives it its look, so send blocks and no HTML: headings, text, notes, key figures, tables and charts. figures and table name a tool that reads, and the server fills in the values. Never copy a number of a tool by hand. Use it when the owner wants a report, a summary to keep or something to print, and not for an answer that fits into the chat. To change one that is there use artifact_revise. The chat shows a card with the report.",
+    needs: "signed_in",
+    effect: "record",
+    input: artifactInput,
+  }),
+  artifact_revise: capability({
+    title: "Change a report",
+    description:
+      "Makes a new version of a report. The older versions stay. Read it first with artifact_read: it has the ids of the blocks.",
+    needs: "signed_in",
+    effect: "record",
+    input: artifactRevision,
+  }),
+  artifact_list: capability({
+    title: "List the reports in the library",
+    description:
+      "The reports that were made, the one that changed last first: id, title, kind, period, when it was made and changed, how many versions, and the conversation that it came from.",
+    needs: "signed_in",
+    effect: "read",
+    input: z.strictObject({
+      search: z
+        .string()
+        .max(100)
+        .default("")
+        .describe("Words in the title, the period or the beginning."),
+      kind: z.enum(ARTIFACT_KINDS).optional(),
+      most: z.int().min(1).max(100).default(30),
+    }),
+  }),
+  artifact_read: capability({
+    title: "Read a report",
+    description:
+      "One report with its blocks, their ids and the values in them, as they were when it was made. Without a version the newest.",
+    needs: "signed_in",
+    effect: "read",
+    input: z.strictObject({
+      id: artifactId,
+      version: z.int().min(1).optional(),
+    }),
+  }),
+  artifact_rename: capability({
+    title: "Rename a report",
+    description:
+      "Gives a report another name in the library. All of its versions go by it then.",
+    needs: "signed_in",
+    effect: "record",
+    input: z.strictObject({
+      id: artifactId,
+      title: artifactInput.shape.title,
+    }),
+  }),
+  artifact_delete: capability({
+    title: "Delete a report",
+    description:
+      "Deletes a report with all of its versions, for good. Only when the owner asked for it.",
+    needs: "signed_in",
+    effect: "record",
+    input: z.strictObject({ id: artifactId }),
   }),
 
   /* The record */

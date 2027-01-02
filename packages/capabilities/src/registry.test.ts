@@ -61,6 +61,10 @@ const CHANGES = [
   "user_rename",
   "user_switch_off",
   "user_switch_on",
+  "artifact_create",
+  "artifact_revise",
+  "artifact_rename",
+  "artifact_delete",
 ]
 
 it("knows what changes something", () => {
@@ -108,6 +112,10 @@ const WITHOUT_WHY: Readonly<Record<string, string>> = {
   user_rename: "a name changes nothing else",
   user_switch_off: "is the owner's own request",
   user_switch_on: "is the owner's own request",
+  artifact_create: "is a text to keep, and changes nothing that trades",
+  artifact_revise: "adds a version of a text, and the older ones stay",
+  artifact_rename: "a name changes nothing else",
+  artifact_delete: "tidies a list, and the log of changes stays",
 }
 
 it("asks for the reason and the expected result of every change to a bot, a strategy or a setting", () => {

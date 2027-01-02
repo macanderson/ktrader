@@ -389,7 +389,7 @@ A wake has three parts:
    propose, the watch, the candidates, the health of every job, the newest changes by agents, the coding
    sessions, the search for strategies and its own last reports.
 2. **The work** (`turn.ts`). The model gets its instructions, why it woke, the brief, and every capability as a
-   tool but `chart_draw`, because nobody looks on, and `web_search`, `web_read` and the five for GitHub issues, which stay with the chat. It decides by itself and changes at once what has to change:
+   tool but `chart_draw` and those for the library of reports (`artifact_…`), because nobody looks on, and `web_search`, `web_read` and the five for GitHub issues, which stay with the chat. It decides by itself and changes at once what has to change:
    another strategy, a setting, a start, a stop, one more bot, the shares of the capital. It makes the paper bot
    of each strategy version that has none ("Many bots" in `docs/bot.md`). It looks for the next
    edge the same way: a backtest, then a candidate (section 3).

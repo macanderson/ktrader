@@ -177,6 +177,8 @@ and talk to. `CONTENT_POLICY` says what a browser does with the rest, and counts
 | not set, or `report` | Lets it happen and reports it                                           |
 | `block`              | Stops it and reports it. Anything else than these values ends the build |
 
+- One thing always stops, whatever the setting: a frame never goes to another site (`FRAME_HEADERS`). A report of the
+  library is shown in one (`docs/library.md`).
 - People get their pages from Vercel, so the setting belongs there, for production, and the next deployment has
   it. The image of the backend is built without it, so its own pages, such as `/sign-in` there, only report.
 - A report goes to `/api/session/csp`, which the frontend passes on, and becomes a line in the log of the server

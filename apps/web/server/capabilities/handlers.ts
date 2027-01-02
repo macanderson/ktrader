@@ -1,4 +1,5 @@
 /** Every capability with what does its work. The types see to it that none is missing. */
+import { artifactChanges, artifactReaders } from "./artifacts"
 import { searchArxiv } from "./arxiv"
 import { backtestReaders } from "./backtests"
 import { botListChanges, botListReaders } from "./bot-list"
@@ -56,6 +57,7 @@ export const READERS: Readers = {
   ...userReaders,
   ...underlyingReaders,
   chart_draw: buildChart,
+  ...artifactReaders,
   shepherd_read: readShepherd,
   record_read: readRecord,
 }
@@ -73,6 +75,7 @@ export const CHANGES: Changes = {
   ...codingChanges,
   ...sessionChanges,
   ...issueChanges,
+  ...artifactChanges,
   ...botListChanges,
   ...gapScanChanges,
   ...userChanges,

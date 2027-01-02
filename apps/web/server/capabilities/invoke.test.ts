@@ -458,6 +458,25 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
     },
     /No database/,
   ],
+  // `artifacts.test.ts` makes some.
+  artifact_create: [
+    {
+      ...{ title: "A report", kind: "other" },
+      blocks: [
+        {
+          ...{ type: "figures", source: { tool: "bot_start" } },
+          items: [{ label: "A number", field: "n" }],
+        },
+      ],
+    },
+    /^Block 1: /,
+  ],
+  artifact_revise: [
+    { id: "gone", blocks: [{ type: "text", text: "Words." }] },
+    /no report with this id/,
+  ],
+  artifact_rename: [{ id: "gone", title: "New" }, /no report with this id/],
+  artifact_delete: [{ id: "gone" }, /no report with this id/],
   // `coding.test.ts` has a server for them.
   coding_start: [{ title: "Fix it", task: "Fix it." }, /no server/],
   coding_send: [{ id: "abcd1234", text: "Go on." }, /no server/],
@@ -516,6 +535,7 @@ describe("every capability", () => {
   )
 
   const INPUTS: Partial<Record<CapabilityName, object>> = {
+    artifact_read: { id: "gone" },
     market_read: { ticker: "KXBTC15M-26DEC281430-30" },
     strategy_read: { strategy: "saved:none" },
     bot_status: { bot: "real" },
