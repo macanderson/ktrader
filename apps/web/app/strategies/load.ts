@@ -227,6 +227,8 @@ const DATABASE_PROBLEM =
   "The database did not answer, so your saved rules, the backtests and what the bots traded are missing. Load the page again in a minute."
 const STORAGE_PROBLEM =
   "File storage did not answer, so some results are missing. Load the page again in a minute."
+const PAYOUTS_PROBLEM =
+  "What some contracts paid could not be read, so trades on them may be missing from the results. Load the page again in a minute."
 const COMMANDS_PROBLEM =
   "The commands of a bot could not be read, so the page cannot say which strategy it trades."
 
@@ -234,7 +236,9 @@ const COMMANDS_PROBLEM =
 export const lacksResults = ({
   problems,
 }: Pick<StrategiesRead, "problems">): boolean =>
-  problems.includes(DATABASE_PROBLEM) || problems.includes(STORAGE_PROBLEM)
+  [DATABASE_PROBLEM, STORAGE_PROBLEM, PAYOUTS_PROBLEM].some((one) =>
+    problems.includes(one)
+  )
 
 /** The bots in the order in which the page speaks of what the last days propose. */
 const REAL_FIRST = ["real", "paper"] as const
@@ -259,6 +263,8 @@ interface FromDatabase {
   oldBots: Record<BotSide, Runs[]>
   /** Every fill of those two, also those of a run whose strategy nobody can name. */
   fills: Record<BotSide, LegTally[]>
+  /** Whether the payouts that the database does not have yet could not be read (`notedPayouts`). A trade on such a market then counts nowhere. */
+  lacksPayouts: boolean
 }
 
 /** In place of the database where there is none or it does not answer: `Everything.lacks` knows it by that. */
@@ -268,6 +274,7 @@ const NOTHING: FromDatabase = {
   runs: { paper: [], real: [] },
   oldBots: { paper: [], real: [] },
   fills: { paper: [], real: [] },
+  lacksPayouts: false,
 }
 
 /** What each strategy traded in these runs. Every trade stands under the strategy that made it, also in a run of several. */
@@ -387,6 +394,7 @@ async function readDatabase(
     runs: { paper: paper.all, real: real.all },
     oldBots: { paper: paper.old, real: real.old },
     fills: { paper: paper.fills, real: real.fills },
+    lacksPayouts: noted === undefined,
   }
 }
 
@@ -702,6 +710,8 @@ export interface Everything extends StrategiesRead {
   lacks: {
     /** What bots traded, and the saved rules. */
     database: boolean
+    /** What some markets paid, and so trades of bots on them. */
+    payouts: boolean
     /** Which strategies the owner deleted. */
     deleted: boolean
   }
@@ -870,6 +880,7 @@ export async function readEverything(
   }
   if (assigned.paper === null || assigned.real === null)
     problems.push(COMMANDS_PROBLEM)
+  if (found.lacksPayouts) problems.push(PAYOUTS_PROBLEM)
   const backtests = await withRecord(bots.paper, found.backtests).catch(
     missing(STORAGE_PROBLEM, "reading the record of backtests", found.backtests)
   )
@@ -1045,6 +1056,10 @@ export async function readEverything(
     gone: [...goneHashes],
     readings,
     now,
-    lacks: { database: found === NOTHING, deleted: gone === DELETED_UNREAD },
+    lacks: {
+      database: found === NOTHING,
+      payouts: found.lacksPayouts,
+      deleted: gone === DELETED_UNREAD,
+    },
   }
 }

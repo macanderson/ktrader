@@ -24,6 +24,7 @@ import {
   type DocumentStore,
   memoryStore,
   NO_SIGNALS,
+  notePayouts,
   recordTrial,
   saveBotHistory,
   saveRule,
@@ -46,6 +47,7 @@ import { type BotTools, readBot, sendCommand } from "../api/bot/service"
 import type { BotSide } from "../bot/side"
 import { recordEnd, recordStart } from "../../lib/backtest/server/record"
 import {
+  lacksResults,
   readEverything,
   readStrategiesPage,
   readStrategyResults,
@@ -470,6 +472,54 @@ describe("the Strategies page", () => {
         0
       )
     ).toBe(1)
+  })
+
+  it("says that trades may be missing while what their markets paid cannot be read", async () => {
+    const store = blobStore()
+    const tools = toolsFor(store, () => Promise.resolve(test.db))
+    const ticker = "KXBTC15M-BETWEEN-1"
+    await saveBotHistory(
+      test.db,
+      { userId: "owner", role: "owner" },
+      {
+        ...runOf(newRunId(false, NOW - DAY), "paper", FAVORITES),
+        fills: [fill({ id: ticker, ticker, ts: NOW })],
+      }
+    )
+    // The database does not have it yet.
+    await notePayouts(store, [
+      {
+        ...{ ticker, eventTicker: "KXBTC15M-BETWEEN" },
+        ...{ seriesTicker: "KXBTC15M", payout: 4_000 },
+        ...{ closeTs: NOW, settledTs: NOW },
+      },
+    ])
+    const hash = bodyHash(FAVORITES)
+    const read = async () => {
+      const page = await readEverything(tools)
+      const [row] = page.byHash.get(hash)?.coins ?? []
+      const { problems, lacks } = page
+      const trades = row?.traded.paper?.each.trades ?? 0
+      return { trades, problems, lacks: lacks.payouts, page }
+    }
+    const before = await read()
+    expect(before).toMatchObject({ trades: 1, problems: [], lacks: false })
+    expect(lacksResults(before.page)).toBe(false)
+
+    const { read: readDocument } = store
+    store.read = (name, ...more) =>
+      name.includes("journal-payouts")
+        ? Promise.reject(new Error("The storage of the test is down."))
+        : readDocument.call(store, name, ...more)
+    const after = await read()
+    expect(after).toMatchObject({
+      ...{ trades: 0, lacks: true },
+      problems: [
+        "What some contracts paid could not be read, so trades on them may be missing from the results. Load the page again in a minute.",
+      ],
+    })
+    // Nothing is shared with others on the strength of it either.
+    expect(lacksResults(after.page)).toBe(true)
   })
 
   it("tells the bot that trades a strategy from one that is only assigned to it", async () => {

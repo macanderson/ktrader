@@ -8,11 +8,7 @@
  * ktrader-data, part 2. Experiments have no series yet, so they are no leg.
  */
 import { type BenchBot, benchBotNames, benchBotNote } from "./bots"
-import {
-  FILLED_ON_PAPER,
-  PROGRAMS_AGREE_WITHIN_CENTS,
-  REST_BELOW,
-} from "./settings"
+import { FILLED_ON_PAPER, PROGRAMS_AGREE_WITHIN_CENTS } from "./settings"
 import { isResting, restLine, sharePercent, stakePercent } from "./stake"
 import type { BenchSource, BenchState } from "./states"
 
@@ -312,7 +308,8 @@ export function benchLegState(
             fact(
               "stake_below_rest",
               ...texts,
-              `Below ${percent(REST_BELOW)} it rests.`
+              // The line of this stake, which may have begun below the usual one.
+              `Below ${percent(restLine(top.stake))} it rests.`
             ),
           ]
         : ["live", fact("real_bot_trades_it", ...texts)]

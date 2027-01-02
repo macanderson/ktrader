@@ -146,7 +146,7 @@ export async function benchLegsOf(
   })
   const unread = new Set<BenchSource>([
     ...[...onBots.unread, ...trials.unread, ...store.unread],
-    ...(lacks.database ? (["trades"] as const) : []),
+    ...(lacks.database || lacks.payouts ? (["trades"] as const) : []),
     ...(lacks.deleted ? (["versions"] as const) : []),
   ])
   return {

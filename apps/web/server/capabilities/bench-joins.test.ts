@@ -2,7 +2,7 @@
  * That the bench tells of each leg what belongs to its own series, and of several things about
  * one leg the right one (`bench-legs.ts` and the files beside it). Every number is made up.
  */
-import { STRATEGIES } from "@ktrader/core/strategy/catalog"
+import { bodyHash, STRATEGIES } from "@ktrader/core/strategy/catalog"
 import { toBody } from "@ktrader/core/strategy/body"
 import { withdrawStrategyVersion } from "@ktrader/db"
 import { takeStrategyCatalog } from "@ktrader/db/strategy-catalog"
@@ -179,4 +179,28 @@ it("takes what the store says of a version of the code for that version", async 
   expect(rows).toMatchObject([
     { ref: `version:${JUDGED.id}`, state: "retired" },
   ])
+})
+
+it("takes it for the rule of the code where the store has another one under that id", async () => {
+  // As bots do (docs/agent.md, "Strategies in the store").
+  const other = { rule: RULE, hash: bodyHash(RULE) }
+  expect(other.hash).not.toBe(JUDGED.hash)
+  const stored = STRATEGIES.map((strategy) => ({
+    ...strategy,
+    versions: strategy.versions.map((one) =>
+      one.id === JUDGED.id ? { ...one, ...other } : one
+    ),
+  }))
+  await takeStrategyCatalog(world.test.db, OWNER, stored, NOW)
+  await withdrawStrategyVersion(world.test.db, OWNER, JUDGED.id, NOW)
+  await makeBot("Wren", JUDGED, ETHER, { money: "paper" })
+  await trade(JUDGED, SOLANA, { mode: "paper", bot: "paper", days: 2 })
+  const { legs } = await bench()
+  const rows = legs.filter((leg) => leg.version === JUDGED.id)
+  // What a bot has and what it traded stand under the rule of the code, and so does the word of the store.
+  expect(rows.map(({ series, state }) => [series, state]).sort()).toEqual([
+    [ETHER, "paper"],
+    [SOLANA, "retired"],
+  ])
+  for (const { ref } of rows) expect(ref).toBe(`version:${JUDGED.id}`)
 })

@@ -170,7 +170,8 @@ describe("a bot with real money", () => {
 })
 
 it("counts nothing that rests on the bots while their list cannot be read", async () => {
-  await makeBoth()
+  const { wren } = await makeBoth()
+  await trade(ON_PAPER, SOLANA, { mode: "paper", bot: wren, days: 3 })
   const list = await nameOfList()
   // No answer, and then one that is damaged.
   silence(list)
@@ -178,8 +179,12 @@ it("counts nothing that rests on the bots while their list cannot be read", asyn
     const { read, states, trades } = await counted()
     expect(read.unread).toEqual(unread("real_bots", "paper_bots"))
     expect(read.problems).toEqual([
-      expect.stringMatching(/^The list of bots could not be read/),
+      "The list of bots could not be read, so only the two bots from before the list are shown by name here. What the other bots traded is still in the results. Load the page again in a minute.",
     ])
+    // As it says: what this one traded is there, and its name is not.
+    expect(legOf(read, ON_PAPER, SOLANA)).toMatchObject({
+      ...{ bots: [], arrived: { paper: { trades: 3 }, real: null } },
+    })
     expect({ states, trades }).toEqual({ states: [], trades: true })
     vi.restoreAllMocks()
     await damage(list)
@@ -245,4 +250,19 @@ it("does not count a trade or a version as missing while the database is down", 
   )
   const idle = read.legs.find((leg) => leg.version === ON_NO_BOT.id)
   expect(idle?.because.text).toContain("Which versions were given up could not")
+})
+
+it("does not count a trade as missing while what its market paid cannot be read", async () => {
+  await makeBoth()
+  expect((await counted()).trades).toBe(true)
+  silence("journal-payouts.json")
+  const { read, states, trades } = await counted()
+  expect(read.unread).toEqual(unread("trades"))
+  expect(read.problems).toEqual([
+    expect.stringMatching(/^What some contracts paid could not be read/),
+  ])
+  expect({ states, trades }).toEqual({
+    states: ["live", "resting", "ready", "candidate", "paper"],
+    trades: false,
+  })
 })

@@ -30,7 +30,7 @@ export interface BotOnLeg {
 }
 
 const LIST_PROBLEM =
-  "The list of bots could not be read, so only the two bots from before the list are counted here. Load the page again in a minute."
+  "The list of bots could not be read, so only the two bots from before the list are shown by name here. What the other bots traded is still in the results. Load the page again in a minute."
 
 /**
  * What the bot last said of its run, also when that is long ago: a silent bot may trade on, and

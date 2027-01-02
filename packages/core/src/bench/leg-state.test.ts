@@ -134,6 +134,14 @@ describe("resting", () => {
     )
   })
 
+  it("names the line that decided, for a stake that began below the usual one", () => {
+    const { state, because, needs } = standing({ bots: [staked(0.04, 0.05)] })
+    expect(state).toBe("resting")
+    expect(because.text).toContain("Its stake is 4% of a whole one")
+    expect(because.text).toMatch(/ Below 5% it rests\.$/)
+    expect(needs[0]).toMatchObject({ have: 4, want: 5 })
+  })
+
   it("is not a stake at the line", () => {
     expect(standing({ bots: [staked(REST_BELOW)] }).state).toBe("live")
   })
