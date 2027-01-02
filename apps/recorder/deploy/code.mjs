@@ -26,15 +26,20 @@ const require = createRequire(import.meta.url)
 // tsx runs the recorder's TypeScript with esbuild, so both are in the image already.
 const { build, version } = createRequire(require.resolve("tsx"))("esbuild")
 
-/** @param {{ dir?: string, entry?: string, files?: string[] }} [program] */
+/** The recorder, and the process that it starts for the fast feeds. */
+const ENTRIES = ["src/main.ts", "src/fast/main.ts"]
+
+/** @param {{ dir?: string, entries?: string[], files?: string[] }} [program] */
 export async function codeOf({
   dir = join(import.meta.dirname, ".."),
-  entry = "src/main.ts",
+  entries = ENTRIES,
   files = FILES,
 } = {}) {
   const { outputFiles } = await build({
     absWorkingDir: dir,
-    entryPoints: [entry],
+    entryPoints: entries,
+    // Nothing is written. Two programs need a name for where they would go.
+    outdir: "out",
     bundle: true,
     write: false,
     platform: "node",

@@ -50,6 +50,8 @@ export type GapCause =
   | "quiet"
   /** Kalshi does not let this key read it. */
   | "refused"
+  /** A source sent more than its limit, so it was hung up on for a while. */
+  | "flood"
 
 /** One of Kalshi's messages, as it was sent. */
 export type Raw = Record<string, unknown>
@@ -104,6 +106,29 @@ export type Line =
       bid: number
       ask: number
       last: number | null
+    })
+  /** The best prices of a fast feed with their sizes. `sentTs` is when the exchange sent the message, null when it does not say. */
+  | (Stamped & {
+      t: "quote"
+      sentTs: number | null
+      venue: string
+      coin: string
+      bid: number
+      bidQty: number
+      ask: number
+      askQty: number
+    })
+  /** One trade on a fast feed. */
+  | (Stamped & {
+      t: "print"
+      sentTs: number | null
+      venue: string
+      coin: string
+      id: string
+      price: number
+      qty: number
+      /** Who crossed the spread. */
+      taker: "buy" | "sell" | null
     })
   /** An exchange stopped matching orders, or with null started again. */
   | (Stamped & {

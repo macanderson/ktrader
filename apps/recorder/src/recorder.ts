@@ -32,7 +32,12 @@ import {
 } from "./format"
 import type { GapCause, Line } from "./format"
 import { serveHealth, writeHealth } from "./health"
-import type { Health, HealthServer, PublishedHealth } from "./health"
+import type {
+  FastReport,
+  Health,
+  HealthServer,
+  PublishedHealth,
+} from "./health"
 import { IndexFeed } from "./index-feed"
 import { Journal } from "./journal"
 import type { ClosedHour } from "./journal"
@@ -67,6 +72,8 @@ export interface RecorderOptions {
   /** For Kraken and Bitstamp. The platform's own unless given. */
   WebSocket?: SocketConstructor
   spotExchanges?: (coin: Coin) => Exchange[]
+  /** What the fast feeds say, which run in a process of their own. Never makes `ok` false. */
+  fast?: () => FastReport
   /** For networks that need a proxy to reach Kalshi. */
   agent?: Agent
   timing?: Partial<Timing>
@@ -317,6 +324,7 @@ export class Recorder {
     const kalshi = this.kalshi.status()
     const index = this.index.status()
     const spot = this.spot.status()
+    const extra = this.options.fast?.()
     const copies = this.archive.status()
     const problems: string[] = []
     if (this.stopping.signal.aborted) problems.push("The recorder is stopping.")
@@ -355,6 +363,7 @@ export class Recorder {
           ? ["Kalshi is down for its weekly maintenance. That is expected."]
           : []),
         ...index.notes,
+        ...(extra?.notes ?? []),
       ],
       kalshi: {
         connected: kalshi.isOpen,
@@ -363,7 +372,8 @@ export class Recorder {
         delayMs: kalshi.delayMs,
       },
       index: index.lastTs,
-      spot,
+      spot: { ...spot, ...extra?.spot },
+      ...(extra && { fast: extra.fast }),
       disk: { freeMb: this.freeMb },
       copies,
       nightly: this.nightly,

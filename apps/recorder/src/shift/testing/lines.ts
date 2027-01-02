@@ -159,6 +159,8 @@ export function brief(lines: readonly string[], from: number): string[] {
     switch (line.t) {
       case "header":
       case "end":
+      case "quote":
+      case "print":
         return []
       case "snapshot":
         return `${at} book ${String(line.msg.market_ticker)} ${line.src}${line.shift === undefined ? "" : ` ${line.shift}`}`

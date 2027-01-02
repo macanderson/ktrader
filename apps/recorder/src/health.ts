@@ -19,6 +19,28 @@ export interface PublishedHealth extends Health {
   hours: StoredHours[] | null
 }
 
+/** What the process of the fast feeds says about itself every five seconds. */
+export interface FastStatus {
+  ts: number
+  /** When each source last gave something to write, by "exchange:coin". */
+  feeds: Record<string, number | null>
+  /** Why it has hung up for a while. Null while it records. */
+  paused: string | null
+  /** What came in and what was written, uncompressed, in the last full minute. */
+  lastMinute: { messages: number; lines: number; bytes: number } | null
+  /** Its files on this machine. */
+  folderMb: number
+  copies: ArchiveStatus
+}
+
+/** What the fast feeds add to the recorder's health. */
+export interface FastReport {
+  spot: Record<string, number | null>
+  notes: string[]
+  /** `starts` counts how often their process was started. */
+  fast: { running: boolean; starts: number; status: FastStatus | null }
+}
+
 export interface Health {
   /** True when everything is recorded and copied as it should be. */
   ok: boolean
@@ -45,8 +67,10 @@ export interface Health {
   }
   /** When each coin's official index last arrived. */
   index: Record<string, number | null>
-  /** When each exchange's prices last arrived, by "exchange:coin". */
+  /** When each exchange's prices last arrived, by "exchange:coin". Those of the fast feeds too. */
   spot: Record<string, number | null>
+  /** The process of the fast feeds. Left out where it does not run. */
+  fast?: FastReport["fast"]
   disk: { freeMb: number | null }
   copies: ArchiveStatus
   /** The last nightly line. */
