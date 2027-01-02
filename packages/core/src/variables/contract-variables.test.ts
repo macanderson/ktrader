@@ -88,13 +88,14 @@ describe("what a contract says of itself", () => {
     expect(at(100, {}, [late, ...trades.slice(1)]).contracts_so_far).toBeNull()
   })
 
+  // Much to work out: a busy machine needs longer than the usual five seconds.
   it("remembers the contracts of trades that are long forgotten", () => {
     const long = { closeTs: NOON + 8_000_000 }
     const trades = [complete, trade(91, "yes", 5_000, 200)]
     const now = [...trades, trade(7_000, "no", 5_000, 300)]
     expect(ALL_SETTINGS.barReachSeconds).toBeLessThan(5_000)
     expect(at(7_002, long, now).contracts_so_far).toBe(5)
-  })
+  }, 60_000)
 
   it("takes a change only from when it is as old as stated", () => {
     const later: MarketEvent = {

@@ -11,6 +11,8 @@ nothing trades on one until a new strategy version reads it and somebody chooses
 | `contract-variables.ts`, `clock-variables.ts` | And: of the contract's own facts and its strike against the index, of the clock       |
 | `minute-variables.ts`                         | And: of Kalshi's minute bars, for markets whose book nobody kept                      |
 | `book-variables.ts`                           | And: of the book: its own price, imbalance, depth, order flow imbalance               |
+| `book-state-variables.ts`                     | And: of its shape: deeper levels, gaps, slope, what many contracts cost, its age      |
+| `book-change-variables.ts`                    | And: of what happens in it: changes a second, pulled share, refill, large sizes       |
 | `look-back.ts`                                | How far back each of them reads, and from when on a reader that began late is right   |
 | `settings.ts`                                 | The numbers behind them: ages, spans, bars, what is big. A file gives them            |
 | `view.ts`                                     | All that an entry may look at. Throws `TooFreshError` for what it did not state       |
@@ -146,6 +148,14 @@ that they gave:
 `ageSeconds.index` is 1 second in the tests of the strategies (`TESTED_INDEX_AGE`). The rest is `SOURCED_SETTINGS`.
 
 `DEPTH_CENTS` in `book-variables.ts`, how far behind the best price depth is counted, is a choice and was not measured either.
+So are all numbers of `BOOK_CHOICES` in `settings.ts`: which deeper levels have a column, how near to the best price a level
+counts for the shape of the book, how many contracts are bought at once, and from which multiple of the usual size on a change
+of the book is large. Each is in the name of every column that reads it, which `book-choices.test.ts` proves.
+
+`*_refill_seconds` and `is_*_refilled` take a trade and its change of the book to carry the same millisecond of Kalshi's
+clock, and nobody has compared the two. Where the change is dated earlier, they see the book behind the emptied price. An order that empties
+a price counts for them from three prices on, which is what `SWEEP_LEVELS` of `../flow/parents.ts` calls a sweep. When the book
+was crossed or locked in the millisecond before, nobody knows which price the order took first, so they are null.
 
 ## Traps
 
@@ -164,6 +174,10 @@ that they gave:
 - `book_middle` and `book_log_odds` are Kalshi's own price at the second. The bid and ask that a bot sees at its look are of
   another moment, so a study and a bot that are to have the same number both read these columns.
 - `spread_steps` needs the prices that a contract can have, so it is null until somebody sends `facts`.
+- `is_book_whole` is 0 and not null after a gap, and null before the first whole book that a reader hears. A crossed book is
+  whole, and its fault has a flag of its own (`is_book_crossed`).
+- `book_age` and all `seconds_since_*` move every second, so with them a market has a row every second for `barReachSeconds`
+  after its last change, although nothing happens in it. None of those seconds counts for "usual" by that.
 - After a gap a book counts only from its next whole one, and trades only from the next `complete`.
   The facts of a market count only from its next `facts`. The reader of the lake sends their gap at each hole of the
   recording and when the other machine goes on, and then **every market that was listed before has no facts in the table until

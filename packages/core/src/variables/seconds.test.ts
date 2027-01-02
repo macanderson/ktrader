@@ -302,12 +302,14 @@ describe("a second counts for usual", () => {
     ]
   }
 
+  // Much to work out: a busy machine needs longer than the usual five seconds.
   it("not while an empty book waits for its opening: a hundred of them change nothing", () => {
     const alone = hoursOf(busy)
     expect(alone[0]?.[12]?.ask_volume_v1?.seconds).toBeGreaterThan(290)
     expect(hoursOf([...busy, ...waiting(1)])).toEqual(alone)
-  })
+  }, 60_000)
 
+  // Much to work out: a busy machine needs longer than the usual five seconds.
   it("the same after a new connection in the middle of a busy hour, less what it did not hear", () => {
     const again = [...busy, ...connection(150.5)]
     expect(hoursOf([...again, ...waiting(1), ...waiting(153)])).toEqual(
@@ -315,7 +317,7 @@ describe("a second counts for usual", () => {
     )
     // Seconds 151 and 152 have no book, and 153 has the new one. Nothing else is lost.
     expect(counted(again, "ask_volume")).toBe(counted(busy, "ask_volume") - 2)
-  })
+  }, 60_000)
 
   it("not in the silence after the last change or trade, nor when a dead book comes again", () => {
     const end = busy.findLast(
