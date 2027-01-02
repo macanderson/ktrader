@@ -54,6 +54,7 @@ const WITHOUT_LINE: Readonly<Record<string, string>> = {
   factory_take: A_FACTORY,
   factory_report: A_FACTORY,
   factory_write: A_FACTORY,
+  variable_model_save: "keeps a model, and names no experiment",
   shared_strategy_start: "is a user's own start, and names no result",
   shared_strategy_stop: "stops a user's own bot, and holds nothing else",
   job_run: "names a job and nothing else",

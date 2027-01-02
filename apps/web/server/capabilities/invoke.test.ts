@@ -5,6 +5,7 @@ import {
   isChange,
   NAMES,
 } from "@ktrader/capabilities/registry"
+import { EXAMPLE } from "@ktrader/core/models/testing"
 import { defaultPlan } from "@ktrader/core"
 import { market } from "@ktrader/core/sim/testing"
 import { readBotControl, readOwnTrades, writeBotStatus } from "@ktrader/db"
@@ -390,6 +391,7 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
   strategy_restore: [{ strategies: ["version:gone@1"] }, /not there any more/],
   gap_scan_switch: [{ isOn: true }, null],
   factory_set: [{ isOn: true }, null],
+  variable_model_save: [{ model: EXAMPLE }, null],
   // `factory.test.ts` has a database for them.
   factory_take: [{}, /No database/],
   factory_report: [
@@ -600,6 +602,7 @@ describe("every capability", () => {
     web_read: { url: "https://example.com/", question: "What is it?" },
     issues_list: { repository: "macanderson/ktrader" },
     issue_read: { repository: "macanderson/ktrader", number: 1 },
+    variable_model_read: { hash: "0".repeat(64) },
   }
   it.each(NAMES.filter((name) => !isChange(name)))(
     "%s answers, or says why it cannot",
