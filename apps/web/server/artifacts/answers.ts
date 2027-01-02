@@ -170,9 +170,10 @@ export async function reportPicture(
   const { width, height, pages } = paperOf(read.value.artifact, {
     cover: false,
   })
+  // Nothing is filled on paper, so the picture has to bring the white of the page with it.
   const svg = toSvg({ width, height, marks: pages[0]?.marks ?? [] }).replace(
-    "<svg ",
-    `<svg font-family="system-ui, sans-serif" `
+    /<svg ([^>]*)>/,
+    `<svg font-family="system-ui, sans-serif" $1><rect width="100%" height="100%" fill="#fff"/>`
   )
   return new Response(svg, {
     headers: {

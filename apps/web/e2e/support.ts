@@ -54,7 +54,12 @@ export const test = watched.extend<{ problems: string[] }>({
         if (message.type() === "error")
           problems.push(`console: ${message.text()}`)
       })
-      page.on("pageerror", (error) => problems.push(`script: ${error.message}`))
+      page.on("pageerror", (error) => {
+        // Playwright switches service workers off with a script of its own, which fails in a frame
+        // without the app's origin (`e2e/library.e2e.ts`).
+        if (/'serviceWorker'.*sandboxed/.test(error.message)) return
+        problems.push(`script: ${error.message}`)
+      })
       page.on("requestfailed", (request) => {
         const error = request.failure()?.errorText ?? ""
         // Next.js cancels the rest of a page answer that it no longer needs.

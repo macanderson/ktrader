@@ -20,8 +20,8 @@ const MINT = { light: "#008f6e", dark: "#3dffc9" } as const
 const CSS = `
 body{background:var(--page);color:var(--kc-strong);font-size:15px;line-height:1.6}
 *{box-sizing:border-box}
-main{max-width:860px;margin:0 auto;padding:24px 20px 56px;display:grid;gap:18px;min-width:0}
-main>*{min-width:0}
+article{max-width:860px;margin:0 auto;padding:24px 20px 56px;display:grid;gap:18px;min-width:0}
+article>*{min-width:0}
 header{border-bottom:1px solid var(--kc-line);padding-bottom:16px;display:grid;gap:6px}
 .brand{display:flex;align-items:center;gap:8px;font-weight:600;color:var(--kc-strong)}
 .brand span{margin-left:auto;font-weight:400;font-size:13px;color:var(--kc-text)}
@@ -49,7 +49,7 @@ table{border-collapse:collapse;width:100%;font-size:13px;line-height:1.45}
 .data thead th{position:sticky;top:0;background:var(--kc-surface);color:var(--kc-text);font-weight:600;vertical-align:bottom;box-shadow:0 1px 0 var(--kc-line)}
 .data td{min-width:64px}
 .data .number{text-align:right;white-space:nowrap}
-@media(max-width:520px){main{padding:16px 14px 40px}h1{font-size:23px}}
+@media(max-width:520px){article{padding:16px 14px 40px}h1{font-size:23px}}
 `
 
 const runsHtml = (runs: readonly Run[]): string =>
@@ -142,7 +142,7 @@ export const screenHtml = (
   frameHtml({
     title: report.title,
     css: `:root{color-scheme:${ink};--page:${PAGES[ink]};${inkStyle(ink)}}${CHART_CSS}${CSS}`,
-    body: `<main><header><div class="brand">${mark(ink)}ktrader<span>${ARTIFACT_KIND_WORDS[report.kind]}</span></div><h1>${escaped(report.title)}</h1>${softHtml(aboutWords(report))}</header>${report.blocks.map((block) => blockHtml(block, ink)).join("")}</main>`,
+    body: `<article><header><div class="brand">${mark(ink)}ktrader<span>${ARTIFACT_KIND_WORDS[report.kind]}</span></div><h1>${escaped(report.title)}</h1>${softHtml(aboutWords(report))}</header>${report.blocks.map((block) => blockHtml(block, ink)).join("")}</article>`,
     script: report.blocks.some(({ type }) => type === "chart")
       ? CHART_SCRIPT
       : "",

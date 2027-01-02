@@ -224,6 +224,10 @@ export function beginningOf(blocks: readonly ArtifactBlock[]): string {
   const said = blocks.flatMap((block) =>
     block.type === "text" || block.type === "note" ? [block.text] : []
   )[0]
-  const words = (said ?? "").replaceAll("**", "").replace(/\s+/g, " ").trim()
+  const words = (said ?? "")
+    .replaceAll("**", "")
+    .replace(/^\s*- /gm, "")
+    .replace(/\s+/g, " ")
+    .trim()
   return words.length > 240 ? `${words.slice(0, 239).trimEnd()}…` : words
 }

@@ -15,7 +15,8 @@ export function AgentReport({
     // The drawer lies over the page that this opens.
     <SheetClose
       nativeButton={false}
-      render={<Link href={`/library/${id}`} />}
+      // Base UI would call it a button, and it opens a page.
+      render={<Link href={`/library/${id}`} role="link" />}
       className="flex min-w-0 items-center gap-3 rounded-xl border bg-card px-3 py-3 outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50"
     >
       <LibraryIcon aria-hidden="true" className="size-5 shrink-0 text-soft" />

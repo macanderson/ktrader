@@ -119,7 +119,7 @@ export function ExportReport({
               {value === null
                 ? "Laying out the pages"
                 : value.hasCover
-                  ? `${pagesWords(value.pages)}, ${value.ownPages} without the cover and the contents`
+                  ? `${pagesWords(value.pages)}, or ${value.ownPages} without cover and contents`
                   : pagesWords(value.pages)}
             </p>
             <Problems problems={problem === null ? [] : [problem]} />

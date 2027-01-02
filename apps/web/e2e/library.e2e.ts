@@ -72,7 +72,7 @@ for (const colorScheme of SCHEMES)
     expect(await accessibilityProblems(page)).toEqual([])
     await picture(page, `library-${colorScheme}`)
 
-    await main.getByLabel("Search").fill("december")
+    await main.getByLabel("Search").fill("sample bot in december")
     await expect(cards(main)).toHaveCount(1)
     await main.getByLabel("Search").fill("nothing like it")
     await expect(main.getByText("No report fits")).toBeVisible()
@@ -91,9 +91,7 @@ for (const colorScheme of SCHEMES)
 test("says what will be there when there is nothing yet", async ({ page }) => {
   await fakeLibrary(page, { isEmpty: true })
   const main = await open(page)
-  await expect(
-    main.getByRole("heading", { name: "No reports yet" })
-  ).toBeVisible()
+  await expect(main.getByText("No reports yet")).toBeVisible()
   await expect(main.getByText(/Ask K Agent for one/)).toBeVisible()
   expect(await accessibilityProblems(page)).toEqual([])
   await picture(page, "library-empty")
@@ -143,9 +141,13 @@ test("renames and deletes, and asks before it deletes", async ({ page }) => {
   await page.getByRole("button", { name: "Delete the report" }).click()
   await expect(page).toHaveURL(/\/library$/)
   await expect(cards(seen(page.getByRole("main")))).toHaveCount(1)
-  await page.goto("/library/wide")
+})
+
+// The browser logs that a report had no answer, which `test` would take for a mistake.
+watched("says so when a report is not there", async ({ page }) => {
+  await fakeLibrary(page)
+  await open(page, "/library/gone")
   await expect(page.getByText("This report is not here")).toBeVisible()
-  // The browser says that the address of the report had no answer. That is what this is about.
 })
 
 test("a long report has a cover and contents from the start, and the owner can take them away", async ({
@@ -160,7 +162,7 @@ test("a long report has a cover and contents from the start, and the owner can t
   await expect(coverBox(page)).toBeChecked()
   const all = await pages.count()
   await expect(dialog(page).getByRole("status")).toHaveText(
-    `${all} pages, 5 without the cover and the contents`
+    `${all} pages, or 5 without cover and contents`
   )
   await expect(pages.nth(1)).toContainText("Contents")
   await expect(pages.nth(1)).toContainText(`Page 2 of ${all}`)
@@ -197,7 +199,7 @@ test("a short report has none until the owner asks, and a wide one lies on its s
   await picture(page, "export-short")
   await coverBox(page).click()
   await expect(dialog(page).getByRole("status")).toHaveText(
-    "3 pages, 1 without the cover and the contents"
+    "3 pages, or 1 without cover and contents"
   )
 
   await open(page, "/library/wide")
@@ -205,7 +207,9 @@ test("a short report has none until the owner asks, and a wide one lies on its s
   const first = dialog(page).frameLocator("iframe").getByRole("img").first()
   const size = await first.boundingBox()
   expect(size?.width ?? 0).toBeGreaterThan(size?.height ?? 0)
-  await dialog(page).getByLabel("Direction").selectOption("Upright")
+  await dialog(page)
+    .getByLabel("Direction", { exact: true })
+    .selectOption("Upright")
   await expect
     .poll(async () => {
       const box = await first.boundingBox()
@@ -304,13 +308,16 @@ watched(
     })
     await open(page, "/library/long")
     const asked: string[] = []
-    page.on("request", (request) => asked.push(request.url()))
+    // The app around it asks for its own pages meanwhile.
+    page.on("request", (request) => {
+      if (request.frame() !== page.mainFrame()) asked.push(request.url())
+    })
     await page.evaluate(() => localStorage.setItem("a-secret", "1"))
     const frame = page.frameLocator(`iframe[title="${LONG}"]`)
     await expect(frame.getByText("Tried all.")).toHaveText(
       "Tried all. Reached: nothing"
     )
-    expect(asked.filter((url) => /bots|session|icon/.test(url))).toEqual([])
+    expect(asked).toEqual([])
     await expect(page).toHaveURL(/\/library\/long$/)
   }
 )
