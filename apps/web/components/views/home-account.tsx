@@ -31,6 +31,9 @@ export const SPAN_WORDS: Record<PulseSpan, { label: string; these: string }> = {
   all: { label: "All time", these: "all this time" },
 }
 
+/** `pulse` is left out by a backend that is some minutes older than the page: `docs/web-on-aws.md`, "New versions". */
+type Told = Omit<BotTrading, "pulse"> & Partial<Pick<BotTrading, "pulse">>
+
 /**
  * One account of the dashboard: what it is worth and what its bot does, the numbers to
  * watch for the chosen period with their lines, and the profit of that period as it added
@@ -44,12 +47,11 @@ export function AccountPulse({
 }: {
   side: BotSide
   label: string
-  bot: BotTrading
+  bot: Told
   span: PulseSpan
 }) {
   const id = React.useId()
-  const pulse = bot.pulse[span]
-  const hasTraded = (bot.pulse.all.metrics.trades.value ?? 0) > 0
+  const { pulse } = bot
   return (
     <section aria-labelledby={id} className="grid min-w-0 gap-4">
       <header className="flex flex-wrap items-end justify-between gap-x-10 gap-y-3">
@@ -90,10 +92,16 @@ export function AccountPulse({
           </div>
         </dl>
       </header>
-      {hasTraded ? (
+      {pulse === undefined ? (
+        <EmptyState
+          size="small"
+          title="The charts are on their way"
+          description="This page is newer than the server that it reads from. The server updates by itself, so load the page again in some minutes."
+        />
+      ) : (pulse.all.metrics.trades.value ?? 0) > 0 ? (
         <>
-          <PulseTiles pulse={pulse} />
-          <Charts label={label} pulse={pulse} span={span} />
+          <PulseTiles pulse={pulse[span]} />
+          <Charts label={label} pulse={pulse[span]} span={span} />
         </>
       ) : (
         <EmptyState
@@ -107,7 +115,7 @@ export function AccountPulse({
 }
 
 /** What the account is worth, as one number. An old one says from when it is. */
-function Worth({ bot: { account } }: { bot: BotTrading }) {
+function Worth({ bot: { account } }: { bot: Pick<BotTrading, "account"> }) {
   const { total, ts, isOld } = account
   if (total === null)
     return (

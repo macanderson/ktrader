@@ -87,6 +87,14 @@ describe("one account of the dashboard", () => {
     />
   )
 
+  it("shows the account of a backend that is older than this page, which sends no numbers to watch", () => {
+    const { pulse, ...older } = bot(TRADED)
+    expect(pulse).toBeDefined()
+    const text = words(account({ bot: older }))
+    expect(text).toContain("$412.38")
+    expect(text).toContain("The charts are on their way")
+  })
+
   it("leads to its bot and says what the account is worth, today's profit and the open trades", () => {
     const markup = renderToStaticMarkup(account({}))
     expect(markup).toMatch(/<h2[^>]*><a[^>]*href="\/bot"[^>]*>Real money/)
