@@ -218,6 +218,24 @@ the description of a paper, never with its text.
   the day are in the same document.
 - The words of a search go to arXiv. The contract tells the model to name nothing private in them.
 
+## Charts
+
+`chart_draw` names what to draw, and the server fills in every number. `packages/charts` draws the answer, in the chat, in
+a report and on paper: its `README.md` says how to put a chart into either.
+
+| Asked for with | What it draws                                                                                         | Where the numbers come from                                                       |
+| -------------- | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `panes`        | Prices, averages, odds, volume and a run's profit over time                                           | `charts.ts`, with the math of `core/src/charts/series.ts`                         |
+| `figure`       | Bars, stacked bars, heatmap, histogram, scatter, profit that adds up, drawdown                        | `figures.ts` and `figure-trades.ts`, with the math of `core/src/charts/trades.ts` |
+| `figure`       | Odds against what happened (`calibration`), live results beside the tests (`against_tests`)           | `figure-tests.ts`                                                                 |
+| `figure`       | A few numbers of the agent's own (`numbers`), and the chart says that they did not come from a record | `figure-given.ts`                                                                 |
+
+- **Two bots are never one.** Several bots stand beside each other, each with its name and its money, and nothing adds them
+  up. A strategy gets the part of a market that its own orders made, so the bars of all of them add up to the bot.
+- **What is not there stays empty.** A day without a trade has no bar, trades without a result are left out and counted
+  in the line below, and bars that rest on fewer than 30 trades look different and say so.
+- **The seal holds.** The odds of the journal are read for an agent, without sealed contracts, and the chart says so.
+
 ## The open web
 
 `web_search` and `web_read` (`web.ts` beside `handlers.ts`, `packages/agent/src/web.ts`) go through the provider of the

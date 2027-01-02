@@ -27,6 +27,7 @@ export const MAY_IMPORT = {
   billing: ["core", "db"],
   vault: ["core", "db", "kalshi"],
   capabilities: ["core"],
+  charts: ["core", "ui", "capabilities"],
   agent: [],
   "platform-tests": [
     "core",
@@ -49,6 +50,7 @@ export const MAY_IMPORT = {
     "billing",
     "vault",
     "capabilities",
+    "charts",
     "agent",
   ],
   bot: ["core", "kalshi", "feeds", "db", "live", "contracts", "vault"],

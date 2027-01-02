@@ -36,7 +36,8 @@ import {
   type Listed,
   listed,
 } from "./capability"
-import { bot, chartInput, coin } from "./chart"
+import { bot } from "./bot-input"
+import { chartInput, coin } from "./chart"
 import { researchCapabilities } from "./research"
 import {
   experimentData,
@@ -429,7 +430,7 @@ export const CAPABILITIES = {
   chart_draw: capability({
     title: "Draw a chart",
     description:
-      "Draws a time chart for the owner in the conversation. Name the data and the server fills in the numbers: the price of a coin with averages, bands, RSI and volatility, a contract's price and volume, the odds of ktrader and Kalshi, or a bot's profit. Answers with a summary of what the chart shows.",
+      "Draws a chart for the owner in the conversation. Name the data and the server fills in the numbers. With panes, over time: the price of a coin with averages, bands, RSI and volatility, a contract's price and volume, the odds of ktrader and Kalshi, a bot's profit. With figure: what a bot's trades made by day, strategy, contract type, side, entry price or hour, also split or as a heatmap, a histogram or a scatter of single trades, profit that adds up and its drawdown, several bots side by side, odds against what happened, and live results against the tests. Numbers that you worked out yourself go into figure numbers, and the chart says so. Answers with a summary of what the chart shows.",
     needs: "live",
     effect: "read",
     input: chartInput,

@@ -307,7 +307,7 @@ for (const colorScheme of SCHEMES)
     await openAgent(page)
     await say(page, "Draw Bitcoin")
     const figure = page.getByRole("figure").filter({ hasText: "over 6 hours" })
-    await expect(figure.locator("canvas").first()).toBeVisible()
+    await expect(figure.getByRole("slider")).toBeVisible()
     await expect(figure).toContainText("RSI, 14 bars")
     await figure.getByText("Show as a table").click()
     await expect(figure.getByRole("table")).toContainText("Band, top")
@@ -318,6 +318,62 @@ for (const colorScheme of SCHEMES)
         path: `${process.env.E2E_PICTURES}/${test.info().project.name}-${colorScheme}.png`,
       })
   })
+
+test("has a chart that can be read, zoomed, thinned out and taken along", async ({
+  page,
+}) => {
+  await answers(page, [
+    { type: "chart", chart: chart() },
+    end("Bitcoin rose, and it is close to its average."),
+  ])
+  await openPractice(page, "/")
+  await openAgent(page)
+  await say(page, "Draw Bitcoin")
+  const figure = page.getByRole("figure").filter({ hasText: "over 6 hours" })
+  const plot = figure.getByRole("slider")
+  await expect(plot).toBeVisible()
+
+  // The newest bar first, and then the one before it.
+  await plot.focus()
+  await page.keyboard.press("ArrowLeft")
+  await expect(plot).toHaveAttribute("aria-valuetext", /Bitcoin.*\$9\d,\d{3}/)
+  const newest = await plot.getAttribute("aria-valuetext")
+  await page.keyboard.press("ArrowLeft")
+  await expect(plot).not.toHaveAttribute("aria-valuetext", newest ?? "")
+  await expect(figure.locator(".kc-tip")).toContainText("RSI, 14 bars")
+
+  // What is switched off is not read any more.
+  const band = figure.getByRole("button", { name: "Band, top" })
+  await band.click()
+  await expect(band).toHaveAttribute("aria-pressed", "false")
+  await plot.focus()
+  await page.keyboard.press("ArrowLeft")
+  await expect(figure.locator(".kc-tip")).toContainText("RSI, 14 bars")
+  await expect(figure.locator(".kc-tip")).not.toContainText("Band, top")
+
+  const reset = figure.getByRole("button", { name: "Show everything" })
+  await expect(reset).toBeDisabled()
+  await figure.getByRole("button", { name: "Zoom in" }).click()
+  await expect(reset).toBeEnabled()
+  await reset.click()
+  await expect(reset).toBeDisabled()
+
+  for (const [name, file] of [
+    ["Download the numbers as CSV", "bitcoin-over-6-hours.csv"],
+    ["Download as a PNG picture", "bitcoin-over-6-hours.png"],
+  ] as const) {
+    const download = page.waitForEvent("download")
+    await figure.getByRole("button", { name }).click()
+    expect((await download).suggestedFilename()).toBe(file)
+  }
+
+  await figure.getByRole("button", { name: "Full screen" }).click()
+  const full = page.getByRole("dialog", { name: "Bitcoin over 6 hours" })
+  await expect(full.getByRole("slider")).toBeVisible()
+  await full.getByRole("button", { name: "Full screen" }).click()
+  await expect(full).toHaveCount(0)
+  await expect(plot).toBeVisible()
+})
 
 test("answers with the model and the effort that were picked below the message", async ({
   page,

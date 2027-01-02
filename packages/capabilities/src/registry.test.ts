@@ -2,7 +2,7 @@ import { inputProblems } from "./capability"
 import { RESULT_SIGN_SAYS } from "@ktrader/core/watch/result-sign"
 import { expect, it } from "vitest"
 
-import { chartSummary } from "./chart"
+import { chartSummary } from "./chart-summary"
 import { CAPABILITIES, isChange, listAll, NAMES } from "./registry"
 import { whyOf } from "./why"
 

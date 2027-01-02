@@ -33,6 +33,7 @@ flowchart LR
 | `packages/db`           | Storage: Neon tables, the private store of documents, who is looking                  | core                                            |
 | `packages/ui`           | Theme, shadcn/ui primitives, the ktrader component kit                                | core (types and formatting)                     |
 | `packages/capabilities` | What the backend can do, as contracts. The log of what agents changed                 | core                                            |
+| `packages/charts`       | Draws charts for the agent: in a page, in an isolated report and on paper             | core, ui, capabilities                          |
 | `packages/agent`        | The agent's turn: Stella, and the model of one provider                               | nothing                                         |
 | `apps/web`              | Pages, route handlers, the worker, scheduled jobs                                     | everything above, billing, vault                |
 | `apps/bot`              | The trading process                                                                   | core, kalshi, feeds, live, db, contracts, vault |
