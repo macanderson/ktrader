@@ -65,7 +65,7 @@ function spanPulse(
 }
 
 /**
- * @param days The days with a trade, as `liveDays` makes them.
+ * @param days The days with a trade, as `boughtDays` makes them.
  * @param today A day of New York, as "2026-12-30". Every period ends with it.
  */
 export const pulsesOf = (days: readonly PulseDay[], today: string): Pulses => ({

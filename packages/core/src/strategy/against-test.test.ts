@@ -1,10 +1,17 @@
 import { describe, expect, it } from "vitest"
 
-import type { LedgerTrade } from "../records/run-ledger"
+import { planFor } from "../bot"
+import {
+  type LedgerFill,
+  type LedgerTrade,
+  runLedger,
+} from "../records/run-ledger"
+import { EVERY_MINUTE } from "../rules/learned-odds"
 import type { DayTally } from "../sim/stats"
 import { fromNewYork } from "../time"
 import { CENT, CONTRACT } from "../units"
 import { againstTest, type TestedPart } from "./against-test"
+import { ledgerStats } from "./compare"
 
 const DAY = 86_400_000
 const START = fromNewYork(2026, 12, 21, 0) ?? 0
@@ -152,6 +159,44 @@ describe("the profit against the tests", () => {
       made: 20 * 3 * CENT * CONTRACT,
       promised: 20 * 2 * CENT * CONTRACT,
     })
+  })
+
+  it("counts a rule that gets out on the other side as its replay does", () => {
+    // YES at 40¢, and out at 50¢ with a normal order for NO at 50¢. The ledger has a trade for each side.
+    const plan = planFor(EVERY_MINUTE)
+    const fill = (at: number, n: number, cents: number): LedgerFill => ({
+      ...{ runId: "r1", clientId: `r1-${at}-${n}`, isSale: false, fee: 0 },
+      ...{ ticker: `KXBTC15M-W${at}`, book: n === 0 ? "bid" : "ask" },
+      ...{ price: cents * CENT, qty: CONTRACT, ts: START + at * 7_200_000 + n },
+    })
+    const windows = Array.from({ length: 60 }, (_, at) => at)
+    const made = runLedger({
+      ...{ runId: "r1", plans: new Map([["r1", plan]]), signals: [] },
+      fills: windows.flatMap((at) => [fill(at, 0, 40), fill(at, 1, 50)]),
+      results: new Map(
+        windows.map((at) => [`KXBTC15M-W${at}`, at % 2 === 0 ? "yes" : "no"])
+      ),
+    })
+    expect(made).toHaveLength(120)
+    expect(ledgerStats(made)).toMatchObject({ trades: 60, net: 10 * CENT })
+    const days = Array.from({ length: 10 }, (_, at) => day(11 + at, 10, 10))
+    const one = part()
+    const tested = { ...one, test: one.test && { ...one.test, days } }
+    const { money, madeEdge, profit } = against([tested], made, 6)
+    expect(money).toEqual({
+      made: 60 * 10 * CENT * CONTRACT,
+      promised: 60 * 10 * CENT * CONTRACT,
+    })
+    expect(madeEdge).toBe(10 * CENT)
+    expect(profit).toMatchObject({ kind: "in_line", difference: 0 })
+  })
+
+  it("never sets two strategies of a run off against each other", () => {
+    const no = { side: "no" as const, leg: "b", ticker: "KXBTC15M-W0" }
+    const made = [trade(0, 3, { leg: "a" }), trade(0, 1, no)]
+    const parts = [part(undefined, { leg: "a" }), part(undefined, { leg: "b" })]
+    expect(against(parts, made).madeEdge).toBe(2 * CENT)
+    expect(ledgerStats(made, () => "one rule").net).toBe(4 * CENT)
   })
 
   it("tells ahead from behind once there are enough trades and days", () => {

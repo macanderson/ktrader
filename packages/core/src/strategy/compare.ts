@@ -8,7 +8,7 @@ import type { BacktestStats, BacktestTrade } from "../backtest"
 import { paidFor } from "../market"
 import type { Side } from "../market"
 import { mergeTallies, openedQty, tradeOf } from "../records/bot-trades"
-import type { TradeTally } from "../records/bot-trades"
+import type { BotTrade, TradeTally } from "../records/bot-trades"
 import type { LedgerTrade } from "../records/run-ledger"
 import type { Rule } from "../rule"
 import { parseRule } from "../rules/schema"
@@ -19,7 +19,7 @@ import {
   summarizeDays,
   tallyDays,
 } from "../sim/stats"
-import type { Micros } from "../units"
+import type { Micros, Qty } from "../units"
 import { bodyHash } from "./catalog"
 
 /** With fewer trades or days than this on either side, the averages say nothing yet. */
@@ -133,15 +133,14 @@ export function compareTogether(parts: readonly Compared[]): Together {
 }
 
 /**
- * The trade of a market in the shape of a tested one. It counts the contracts as a test does
- * (`openedQty`), and what a sale or the other side brought is in `pnl`. Which side was first is
- * not in a tally, so with purchases on both `entryPrice` is the average of them all.
+ * The trade of a market in the shape of a tested one. What a sale or the other side brought is in
+ * `pnl`. Which side was first is not in a tally, so with purchases on both `entryPrice` is the
+ * average of them all.
+ *
+ * @param qty The contracts that it counts.
  */
-const asTested = (tally: TradeTally): BacktestTrade[] => {
-  const trade = tradeOf(tally)
+const asTested = (trade: BotTrade, traded: Qty, qty: Qty): BacktestTrade[] => {
   const { ticker, ts, fees, pnl, result, side, price } = trade
-  const qty = openedQty(tally)
-  const traded = tally.yesQty + tally.noQty
   if (pnl === null || result === null || traded === 0) return []
   // Of a trade on both sides the one that won is shown, and YES where neither did.
   const shown: Side = side !== "both" ? side : result === "no" ? "no" : "yes"
@@ -165,30 +164,147 @@ const asTested = (tally: TradeTally): BacktestTrade[] => {
   ]
 }
 
-/** A bot's trades with a result, in the shape of tested ones, the first one first. */
-const settledTrades = (tallies: readonly TradeTally[]): BacktestTrade[] =>
+/** A bot's trades with a result, in the shape of tested ones, the first one first. `qtyOf` says how many contracts each counts. */
+const settledTrades = (
+  tallies: readonly TradeTally[],
+  qtyOf: (trade: BotTrade) => Qty
+): BacktestTrade[] =>
   mergeTallies(tallies)
-    .flatMap(asTested)
+    .flatMap((tally) => {
+      const trade = tradeOf(tally)
+      return asTested(trade, tally.yesQty + tally.noQty, qtyOf(trade))
+    })
     .sort((a, b) => a.entryTs - b.entryTs)
 
-/** The same numbers for a bot's trades as for a test. Trades without a result are left out. */
-export const liveStats = (tallies: readonly TradeTally[]): BacktestStats =>
-  summarize(settledTrades(tallies))
+/**
+ * The same with the contracts that a replay counts (`openedQty`). YES is set off against NO
+ * within an account and never between two: a bot that holds YES and another that holds NO
+ * have two contracts.
+ */
+function replayedTrades<T extends TradeTally>(
+  tallies: readonly T[],
+  accountOf: (tally: T) => string
+): BacktestTrade[] {
+  const accounts = new Map<string, T[]>()
+  for (const tally of tallies) {
+    const account = accountOf(tally)
+    const own = accounts.get(account)
+    if (own) own.push(tally)
+    else accounts.set(account, [tally])
+  }
+  const opened = new Map<string, Qty>()
+  for (const own of accounts.values())
+    for (const tally of mergeTallies(own)) {
+      const { ticker, yesQty, noQty } = tally
+      const qty = openedQty(yesQty, noQty, tradeOf(tally).qty)
+      opened.set(ticker, (opened.get(ticker) ?? 0) + qty)
+    }
+  return settledTrades(tallies, ({ ticker }) => opened.get(ticker) ?? 0)
+}
 
-/** The same numbers for the trades of a ledger that are over. What was sold early counts with the price of the sale. */
-export const ledgerStats = (trades: readonly LedgerTrade[]): BacktestStats =>
-  summarize(
-    trades
-      .flatMap((trade) =>
-        trade.pnl === null ? [] : [asTestedTrade(trade, trade.pnl)]
-      )
-      .sort((a, b) => a.entryTs - b.entryTs)
-  )
+const ONE_ACCOUNT = (): string => ""
 
-const asTestedTrade = (
-  { ticker, side, bought, sold, payout, closeTs, fees }: LedgerTrade,
-  pnl: Micros
-): BacktestTrade => ({
+/**
+ * The same numbers for a bot's trades as for a test. Trades without a result are left out.
+ *
+ * @param accountOf Whose trade it is. Left out, all are of one account.
+ */
+export const liveStats = <T extends TradeTally>(
+  tallies: readonly T[],
+  accountOf: (tally: T) => string = ONE_ACCOUNT
+): BacktestStats => summarize(replayedTrades(tallies, accountOf))
+
+/** The same trades day by day, by the New York day of their last fill: what `recentEdges` in `recent.ts` takes. */
+export const liveDays = <T extends TradeTally>(
+  tallies: readonly T[],
+  accountOf: (tally: T) => string = ONE_ACCOUNT
+): DayTally[] => tallyDays(replayedTrades(tallies, accountOf))
+
+/**
+ * Those days with every contract that was bought, as `tradeOf` counts them: for what the
+ * contracts cost (`returnsOf` in `../records/returns.ts`). To hold an average for one contract
+ * against a test, take `liveDays`.
+ */
+export const boughtDays = (tallies: readonly TradeTally[]): DayTally[] =>
+  tallyDays(settledTrades(tallies, ({ qty }) => qty))
+
+/**
+ * The trades of a ledger that are over in the shape of tested ones, the first one first. What was
+ * sold early counts with the price of the sale.
+ *
+ * A rule that gets out by buying the other side has two trades in a ledger, one for each side. A
+ * replay has one, with the contracts of `openedQty`, and so it is here. `entryPrice` is then the
+ * average of both sides, as it is for a tally.
+ *
+ * @param strategyOf Only trades of the same strategy are set off against each other.
+ */
+export function replayedLedger(
+  trades: readonly LedgerTrade[],
+  strategyOf: (trade: LedgerTrade) => string | null = ({ leg }) => leg
+): BacktestTrade[] {
+  const markets = new Map<string, Over[]>()
+  for (const trade of trades) {
+    if (trade.pnl === null) continue
+    const name = `${strategyOf(trade) ?? ""} ${trade.ticker}`
+    const one = { ...trade, pnl: trade.pnl }
+    const group = markets.get(name)
+    if (group) group.push(one)
+    else markets.set(name, [one])
+  }
+  return [...markets.values()]
+    .flatMap(asTestedTrades)
+    .sort((a, b) => a.entryTs - b.entryTs)
+}
+
+/** The same numbers for the trades of a ledger that are over. */
+export const ledgerStats = (
+  ...ledger: Parameters<typeof replayedLedger>
+): BacktestStats => summarize(replayedLedger(...ledger))
+
+/** A trade of a ledger that is over. */
+type Over = LedgerTrade & { pnl: Micros }
+
+/** What one strategy did on one market: one trade where a side was set off against the other, and else each as it is. */
+function asTestedTrades(group: readonly Over[]): BacktestTrade[] {
+  const sum = (of: (trade: Over) => number): number =>
+    group.reduce((total, trade) => total + of(trade), 0)
+  // Selling NO is buying YES, and the other way round.
+  const taken = (of: Side): Qty =>
+    sum(({ side, bought, sold }) =>
+      side === of ? bought.qty : (sold?.qty ?? 0)
+    )
+  const bought = sum((trade) => trade.bought.qty)
+  const qty = openedQty(taken("yes"), taken("no"), bought)
+  const [first] = group
+  // Nothing was set off. So it is too wherever all of them bought the same side.
+  if (!first || qty === bought) return group.map(asTestedTrade)
+  const [fees, pnl] = [sum((trade) => trade.fees), sum((trade) => trade.pnl)]
+  const entryPrice = sum((trade) => trade.bought.value) / bought
+  const ends = group.map(asTestedTrade)
+  return [
+    {
+      ticker: first.ticker,
+      side: first.result === "no" ? "no" : "yes",
+      entryTs: Math.min(...ends.map(({ entryTs }) => entryTs)),
+      entryPrice,
+      exitTs: Math.max(...ends.map(({ exitTs }) => exitTs)),
+      exitPrice: entryPrice + (pnl + fees) / qty,
+      exit: "result",
+      ...{ qty, fees, pnl, waited: false },
+    },
+  ]
+}
+
+const asTestedTrade = ({
+  ticker,
+  side,
+  bought,
+  sold,
+  payout,
+  closeTs,
+  fees,
+  pnl,
+}: Over): BacktestTrade => ({
   ticker,
   side,
   entryTs: bought.fromTs,
@@ -202,9 +318,20 @@ const asTestedTrade = (
   waited: false,
 })
 
-/** The same trades day by day, by the New York day of their last fill: what `recentEdges` in `recent.ts` takes. */
-export const liveDays = (tallies: readonly TradeTally[]): DayTally[] =>
-  tallyDays(settledTrades(tallies))
+/** A strategy of a run, and the account that traded it: `legRuns` in `run-legs.ts` names both. */
+export interface AccountRun {
+  id: string
+  rule: Rule
+  account: string
+}
+
+/** The account behind each tally of these runs. */
+export function accountsOf(
+  runs: readonly AccountRun[]
+): (tally: { runId: string }) => string {
+  const accounts = new Map(runs.map(({ id, account }) => [id, account]))
+  return ({ runId }) => accounts.get(runId) ?? runId
+}
 
 /** The fills of every rule that the runs traded, by its `bodyHash`. Runs whose rule cannot be read are left out. */
 export function talliesByStrategy<T extends TradeTally & { runId: string }>(
@@ -241,16 +368,18 @@ export interface LivePart {
 /**
  * What each rule that the runs traded did, by its `bodyHash`, for every part of its markets
  * by itself, so that the trades on one coin are held against the test on that coin. `partOf` names the part that a
- * ticker belongs to. A part without a fill is not in the answer.
+ * ticker belongs to. A part without a fill is not in the answer. The runs may be those of
+ * several bots: what two of them trade on one market is one trade, with the contracts of both.
  */
-export const liveByPart = (
-  runs: readonly { id: string; rule: Rule }[],
+export function liveByPart(
+  runs: readonly AccountRun[],
   tallies: readonly (TradeTally & { runId: string })[],
   partOf: (ticker: string) => string
-): Map<string, Map<string, LivePart>> =>
-  new Map(
+): Map<string, Map<string, LivePart>> {
+  const accountOf = accountsOf(runs)
+  return new Map(
     Array.from(talliesByStrategy(runs, tallies), ([hash, group]) => {
-      const parts = new Map<string, TradeTally[]>()
+      const parts = new Map<string, typeof group>()
       for (const tally of group) {
         const part = partOf(tally.ticker)
         const fills = parts.get(part)
@@ -263,12 +392,13 @@ export const liveByPart = (
           Array.from(parts, ([part, fills]): [string, LivePart] => [
             part,
             {
-              each: liveStats(fills),
+              each: liveStats(fills, accountOf),
               markets: mergeTallies(fills).length,
-              days: liveDays(fills),
+              days: liveDays(fills, accountOf),
             },
           ])
         ),
       ]
     })
   )
+}

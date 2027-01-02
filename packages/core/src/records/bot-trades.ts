@@ -173,14 +173,14 @@ export function tradeOf(tally: TradeTally): BotTrade {
  *
  * Sales of what an earlier run held are on no side that was opened here, so it is never more than
  * the purchases.
+ *
+ * Only what one account holds is set off. Ask for each account by itself, and add up.
+ *
+ * @param yesQty Every contract of YES that was bought, to open or to close, and `noQty` the same of NO.
+ * @param bought The purchases among them, of both sides together.
  */
-export const openedQty = (tally: TradeTally): Qty => {
-  const bought = purchasesOf(tally)
-  return Math.min(
-    Math.max(tally.yesQty, tally.noQty),
-    bought.yesQty + bought.noQty
-  )
-}
+export const openedQty = (yesQty: Qty, noQty: Qty, bought: Qty): Qty =>
+  Math.min(Math.max(yesQty, noQty), bought)
 
 /** Tallies of the same market as one, for a market that more than one run traded. */
 export function mergeTallies(tallies: readonly TradeTally[]): TradeTally[] {
