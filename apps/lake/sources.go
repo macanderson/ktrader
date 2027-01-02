@@ -344,7 +344,7 @@ func pastFeeds(stream string) []string {
 // Our own bots: their decisions, orders, fills and turns. Not in `open_tables` of door/door.sql, so held like the books.
 func botTables() []table {
 	// These hold settings and times, and nothing of a market. A run names the series that it trades.
-	const noMarket = "kind IN ('run', 'limits', 'stop', 'frame')"
+	const noMarket = "kind IN ('run', 'limits', 'stop', 'frame', 'lost')"
 	return []table{
 		{name: "bot_log", order: "ticker, recv_ns", series: byTicker,
 			named:  "if(" + noMarket + ", [], " + inBody + ")",

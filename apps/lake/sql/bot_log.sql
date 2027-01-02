@@ -4,7 +4,7 @@
 --   signal_log  `SignalLine` in packages/core/src/bot.ts: `run`, `limits`, `signal` (a decision to buy, with its
 --               order or why the limits refused it), `fill`, `order` (over), `quote` (the price minutes later), `stop`
 --   turn        a turn in which the bot sent no order. `status` says what became of it
---   study       notes for studies, by their own `kind`
+--   study       notes for studies, by their own `kind`: `StudyLine` in packages/core/src/records/study-log.ts
 --   frame       how long the bot's work took
 -- `seq`, `prev` and `hash` of a line of the signal log are in `body`, and `seq` is a column too.
 --
@@ -19,7 +19,8 @@
 WITH
     if(type = 'signal_log', JSONExtractRaw(msg, 'line'), msg) AS line_of,
     JSONExtractRaw(line_of, 'order') AS order_of,
-    JSONExtractRaw(line_of, 'quote') AS quote_of,
+    -- What the bot saw: in a note for studies of a turn it is called `input`.
+    JSONExtractRaw(line_of, if(type = 'study', 'input', 'quote')) AS quote_of,
     (object, name) -> if(JSONType(object, name) = 'String', JSONExtractString(object, name), NULL) AS text_in,
     (object, name) -> if(JSONType(object, name) IN ('Int64', 'UInt64'), JSONExtract(object, name, 'Nullable(Int64)'), NULL) AS int_in,
     (object, name) -> if(JSONType(object, name) IN ('Int64', 'UInt64', 'Double'), JSONExtract(object, name, 'Nullable(Float64)'), NULL) AS float_in,
@@ -44,7 +45,7 @@ SELECT
     text_in(line_of, 'leg') AS leg,
     coalesce(text_in(line_of, 'clientId'), text_in(order_of, 'clientId')) AS client_id,
     text_in(line_of, 'side') AS side,
-    text_in(order_of, 'book') AS book_side,
+    coalesce(text_in(line_of, 'book'), text_in(order_of, 'book')) AS book_side,
     price_of(coalesce(int_in(line_of, 'price'), int_in(order_of, 'price'))) AS price,
     qty_of(coalesce(int_in(line_of, 'qty'), int_in(line_of, 'filledQty'), int_in(order_of, 'qty'))) AS qty,
     CAST(toDecimal64OrNull(toString(int_in(line_of, 'fee')), 6) / 1000000 AS Nullable(Decimal(18, 6))) AS fee,
