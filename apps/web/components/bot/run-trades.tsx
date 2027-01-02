@@ -9,7 +9,7 @@ import * as React from "react"
 
 import { paidDollars } from "@/app/bot/small-money"
 import { momentWords } from "@/app/bot/words"
-import { endOf, sideWords } from "@/app/bots/trade-words"
+import { buySpot, endOf, sideWords } from "@/app/bots/trade-words"
 import { DataTable } from "@/components/data-table"
 import { Money } from "@/components/money"
 import { kindOf, tickerName } from "@/lib/records"
@@ -25,6 +25,36 @@ const Small = ({ children }: { children: React.ReactNode }) => (
   </span>
 )
 
+/** Where the coin stood when the bot bought, and how far that was from the strike. */
+function Spot({ trade }: { trade: LedgerTrade }) {
+  const at = buySpot(trade)
+  if (at === null)
+    return (
+      <span className="text-muted-foreground">
+        <span aria-hidden="true">–</span>
+        <span className="sr-only">Not known</span>
+      </span>
+    )
+  return (
+    <>
+      <span className="block whitespace-nowrap">{at.spot}</span>
+      {at.gap !== null && <Small>{at.gap}</Small>}
+    </>
+  )
+}
+
+/** The same on one line, for a phone, where it has no column. */
+function SpotLine({ trade }: { trade: LedgerTrade }) {
+  const at = buySpot(trade)
+  if (at === null) return null
+  return (
+    <span className="block">
+      Coin at the buy {at.spot}
+      {at.gap !== null && <Small>{at.gap}</Small>}
+    </span>
+  )
+}
+
 function End({ trade, now }: { trade: LedgerTrade; now: number }) {
   const { sale, rest, ts } = endOf(trade, now)
   return (
@@ -36,7 +66,7 @@ function End({ trade, now }: { trade: LedgerTrade; now: number }) {
   )
 }
 
-/** Every trade of a run: what was bought, what was sold or that it was held to the close, the edge when it was bought, and what it made. */
+/** Every trade of a run: what was bought and where the coin stood then, what was sold or that it was held to the close, the edge when it was bought, and what it made. */
 export function RunTrades({
   trades,
   now,
@@ -56,7 +86,7 @@ export function RunTrades({
         !knowsEdges &&
         "The signal log did not answer, so the edges are missing. Load the page again in a moment."
       }
-      explain="One trade is everything that a strategy bought on one side of a market. The edge is what the bot's odds said it was worth when it bought, minus the price and the fee."
+      explain="One trade is everything that a strategy bought on one side of a market. The edge is what the bot's odds said it was worth when it bought, minus the price and the fee. The coin at the buy is the price that the bot saw then, with how far it was above or below the strike."
     >
       {trades.length === 0 ? (
         <EmptyState
@@ -84,6 +114,7 @@ export function RunTrades({
                       <span className="block">
                         Bought {sideWords(trade.bought)}
                       </span>
+                      <SpotLine trade={trade} />
                       <End trade={trade} now={now} />
                     </span>
                   </span>
@@ -100,6 +131,11 @@ export function RunTrades({
                     <Small>{momentWords(bought.fromTs)}</Small>
                   </>
                 ),
+              },
+              {
+                head: "Coin at the buy",
+                wideOnly: true,
+                cell: (trade) => <Spot trade={trade} />,
               },
               {
                 head: "Sold",

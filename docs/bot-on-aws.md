@@ -43,7 +43,7 @@ Public prices for us-east-2. Check them on the day you start.
 | -------------------- | ------------------------------------------------ |
 | Server, `c8g.xlarge` | About $116                                       |
 | Public IPv4 address  | About $3.65                                      |
-| Disk, 20 GB `gp3`    | About $1.60                                      |
+| Disk, 20 GB `gp3`    | About $1.60. The recorder's server has 230 GB    |
 | The alarm            | At most about $0.83, less within AWS's free tier |
 
 The alarm is one custom metric ($0.30), one alarm ($0.10) and about 43,000

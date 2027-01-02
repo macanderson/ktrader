@@ -18,7 +18,7 @@ import type { Answer } from "../http"
 import { logCall, logError, logRefusal } from "../log"
 
 import { mayUse } from "./access"
-import { carry } from "./carry"
+import { carry, UNKNOWN } from "./carry"
 import {
   type Change,
   type ChangeContext,
@@ -147,7 +147,7 @@ async function answerTo(
   if (!one || state !== "done")
     return no(
       409,
-      "not_done",
+      outcome === UNKNOWN ? "outcome_unknown" : "not_done",
       outcome ??
         "This change was written down and then not made. Ask for it again."
     )

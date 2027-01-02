@@ -115,6 +115,20 @@ export function JournalIcon(props: React.SVGProps<SVGSVGElement>) {
   )
 }
 
+/** A statement: a sheet with three bars of a chart on it. */
+export function ReportsIcon(props: React.SVGProps<SVGSVGElement>) {
+  return (
+    <Frame {...props}>
+      <path d="M5 3h14v18H5zM8.500 7H13" />
+      <path
+        fill="currentColor"
+        stroke="none"
+        d="M8 14h2v4H8zM11 11h2v7h-2zM14 13h2v5h-2z"
+      />
+    </Frame>
+  )
+}
+
 export function LabIcon(props: React.SVGProps<SVGSVGElement>) {
   return (
     <Frame {...props}>

@@ -452,6 +452,19 @@ const CHANGES: Partial<Record<CapabilityName, [object, RegExp | null]>> = {
   coding_start: [{ title: "Fix it", task: "Fix it." }, /no server/],
   coding_send: [{ id: "abcd1234", text: "Go on." }, /no server/],
   coding_stop: [{ id: "abcd1234" }, /no server/],
+  // `issues.test.ts` has a server for them.
+  issue_create: [
+    { repository: "macanderson/ktrader-data", title: "A test", body: "" },
+    /no way to GitHub/,
+  ],
+  issue_update: [
+    { repository: "macanderson/ktrader-data", number: 1, state: "closed" },
+    /no way to GitHub/,
+  ],
+  issue_comment: [
+    { repository: "macanderson/ktrader-data", number: 1, body: "Done." },
+    /no way to GitHub/,
+  ],
 }
 
 describe("every capability", () => {
@@ -482,6 +495,7 @@ describe("every capability", () => {
     bot_history: { bot: "paper" },
     bot_activity: { bot: "paper" },
     bot_report: { bot: "paper" },
+    bot_positions: { bot: "paper" },
     bot_delays: { bot: "paper" },
     bot_capture: { bot: "paper" },
     bot_review: { bot: "paper" },
@@ -500,6 +514,8 @@ describe("every capability", () => {
     arxiv_search: { search: "all:odds" },
     web_search: { search: "bitcoin price data" },
     web_read: { url: "https://example.com/", question: "What is it?" },
+    issues_list: { repository: "macanderson/ktrader" },
+    issue_read: { repository: "macanderson/ktrader", number: 1 },
   }
   it.each(NAMES.filter((name) => !isChange(name)))(
     "%s answers, or says why it cannot",

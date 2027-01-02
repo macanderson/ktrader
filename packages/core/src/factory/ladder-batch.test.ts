@@ -7,8 +7,11 @@ import { ThinDays, plantsFor, readBatch } from "./batch"
 import { ruleProgram } from "./rule-program"
 import { PROGRAM_BATCH } from "./settings"
 
-/** Only for a test that hangs: the longest here takes 36 s on one of CI's machines and 68 s on another. */
-const HANGS_MS = 300_000
+/**
+ * How long a test here may take. The first one is about 45 seconds of sums alone, and it
+ * ran out of 60 on a CI machine that ran the other files beside it (2 January 2027).
+ */
+const SLOW = 180_000
 const DAY = 86_400_000
 const DAYS = 28
 const FIRST = Date.UTC(2026, 0, 1)
@@ -60,7 +63,7 @@ it(
       },
     })
   },
-  HANGS_MS
+  SLOW
 )
 
 it("refuses one ladder a day before anybody has run: four weeks of it hold 28 results", () => {
@@ -93,5 +96,5 @@ it(
       Math.floor(ladder / 2) * 8 * HOUR + (ladder % 2) * 300_000
     expect(firstPlantAt(DAY, pairs)).toBe(3_240)
   },
-  HANGS_MS
+  SLOW
 )

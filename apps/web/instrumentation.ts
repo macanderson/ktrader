@@ -6,11 +6,27 @@
 import type { Instrumentation } from "next"
 
 import { backendAddress } from "./lib/backend/address"
+import { VERCEL_SIGNS } from "./lib/owner/lock"
 import { logError, pathOf, requestIdOf } from "./server/log"
 
-/** Next.js calls this when the server starts. A wrong `BACKEND_URL` stops it there, with what to do. */
-export function register(): void {
-  backendAddress()
+/**
+ * Next.js calls this when the server starts. A wrong `BACKEND_URL` stops it there, with what to do.
+ * A server that holds the data also looks for answers of the agent that broke off.
+ */
+export async function register(): Promise<void> {
+  const isFrontend = backendAddress() !== null
+  // The build for another runtime leaves out what is behind this condition.
+  // eslint-disable-next-line turbo/no-undeclared-env-vars -- Next.js fills it in, nobody sets it.
+  if (process.env.NEXT_RUNTIME === "nodejs") {
+    const isOnVercel = VERCEL_SIGNS.some((name) =>
+      Boolean(process.env[name]?.trim())
+    )
+    if (isFrontend || isOnVercel) return
+    const { startSweeping } = await import("./server/agent/deployed")
+    const { getViewer } = await import("@ktrader/db")
+    // With tenants: every owner with an answer that runs, each with a viewer of its own.
+    startSweeping(getViewer)
+  }
 }
 
 /** A page's reader sees this number in place of the error. */

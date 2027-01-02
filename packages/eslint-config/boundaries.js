@@ -194,6 +194,12 @@ export const EXCEPTIONS = [
     imports: ["../../e2e/journal-lab-samples"],
     lane: "2C",
   },
+  {
+    workspace: "web",
+    file: "app/reports/tools.ts",
+    imports: ["../../e2e/reports-samples"],
+    lane: "2C",
+  },
   // The gallery and the practice mode run on the samples of the engine's tests.
   {
     workspace: "web",
