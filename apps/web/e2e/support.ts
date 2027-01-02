@@ -212,7 +212,13 @@ export async function accessibilityProblems(page: Page): Promise<string[]> {
     )
     return sheet
   })
-  const { violations } = await new AxeBuilder({ page }).analyze()
+  let { violations } = await new AxeBuilder({ page }).analyze()
+  // A page that is read again in between, as after a change that was refused, can lose its
+  // title for a moment too. One that does not get it back fails here.
+  if (violations.some(({ id }) => id === "document-title")) {
+    await expect(page).toHaveTitle(/\S/)
+    ;({ violations } = await new AxeBuilder({ page }).analyze())
+  }
   await still.evaluate((sheet) => {
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
       (each) => each !== sheet
