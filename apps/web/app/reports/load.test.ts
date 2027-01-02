@@ -102,6 +102,19 @@ describe("the statement as the page and the agent read it", () => {
     expect(real.statement.trades.some(({ bot }) => bot === "paper")).toBe(false)
   })
 
+  it("never puts a bot with the other kind of money into it", async () => {
+    for (const [money, bot] of [
+      ["paper", "real"],
+      ["real", "paper"],
+    ] as const) {
+      const answer = await readStatement(tools(), {
+        ...{ ...DEFAULT, money, bots: [bot], balances: true },
+      })
+      expect(answer.state).toBe("wrong_bots")
+      expect(Object.keys(answer)).not.toContain("statement")
+    }
+  })
+
   it("says that the key is missing, and asks again the next time", async () => {
     let asked = 0
     const none = tools({

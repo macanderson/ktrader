@@ -6,7 +6,7 @@
  * Each tenant is read by itself: an account that does not answer stops no other, and the run
  * then says how many were not read, never whose.
  */
-import type { Db, Viewer } from "@ktrader/db"
+import { type Db, tenantStorage, type Viewer } from "@ktrader/db"
 import { keepHistory, readKeptHistory } from "@ktrader/db/statement-kept"
 import { listBookedFills } from "@ktrader/db/statement-rows"
 import type { ReadOnlyRest } from "@ktrader/kalshi/account-record"
@@ -70,9 +70,14 @@ export async function runStatements(
         continue
       }
       if ("problem" in account) throw new Error(account.problem)
+      // The job's own handle sees no row of a member: row-level security keeps them to the tenant.
+      const own = tenantStorage(viewer, {
+        store,
+        openDb: () => Promise.resolve(db),
+      })
       const [kept, booked] = await Promise.all([
-        readKeptHistory(store, viewer),
-        listBookedFills(db, viewer, "live"),
+        readKeptHistory(own.store, viewer),
+        listBookedFills((await own.openDb()) ?? db, viewer, "live"),
       ])
       const orders = new Set(booked.fills.map(({ orderId }) => orderId))
       const { fresh, unread } = await readHistory({
@@ -83,7 +88,7 @@ export async function runStatements(
         now: clock.now(),
         ...(signal && { signal }),
       })
-      await keepHistory(store, viewer, fresh)
+      await keepHistory(own.store, viewer, fresh)
       for (const { list, problem: why } of unread)
         problems.add(`${list}: ${why}.`)
       did.read += 1

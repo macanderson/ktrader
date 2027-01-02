@@ -1,13 +1,23 @@
 import type { Viewer } from "@ktrader/db"
+import { createAccount } from "@ktrader/db/accounts"
 import { memoryStore } from "@ktrader/db/blob"
 import type { Db } from "@ktrader/db/client"
-import { ensureSchema } from "@ktrader/db/client"
 import { readKeptHistory } from "@ktrader/db/statement-kept"
-import { addTenant } from "@ktrader/db/testing/accounts"
+import { saveBotHistory } from "@ktrader/db/personal"
+import { withOperator } from "@ktrader/db/tenancy"
+import { tenantDb } from "@ktrader/db/tenant-db"
+import { OPERATOR } from "@ktrader/db/testing/accounts"
 import {
+  deployAndSignIn,
   openTestDatabase,
+  signInAsOwner,
   type TestDatabase,
 } from "@ktrader/db/testing/database"
+import {
+  fill as sampleFill,
+  order as sampleOrder,
+  run as sampleRun,
+} from "@ktrader/db/testing/samples"
 import type { ReadOnlyRest } from "@ktrader/kalshi/account-record"
 import type { Row } from "@ktrader/kalshi/wire"
 import { systemClock } from "@ktrader/live/clock"
@@ -67,8 +77,16 @@ describe("the statements job", () => {
   beforeAll(async () => {
     test = await openTestDatabase()
     db = test.db
-    await ensureSchema(db)
-    await addTenant(db, ANNA)
+    // As in production: row-level security holds for this login.
+    await signInAsOwner(test)
+    await deployAndSignIn(test, "ktrader_runtime, made after accounts")
+    await withOperator(
+      OPERATOR,
+      "test",
+      (scope) =>
+        createAccount(scope, { id: "anna", name: "Anna", ownerId: "anna" }, 1),
+      db
+    )
   })
   afterAll(() => test.close())
   beforeEach(() => void logged.mockReset().mockReturnValue(undefined))
@@ -92,6 +110,41 @@ describe("the statements job", () => {
       expect(fills.map(({ id }) => id)).toEqual([`fill-${viewer.userId}`])
       expect(readTs).toBeGreaterThan(0)
     }
+  })
+
+  it("knows the orders that ktrader booked for a member, not only the owner's", async () => {
+    const order = sampleOrder({
+      ...{ clientId: "anna-1", orderId: "order-anna", status: "filled" },
+      ...{ ticker: "KXETH15M-A", qty: 1_000, filledQty: 1_000 },
+    })
+    await saveBotHistory(tenantDb(db, ANNA), ANNA, {
+      run: sampleRun({ id: "anna-run", mode: "live" }),
+      orders: [order],
+      fills: [
+        sampleFill({
+          ...{ id: "fill-anna", orderId: "order-anna", clientId: "anna-1" },
+          ...{ ticker: "KXETH15M-A", qty: 1_000 },
+        }),
+      ],
+    })
+    // Kalshi gives the fill without the name of its order.
+    const nameless = (whose: string): ReadOnlyRest => {
+      const account = accountOf(whose)
+      return {
+        ...account,
+        list: async (path, ...rest) =>
+          (await account.list(path, ...rest)).map((row) => ({
+            ...row,
+            client_order_id: "",
+          })),
+      }
+    }
+    const all = tools({
+      accountOf: ({ userId }) => Promise.resolve({ rest: nameless(userId) }),
+    })
+    await runStatements(all)
+    const { fills } = await readKeptHistory(all.store, ANNA)
+    expect(fills).toMatchObject([{ id: "fill-anna", by: "bot" }])
   })
 
   it("goes on with the next tenant when one cannot be read, and says so without a name", async () => {

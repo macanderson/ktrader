@@ -1,6 +1,6 @@
 import { refuse, route } from "../../../../../server/http"
 import { storageOf } from "../../../../../server/storage"
-import { askedStatement } from "../../../../reports/api"
+import { askedStatement, statusOfNone } from "../../../../reports/api"
 import { cashCsv, tradesCsv } from "../../../../reports/csv"
 import { readStatement } from "../../../../reports/load"
 import { fileName } from "../../../../reports/pdf"
@@ -24,7 +24,10 @@ export const GET = route(
       ask
     )
     if (answer.state !== "ready")
-      return refuse(503, { reason: answer.state, error: answer.problem })
+      return refuse(statusOfNone(answer.state), {
+        reason: answer.state,
+        error: answer.problem,
+      })
     const text = list === "cash" ? cashCsv(answer) : tradesCsv(answer)
     if (text === null)
       return refuse(400, {

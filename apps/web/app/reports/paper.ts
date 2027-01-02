@@ -43,10 +43,12 @@ export async function readPaperAccounts(
 ): Promise<PaperAccount[]> {
   return Promise.all(
     bots.map(async (bot) => {
-      const status = await readBotStatus(
+      const found = await readBotStatus(
         store,
         ownerOfBot(viewer, { id: bot, side: "paper" })
       )
+      // What another bot names is no play money, such as the cash at Kalshi.
+      const status = found?.mode === "paper" ? found : null
       return {
         bot,
         began: status?.money?.bankroll || null,

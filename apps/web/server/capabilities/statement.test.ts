@@ -106,6 +106,74 @@ describe("the statement for an agent", () => {
     ).toMatchObject({ ok: false })
   })
 
+  it("lists nothing of a sealed market for an agent, and the library keeps it for a person", async () => {
+    const SEALED = "KXBTC15M-26DEC101400-00"
+    const entryTs = Date.UTC(2026, 11, 10, 18, 50)
+    const bought = [SEALED, "TEST-OPEN"]
+    await test.db.insert(outcomes).values(
+      bought.map((ticker) => ({
+        ...outcome({ ticker, closeTs: entryTs + 600_000, result: "yes" }),
+        recordedTs: NOW,
+      }))
+    )
+    await saveBotHistory(test.db, OWNER, {
+      run: run({ id: "p5678efgh", startedTs: entryTs - 60_000 }),
+      orders: bought.map((ticker, at) =>
+        order({
+          ...{ clientId: `p5678efgh-${at}`, ticker, status: "filled" },
+          ...{ qty: 1_000, filledQty: 1_000, price: 4_000, createdTs: entryTs },
+        })
+      ),
+      fills: bought.map((ticker, at) =>
+        fill({
+          ...{ id: `sealed-${at}`, orderId: `exchange-s${at}`, ticker },
+          ...{ clientId: `p5678efgh-${at}`, price: 4_000, qty: 1_000 },
+          ts: entryTs + at,
+        })
+      ),
+    })
+    const day = { from: "2026-12-10", to: "2026-12-10" }
+    const asked = { money: "paper", ...day, balances: true }
+    const said = await ask("account_statement", asked)
+    for (const mark of [SEALED, "sealed-0", "exchange-s0"])
+      expect(JSON.stringify(said)).not.toContain(mark)
+    expect(said.sealed).toContain("kept unseen for agents")
+    expect(said.newestTrades).toMatchObject([{ ticker: "TEST-OPEN" }])
+    // A balance after a line that is there would tell what the line before it was.
+    expect(JSON.stringify(said.newestCashLines)).not.toMatch(
+      /alanceAfter[^:]*":[^n]/
+    )
+
+    await ask("statement_save", asked)
+    const id = cards[0]?.id ?? ""
+    const kept = await readArtifact(
+      { id },
+      { store: tools.store, viewer: OWNER }
+    )
+    if (!kept.ok) throw new Error(kept.refusal.error)
+    const rowsOf = (blocks: readonly unknown[]) =>
+      blocks.flatMap((block) => {
+        const { type, columns, rows } = block as {
+          type: string
+          columns?: { label: string }[]
+          rows?: string[][]
+        }
+        const labels = columns?.map(({ label }) => label) ?? []
+        return type === "table" && labels.includes("Market")
+          ? [{ labels, rows: rows ?? [] }]
+          : []
+      })
+    const whole = rowsOf(kept.value.artifact.blocks)
+    const open = rowsOf(
+      (await ask("artifact_read", { id })).blocks as unknown[]
+    )
+    // Trades and confirmations: two markets for a person, one for an agent.
+    expect(whole.map(({ rows }) => rows.length)).toContain(2)
+    expect(open).toHaveLength(whole.length)
+    for (const [at, table] of open.entries())
+      expect(table.rows.length).toBe((whole[at]?.rows.length ?? 0) - 1)
+  })
+
   it("takes a line that Kalshi does not list, once, and takes it back", async () => {
     const entries = [
       { day: "2026-12-20", kind: "interest", amount: "1.25", note: "Monthly" },

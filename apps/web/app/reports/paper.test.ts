@@ -1,8 +1,13 @@
 import { statementOf } from "@ktrader/core/records/statement"
+import { memoryStore } from "@ktrader/db/blob"
+import { writeBotStatus } from "@ktrader/db/bot"
+import { ownerOfBot } from "@ktrader/db/bot-owner"
 import type { BookedFills } from "@ktrader/db/statement-rows"
 import { describe, expect, it } from "vitest"
 
-import { type PaperAccount, paperLedger } from "./paper"
+import { sampleBot } from "../kit/samples"
+
+import { type PaperAccount, paperLedger, readPaperAccounts } from "./paper"
 
 const DOLLAR = 1_000_000
 const DAY = 86_400_000
@@ -86,5 +91,24 @@ describe("the ledger of a bot on paper", () => {
     // 100 at first, 5.90 won, back to 100, and 4.10 paid for what is open.
     expect(cash.closing).toBe(95_900_000)
     expect(cash.unexplained ?? 0).toBe(0)
+  })
+})
+
+describe("the play money of a bot", () => {
+  it("is never the cash that a bot with real money names", async () => {
+    const store = memoryStore()
+    const viewer = { userId: "owner", role: "owner" } as const
+    const own = ownerOfBot(viewer, { id: "one", side: "paper" })
+    for (const [mode, cash] of [
+      ["paper", 90 * DOLLAR],
+      ["live", null],
+    ] as const) {
+      await writeBotStatus(store, own, {
+        ...sampleBot,
+        ...{ mode, cash: 90 * DOLLAR },
+      })
+      const [read] = await readPaperAccounts(store, viewer, ["one"])
+      expect(read).toMatchObject({ bot: "one", cash })
+    }
   })
 })

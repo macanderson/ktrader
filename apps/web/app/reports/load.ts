@@ -280,13 +280,18 @@ export async function readStatement(
   const today = newYorkDay(now)
   // On paper nothing is added up that nobody asked for: many bots make the same trade.
   const asked = bots ?? (money === "paper" ? [MAIN_PAPER_BOT] : null)
+  const list = await listedBots(tools).catch(() => OLD_BOTS)
+  const strange = list.filter(
+    ({ id, side }) => side !== money && asked?.includes(id)
+  )
+  if (strange.length > 0)
+    return {
+      state: "wrong_bots",
+      problem: `${strange.map(({ name }) => name).join(", ")} trades with ${money === "paper" ? "real money" : "play money"}. Real money and paper are never in one statement.`,
+    }
   let read: Read
-  let list: BotList
   try {
-    ;[read, list] = await Promise.all([
-      readLedgerOf(tools, money, asked ?? []),
-      listedBots(tools).catch(() => OLD_BOTS),
-    ])
+    read = await readLedgerOf(tools, money, asked ?? [])
   } catch (error) {
     logError(`reading the ledger of ${money} money`, error)
     return { state: "unreachable", problem: UNREACHABLE[money] }

@@ -14,6 +14,7 @@ import {
   isChange,
   type ReaderName,
 } from "@ktrader/capabilities/registry"
+import { isSealedTicker, sealedNote } from "@ktrader/live/jobs/seal"
 import { originWords } from "@ktrader/reports/words"
 
 import {
@@ -106,8 +107,32 @@ const makerOf = (context: ChangeContext): Maker => ({
   conversation: context.conversation ?? null,
 })
 
+/**
+ * A table without its rows on sealed markets. A statement is made for the owner, with every line of
+ * the account in it, and an agent can read it here.
+ */
+function unsealed(
+  { rowsOf, ...block }: Extract<ArtifactBlock, { type: "table" }>,
+  now: number
+) {
+  const isShut = rowsOf?.markets.map(
+    (ticker) => ticker !== null && isSealedTicker(ticker, now, "agent")
+  )
+  if (!rowsOf || !isShut?.includes(true)) return block
+  const isShown = (at: number): boolean => at !== rowsOf.countsOn
+  return {
+    ...block,
+    columns: block.columns.filter((_, at) => isShown(at)),
+    rows: block.rows
+      .filter((_, row) => !isShut[row])
+      .map((row) => row.filter((_, at) => isShown(at))),
+    ...sealedNote(),
+  }
+}
+
 /** A block for a model: a chart as its summary, the rest as the page shows it. */
-const plainBlock = (block: ArtifactBlock) => {
+const plainBlock = (whole: ArtifactBlock, now: number) => {
+  const block = whole.type === "table" ? unsealed(whole, now) : whole
   if (block.type === "chart")
     return { id: block.id, type: block.type, chart: chartSummary(block.chart) }
   if (block.type === "figures" || block.type === "table") {
@@ -145,7 +170,7 @@ export const artifactReaders: Pick<Readers, ArtifactReader> = {
         made: at(one.madeTs),
       })),
       conversation: entry.conversation,
-      blocks: blocks.map(plainBlock),
+      blocks: blocks.map((block) => plainBlock(block, context.tools.now())),
     })
   },
 }

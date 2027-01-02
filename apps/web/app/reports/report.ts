@@ -54,6 +54,9 @@ type Column<T> = readonly [
   text: (row: T) => string,
 ]
 
+/** The column that counts on from line to line. */
+const BALANCE = "Balance"
+
 /** A block before it has its number. */
 type Block = ArtifactBlock extends infer B
   ? B extends unknown
@@ -65,6 +68,8 @@ const heading = (text: string, level: 1 | 2 = 1): Block => ({
   ...{ type: "heading", text, level },
 })
 const text = (said: string): Block => ({ type: "text", text: said })
+
+const tickerOf = ({ ticker }: { ticker: string }): string => ticker
 
 /** A chart has one point for the end of each day: a line has no pixels for more. */
 const endOf = (day: string): number => noonOf(day) + 6 * 3_600_000
@@ -123,9 +128,13 @@ export function statementReport(
   const table = <T>(
     rows: readonly T[],
     empty: string,
-    columns: readonly Column<T>[]
-  ): Block =>
-    rows.length === 0
+    columns: readonly Column<T>[],
+    /** For rows that are each about one market. */
+    marketOf?: (row: T) => string | null
+  ): Block => {
+    const countsOn = columns.findIndex(([label]) => label === BALANCE)
+    const shown = rows.slice(Math.max(0, rows.length - most))
+    return rows.length === 0
       ? text(empty)
       : {
           ...{ type: "table", title: null, origin },
@@ -133,10 +142,15 @@ export function statementReport(
           columns: columns.map(([label, kind]) => ({
             ...{ label, isNumber: kind === "number" },
           })),
-          rows: rows
-            .slice(Math.max(0, rows.length - most))
-            .map((row) => columns.map(([, , say]) => say(row))),
+          rows: shown.map((row) => columns.map(([, , say]) => say(row))),
+          ...(marketOf && {
+            rowsOf: {
+              markets: shown.map(marketOf),
+              ...(countsOn !== -1 && { countsOn }),
+            },
+          }),
         }
+  }
   const numbers = (rows: readonly NumberRow[], what: string): Block =>
     table(rows, "", [
       [what, "words", ([name]) => name],
@@ -322,18 +336,23 @@ export function statementReport(
     ...groups.flatMap(ofGroup),
 
     heading("Open at the end of the period"),
-    table(statement.open, "Nothing was open.", [
-      ["Bought", "words", ({ entryTs }) => momentOf(entryTs)],
-      ["Market", "words", ({ ticker }) => tickerName(ticker)],
-      ["Side", "words", ({ ticker, side }) => sideOn(ticker, side)],
-      ["Contracts", "number", ({ qty }) => contracts(qty)],
-      ["Cost", "number", (one) => dollars(one.cost)],
+    table(
+      statement.open,
+      "Nothing was open.",
       [
-        "Worth then",
-        "number",
-        ({ value }) => (value === null ? "Not known" : dollars(value)),
+        ["Bought", "words", ({ entryTs }) => momentOf(entryTs)],
+        ["Market", "words", ({ ticker }) => tickerName(ticker)],
+        ["Side", "words", ({ ticker, side }) => sideOn(ticker, side)],
+        ["Contracts", "number", ({ qty }) => contracts(qty)],
+        ["Cost", "number", (one) => dollars(one.cost)],
+        [
+          "Worth then",
+          "number",
+          ({ value }) => (value === null ? "Not known" : dollars(value)),
+        ],
       ],
-    ]),
+      tickerOf
+    ),
 
     ...(ledger
       ? [
@@ -356,71 +375,86 @@ export function statementReport(
     text(
       "One line for each market, with all orders there together. A trade belongs to the day of its last fill, and its profit is after fees. The file for a spreadsheet has the order ids in full."
     ),
-    table(statement.trades, "No trade in this period.", [
+    table(
+      statement.trades,
+      "No trade in this period.",
       [
-        "Bought, ended",
-        "words",
-        ({ entryTs, exitTs }) =>
-          exitTs === null
-            ? `${momentOf(entryTs)}, still open`
-            : `${momentOf(entryTs)} to ${fullDate(entryTs) === fullDate(exitTs) ? timeOfDay(exitTs) : momentOf(exitTs)}`,
+        [
+          "Bought, ended",
+          "words",
+          ({ entryTs, exitTs }) =>
+            exitTs === null
+              ? `${momentOf(entryTs)}, still open`
+              : `${momentOf(entryTs)} to ${fullDate(entryTs) === fullDate(exitTs) ? timeOfDay(exitTs) : momentOf(exitTs)}`,
+        ],
+        ["Market", "words", ({ ticker }) => tickerName(ticker)],
+        ["Side", "words", sideWords],
+        ["Contracts", "number", (one) => contracts(one.qty)],
+        ["In", "number", (one) => cents(one.price, 1)],
+        [
+          "Out",
+          "number",
+          ({ exitPrice }) => (exitPrice === null ? "" : cents(exitPrice, 1)),
+        ],
+        ["Cost", "number", (one) => dollars(one.paid)],
+        [
+          "Came back",
+          "number",
+          ({ proceeds }) => (proceeds === null ? "" : dollars(proceeds)),
+        ],
+        ["Fees", "number", (one) => dollars(one.fees)],
+        [
+          "Profit",
+          "number",
+          ({ pnl }) => (pnl === null ? "" : signedDollars(pnl)),
+        ],
+        ["Result", "words", outcomeWord],
+        ["Made by", "words", (trade) => makerWords(trade, ready.bots)],
       ],
-      ["Market", "words", ({ ticker }) => tickerName(ticker)],
-      ["Side", "words", sideWords],
-      ["Contracts", "number", (one) => contracts(one.qty)],
-      ["In", "number", (one) => cents(one.price, 1)],
-      [
-        "Out",
-        "number",
-        ({ exitPrice }) => (exitPrice === null ? "" : cents(exitPrice, 1)),
-      ],
-      ["Cost", "number", (one) => dollars(one.paid)],
-      [
-        "Came back",
-        "number",
-        ({ proceeds }) => (proceeds === null ? "" : dollars(proceeds)),
-      ],
-      ["Fees", "number", (one) => dollars(one.fees)],
-      [
-        "Profit",
-        "number",
-        ({ pnl }) => (pnl === null ? "" : signedDollars(pnl)),
-      ],
-      ["Result", "words", outcomeWord],
-      ["Made by", "words", (trade) => makerWords(trade, ready.bots)],
-    ]),
+      tickerOf
+    ),
 
     heading("Trade confirmations"),
     text(
       `One line for each fill, as ${isPaper ? "ktrader booked" : "Kalshi reports"} it. The amount is what the fill did to the cash, with the fee taken off.`
     ),
-    table(statement.confirms, "No fill in this period.", [
-      ["Time", "words", ({ ts }) => momentOf(ts)],
-      ["Market", "words", ({ ticker }) => tickerName(ticker)],
-      ["Trade", "words", confirmWords],
-      ["Price", "number", (one) => cents(one.price, 1)],
-      ["Fee", "number", (one) => dollars(one.fee)],
-      ["Amount", "number", (one) => signedDollars(one.cash)],
-      ["How", "words", ({ maker }) => (maker ? "Maker" : "Taker")],
-      ["Order", "words", ({ orderId }) => orderId.slice(0, 8)],
-    ]),
+    table(
+      statement.confirms,
+      "No fill in this period.",
+      [
+        ["Time", "words", ({ ts }) => momentOf(ts)],
+        ["Market", "words", ({ ticker }) => tickerName(ticker)],
+        ["Trade", "words", confirmWords],
+        ["Price", "number", (one) => cents(one.price, 1)],
+        ["Fee", "number", (one) => dollars(one.fee)],
+        ["Amount", "number", (one) => signedDollars(one.cash)],
+        ["How", "words", ({ maker }) => (maker ? "Maker" : "Taker")],
+        ["Order", "words", ({ orderId }) => orderId.slice(0, 8)],
+      ],
+      tickerOf
+    ),
 
     ...(ledger
       ? [
           heading("Cash activity"),
           text("Every line that moved cash, with the balance after it."),
-          table(ledger, "No line in this period.", [
-            ["Time", "words", ({ ts }) => momentOf(ts)],
-            ["Entry", "words", (line) => lineWords(line)[0]],
-            ["About", "words", (line) => lineWords(line)[1]],
-            ["Fee", "number", (line) => dollars(line.fee)],
-            ["Amount", "number", (line) => signedDollars(line.cash)],
+          table(
+            ledger,
+            "No line in this period.",
             [
-              "Balance",
-              "number",
-              ({ balance }) => (balance === null ? "" : dollars(balance)),
+              ["Time", "words", ({ ts }) => momentOf(ts)],
+              ["Entry", "words", (line) => lineWords(line)[0]],
+              ["About", "words", (line) => lineWords(line)[1]],
+              ["Fee", "number", (line) => dollars(line.fee)],
+              ["Amount", "number", (line) => signedDollars(line.cash)],
+              [
+                BALANCE,
+                "number",
+                ({ balance }) => (balance === null ? "" : dollars(balance)),
+              ],
             ],
-          ]),
+            (line) => (isTransfer(line) ? null : line.ticker)
+          ),
         ]
       : []),
 

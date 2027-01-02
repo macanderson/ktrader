@@ -12,11 +12,16 @@ import type {
   OpenPosition,
   StatementTrade,
 } from "@ktrader/core/records/statement-trades"
+import { isSealedTicker, SEALED_WORDS } from "@ktrader/live/jobs/seal"
 
-import type { ReadyStatement, StatementAsk } from "../../app/reports/api"
+import {
+  type ReadyStatement,
+  type StatementAsk,
+  statusOfNone,
+} from "../../app/reports/api"
 import { readStatement } from "../../app/reports/load"
 import { statementTools } from "../../app/reports/tools"
-import { accountWords, periodWords } from "../../app/reports/words"
+import { accountWords, isTransfer, periodWords } from "../../app/reports/words"
 import type { Answer } from "../http"
 import { addEntries, keepStatement, removeEntry } from "../statements"
 
@@ -168,6 +173,36 @@ const plainPerformance = ({ statement, orders }: ReadyStatement) => {
   }
 }
 
+/**
+ * The lines of a statement that an agent may see. What the bots made on sealed markets is open to
+ * agents (`docs/jobs.md`, "The sealed weeks"), but a statement also has every trade of a person and
+ * how each market ended, so it lists none of them. A balance after each line would give them away.
+ */
+function withoutSealedLines(
+  { trades, confirms, ledger, open, stats }: Statement,
+  now: number
+) {
+  const isShut = (ticker: string): boolean =>
+    isSealedTicker(ticker, now, "agent")
+  const isOpen = ({ ticker }: { ticker: string }): boolean => !isShut(ticker)
+  const isOpenLine = (line: CashLine): boolean =>
+    isTransfer(line) || isOpen(line)
+  const isWhole =
+    [...trades, ...confirms, ...open].every(isOpen) &&
+    (ledger ?? []).every(isOpenLine)
+  const plain = <T extends { balance: number | null }>(lines: T[]): T[] =>
+    isWhole ? lines : lines.map((line) => ({ ...line, balance: null }))
+  return {
+    isWhole,
+    trades: trades.filter(isOpen),
+    confirms: plain(confirms.filter(isOpen)),
+    ledger: ledger && plain(ledger.filter(isOpenLine)),
+    open: open.filter(isOpen),
+    best: stats.best && isOpen(stats.best) ? stats.best : null,
+    worst: stats.worst && isOpen(stats.worst) ? stats.worst : null,
+  }
+}
+
 /** The statement that an agent asks for, read as an agent. */
 async function readAsked(
   {
@@ -190,7 +225,7 @@ async function readAsked(
   )
   return answer.state === "ready"
     ? yes(answer)
-    : no(503, answer.state, answer.problem)
+    : no(statusOfNone(answer.state), answer.state, answer.problem)
 }
 
 export const statementReaders: Pick<Readers, "account_statement"> = {
@@ -199,7 +234,9 @@ export const statementReaders: Pick<Readers, "account_statement"> = {
     if (!read.ok) return read
     const { statement, today, readTs, money, chosen, tests, problems } =
       read.value
-    const { trades, confirms, ledger, cash, fall } = statement
+    const { cash, fall } = statement
+    const { trades, confirms, ledger, open, best, worst, isWhole } =
+      withoutSealedLines(statement, context.tools.now())
     return yes({
       account: accountWords(read.value),
       isPlayMoney: money === "paper",
@@ -207,6 +244,9 @@ export const statementReaders: Pick<Readers, "account_statement"> = {
       // When Kalshi was read, or on paper ktrader's own record.
       readFromKalshi: at(readTs),
       problems,
+      ...(!isWhole && {
+        sealed: `${SEALED_WORDS} So their trades, confirmations and lines of the cash are not listed here, and no balance after a line. The sums hold them.`,
+      }),
       today,
       period: statement.period,
       countsTradesPlacedByHand: statement.manual,
@@ -215,7 +255,7 @@ export const statementReaders: Pick<Readers, "account_statement"> = {
       canTellTradesPlacedByHand: statement.tellsManual,
       leftOutAsPlacedByHand: statement.leftOut,
       againstThePeriodBefore: plainPulse(statement.pulse),
-      trades: plainTradeStats(statement.stats),
+      trades: plainTradeStats({ ...statement.stats, best, worst }),
       largestFallByTrade: fall && {
         dollars: inDollars(fall.amount),
         fromTime: at(fall.fromTs),
@@ -230,7 +270,7 @@ export const statementReaders: Pick<Readers, "account_statement"> = {
           promisedSoFarDollars: inDollars(promised),
         })),
       },
-      openAtTheEnd: statement.open.map(plainOpen),
+      openAtTheEnd: open.map(plainOpen),
       byDay: statement.days.map((one) => ({
         ...{ day: one.day, trades: one.trades },
         ...{

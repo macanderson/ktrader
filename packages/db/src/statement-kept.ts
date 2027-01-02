@@ -230,7 +230,9 @@ export async function keepHistory(
     const month = monthOf(fill.ts)
     months.set(month, [...(months.get(month) ?? []), fill])
   }
-  for (const [month, fills] of months)
+  // The next reading asks from the newest kept fill on. A save that breaks off after a newer
+  // month would lose the older ones for good, so the oldest goes first.
+  for (const [month, fills] of [...months].sort(([a], [b]) => (a < b ? -1 : 1)))
     await updateDocument(
       store,
       fillsOf(`${fillsFolder(viewer)}${month}.json`),

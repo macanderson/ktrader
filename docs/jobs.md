@@ -908,6 +908,7 @@ results, payments in and out, and what the cash was. `docs/reports.md` says what
 - **Why it is kept.** Kalshi takes old rows out of its lists, and says what the cash is and never what it was.
 - **One tenant at a time.** Each is read with its own key and written into its own folder, `statements/<tenant>/`. An
   account that does not answer stops no other. The run then counts as failed and says how many were not read.
+- **The oldest month first.** The next reading asks from the newest kept fill on, so a run that breaks off loses nothing.
 - **Only added to.** A reading adds rows and newer states. It never removes one, and a damaged file is left as it is.
 - **The lists that may fail.** Credits and both lists of moves. The report names them with Kalshi's status.
 

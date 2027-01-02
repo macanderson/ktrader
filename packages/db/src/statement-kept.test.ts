@@ -77,6 +77,31 @@ describe("the history that is kept for statements", () => {
     ])
   })
 
+  it("saves the oldest month first, so that a save that breaks off loses nothing", async () => {
+    const store = memoryStore()
+    let saves = 0
+    const breaking = {
+      ...store,
+      compareAndSwap: (...of: Parameters<typeof store.compareAndSwap>) =>
+        (saves += 1) > 1
+          ? Promise.reject(new Error("The server stopped."))
+          : store.compareAndSwap(...of),
+    }
+    // The exchange lists the newest first.
+    const fills = [
+      fill("new"),
+      fill("old", { ts: Date.UTC(2026, 10, 3) }),
+      fill("middle", { ts: Date.UTC(2026, 11, 3) }),
+    ]
+    await expect(keepHistory(breaking, ONE, fresh({ fills }))).rejects.toThrow(
+      "stopped"
+    )
+    // The next reading asks from the newest kept fill on, and everything after it is still to come.
+    expect(
+      (await readKeptHistory(store, ONE)).fills.map(({ id }) => id)
+    ).toEqual(["old"])
+  })
+
   it("keeps both rows of a market that two subaccounts held, also when they are read again", async () => {
     const store = memoryStore()
     const rows = [1, 1].map((paid) => ({

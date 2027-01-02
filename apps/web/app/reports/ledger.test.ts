@@ -148,6 +148,10 @@ describe("the ledger of the account, read for a statement", () => {
       ["w1", "withdrawal", "waiting", "ach"],
       ["c1", "credit", "done", "Welcome bonus"],
     ])
+    // The cash moved a day after the payment was asked for. One still on its way has only that moment.
+    expect(transfers.slice(0, 3).map(({ ts }) => ts)).toEqual([
+      1_798_086_400_000, 1_798_000_100_000, 1_798_000_200_000,
+    ])
   })
 
   it("reads the lists again when a market paid while they were read", async () => {

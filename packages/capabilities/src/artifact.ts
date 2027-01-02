@@ -252,6 +252,13 @@ export interface BlockOrigin {
   lacks?: string[]
 }
 
+export interface RowsOf {
+  /** The ticker of each row, null for one that is about no market. */
+  markets: (string | null)[]
+  /** The column that counts on from row to row, such as a balance: it gives away a row that is left out. */
+  countsOn?: number
+}
+
 export type ArtifactBlock = { id: string } & (
   | { type: "heading"; text: string; level: 1 | 2 }
   | { type: "text"; text: string }
@@ -270,6 +277,8 @@ export type ArtifactBlock = { id: string } & (
       /** How many rows the source had besides. */
       left: number
       origin: BlockOrigin
+      /** For rows that are each about one market. Nothing draws it: what an agent reads goes by it. */
+      rowsOf?: RowsOf
     }
   | { type: "chart"; chart: Chart }
 )

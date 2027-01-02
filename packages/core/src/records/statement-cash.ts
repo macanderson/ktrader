@@ -15,6 +15,7 @@
 import { paidFor } from "../market"
 import type { Ending, Side } from "../market"
 import type { BookSide } from "../orders"
+import { newYorkDay } from "../time"
 import { PRICE_ONE } from "../units"
 import type { Micros, Price, Qty } from "../units"
 
@@ -235,21 +236,51 @@ function gapsBetween(
   looks: readonly CashLook[],
   lines: readonly CashLine[]
 ): TransferLine[] {
-  const quiet = looks
-    .filter(({ ts }) =>
-      lines.every(
-        (line) => line.cash === 0 || Math.abs(line.ts - ts) >= QUIET_MS
-      )
-    )
+  const moved = lines
+    .filter(({ cash }) => cash !== 0)
     .sort((a, b) => a.ts - b.ts)
-  return quiet.flatMap((look, at) => {
-    const last = quiet[at - 1]
-    if (!last) return []
-    const said = lines
-      .filter(({ ts }) => ts > last.ts && ts <= look.ts)
-      .reduce((total, { cash }) => total + cash, 0)
-    const gap = look.cash - last.cash - said
-    return gap === 0 ? [] : [unexplainedLine(look.ts, gap)]
+  const gaps: TransferLine[] = []
+  let next = 0
+  let said = 0
+  let last: CashLook | null = null
+  for (const look of [...looks].sort((a, b) => a.ts - b.ts)) {
+    for (; (moved[next]?.ts ?? Infinity) <= look.ts; next += 1)
+      said += moved[next]?.cash ?? 0
+    const isQuiet =
+      look.ts - (moved[next - 1]?.ts ?? -Infinity) >= QUIET_MS &&
+      (moved[next]?.ts ?? Infinity) - look.ts >= QUIET_MS
+    if (!isQuiet) continue
+    const gap: Micros = last === null ? 0 : look.cash - last.cash - said
+    if (gap !== 0) gaps.push(unexplainedLine(look.ts, gap))
+    last = look
+    said = 0
+  }
+  return gaps
+}
+
+/**
+ * An entered line has a day and no time. Where the cash changed by the very same amount on that
+ * day without a line, that is its moment: at any other, both ends of the wait would be unexplained.
+ */
+function enteredInPlace(
+  looks: readonly CashLook[],
+  lines: readonly CashLine[]
+): CashLine[] {
+  const isEntered = (line: CashLine): line is TransferLine =>
+    "source" in line && line.source === "entered" && line.cash !== 0
+  if (looks.length === 0 || !lines.some(isEntered)) return [...lines]
+  const free = gapsBetween(
+    looks,
+    lines.filter((line) => !isEntered(line))
+  )
+  return lines.map((line) => {
+    if (!isEntered(line)) return line
+    const at = free.findIndex(
+      ({ cash, ts }) =>
+        cash === line.cash && newYorkDay(ts) === newYorkDay(line.ts)
+    )
+    const [gap] = at === -1 ? [] : free.splice(at, 1)
+    return gap ? { ...line, ts: gap.ts } : line
   })
 }
 
@@ -259,7 +290,7 @@ export function cashLinesOf(ledger: AccountLedger): CashLines {
   const heldAt = new Map<string, Qty>()
   const heldOn = new Map<string, Qty[]>()
   const lastFill = new Map<string, number>()
-  const lines: CashLine[] = []
+  let lines: CashLine[] = []
   for (const fill of fills) {
     const place = placeOf(fill)
     const held = heldAt.get(place) ?? 0
@@ -317,7 +348,9 @@ export function cashLinesOf(ledger: AccountLedger): CashLines {
       balance: null,
     })
   }
-  lines.push(...gapsBetween(ledger.looks ?? [], lines))
+  const looks = ledger.looks ?? []
+  lines = enteredInPlace(looks, lines)
+  lines.push(...gapsBetween(looks, lines))
 
   lines.sort((a, b) => a.ts - b.ts || ORDER[a.kind] - ORDER[b.kind])
   if (ledger.cash === null) return { lines, unexplained: null }

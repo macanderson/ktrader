@@ -86,11 +86,17 @@ const STATES: Record<Transfer["status"], LedgerTransfer["state"]> = {
   returned: "returned",
 }
 
+/** Kalshi's documents say that the cash moves when a payment is applied. A bank transfer takes days until then. */
 const transferOf = ({
-  finalizedTs: _,
+  finalizedTs,
   status,
+  ts,
   ...transfer
-}: Transfer): LedgerTransfer => ({ ...transfer, state: STATES[status] })
+}: Transfer): LedgerTransfer => ({
+  ...transfer,
+  ts: status === "applied" ? (finalizedTs ?? ts) : ts,
+  state: STATES[status],
+})
 
 const creditOf = ({ id, ts, amount, ...credit }: Credit): LedgerTransfer => ({
   // Kalshi has no list of interest. It can only say so in the words of a credit.

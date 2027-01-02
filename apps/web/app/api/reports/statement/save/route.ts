@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { route } from "../../../../../server/http"
 import { keepStatement } from "../../../../../server/statements"
 import { storageOf } from "../../../../../server/storage"
-import { askedStatement } from "../../../../reports/api"
+import { askedStatement, statusOfNone } from "../../../../reports/api"
 import { readStatement } from "../../../../reports/load"
 import { statementToolsOfPerson } from "../../../../reports/for-person"
 
@@ -26,7 +26,7 @@ export const POST = route(
     if (answer.state !== "ready")
       return {
         ok: false,
-        status: 503,
+        status: statusOfNone(answer.state),
         refusal: { reason: answer.state, error: answer.problem },
       }
     return {

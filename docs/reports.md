@@ -14,7 +14,7 @@ tax form, and its last lines say so. No account number is in it.
 | `real`  | The whole account at Kalshi                             | The trades of these bots. No balance: the bots share one                     |
 | `paper` | The main paper bot (`MAIN_PAPER_BOT`), and nothing else | The chosen bots, each an account of its own, never set off against the other |
 
-Real money and paper are never in one statement. A statement of paper says "Paper account, simulated trades" on every
+Real money and paper are never in one statement: a bot with the other kind of money is refused (`wrong_bots`). A statement of paper says "Paper account, simulated trades" on every
 page (`mark` of an `Artifact`) and in every row of a file. Trades that no bot made are a group of their own.
 
 ## The two choices, and the default
@@ -32,6 +32,15 @@ all begin with it.
 Without `balances` the statement holds no deposit, no withdrawal and no balance at all
 (`cash` and `ledger` are null, and a confirmation has no balance), so a PDF that is passed on
 cannot show them by accident.
+
+## What an agent does not see
+
+The owner's page shows the owner everything. An agent gets no line of a market of the sealed weeks (`docs/jobs.md`, "The
+sealed weeks"): `account_statement` leaves out its trades, confirmations, open contracts and lines of the cash, and then
+also the balance after every other line, which would give them away. The answer says so under `sealed`. The sums hold
+those trades, as `bot_report` does. A statement in the library is whole, for the owner. Its tables name the market of
+each row (`rowsOf` of an `ArtifactBlock`), and `artifact_read` leaves out the same rows. Put no statement of sealed days
+where agents read, such as a repository: over a short period its sums tell how single markets ended.
 
 ## Where the numbers come from
 
@@ -60,11 +69,15 @@ two parts of the prediction markets changes no balance here. One to or from the 
 **The cash has to stand still.** A market that pays while the lists are read is in one of them and not in the cash. So the
 cash is read before and after, and the lists again when it moved.
 
+**The day of a payment** is the one on which it was applied (`finalized_ts`), when the cash moved. A bank transfer is asked
+for days before. One that is still on its way, failed or came back has only the moment at which it was asked for.
+
 **Kept.** Kalshi takes old rows out of its lists. The job `statements` therefore keeps what is new every hour
 (`docs/jobs.md`), and a statement reads what is kept together with what Kalshi says now.
 
 **Entered.** What no list has, such as interest, can be entered on the page under "Cash", from a CSV file
-(`day,kind,amount,note`) or with `statement_entries_add`. Such a line says "Entered by hand". Each line of the cash
+(`day,kind,amount,note`) or with `statement_entries_add`. Such a line says "Entered by hand". It has a day and no time: where
+the cash changed by the same amount on that day and no line says why, it stands there. Each line of the cash
 carries its source: Kalshi, ktrader, entered by hand, or worked out.
 
 **Paper**: the fills that ktrader booked, the play money of the bot's settings, and the cash that the bot names

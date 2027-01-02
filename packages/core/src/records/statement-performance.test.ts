@@ -374,6 +374,39 @@ describe("the cash of a statement", () => {
     ).toMatchObject({ unexplained: 0 })
   })
 
+  it("puts an entered line where the cash changed on its day, and explains that change with it", () => {
+    const entered = paid({
+      ...{ kind: "interest", amount: 2 * DOLLAR, source: "entered" },
+      ts: NOON + DAY,
+    })
+    const ledger = {
+      transfers: [paid({}), entered],
+      looks: [
+        { ts: NOON, cash: 100 * DOLLAR },
+        { ts: NOON + DAY - 3 * HOUR, cash: 100 * DOLLAR },
+        { ts: NOON + DAY - 2 * HOUR, cash: 102 * DOLLAR },
+        { ts: NOON + DAY + 2 * HOUR, cash: 102 * DOLLAR },
+      ],
+      cash: 102 * DOLLAR,
+    }
+    const made = statementOf({ ...EMPTY, ...ledger }, ALL)
+    expect(made.cash).toMatchObject({ unexplained: 0, closing: 102 * DOLLAR })
+    expect(made.ledger?.map(({ kind }) => kind)).toEqual([
+      "deposit",
+      "interest",
+    ])
+    // Another amount explains nothing: both stay as they are.
+    const other = statementOf(
+      {
+        ...EMPTY,
+        ...ledger,
+        transfers: [paid({}), { ...entered, amount: DOLLAR }],
+      },
+      ALL
+    )
+    expect(other.cash?.unexplained).toBe(DOLLAR)
+  })
+
   it("counts a payment only once it is done", () => {
     const made = statementOf(
       {

@@ -293,9 +293,11 @@ export function ReportsView({ today }: { today: string }) {
               ? "No key to read the account"
               : answer.state === "no_records"
                 ? "No record of the bots on paper"
-                : isPaper
-                  ? "The record did not answer"
-                  : "Kalshi did not answer"
+                : answer.state === "wrong_bots"
+                  ? "No statement of these bots"
+                  : isPaper
+                    ? "The record did not answer"
+                    : "Kalshi did not answer"
           }
           description={answer.problem}
         />

@@ -1,6 +1,6 @@
 import { refuse, route } from "../../../../../server/http"
 import { storageOf } from "../../../../../server/storage"
-import { askedStatement } from "../../../../reports/api"
+import { askedStatement, statusOfNone } from "../../../../reports/api"
 import { readStatement } from "../../../../reports/load"
 import { fileName, statementPdf } from "../../../../reports/pdf"
 import { statementToolsOfPerson } from "../../../../reports/for-person"
@@ -20,7 +20,10 @@ export const GET = route(
     const tools = await statementToolsOfPerson(storageOf(viewer))
     const answer = await readStatement(tools, ask)
     if (answer.state !== "ready")
-      return refuse(503, { reason: answer.state, error: answer.problem })
+      return refuse(statusOfNone(answer.state), {
+        reason: answer.state,
+        error: answer.problem,
+      })
     const bytes = await statementPdf(answer, tools.now())
     return new Response(Buffer.from(bytes), {
       headers: {

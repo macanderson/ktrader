@@ -66,8 +66,16 @@ export interface ReadyStatement {
 
 export type StatementAnswer =
   | ReadyStatement
-  /** `no_key`: this deployment has no read key. `unreachable`: Kalshi did not answer. `no_records`: no database. */
-  | { state: "no_key" | "unreachable" | "no_records"; problem: string }
+  /** `no_key`: this deployment has no read key. `unreachable`: Kalshi did not answer. `no_records`: no database. `wrong_bots`: a chosen bot has the other kind of money. */
+  | {
+      state: "no_key" | "unreachable" | "no_records" | "wrong_bots"
+      problem: string
+    }
+
+/** What an address that gives a file answers when there is no statement. */
+export const statusOfNone = (
+  state: Exclude<StatementAnswer["state"], "ready">
+): 400 | 503 => (state === "wrong_bots" ? 400 : 503)
 
 export const STATEMENT_URL = "/api/reports/statement"
 export const STATEMENT_PDF_URL = "/api/reports/statement/pdf"
