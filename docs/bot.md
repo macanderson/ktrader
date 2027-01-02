@@ -672,8 +672,8 @@ was made for. It needs engine 11, so an older bot refuses the strategy.
 - **Series that only such a strategy can trade** are those of an underlying that no code here prices
   (`PACKAGE_SERIES` in `packages/kalshi/src/coins.ts`): Kalshi's 15-minute currency pairs. A paper bot can be
   given them. The bot reads no last hours of them and asks for no index on Kalshi's channel, and it opens
-  nothing there while no price of the underlying has reached its desk. Nothing brings one yet
-  (`docs/bot-private-package.md`).
+  nothing there while its desk has no price of the underlying, or one older than 63 seconds. The price comes from
+  Kalshi's charts once a minute, from the first look of such a strategy on (`docs/bot-private-package.md`).
 - **Where the package runs.** In one thread for the whole process, whatever the number of bots
   (`package-odds-main.ts` in `apps/bot/src`). The first question starts it. A process in which no
   strategy goes by a package starts no thread, loads nothing and asks nobody.
@@ -692,8 +692,10 @@ was made for. It needs engine 11, so an older bot refuses the strategy.
   before. So the turn waits up to 4 seconds until the odds have a reading from the end of its minute, whether the
   rule has `waitsForMinute` or not.
 - **What the package gets**: the contract, its prices and every reading of the index, in order, also those of
-  hours without a question. A model that is made anew hears them again. What it cannot hear, such as saved state,
-  is its memory (`package-memory.ts`). It sees the setting with the names of the packages and no key of the bot.
+  hours without a question. A model that is made anew hears them again. The seconds of an underlying that is no coin
+  come from Kalshi's charts (`underlying-seconds.ts`), and only while such a strategy asks. What it cannot hear, such
+  as saved state, is its memory: one more thread makes and keeps it, once a model wants one (`package-keeper.ts`,
+  `docs/bot-private-package.md`). It sees the setting with the names of the packages and no key of the bot.
 - **Cost.** With the sample: 50 MB and 0.15 seconds of a processor at the start, then about 0.15 ms
   from a question to its answer. The heap may grow to 256 MB. The thread has the low priority of
   paper bots.

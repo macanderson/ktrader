@@ -176,7 +176,8 @@ that pages can only name is a row of `ASSETS` in the same file. A
 row whose settling price nobody here reads stays a row (`isFollowed` in `coins.ts`).
 
 Their price of this moment comes from `startUnderlyingRates` in `packages/live/src/underlying-rate.ts`, by
-the second and for the owner alone. Nothing starts it yet. How old it is on a machine, without showing a
+the second and for the owner alone. A thread of the bot starts it once a strategy of a package asks about such a
+price (`docs/bot-private-package.md`). How old it is on a machine, without showing a
 price: `pnpm --filter @ktrader/live rate EURUSD,GOLD 10 5`. The past of the same prices:
 `docs/jobs.md`, "The underlying-values job".
 
@@ -213,7 +214,8 @@ settled on, so Bitcoin is traded on it while the official index is away. No othe
 coin's estimate was checked (`estimateChecked` in the coin's row). Such a coin is
 traded on its official index alone: its engine never hears the estimate, and while
 the index has not come for five seconds the bot opens nothing on the coin's
-contracts and cancels the bids that wait there. `desk.problem` says why in one
+contracts and cancels the bids that wait there. An underlying that only a package prices comes
+once a minute through `Desk.hear`, and there it is 63 seconds. `desk.problem` says why in one
 sentence. So nothing is bought on a price that nobody vouches for. What the bot
 holds there it still sells, by the strategy's exit plan or after a stop, because the
 contract's own price comes from Kalshi's order book. A rule that buys in turns sells
@@ -652,8 +654,10 @@ followed, before the result is known. When a contract settles it writes the
 - **Private Blob store, `journal-archive/`**: every prediction since the archive began, one
   file an hour.
 - **Private Blob store, `underlyings/`**: the prices that Kalshi settles its currency, index,
-  yield, metal and oil contracts on. For studies: no page and no bot reads them (`docs/jobs.md`,
-  "The underlying-values job").
+  yield, metal and oil contracts on. For studies, and for the one thread of the bot that makes the
+  memory of a package's model. No page reads them (`docs/jobs.md`, "The underlying-values job").
+- **Private Blob store, `memories/`**: what the models of private packages remember, one file for each
+  version of a model (`docs/bot-private-package.md`, "The memory of a model").
 - **Our own Postgres** (`terraform/live/data`): the predictions that pages read, all results and
   everything personal. The journal is written in batches every 15 minutes.
   Old days of the predictions, size classes and big orders can move to `journal-packed/` in

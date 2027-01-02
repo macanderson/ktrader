@@ -156,6 +156,7 @@ bots with real money and fifty paper bots need in the tests:
 | Each bot with real money, in a thread of its own                | 40 MB  |
 | The process that learns in place of the web app, while it works | 330 MB |
 | The thread with packages of contract types, once one is asked   | 310 MB |
+| The thread that makes what their models remember, once wanted   | 310 MB |
 
 A paper bot more takes less than 1 MB of its thread and about a tenth of a second of a processor a
 minute, measured with 28 of them on four series each.

@@ -3,9 +3,9 @@
  * when it is there, and into parts next to it. Only the image builds it (`Dockerfile`):
  * anywhere else it would hide what changes in the source.
  *
- * The thread that loads the packages of contract types (`src/package-odds-main.ts`) is a
- * file of its own and shares no part with them: what a thread that trades holds is the same
- * with it and without it.
+ * The threads that load the packages of contract types (`src/package-odds-main.ts` and
+ * `src/package-memory-main.ts`) are files of their own and share no part with the others: what
+ * a thread that trades holds is the same with them and without them.
  *
  * A path that is made from `import.meta.url` starts from `bundle/` then, and not from `src/`.
  */
@@ -42,7 +42,10 @@ export const BUNDLE = {
 /** @satisfies {import("esbuild").BuildOptions} */
 export const PACKAGE_BUNDLE = {
   ...BUNDLE,
-  entryPoints: { "package-odds-main": "src/package-odds-main.ts" },
+  entryPoints: {
+    "package-odds-main": "src/package-odds-main.ts",
+    "package-memory-main": "src/package-memory-main.ts",
+  },
   splitting: false,
 }
 
