@@ -10,6 +10,7 @@ import type { BotControl, Rule } from "@ktrader/core"
 import { CONTRACT } from "@ktrader/core"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import { readBotStatus } from "@ktrader/db"
+import { fakeCharts } from "@ktrader/live/testing/underlying-charts"
 import { describe, expect, it } from "vitest"
 
 import { packageModels } from "./package-models"
@@ -247,12 +248,20 @@ describe("the bot's whole process", () => {
     ])
 
   /** A process whose package answers, fails or never comes. Counts who opened the way to it. */
-  function processOf(kind: "works" | "fails" | "silent") {
+  function processOf(
+    kind: "works" | "fails" | "silent",
+    { underlying }: { underlying?: string } = {}
+  ) {
     const open = wires()
-    const opened = { times: 0, asks: 0 }
+    const opened = { times: 0, asks: 0, charts: 0 }
+    /** The prices of an underlying that is no coin, as the package heard them. */
+    const heard: number[] = []
     const far = open()
     const models = packageModels(sample(kind === "fails"))
     far.onNews((news) => {
+      if (news.kind === "ask" || news.kind === "heard")
+        for (const { coin, tick } of news.index)
+          if (coin === "EURUSD") heard.push(tick.ts)
       if (news.kind !== "ask") return
       opened.asks++
       if (kind === "silent") return
@@ -263,6 +272,7 @@ describe("the bot's whole process", () => {
         ...{ ticker: spec.ticker, says },
       })
     })
+    const charts = fakeCharts({ now: () => bot.now(), since: 0 })
     const bot = processWith(
       {},
       {
@@ -270,9 +280,20 @@ describe("the bot's whole process", () => {
           opened.times++
           return open()
         },
+        underlyingCharts: {
+          read: (...given) => {
+            opened.charts++
+            return charts.rest.read(...given)
+          },
+        },
+      },
+      {
+        ...(underlying !== undefined && {
+          underlying: { [ETHER]: underlying },
+        }),
       }
     )
-    return { bot, opened }
+    return { bot, opened, heard }
   }
   const model = {
     ...packaged,
@@ -290,7 +311,7 @@ describe("the bot's whole process", () => {
     const { bot, opened } = processOf("works")
     await bot.arm()
     await bot.run(5_000)
-    expect(opened).toEqual({ times: 0, asks: 0 })
+    expect(opened).toEqual({ times: 0, asks: 0, charts: 0 })
     expect(Object.keys((await bot.state())?.ledger ?? {})).not.toEqual([])
   })
 
@@ -301,8 +322,21 @@ describe("the bot's whole process", () => {
     await bot.arm({ plan: set })
     await bot.run(5_000)
     expect(opened.times).toBe(1)
+    // Its contracts are about a coin, which the stream has anyway.
+    expect(opened.charts).toBe(0)
     const state = await bot.state()
     expect(state?.account.positions[`${ETHER}-1`]?.qty).toBeGreaterThan(0)
+  })
+
+  it("hands a package every second of an underlying that is no coin, once and in order", async () => {
+    const { bot, opened, heard } = processOf("works", { underlying: "EURUSD" })
+    await bot.arm({ plan: set })
+    await bot.run(3 * 60_000)
+    const [first] = heard
+    expect(heard.length).toBeGreaterThan(45 * 60)
+    expect(heard).toEqual(heard.map((_, i) => first! + i * 1_000))
+    // What the chart has of the time before at the start, and then once a minute, whoever asks how often.
+    expect(opened.charts).toBeLessThanOrEqual(5)
   })
 
   it.each([

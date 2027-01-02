@@ -1,12 +1,15 @@
 /**
  * Starts the thread with the packages (`package-odds-main.ts`) when the first question is
  * asked, and looks after it: one that ended is started again, and one that gives no answer
- * for a minute is ended. Only the first thread of the process does this, for all of them.
+ * for a minute is ended. In the same way the thread that makes and keeps what their models
+ * remember (`package-memory-main.ts`), when a model first wants its memory. Only the first
+ * thread of the process does this, for all of them.
  */
 import { BroadcastChannel, Worker } from "node:worker_threads"
 
 import type { Env } from "./config"
 import type { Log } from "./log"
+import type { WantsMemory } from "./package-memory"
 import type { PackageNews, PackageWire } from "./package-odds"
 import { redact } from "./redact"
 
@@ -16,7 +19,8 @@ export const PACKAGE_WIRE = "ktrader-package-odds"
 export const MEMORY_WIRE = "ktrader-package-memory"
 /**
  * What the heap of that thread may take. A package that needs more ends that thread alone.
- * `apps/bot/deploy/aws/memory.test.mjs` checks that the container has room for it.
+ * The one that keeps the memories may take as much: it goes through weeks of minutes.
+ * `apps/bot/deploy/aws/memory.test.mjs` checks that the container has room for both.
  */
 const HEAP_MB = 256
 /** So long a model may work without giving an answer. One that works longer has to do it in parts. */
@@ -31,13 +35,16 @@ export function packageWire<News = PackageNews>(
 ): PackageWire<News> {
   const channel = new BroadcastChannel(name)
   if (!keepsAlive) channel.unref()
+  const listeners: ((news: News) => void)[] = []
   return {
     post: (news) => {
       channel.postMessage(news)
     },
     onNews: (listener) => {
+      listeners.push(listener)
       channel.onmessage = (event) => {
-        listener((event as { data: News }).data)
+        const { data } = event as { data: News }
+        for (const hear of listeners) hear(data)
       }
     },
   }
@@ -50,38 +57,66 @@ export interface PackageThread {
 }
 
 const isBundled = import.meta.url.endsWith(".mjs")
-const MAIN = new URL(
-  isBundled ? "package-odds-main.mjs" : "package-odds-main.ts",
-  import.meta.url
-)
+const mainOf = (name: string): URL =>
+  new URL(`${name}.${isBundled ? "mjs" : "ts"}`, import.meta.url)
 
 /** @param env The bot's own settings. Of these the thread gets the names of the packages, and no key. */
 export const packageStarter =
-  (env: Env, main = MAIN) =>
-  (): PackageThread => {
-    const { CONTRACT_PACKAGES } = env
-    const worker = new Worker(main, {
-      name: "package-odds",
-      env: { CONTRACT_PACKAGES, NODE_ENV: env.NODE_ENV },
-      resourceLimits: { maxOldGenerationSizeMb: HEAP_MB },
-      // As in `workersOf`: the bundle and the packages are plain JavaScript.
-      ...(isBundled && { execArgv: [] }),
-    })
-    // It never ends by itself. Left alone it would keep a process going that wants to end.
-    worker.unref()
-    let why = ""
-    return {
-      ended: new Promise((resolve) => {
-        worker.on("error", (error) => {
-          why = ` ${redact(String(error))}`
-        })
-        worker.on("exit", (code) => {
-          resolve(`It ended with code ${code}.${why}`)
-        })
-      }),
-      end: () => void worker.terminate(),
-    }
+  (env: Env, main = mainOf("package-odds-main")) =>
+  (): PackageThread =>
+    begin("package-odds", main, only(env, ["CONTRACT_PACKAGES", "NODE_ENV"]))
+
+/** What the thread that keeps memories gets of the bot's settings: where the documents are, and the names of the packages. */
+const FOR_MEMORIES = [
+  "CONTRACT_PACKAGES",
+  "BLOB_READ_WRITE_TOKEN",
+  "DOCUMENTS_BUCKET",
+  "AWS_REGION",
+  "NODE_ENV",
+]
+
+export const memoryStarter =
+  (env: Env, main = mainOf("package-memory-main")) =>
+  (wanted: readonly WantsMemory[]): PackageThread =>
+    begin("package-memory", main, only(env, FOR_MEMORIES), { wanted })
+
+/** These settings, as far as they are set: a worker gets the text "undefined" for one that is not. */
+const only = (env: Env, names: readonly string[]): Env =>
+  Object.fromEntries(
+    names.flatMap((name) =>
+      env[name] === undefined ? [] : [[name, env[name]]]
+    )
+  )
+
+function begin(
+  name: string,
+  main: URL,
+  env: Env,
+  workerData?: unknown
+): PackageThread {
+  const worker = new Worker(main, {
+    name,
+    env,
+    workerData,
+    resourceLimits: { maxOldGenerationSizeMb: HEAP_MB },
+    // As in `workersOf`: the bundle and the packages are plain JavaScript.
+    ...(isBundled && { execArgv: [] }),
+  })
+  // It never ends by itself. Left alone it would keep a process going that wants to end.
+  worker.unref()
+  let why = ""
+  return {
+    ended: new Promise((resolve) => {
+      worker.on("error", (error) => {
+        why = ` ${redact(String(error))}`
+      })
+      worker.on("exit", (code) => {
+        resolve(`It ended with code ${code}.${why}`)
+      })
+    }),
+    end: () => void worker.terminate(),
   }
+}
 
 /**
  * Starts the thread when somebody asks and looks after it.
@@ -135,5 +170,40 @@ export function keepPackageThread(
       { event: "packages" }
     )
     running.end()
+  })
+}
+
+/**
+ * Starts the thread that keeps the memories when a model first wants one, and again a minute
+ * after it ended: a memory has to be made every day, also when nobody asks for it again.
+ */
+export function keepMemoryThread(
+  wire: PackageWire,
+  start: (wanted: readonly WantsMemory[]) => PackageThread,
+  after: (ms: number, run: () => void) => unknown,
+  log: Log
+): void {
+  /** What was ever wanted. A thread that is started again hears nothing of it any more. */
+  const wanted = new Map<string, WantsMemory>()
+  let isThere = false
+  const begin = (): void => {
+    log("info", "What the packages of contract types remember is being read.", {
+      event: "packages",
+    })
+    void start([...wanted.values()]).ended.then((how) => {
+      log(
+        "error",
+        `The thread that keeps what the packages of contract types remember is gone. ${how} It is started again in a minute. Until then no model gets newer numbers.`,
+        { event: "packages" }
+      )
+      after(START_AGAIN_MS, begin)
+    })
+  }
+  wire.onNews((news) => {
+    if (news.kind !== "wants") return
+    wanted.set(news.contractTypeId, news)
+    if (isThere) return
+    isThere = true
+    begin()
   })
 }

@@ -7,8 +7,9 @@
  * "underlyings/<id>/<yyyy-mm-dd>.json.gz". `readUnderlyingValues` is the one way to read
  * them, for studies and later for a source of prices.
  *
- * They are for the owner's studies alone: no page, no customer and no bot gets them, and no
- * model is trained on them ("Source rights" in AGENTS.md).
+ * They are for the owner alone: no page and no customer gets them or anything worked out from
+ * them ("Source rights" in AGENTS.md). A bot gets them in one way: `memory-source.ts` hands
+ * them to the package of contract types that makes its model's memory.
  */
 import { gunzipSync, gzipSync } from "node:zlib"
 
@@ -330,27 +331,62 @@ export async function readUnderlyingValues(
   from: number,
   to: number
 ): Promise<UnderlyingValues> {
+  const parts: DayValues[] = []
+  for (const start of daysBetween(from, to)) {
+    const day = await readUnderlyingDay(store, id, start)
+    if (day) parts.push(valuesOfDay(day, from, to))
+  }
+  return joined(parts, from, to)
+}
+
+/** The same, of one day that is at hand. */
+export const underlyingValuesIn = (
+  day: UnderlyingDay,
+  from: number,
+  to: number
+): UnderlyingValues => joined([valuesOfDay(day, from, to)], from, to)
+
+/** The first midnight of every day whose values can have become known from `from` to `to`. The last value of a day becomes known at its last midnight. */
+export function daysBetween(from: number, to: number): number[] {
+  const days: number[] = []
+  for (let start = dayStartOf(from - MINUTE); start < to; start += DAY)
+    days.push(start)
+  return days
+}
+
+type DayValues = Pick<UnderlyingValues, "values" | "others" | "closed">
+
+function valuesOfDay(day: UnderlyingDay, from: number, to: number): DayValues {
+  const known = valuesOf(day, to)
+  const isAsked = ({ ts }: UnderlyingValue): boolean => ts >= from && ts <= to
+  const inOrder = (a: UnderlyingValue, b: UnderlyingValue) => a.ts - b.ts
+  return {
+    values: known.values.filter(isAsked).sort(inOrder),
+    others: known.others.filter(isAsked).sort(inOrder),
+    closed: day.closed,
+  }
+}
+
+/** Puts days together, oldest first. */
+function joined(
+  parts: readonly DayValues[],
+  from: number,
+  to: number
+): UnderlyingValues {
   const values: UnderlyingValue[] = []
   const others: UnderlyingValue[] = []
   const closed: Span[] = []
-  // The last value of a day becomes known at its last midnight.
-  for (let start = dayStartOf(from - MINUTE); start < to; start += DAY) {
-    const day = await readUnderlyingDay(store, id, start)
-    if (!day) continue
-    for (const [begins, ends] of day.closed) {
+  for (const part of parts) {
+    for (const [begins, ends] of part.closed) {
       const [first, last] = [Math.max(begins, from), Math.min(ends, to)]
       if (first >= last) continue
       const before = closed.at(-1)
       if (before?.[1] === first) before[1] = last
       else closed.push([first, last])
     }
-    const known = valuesOf(day, to)
-    const isAsked = ({ ts }: UnderlyingValue): boolean => ts >= from && ts <= to
-    const inOrder = (a: UnderlyingValue, b: UnderlyingValue) => a.ts - b.ts
     // One by one: a day of seconds is too many arguments for one call of `push`.
-    for (const value of known.values.filter(isAsked).sort(inOrder))
-      values.push(value)
-    others.push(...known.others.filter(isAsked).sort(inOrder))
+    for (const value of part.values) values.push(value)
+    others.push(...part.others)
   }
   const covered = [
     ...closed,

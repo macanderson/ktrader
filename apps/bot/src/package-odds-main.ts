@@ -29,7 +29,12 @@ const unusable = (error: unknown): PackageModels => {
   }
 }
 const loaded = loadContracts(packageNames(process.env.CONTRACT_PACKAGES)).then(
-  (registry) => packageModels(registry, memories.post),
+  (registry) =>
+    packageModels(registry, (news) => {
+      memories.post(news)
+      // Nobody may be there yet to hear it. The first thread starts whoever keeps the memories.
+      if (news.kind === "wants") wire.post(news)
+    }),
   unusable
 )
 
@@ -40,7 +45,7 @@ memories.onNews((news) => {
     })
 })
 wire.onNews((news) => {
-  if (news.kind === "answer") return
+  if (news.kind === "answer" || news.kind === "wants") return
   void loaded.then((models) => {
     if (news.kind === "heard") {
       models.hear(news.index, news.index.at(-1)?.tick.ts ?? 0)

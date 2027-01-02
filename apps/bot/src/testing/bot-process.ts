@@ -108,13 +108,20 @@ export function processWith(
   {
     store = sharedStore(),
     runProcess = runBot,
+    underlying,
     ...made
   }: Partial<Computer> & {
     store?: DocumentStore
+    /** What the market of a series is about in place of its coin, by series. */
+    underlying?: Record<string, string>
     /** `runBot` in one thread, unless a test wants the threads around it. */
     runProcess?: (env: Env, clients: BotClients) => Promise<number>
   } = {}
 ) {
+  const listed = (series: string): MarketSpec => ({
+    ...marketOf(series),
+    ...(underlying?.[series] !== undefined && { coin: underlying[series] }),
+  })
   const step = new StepClock(START)
   const computer: Computer = {
     aheadMs: 0,
@@ -197,7 +204,7 @@ export function processWith(
   /** How things stand, for a listener that joins late or has to start over. */
   const standing = (series: string): LiveEvent[] => [
     { type: "hello", mode: "socket", now: hubNow(), lifetimeMs: 3_600_000 },
-    { type: "markets", markets: [marketOf(series)] },
+    { type: "markets", markets: [listed(series)] },
     ...prices(series),
   ]
 
@@ -213,7 +220,7 @@ export function processWith(
       const one = hubFor(series)
       const markets: LiveEvent = {
         type: "markets",
-        markets: [marketOf(series)],
+        markets: [listed(series)],
       }
       return {
         start() {
