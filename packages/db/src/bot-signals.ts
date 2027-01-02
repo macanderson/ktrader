@@ -27,6 +27,7 @@ import { createHash } from "node:crypto"
 
 import {
   type BotRule,
+  type OrderLineTimes,
   type SeenBook,
   type SeenQuote,
   SIGNAL_GENESIS,
@@ -146,6 +147,15 @@ const isSent = shape<
   expiresTs: orNull(isMoment),
 })
 
+const isOrderTimes = shape<OrderLineTimes>({
+  indexTs: orMissing(isMoment),
+  indexHeardTs: orMissing(isMoment),
+  lookTs: orMissing(isMoment),
+  sentTs: isMoment,
+  exchangeTs: orMissing(isMoment),
+  answeredTs: orMissing(isMoment),
+})
+
 export const isSignalLine = byKind<SignalLine>({
   run: {
     ts: isMoment,
@@ -180,6 +190,7 @@ export const isSignalLine = byKind<SignalLine>({
     indexDelayMs: orMissing(isInteger),
     minuteAgeMs: orMissing(isInteger),
     nightTs: orMissing(isMoment),
+    worth: orMissing(isInteger),
     through: orMissing(isMoment),
     order: orNull(isSent),
     refused: orNull(isText),
@@ -201,6 +212,7 @@ export const isSignalLine = byKind<SignalLine>({
     status: isOrderStatus,
     filledQty: isQty,
     error: orNull(isText),
+    times: orMissing(isOrderTimes),
   },
   quote: {
     ts: isMoment,

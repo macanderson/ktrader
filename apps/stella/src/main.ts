@@ -7,6 +7,7 @@ import { command, commandAs } from "./command"
 import { readConfig } from "./config"
 import { openDoor } from "./door"
 import { openGitHub } from "./github"
+import { openIssues } from "./issues"
 import { NO_SECRETS, readSecrets, type Secrets } from "./secrets"
 import { openSessions } from "./sessions"
 import { openStore, type Saved } from "./store"
@@ -66,6 +67,7 @@ const sessions = openSessions({
   stella: [...config.as, "stella"],
   overlayOf: (effort) => path.join(config.efforts, `${effort}.toml`),
   atOnce: config.atOnce,
+  turnLimitMs: config.turnMinutes * MINUTE_MS,
   parameters: config.parameters,
   now,
   newId: () => randomBytes(4).toString("hex"),
@@ -119,9 +121,10 @@ openDoor({
   sessions,
   token: () => secrets.token,
   engine: config.engine,
+  issues: openIssues({ app: () => secrets.app, now }),
   report,
 }).listen(config.port)
-openDoor({ sessions, token: null, engine: null, report }).listen(
+openDoor({ sessions, token: null, engine: null, issues: null, report }).listen(
   config.localPort,
   "127.0.0.1"
 )

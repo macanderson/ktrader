@@ -32,7 +32,25 @@ export interface CapabilityContract<
   needs: Needs
   effect: Does
   input: Input
+  /**
+   * The bots that it acts on, when its input has no field `bot` to name one: the old bot on
+   * paper, or several at once. Ask `botOf` and not this.
+   */
+  actsOn?: "paper" | "several"
 }
+
+/**
+ * Which bot a call acts on: the one that its input names in `bot`, the old one on paper, or
+ * several at once. Null when it is about no bot.
+ */
+export type ActsOn = "named" | "paper" | "several" | null
+export const botOf = ({
+  input,
+  actsOn,
+}: Pick<CapabilityContract, "input" | "actsOn">): ActsOn =>
+  input instanceof z.ZodObject && "bot" in input.shape
+    ? "named"
+    : (actsOn ?? null)
 
 export const capability = <
   Input extends z.ZodType,
@@ -47,6 +65,8 @@ export interface Listed {
   title: string
   description: string
   effect: CapabilityEffect
+  /** Which bot a call acts on. */
+  actsOn: ActsOn
   /** JSON Schema of the input. */
   input: Record<string, unknown>
 }
@@ -58,6 +78,7 @@ export function listed(name: string, one: CapabilityContract): Listed {
     title: one.title,
     description: one.description,
     effect: one.effect,
+    actsOn: botOf(one),
     input,
   }
 }

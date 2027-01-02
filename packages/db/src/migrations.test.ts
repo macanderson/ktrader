@@ -1,252 +1,23 @@
 /** What the migrations do to a database that is in use, and what it refuses from then on. */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 
-import { deploy } from "../scripts/migrate"
+import { deploy, main } from "../scripts/migrate"
 import { appliedMigrations, ensureSchema, sqlState } from "./client"
 import { MIGRATIONS } from "./migrations"
 import { openTestDatabase, type TestDatabase } from "./testing/database"
+import { PLATFORM_ROWS, ROWS, type Row, TS } from "../scripts/sample-rows"
 
-type Row = Record<string, string>
-const TS = "'2026-12-28T13:15:00Z'"
-
-/** One row for each table with a rule, as SQL. A row comes after those it points at. */
-const ROWS = {
-  users: { id: "'a'", role: "'member'" },
-  bot_runs: {
-    user_id: "'a'",
-    id: "'run'",
-    mode: "'paper'",
-    plan: "'{}'",
-    limits: "'{}'",
-    started_ts: TS,
-    updated_ts: TS,
-    stop_reason: "null",
-    pnl: "-5",
-    fees: "0",
-  },
-  bot_orders: {
-    user_id: "'a'",
-    run_id: "'run'",
-    client_id: "'order'",
-    ticker: "'T'",
-    book: "'bid'",
-    price: "5600",
-    qty: "300",
-    tif: "'gtc'",
-    post_only: "true",
-    reduce_only: "false",
-    reason: "''",
-    status: "'filled'",
-    filled_qty: "300",
-    avg_price: "5599.5",
-    fees: "0",
-    created_ts: TS,
-    updated_ts: TS,
-  },
-  bot_fills: {
-    user_id: "'a'",
-    run_id: "'run'",
-    id: "'fill'",
-    order_id: "'x'",
-    client_id: "'order'",
-    ticker: "'T'",
-    book: "'ask'",
-    price: "0",
-    qty: "300",
-    maker: "true",
-    fee: "0",
-    ts: TS,
-  },
-  bot_equity: { user_id: "'a'", run_id: "'run'", ts: TS, pnl: "-5" },
-  trials: {
-    user_id: "'a'",
-    id: "'trial'",
-    ts: TS,
-    dataset_id: "'d'",
-    dataset_version: "'1'",
-    rule_hash: "'h'",
-    rule: "'{}'",
-    reaction: "'{}'",
-    locked: "false",
-    stats: "'{}'",
-    verdict: "'loses'",
-  },
-  api_credentials: {
-    user_id: "'a'",
-    vault_entry: "'env'",
-    exchange: "'kalshi_demo'",
-    permission: "'read'",
-    created_ts: TS,
-  },
-  predictions: {
-    ts: TS,
-    close_ts: TS,
-    model: "0.5",
-    blended: "0.5",
-    contracts: "2.5",
-    price: "10000",
-    max_price: "10000",
-    bid: "null",
-    ask: "5700",
-    feature_version: "1",
-    minute: "1",
-    verdict: "'trade'",
-    side: "'yes'",
-    ticker: "'T'",
-    event_ticker: "'E'",
-    series_ticker: "'S'",
-    kind: "'updown'",
-    index_source: "'estimate'",
-    model_version: "'1'",
-    features: "'{}'",
-  },
-  outcomes: {
-    ticker: "'T'",
-    event_ticker: "'E'",
-    series_ticker: "'S'",
-    kind: "'above'",
-    open_ts: TS,
-    close_ts: TS,
-    result: "'no'",
-    volume: "0",
-    settled_ts: TS,
-    recorded_ts: TS,
-  },
-  tier_results: {
-    ticker: "'T'",
-    tier: "'mega'",
-    close_ts: TS,
-    orders: "1",
-    yes: "1",
-    no: "1",
-    profit: "-1",
-    recorded_ts: TS,
-  },
-  whale_orders: {
-    id: "'w'",
-    ticker: "'T'",
-    ts: TS,
-    taker: "'no'",
-    qty: "100",
-    avg_price: "5633.25",
-    worst_price: "5600",
-    cost: "1",
-    effective: "1",
-    tier: "'whale'",
-    prints: "1",
-    levels: "1",
-    sweep: "false",
-    tail: "false",
-    direction: "-1",
-    ms_to_close: "1",
-  },
-  news_items: {
-    id: "'n'",
-    ts: TS,
-    seen_ts: TS,
-    source: "''",
-    title: "''",
-    url: "''",
-    impact: "3",
-    topics: "'{rates,market}'",
-  },
-} satisfies Record<string, Row>
 type Table = keyof typeof ROWS
 const TABLES = Object.keys(ROWS) as Table[]
 
-/** One row for each table that came with accounts and has a rule. */
-const PLATFORM_ROWS = {
-  accounts: { id: "'b'", name: "'B'", state: "'active'", created_ts: TS },
-  members: { account_id: "'owner'", user_id: "'a'", role: "'member'" },
-  access_grants: {
-    account_id: "'owner'",
-    id: "'grant'",
-    feature: "'signals'",
-    contract_type_id: "'t'",
-    strategy_id: "null",
-    from_ts: TS,
-    source: "'operator'",
-  },
-  bots: {
-    account_id: "'owner'",
-    id: "'bot'",
-    contract_type_id: "'t'",
-    connection_id: "null",
-    mode: "'paper'",
-    limits: "'{}'",
-    state: "'active'",
-  },
-  launch_gates: {
-    gate: "'signals'",
-    open: "true",
-    evidence: "'letter'",
-    changed_by: "'x'",
-    changed_ts: TS,
-  },
-  products: { id: "'product'", name: "'P'", state: "'draft'" },
-  product_grants: {
-    product_id: "'product'",
-    feature: "'strategy'",
-    contract_type_id: "'t'",
-    strategy_id: "'s'",
-  },
-  prices: {
-    id: "'price'",
-    product_id: "'product'",
-    kind: "'flat_and_profit_share'",
-    interval: "'month'",
-    amount_cents: "0",
-    share_bps: "10000",
-  },
-  profit_groups: {
-    account_id: "'owner'",
-    contract_type_id: "'t'",
-    high_water: "0",
-    total: "-5",
-  },
-  profit_statements: {
-    account_id: "'owner'",
-    id: "'statement'",
-    contract_type_id: "'t'",
-    month: "'2026-12'",
-    net_profit: "-5",
-    billable: "0",
-    fee_cents: "0",
-    state: "'draft'",
-  },
-  statement_parts: {
-    account_id: "'owner'",
-    statement_id: "'statement'",
-    price_id: "'price'",
-    net_profit: "-5",
-    share_bps: "10000",
-  },
-  source_rights: { source: "'s'", use: "'internal'", evidence: "'letter'" },
-  subscriptions: {
-    account_id: "'owner'",
-    id: "'subscription'",
-    state: "'active'",
-    created_ts: TS,
-    updated_ts: TS,
-  },
-  trading_connections: {
-    account_id: "'owner'",
-    id: "'connection'",
-    exchange: "'kalshi_demo'",
-    encrypted_key: "'x'",
-    key_name: "'k'",
-    scopes: "'{read}'",
-    state: "'active'",
-  },
-  market_payouts: {
-    ticker: "'T'",
-    event_ticker: "'E'",
-    series_ticker: "'S'",
-    close_ts: TS,
-    payout: "4000",
-    settled_ts: TS,
-  },
-} satisfies Record<string, Row>
 type PlatformTable = keyof typeof PLATFORM_ROWS
 const PLATFORM_TABLES = Object.keys(PLATFORM_ROWS) as PlatformTable[]
 
@@ -348,6 +119,53 @@ const REFUSED: Record<string, [table: Table | PlatformTable, change: Row]> = {
   ],
   trading_connections_state: ["trading_connections", { state: "'gone'" }],
   trading_connections_key: ["trading_connections", { encrypted_key: "null" }],
+  experiments_id: ["experiments", { id: "'Sample exit'" }],
+  experiments_subject: ["experiments", { subject: "'sample-'" }],
+  experiments_status: ["experiments", { status: "'finished'" }],
+  experiments_verdict: ["experiments", { verdict: "'wins'" }],
+  // Done, and the row has neither a verdict nor a result.
+  experiments_done: ["experiments", { status: "'done'" }],
+  experiments_follows_another: [
+    "experiments",
+    { follows_id: "'sample-exit-65'" },
+  ],
+  experiments_decides: [
+    "experiments",
+    {
+      decides: `'{"metric": "m", "unit": "u", "bar": 1, "direction": "up"}'`,
+    },
+  ],
+  experiment_readings_n: ["experiment_readings", { n: "0" }],
+  experiment_readings_kind: ["experiment_readings", { kind: "'guess'" }],
+  experiment_readings_provenance: [
+    "experiment_readings",
+    { provenance: "'heard'" },
+  ],
+  experiment_readings_days: [
+    "experiment_readings",
+    { data_to: "'2026-10-31'" },
+  ],
+  experiment_readings_luck_share: [
+    "experiment_readings",
+    { luck_share: "1.1" },
+  ],
+  experiment_steps_n: ["experiment_steps", { n: "0" }],
+  strategies_id: ["strategies", { id: "'Above 98'" }],
+  strategies_retired: ["strategies", { retired_ts: TS }],
+  strategy_versions_n: ["strategy_versions", { id: "'above-98@0'", n: "0" }],
+  strategy_versions_id: ["strategy_versions", { id: "'above-98@2'" }],
+  strategy_versions_content_hash: [
+    "strategy_versions",
+    { content_hash: "'F'" },
+  ],
+  strategy_versions_body: [
+    "strategy_versions",
+    {
+      body: `'{"schemaVersion": 1, "contractTypeId": "test-15m", "size": {}}'`,
+    },
+  ],
+  strategy_versions_withdrawn: ["strategy_versions", { withdrawn_ts: TS }],
+  experiment_strategies_role: ["experiment_strategies", { role: "'likes'" }],
 }
 
 let test: TestDatabase
@@ -493,7 +311,11 @@ describe("the deploy step", () => {
   it("only says what it would do when asked to look, then does it once", async () => {
     const lines: string[] = []
     const step = (onlyLook: boolean) =>
-      deploy(test.db, { onlyLook, say: (line) => lines.push(line) })
+      deploy(test.db, {
+        onlyLook,
+        newDatabase: true,
+        say: (line) => lines.push(line),
+      })
     const names = MIGRATIONS.map(({ tag }) => tag).join(", ")
 
     expect(await step(true)).toBe(MIGRATIONS.length)
@@ -501,11 +323,69 @@ describe("the deploy step", () => {
     expect(await step(false)).toBe(0)
     expect(await step(false)).toBe(0)
     expect(await appliedMigrations(test.db)).toHaveLength(MIGRATIONS.length)
+    const database = "Database: postgres"
     expect(lines).toEqual([
+      database,
       `Still to apply: ${names}`,
+      database,
       `Applying: ${names}`,
       "Done.",
+      database,
       "The database is up to date.",
     ])
+  })
+
+  it.each([
+    ["to apply", false],
+    ["with --check", true],
+  ])(
+    "leaves a database that is not ktrader's untouched: %s",
+    async (_, onlyLook) => {
+      // Another app's database, with a log of migrations of its own.
+      await test.postgres.exec(`
+        drop table if exists public.invoices;
+        create table public.invoices (id int);
+        create schema drizzle;
+        create table drizzle."__drizzle_migrations" (id serial, hash text, created_at bigint);`)
+      const relations = async () =>
+        (
+          await test.postgres.query(
+            `select schemaname, tablename from pg_tables
+             where schemaname not in ('pg_catalog', 'information_schema') order by 1, 2`
+          )
+        ).rows
+      const before = await relations()
+      const lines: string[] = []
+
+      await expect(
+        deploy(test.db, { onlyLook, say: (line) => lines.push(line) })
+      ).rejects.toThrow(
+        /"postgres" has none of ktrader's migrations.*--new-database/
+      )
+      expect(lines).toEqual(["Database: postgres"])
+      expect(await relations()).toEqual(before)
+    }
+  )
+
+  it("goes on without the word in a database of ktrader that is behind", async () => {
+    await ensureSchema(test.db, MIGRATIONS.slice(0, 1))
+    const lines: string[] = []
+    const say = (line: string) => lines.push(line)
+
+    expect(await deploy(test.db, { onlyLook: true, say })).toBe(
+      MIGRATIONS.length - 1
+    )
+    expect(await deploy(test.db, { onlyLook: false, say })).toBe(0)
+    expect(await appliedMigrations(test.db)).toHaveLength(MIGRATIONS.length)
+  })
+
+  it.each([
+    [[], { onlyLook: false, newDatabase: false }],
+    [["--check"], { onlyLook: true, newDatabase: false }],
+    [["--new-database"], { onlyLook: false, newDatabase: true }],
+  ])("reads the words of the command: %j", async (args, options) => {
+    const run = vi.fn().mockResolvedValue(0)
+    await main(args, { DATABASE_OWNER_URL: "postgres://made-up" }, run)
+    expect(run).toHaveBeenCalledExactlyOnceWith("postgres://made-up", options)
   })
 })

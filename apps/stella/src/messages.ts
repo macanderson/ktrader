@@ -102,6 +102,7 @@ export function openMessages({
           cwd: tools.checkouts.folder(id),
           env: tools.envOf(session),
           model,
+          limitMs: tools.turnLimitMs,
           overlay: effort && tools.overlayOf(effort),
           resume: stella,
           prompt:
@@ -130,9 +131,13 @@ export function openMessages({
               tools.store.log(id, entry)
             })
           },
-          onCost: (usd) => {
+          onCost: (usd, isReported) => {
             guard(heard, () => {
-              change(id, { costUsd: need(id).costUsd + usd })
+              const { costUsd, isCostReported } = need(id)
+              change(id, {
+                costUsd: costUsd + usd,
+                isCostReported: isCostReported && isReported,
+              })
             })
           },
         }

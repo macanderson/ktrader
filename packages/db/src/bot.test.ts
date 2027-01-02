@@ -428,6 +428,52 @@ describe("the bot's control document", () => {
     expect([control.enabled, control.armedUntil]).toEqual([false, 0])
   })
 
+  it("is checked on the very document that a change replaces, and left alone when the check says no", async () => {
+    const store = memoryStore()
+    const owner: BotOwner = { userId: "owner", role: "owner" }
+    await armBot(store, owner, NOW, 60_000)
+    const { revision } = (await readBotControl(store, owner)).control
+    const onlyAt = (current: BotControl): void => {
+      if (current.revision !== revision) throw new Error("changed")
+    }
+    // Somebody else is first, in the same millisecond, so both would count the same revision.
+    let isFirst = true
+    const raced: DocumentStore = {
+      ...store,
+      async compareAndSwap(name, body, expected) {
+        if (isFirst) {
+          isFirst = false
+          await changeBotControl(store, owner, NOW, () => ({
+            flattenOnStop: true,
+          }))
+        }
+        return store.compareAndSwap(name, body, expected)
+      },
+    }
+    await expect(
+      setBotLimits(raced, owner, NOW, PAPER_LIMITS, onlyAt)
+    ).rejects.toThrow("changed")
+    const after = (await readBotControl(store, owner)).control
+    expect(after).toMatchObject({ flattenOnStop: true })
+    for (const change of [
+      armBot(store, owner, NOW, 60_000, true, onlyAt),
+      clearBotOrder(store, owner, NOW, "one", onlyAt),
+      setBotMoney(
+        store,
+        owner,
+        NOW,
+        DEFAULT_MONEY,
+        DEFAULT_LIMITS,
+        true,
+        onlyAt
+      ),
+      assignRule(store, owner, NOW, RULE, onlyAt),
+      startOver(store, owner, NOW, planFor(RULE), onlyAt),
+    ])
+      await expect(change).rejects.toThrow("changed")
+    expect((await readBotControl(store, owner)).control).toEqual(after)
+  })
+
   it("is left alone when there is nothing to change", async () => {
     await store.write(FILE, JSON.stringify(armed))
     const before = await store.read(FILE)
@@ -690,6 +736,32 @@ describe("the bot's status", () => {
     }
   })
 
+  it("keeps how fast the bot followed the market, and does without it when it is damaged", async () => {
+    const store = memoryStore()
+    const engineSpeed = {
+      ...{ sinceTs: 1_000, forMs: 60_003, events: 5_000, looks: 900 },
+      ...{ joined: 4_100, capped: 2, threadBusy: 0.12, cpu: 1.3, memory: 9 },
+      eventToDecision: { count: 900, middleMs: 1.25, slowMs: 20.5 },
+      decisionToOrder: null,
+    }
+    await writeBotStatus(store, owner, { ...status, engineSpeed })
+    expect(await readBotStatus(store, owner)).toEqual({
+      ...status,
+      engineSpeed,
+    })
+    for (const wrong of [
+      { looks: -1 },
+      { cpu: null },
+      { eventToDecision: 3 },
+    ]) {
+      const damaged = { ...engineSpeed, ...wrong }
+      await writeBotStatus(store, owner, {
+        ...{ ...status, engineSpeed: damaged },
+      } as never)
+      expect(await readBotStatus(store, owner)).toEqual(status)
+    }
+  })
+
   it("keeps when memory ran out for the process that learns, and does without it when it is no time", async () => {
     const store = memoryStore()
     const learnerOutOfMemoryTs = Date.UTC(2026, 11, 30)
@@ -701,6 +773,40 @@ describe("the bot's status", () => {
     for (const damaged of ["today", null]) {
       const saved = { ...status, learnerOutOfMemoryTs: damaged }
       await writeBotStatus(store, owner, saved as never)
+      expect(await readBotStatus(store, owner)).toEqual(status)
+    }
+  })
+
+  it("keeps whether Kalshi's messages come in time, and does without it when it is damaged", async () => {
+    const store = memoryStore()
+    const spell = {
+      sinceTs: Date.UTC(2026, 11, 31),
+      lastTs: Date.UTC(2026, 11, 31, 0, 17),
+      lateMs: 700_000,
+      worstMs: 35_000,
+      busy: 99,
+      processor: 48,
+    }
+    for (const lateMessages of [
+      { longestPauseMs: 12, spell: null },
+      { longestPauseMs: 9_000, spell },
+      { longestPauseMs: 9_000, spell, thread: "paper-2" },
+    ]) {
+      await writeBotStatus(store, owner, { ...status, lateMessages })
+      expect(await readBotStatus(store, owner)).toEqual({
+        ...status,
+        lateMessages,
+      })
+    }
+    for (const broken of [
+      9_000,
+      null,
+      { longestPauseMs: 9_000 },
+      { longestPauseMs: 9_000, spell: { ...spell, busy: "all" } },
+      { longestPauseMs: 9_000, spell, thread: 2 },
+    ]) {
+      const saved = { ...status, lateMessages: broken }
+      await store.write("bot/owner/status.json", JSON.stringify(saved))
       expect(await readBotStatus(store, owner)).toEqual(status)
     }
   })

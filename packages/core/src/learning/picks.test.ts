@@ -286,17 +286,18 @@ describe("finishOdds", () => {
         },
         quote,
         plan,
+        spot: null,
         index: { value: 50_000, source: "estimate" },
         features: [],
         featureVersion: 1,
         modelVersion: "test",
       })
-      if (!plan || !made?.pick) throw new Error("no pick")
+      if (!plan || !made?.pick || made.blended === null)
+        throw new Error("no pick")
       seen.add(made.pick.confidence)
-      expect(finishOdds({ ...made, pick: made.pick })).toBeCloseTo(
-        plan.finishOdds,
-        12
-      )
+      expect(
+        finishOdds({ pick: made.pick, model: yes, blended: made.blended })
+      ).toBeCloseTo(plan.finishOdds, 12)
     }
     expect([...seen].sort()).toEqual([
       "against",

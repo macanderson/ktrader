@@ -1,0 +1,240 @@
+import { describe, expect, it } from "vitest"
+
+import type { MarketEvent } from "./events"
+import { DAY_MS, dayOf, newTally, pastOf } from "./past"
+import { createRegistry } from "./registry"
+import { createSeconds } from "./seconds"
+import type { SecondRow } from "./seconds"
+import {
+  inOrder,
+  madeUpMarket,
+  NOON,
+  pastDay,
+  TEST_SETTINGS,
+  TICKER,
+} from "./testing"
+
+const registry = createRegistry(TEST_SETTINGS)
+
+function run(events: readonly MarketEvent[], untilS: number) {
+  const seconds = createSeconds({ registry, tallies: () => [] })
+  const rows: SecondRow[] = []
+  for (const event of events) rows.push(...seconds.hear(event))
+  rows.push(...seconds.advance(NOON + untilS * 1_000 + 1))
+  const column = (name: string): number =>
+    seconds.columns.market.indexOf(`${name}_v1`)
+  const at = (s: number, name: string) =>
+    rows.findLast(({ of, ts }) => of === TICKER && ts <= NOON + s * 1_000)?.raw[
+      column(name)
+    ]
+  return { seconds, rows, at }
+}
+
+describe("the seconds", () => {
+  const events = madeUpMarket({ seed: 5, seconds: 120 })
+
+  it("come once each, in order, and only when a number changed", () => {
+    // Nothing happens any more after 120 seconds. The spans run empty, and then there are no rows.
+    const { rows } = run(events, 3_000)
+    const own = rows.filter(({ of }) => of === TICKER)
+    own.slice(1).forEach((row, i) => {
+      expect(row.ts).toBeGreaterThan(own[i]?.ts ?? 0)
+      expect([row.raw, row.value]).not.toEqual([own[i]?.raw, own[i]?.value])
+    })
+    expect(own.at(-1)?.ts).toBeLessThan(NOON + 300_000)
+  })
+
+  it("are the same however the time between two events is cut", () => {
+    const seconds = createSeconds({ registry, tallies: () => [] })
+    const rows: SecondRow[] = []
+    let before = NOON
+    for (const event of events) {
+      // The bot's timer looks in between, at any moment.
+      rows.push(...seconds.advance((before + event.seenTs) / 2))
+      rows.push(...seconds.hear(event))
+      before = event.seenTs
+    }
+    rows.push(...seconds.advance(NOON + 120_001))
+    expect(rows).toEqual(run(events, 120).rows)
+  })
+
+  it("a reader that begins later says the same or that it does not know", () => {
+    const whole = run(events, 120)
+    const from = NOON + 40_000
+    // It gets the book as it stands, and the trades from then on.
+    const known = events.filter(({ seenTs }) => seenTs <= from)
+    const book = bookAfter(known, from)
+    const late = run(
+      [
+        { type: "complete", tickers: [TICKER], seenTs: from },
+        book,
+        ...events.filter(({ seenTs }) => seenTs > from),
+      ],
+      120
+    )
+    let same = 0
+    for (let s = 41; s <= 120; s++)
+      late.seconds.columns.market.forEach((column) => {
+        const name = column.replace(/_v1$/, "")
+        const mine = late.at(s, name) ?? null
+        if (mine === null) return
+        expect([s, name, mine]).toEqual([s, name, whole.at(s, name)])
+        same += 1
+      })
+    expect(same).toBeGreaterThan(3_000)
+  })
+
+  it("count what arrived later than the settings say", () => {
+    const { seconds } = run(events, 120)
+    const { index, trades } = seconds.arrivals()
+    const late = (kind: MarketEvent["type"], age: number): number =>
+      events.filter(
+        (event) =>
+          event.type === kind &&
+          (event.type === "index"
+            ? event.seenTs - event.ts > age
+            : event.type === "print" &&
+              !event.print.block &&
+              event.seenTs - event.print.ts > age)
+      ).length
+    expect(index).toEqual({ all: 120, late: late("index", 1_000) })
+    expect(trades.late).toBe(late("print", 500))
+    expect(trades.late).toBeGreaterThan(0)
+  })
+
+  it("know nothing across a gap", () => {
+    const at = NOON + 60_500
+    const gap = (stream: "book" | "trades"): MarketEvent => ({
+      type: "gap",
+      stream,
+      tickers: null,
+      seenTs: at,
+    })
+    const lost = run(inOrder([...events, gap("book")]), 120)
+    expect(lost.at(60, "spread")).toEqual(expect.any(Number))
+    expect(lost.at(61, "spread")).toBeNull()
+    expect(lost.at(61, "buy_orders_per_s_15s")).toEqual(expect.any(Number))
+    // The changes that go on arriving are of a book that nobody knows.
+    expect(lost.at(120, "bid_volume")).toBeNull()
+
+    const again = run(
+      inOrder([
+        ...events,
+        gap("trades"),
+        { type: "complete", tickers: null, seenTs: at + 2_000 },
+      ]),
+      120
+    )
+    expect(again.at(61, "buy_orders_per_s_1s")).toBeNull()
+    // Second 78 looks back to 62.5, and only from then on is every trade there.
+    expect(again.at(77, "buy_orders_per_s_15s")).toBeNull()
+    expect(again.at(78, "buy_orders_per_s_15s")).toEqual(expect.any(Number))
+    expect(again.at(78, "bid_volume_pulled_per_s_15s")).toEqual(
+      expect.any(Number)
+    )
+  })
+
+  it("lose nothing with a whole book that says what is known", () => {
+    const at = NOON + 60_000
+    const known = events.filter(({ seenTs }) => seenTs <= at)
+    const again = run(inOrder([...events, bookAfter(known, at)]), 120)
+    expect(again.rows).toEqual(run(events, 120).rows)
+  })
+
+  it("forget a market that nobody follows", () => {
+    const { seconds } = run(
+      [...events, { type: "end", ticker: TICKER, seenTs: NOON + 130_000 }],
+      140
+    )
+    expect(seconds.latest(TICKER)).toBeNull()
+    expect(seconds.latest("TESTI")).not.toBeNull()
+  })
+})
+
+/** The book as Kalshi would send it whole at that moment. */
+function bookAfter(
+  events: readonly MarketEvent[],
+  seenTs: number
+): MarketEvent {
+  const levels = {
+    bid: new Map<number, number>(),
+    ask: new Map<number, number>(),
+  }
+  for (const event of events)
+    if (event.type === "book")
+      for (const [side, some] of [
+        ["bid", event.bids],
+        ["ask", event.asks],
+      ] as const)
+        for (const [price, qty] of some) levels[side].set(price, qty)
+    else if (event.type === "change")
+      levels[event.side].set(
+        event.price,
+        (levels[event.side].get(event.price) ?? 0) + event.delta
+      )
+  return {
+    type: "book",
+    ticker: TICKER,
+    ts: seenTs,
+    bids: levels.bid,
+    asks: levels.ask,
+    seenTs,
+  }
+}
+
+describe("the asset's own past", () => {
+  const today = dayOf(NOON)
+  const of = {
+    asset: "KXTEST15M",
+    registry: registry.id,
+    pastDays: 7,
+    bigAbove: 0.95,
+    smallBelow: 0.5,
+  }
+  const tally = (day: number, sum: number) => ({
+    ...newTally("KXTEST15M", day, registry.id),
+    hours: { 12: { spread_v1: { sum, seconds: 10 } } },
+  })
+
+  it("is the seven days before, and neither the day itself nor a later one", () => {
+    const days = Array.from({ length: 12 }, (_, i) =>
+      tally(today - 9 + i, i >= 2 && i < 9 ? 100 : 1e9)
+    )
+    const past = pastOf(days, { ...of, day: today })
+    expect(past.usual("spread_v1", 12)).toBe(10)
+    expect(past.usual("spread_v1", 13)).toBeNull()
+  })
+
+  it("refuses days that other settings made, and one day twice", () => {
+    const other = { ...tally(today - 1, 1), registry: "other" }
+    expect(() => pastOf([other], { ...of, day: today })).toThrow(
+      "was made by other variables or settings"
+    )
+    expect(() =>
+      pastOf([tally(today - 1, 1), tally(today - 1, 2)], { ...of, day: today })
+    ).toThrow("two tallies")
+  })
+
+  it("is read only once it is ready: ten minutes after midnight here", () => {
+    const midnight = (today + 1) * DAY_MS
+    const events = madeUpMarket({
+      seed: 8,
+      from: midnight + 540_000,
+      seconds: 120,
+    })
+    const tallies = pastDay(
+      registry,
+      madeUpMarket({ seed: 9, from: midnight - DAY_MS + 60_000, seconds: 300 })
+    )
+    const seconds = createSeconds({
+      registry,
+      tallies: (asset) => tallies.filter((one) => one.asset === asset),
+    })
+    const rows = events.flatMap((event) => seconds.hear(event))
+    const at = seconds.columns.market.indexOf("bid_volume_v1")
+    const known = rows.filter(
+      ({ of, value }) => of === TICKER && value[at] !== null
+    )
+    expect(known[0]?.ts).toBe(midnight + 601_000)
+  })
+})

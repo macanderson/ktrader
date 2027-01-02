@@ -8,12 +8,14 @@ import { logError } from "./log"
 import { withoutSecrets } from "./secrets"
 import { loggedLines } from "./testing"
 
-/** What the agent's ways in and its providers use. Made up: they open nothing. */
-const OF_THE_AGENT = {
+/** What the ways in for programs and the providers of the agent use. Made up: they open nothing. */
+const OF_PROGRAMS = {
   AGENT_ACCESS_TOKEN: "a-made-up-token-for-programs-0123456789",
   ANTHROPIC_API_KEY: "sk-ant-made-up-0123456789",
   OPENROUTER_API_KEY: "sk-made-up-0123456789",
   STELLA_TOKEN: "a-made-up-token-for-the-engine",
+  KTRADER_MCP_TOKEN: "a-made-up-token-for-mcp-0123456789012",
+  KTRADER_WIDGET_TOKEN: "a-made-up-token-for-widgets-0123456789",
 }
 
 /** Settings that the code reads and whose values anyone may see. */
@@ -34,9 +36,12 @@ const OPEN = [
   "KTRADER_JOBS",
   "KTRADER_MCP_HOST",
   "KTRADER_SAMPLE_RECORDS",
+  // Next.js says with it where the code runs: "nodejs" or "edge".
+  "NEXT_RUNTIME",
   "NODE_ENV",
   "OWNER_LOCK",
   "RECORDER_SHIFT_MINUTES",
+  "SHEPHERD_RESEARCH_HOURS",
   "SHEPHERD_WAKE_LIMIT_USD",
   "SOURCE_CONTACT",
   "STELLA_URL",
@@ -118,6 +123,21 @@ describe("withoutSecrets", () => {
     )
   })
 
+  it("hides the AWS account where it stands without the bucket", () => {
+    const bucket = { DOCUMENTS_BUCKET: "made-up-documents-123456789012" }
+    expect(
+      withoutSecrets(
+        "arn:aws:sts::123456789012:assumed-role/web on arn:aws:s3:::made-up-documents-123456789012/a; queue /123456789012/b",
+        bucket
+      )
+    ).toBe(
+      "arn:aws:sts::[hidden]:assumed-role/web on arn:aws:s3:::[hidden]/a; queue /[hidden]/b"
+    )
+    expect(withoutSecrets("arn:aws:iam::210987654321:role/web", {})).toBe(
+      "arn:aws:iam::[hidden]:role/web"
+    )
+  })
+
   it("hides the recorder's second token and its webhook, and no other setting of the recorder", () => {
     const recorder = {
       RECORDER_SECOND_BLOB_TOKEN: "vercel_blob_rw_second_token",
@@ -163,7 +183,7 @@ describe("withoutSecrets", () => {
 
   it("hides every setting that the code reads, unless it is known to be open", async () => {
     const read = await settingsRead()
-    for (const name of [...Object.keys(OF_THE_AGENT), "DATABASE_URL"])
+    for (const name of [...Object.keys(OF_PROGRAMS), "DATABASE_URL"])
       expect([...read.keys()]).toContain(name)
     const unknown = [...read].filter(
       ([name]) =>
@@ -177,7 +197,7 @@ describe("withoutSecrets", () => {
     ).toEqual([])
   })
 
-  it.each(Object.entries(OF_THE_AGENT))(
+  it.each(Object.entries(OF_PROGRAMS))(
     "keeps %s out of the log and out of what the page is sent",
     (name, value) => {
       vi.stubEnv(name, value)

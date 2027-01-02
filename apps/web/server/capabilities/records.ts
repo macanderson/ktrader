@@ -2,7 +2,7 @@
 import { cardOf } from "@ktrader/capabilities/approval"
 import { choiceWords } from "@ktrader/kalshi/contract-choice"
 import { readWatchStanding } from "@ktrader/live/gap-sign-standing"
-import { dollars } from "@ktrader/ui/lib/format"
+import { sealedNote } from "@ktrader/live/jobs/seal"
 
 import {
   askedContracts,
@@ -13,6 +13,9 @@ import {
   readHistory,
   readRecord,
 } from "../../app/api/bot/service"
+import { readCapture } from "../../app/api/bot/capture"
+import { readDelays } from "../../app/api/bot/delays"
+import { readLook } from "../../app/api/bot/look"
 import { askedPeriod, readPeriodReport } from "../../app/api/bot/period"
 import { readAccount } from "../../app/api/settings/service"
 import type { BooksReading } from "../../app/bot/api"
@@ -28,15 +31,22 @@ import { type BotSide, sideOf } from "../../app/bot/side"
 import { logWords } from "../../app/bot/words"
 import { readJournal } from "../../app/journal/load"
 import { readLab } from "../../app/lab/load"
-import { DEFAULT_SETTINGS } from "../../lib/settings/values"
+import {
+  ACCOUNT_KEYS,
+  DEFAULT_SETTINGS,
+  pickSettings,
+} from "../../lib/settings/values"
 import { readDeletedStrategies } from "../../app/strategies/deleted"
 import { missingSettings } from "../../lib/setup"
 
-import { readAgent, showAgent } from "../agent/provider"
+import { readCredentials } from "../agent/credentials"
+import { showAgent } from "../agent/provider"
 import { missingForAgent } from "../agent/settings"
 
+import { plainCapture } from "./capture"
 import { plainCommands } from "./given-commands"
 import { type Context, no, type Readers, yes } from "./handler"
+import { plainLook } from "./look"
 import {
   at,
   contractWords,
@@ -53,8 +63,16 @@ import {
   plainTrade,
   stopWord,
 } from "./plain"
+import { changesForAgent } from "./sealed-changes"
 import { readChanges } from "./store"
-import { plainSpeed, plainTiming, signalTiming } from "./timings"
+import {
+  plainDelayDay,
+  plainEngine,
+  plainReaction,
+  plainSpeed,
+  plainTiming,
+  signalTiming,
+} from "./timings"
 import { readOverview } from "./trading"
 
 /** Lines of the signal log and orders in one answer. The log itself keeps every one. */
@@ -66,13 +84,12 @@ const sourcesOf = ({ tools, viewer }: Context) => ({
   sample: null,
   now: tools.now(),
   viewer,
+  caller: "agent" as const,
   store: tools.store,
   openDb: tools.openDb,
 })
 
-/** A share of the Kelly stake, which the settings keep in hundredths of a percent. */
-const inKellyPercent = (share: number): number => share / 100
-const DEFAULTS_NOTE = `A setting that is not listed has its default: a bankroll of ${dollars(DEFAULT_SETTINGS.bankroll, 0)}, ${inKellyPercent(Number(DEFAULT_SETTINGS.risk))}% of the Kelly stake, and no cap on a trade. The watch may give one false alarm a year, and sends no mail when a sign is only in doubt.`
+const DEFAULTS_NOTE = `A setting that is not listed has its default: the watch aims at one false alarm a year, and sends no mail when a sign is only in doubt.`
 
 const plainBooks = (
   books: Extract<BooksReading, { state: "ready" }>,
@@ -117,6 +134,9 @@ export const recordReaders: Pick<
   | "bot_status"
   | "bot_history"
   | "bot_report"
+  | "bot_delays"
+  | "bot_capture"
+  | "bot_review"
   | "bot_activity"
   | "settings_read"
   | "agent_settings_read"
@@ -139,6 +159,7 @@ export const recordReaders: Pick<
       readFrom: from,
       problems,
       sealedUntil: held && at(held.until),
+      ...sealedNote(),
       score: data?.score ?? null,
       calibration: data?.bins ?? [],
       picks: data?.picks ?? null,
@@ -176,6 +197,7 @@ export const recordReaders: Pick<
         }
       }),
       sealedUntil: held && at(held.until),
+      ...sealedNote(),
       problems,
     })
   },
@@ -366,6 +388,44 @@ export const recordReaders: Pick<
     })
   },
 
+  async bot_delays({ bot, days }, { tools }) {
+    const listed = await tools.listedBot(bot)
+    if (!listed.ok) return listed
+    const now = tools.now()
+    const answer = await readDelays(listed.value, days, now)
+    if (!answer.ok) return answer
+    return yes({
+      time: at(now),
+      engine: plainEngine(answer.value.engine),
+      reaction: plainReaction(answer.value.reaction),
+      days: answer.value.days.map(plainDelayDay),
+      readToTheFirstDay: answer.value.isWhole,
+    })
+  },
+
+  async bot_capture({ bot, day, cause, most }, { tools }) {
+    const listed = await tools.listedBot(bot)
+    if (!listed.ok) return listed
+    const answer = await readCapture(listed.value, day ?? null)
+    if (!answer.ok) return answer
+    return yes({
+      time: at(tools.now()),
+      ...plainCapture(answer.value, { cause, most }),
+    })
+  },
+
+  async bot_review({ bot, from = null, to = null, against }, { tools }) {
+    const listed = await tools.listedBot(bot)
+    if (!listed.ok) return listed
+    const other = against === undefined ? null : await tools.listedBot(against)
+    if (other && !other.ok) return other
+    const answer = await readLook(listed.value, {
+      ...{ from, to, against: other && other.value },
+    })
+    if (!answer.ok) return answer
+    return yes({ time: at(tools.now()), ...plainLook(answer.value) })
+  },
+
   async bot_activity({ bot, most }, { tools }) {
     const listed = await tools.listedBot(bot)
     if (!listed.ok) return listed
@@ -387,39 +447,25 @@ export const recordReaders: Pick<
     const answer = await readAccount({ ...tools, viewer })
     if (!answer.ok) return answer
     const { storage, values } = answer.value
-    const { bankroll, risk, maxTrade, ...others } = values
     return yes({
       storage,
-      saved: {
-        ...others,
-        ...(typeof bankroll === "number" && {
-          bankrollDollars: inDollars(bankroll),
-        }),
-        ...(typeof risk === "number" && {
-          kellySharePercent: inKellyPercent(risk),
-        }),
-        // Null is no cap.
-        ...(typeof maxTrade === "number" && {
-          maxTradeDollars: inDollars(maxTrade || null),
-        }),
-      },
+      saved: values,
+      defaults: pickSettings(DEFAULT_SETTINGS, ACCOUNT_KEYS),
       note: DEFAULTS_NOTE,
     })
   },
 
   async agent_settings_read(_, { viewer, tools }) {
-    const { used, providers, claudes, isLive, lacks } = await showAgent({
+    const { credentials, claudes, isLive, lacks } = await showAgent({
       ...tools,
       viewer,
     })
     return yes({
-      used,
-      providers: Object.fromEntries(
-        Object.entries(providers).map(([id, { key, ...provider }]) => [
-          id,
-          { ...provider, key: key.state },
-        ])
-      ),
+      keys: credentials.map(({ key, refused, ...rest }) => ({
+        ...rest,
+        state: key.state,
+        lastRefused: refused && { time: at(refused.ts), why: refused.text },
+      })),
       anthropicModels: claudes.map(({ id, name, efforts }) => ({
         id,
         name,
@@ -435,14 +481,14 @@ export const recordReaders: Pick<
     const [jobs, recorder, agent] = await Promise.all([
       found(checks.jobs),
       found(checks.recorder),
-      readAgent({ ...tools, viewer }),
+      readCredentials({ ...tools, viewer }),
     ])
     return yes({
       jobs,
       recorder,
       agentLacks: [
         ...missingForAgent(env),
-        ...(agent.providers[agent.used].key === null
+        ...(agent.every(({ key }) => key === null)
           ? [
               "A key for its model. The owner enters it in the settings, under Agent.",
             ]
@@ -466,9 +512,10 @@ export const recordReaders: Pick<
         'There is no such page. Take "older" from the answer before, as it is.'
       )
     const now = tools.now()
+    const shown = await changesForAgent(page.approvals, { viewer, tools })
     return yes({
       older: page.older,
-      approvals: [...page.approvals]
+      approvals: shown
         .reverse()
         .map((one) => cardOf(one, now))
         .map(({ askedTs, ...card }) => ({ ...card, asked: at(askedTs) })),

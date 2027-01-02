@@ -1,15 +1,19 @@
 /**
- * The deploy step as the build on Vercel starts it, and as our own server does. What it does to the tables is
- * tested in migrations.test.ts, and that Vercel starts it in apps/web/app/api/cron/vercel.test.ts, beside the
- * settings that say so.
+ * The step that brings the tables up to date, as our own server starts it. What it does to the tables is tested in
+ * migrations.test.ts, and that the build on Vercel leaves it alone in apps/web/app/api/cron/vercel.test.ts.
  */
 import { spawnSync } from "node:child_process"
+import { readdirSync, readFileSync } from "node:fs"
+import { createRequire } from "node:module"
 import { fileURLToPath } from "node:url"
 
 import { describe, expect, it, vi } from "vitest"
 
 import type * as Migrate from "../scripts/migrate"
 import { onServer } from "../scripts/migrate-live"
+import { appliedMigrations, ensureSchema } from "./client"
+import { MIGRATIONS } from "./migrations"
+import { openTestDatabase } from "./testing/database"
 
 // Only for `onServer` in this process. The programs that `run` starts have the real one.
 vi.mock("../scripts/migrate", async (original) => ({
@@ -72,8 +76,34 @@ it("never touches a database from a frontend, also when it has a login", () => {
   expect(status).toBe(0)
 })
 
+it("has its scripts inside the type check", () => {
+  const tsc = (flag: string) =>
+    spawnSync(
+      process.execPath,
+      [createRequire(import.meta.url).resolve("typescript/bin/tsc"), flag],
+      { cwd: inPackage("."), encoding: "utf8" }
+    ).stdout
+  // `allowJs` alone lists a .mjs script and reports no type error in it.
+  const { compilerOptions } = JSON.parse(tsc("--showConfig")) as {
+    compilerOptions: { checkJs?: boolean }
+  }
+  expect(compilerOptions.checkJs).toBe(true)
+  const listed = tsc("--listFilesOnly")
+  for (const script of readdirSync(inPackage("scripts")))
+    if (/\.[cm]?[jt]s$/.test(script))
+      expect(listed).toContain(`/packages/db/scripts/${script}`)
+})
+
+it("has its command in package.json", () => {
+  const { scripts } = JSON.parse(
+    readFileSync(inPackage("package.json"), "utf8")
+  ) as { scripts: Record<string, string> }
+  expect(scripts["migrate-live"]).toBe("tsx scripts/migrate-live.ts")
+})
+
 describe("on our own server", () => {
   const MAIN = { KTRADER_BRANCH: "main" }
+  const NEW = ["--server", "--new-database"]
 
   it("stops when the migrations cannot be applied, and does not show the login", () => {
     const { status, said } = run(
@@ -112,6 +142,56 @@ describe("on our own server", () => {
     const work = onServer({ DATABASE_URL: at(1), ...env })
     if (onlyLook) await expect(work).rejects.toThrow("merge this branch")
     else await work
-    expect(runDeploy).toHaveBeenCalledExactlyOnceWith(at(1), { onlyLook })
+    expect(runDeploy).toHaveBeenCalledExactlyOnceWith(at(1), {
+      onlyLook,
+      newDatabase: false,
+    })
+  })
+
+  it("refuses a database that is not ktrader's, unless it is said to be new", async () => {
+    const { deploy, runDeploy } = await import("../scripts/migrate")
+    const test = await openTestDatabase()
+    const { db } = test
+    try {
+      // The real step, in the test's database instead of the one behind the address.
+      vi.mocked(runDeploy).mockImplementation((_, options) =>
+        deploy(db, { ...options, say: () => undefined })
+      )
+      // All that the server gives it: the address, and the branch of the image.
+      const env = { ...MAIN, DATABASE_URL: at(1) }
+      await expect(onServer(env)).rejects.toThrow(
+        "none of ktrader's migrations"
+      )
+      expect(await appliedMigrations(db)).toEqual([])
+
+      // Another branch does not make the tables, whatever it is told.
+      await expect(
+        onServer({ ...env, KTRADER_BRANCH: "try-this" }, NEW)
+      ).rejects.toThrow("merge this branch")
+      expect(await appliedMigrations(db)).toEqual([])
+
+      await onServer(env, NEW)
+      expect(await appliedMigrations(db)).toHaveLength(MIGRATIONS.length)
+      // From now on it is ktrader's own, and needs no word.
+      await onServer(env)
+    } finally {
+      await test.close()
+    }
+  })
+
+  it("brings ktrader's own database up to date without the word", async () => {
+    const { deploy, runDeploy } = await import("../scripts/migrate")
+    const test = await openTestDatabase()
+    const { db } = test
+    try {
+      vi.mocked(runDeploy).mockImplementation((_, options) =>
+        deploy(db, { ...options, say: () => undefined })
+      )
+      await ensureSchema(db, MIGRATIONS.slice(0, -1))
+      await onServer({ ...MAIN, DATABASE_URL: at(1) })
+      expect(await appliedMigrations(db)).toHaveLength(MIGRATIONS.length)
+    } finally {
+      await test.close()
+    }
   })
 })

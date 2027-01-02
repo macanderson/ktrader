@@ -25,10 +25,13 @@ import type { Account } from "@ktrader/core/risk/account"
 import { openPositions } from "@ktrader/core/risk/account"
 import { isOver } from "@ktrader/core/risk/order-machine"
 import { createPaperExchange } from "@ktrader/core/sim/paper-exchange"
-import type { PaperEvent } from "@ktrader/core/sim/paper-exchange"
+import type { PaperEvent, PaperStep } from "@ktrader/core/sim/paper-exchange"
 
 /** How long an order or a cancel takes to reach the paper exchange. Kalshi's own answers take about this long. */
 export const PAPER_DELAY_MS = 250
+/** What the notes of an order name as the source of that number. */
+export const PAPER_DELAY_FROM =
+  "assumed: PAPER_DELAY_MS in apps/bot/src/paper-gateway.ts"
 
 /** Without a price for this long, the gateway says so. */
 const QUIET_MS = 15_000
@@ -59,6 +62,8 @@ export interface PaperGatewayOptions {
   /** The time it is started at. */
   now: number
   delayMs?: number
+  /** Hears what becomes of every order on the way and in the line, for the notes of studies alone. */
+  trace?: (step: PaperStep) => void
 }
 
 export function createPaperGateway(options: PaperGatewayOptions): PaperGateway {
@@ -66,6 +71,7 @@ export function createPaperGateway(options: PaperGatewayOptions): PaperGateway {
   const exchange = createPaperExchange({
     account: options.account,
     delayMs: options.delayMs ?? PAPER_DELAY_MS,
+    trace: options.trace,
   })
   let clock = options.now
   let lastPriceTs = options.now
@@ -182,6 +188,12 @@ export function createPaperGateway(options: PaperGatewayOptions): PaperGateway {
       return new Promise((answer) => {
         waiting.set(clientId, [...(waiting.get(clientId) ?? []), answer])
       })
+    },
+
+    reachOf(clientId) {
+      const order = latest.get(clientId)
+      if (order) return order.status === "pending" ? "sent" : "answered"
+      return refused.has(clientId) ? "kept" : "sent"
     },
 
     renew({ clientId }, expiresTs) {

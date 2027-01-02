@@ -1,5 +1,5 @@
 /**
- * A paper bot for every strategy version: which ones are missing, and the change that makes
+ * A paper bot for every strategy version, but for those with a pace of their own: which ones are missing, and the change that makes
  * each. The Bots page has a button for them, and `bots_list` tells an agent the calls. Pure:
  * `api/bots/list.ts` reads the storage, and the server checks each change again.
  *
@@ -45,6 +45,8 @@ export function versionBots({
       const choice = choices.get(version)
       const rule = findVersion(version)?.rule
       if (!choice || !rule || engineGap(status, rule) !== null) return []
+      // These are bots of a test: two and two, on the same contracts and with the same stake. One made here would trade other contracts than its twin.
+      if (rule.pace !== undefined) return []
       const { value: strategy, label } = choice
       const markets = newContracts({ side: "paper", strategy }, { taken: [] })
       const parsed = parseEdit(

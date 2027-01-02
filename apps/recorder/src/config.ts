@@ -5,7 +5,7 @@
 import { credentialsFrom, CredentialError } from "@ktrader/kalshi/sign"
 import type { KalshiCredentials } from "@ktrader/kalshi/sign"
 
-import { COINS, FAMILIES, INDEX_IDS } from "./families"
+import { COINS, FAMILIES, INDEX_COINS, INDEX_IDS } from "./families"
 import type { Coin } from "./families"
 import { hourStart, isHourName, MINUTE, SECOND } from "./format"
 import { forbiddenIn } from "./sources"
@@ -33,12 +33,15 @@ export interface Config {
   healthStore: FileStore | null
   /** Families the nightly check saves minute prices and results of without recording them live. */
   extraFamilies: string[]
+  /** The coins whose prices on the exchanges are recorded. */
   coins: readonly Coin[]
   /** Kalshi's name for each coin's official index. */
   indexIds: Record<string, string>
   flushMs: number
   /** Below this much free disk the recorder stops recording. */
   minFreeBytes: number
+  /** Below this much free disk health warns. */
+  lowFreeBytes: number
   verifyMs: number
   listMs: number
   /** The hour (UTC) at which the day before is checked. */
@@ -155,11 +158,13 @@ export function readConfig(env: Env): Config {
     const pairs = text.split(",").map((pair) => pair.trim().split("="))
     const wrong = pairs.find(
       ([coin, id, more]) =>
-        !COINS.some((known) => known === coin) || !id || more !== undefined
+        !INDEX_COINS.some((known) => known === coin) ||
+        !id ||
+        more !== undefined
     )
     if (wrong)
       throw new ProblemError(
-        `RECORDER_INDEX_IDS holds ${JSON.stringify(wrong.join("="))}. Write it like BTC=BRTI,ETH=ETHUSD_RTI with the coins ${COINS.join(", ")}.`
+        `RECORDER_INDEX_IDS holds ${JSON.stringify(wrong.join("="))}. Write it like BTC=BRTI,ETH=ETHUSD_RTI with the coins ${INDEX_COINS.join(", ")}.`
       )
     return Object.fromEntries(pairs) as Record<string, string>
   }, {})
@@ -201,6 +206,8 @@ export function readConfig(env: Env): Config {
     indexIds,
     flushMs: number("RECORDER_FLUSH_MS", 200, 10, 5_000),
     minFreeBytes: number("RECORDER_MIN_FREE_MB", 1_024, 16, 1e9) * MB,
+    // About three hours of recording that is not compressed.
+    lowFreeBytes: number("RECORDER_LOW_FREE_MB", 20_480, 16, 1e9) * MB,
     verifyMs: number("RECORDER_VERIFY_SECONDS", 300, 0, 86_400) * SECOND,
     listMs: 5 * MINUTE,
     nightlyUtcHour: Math.floor(number("RECORDER_NIGHTLY_UTC_HOUR", 6, 0, 23)),

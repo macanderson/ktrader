@@ -300,7 +300,19 @@ export function CallCard({
 
       {trade && (
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 px-1 py-1 @min-[21rem]/call:flex @min-[21rem]/call:flex-wrap @min-[21rem]/call:justify-between @md/call:px-2">
-          <Fact label="Contracts">{contracts(quantity)}</Fact>
+          <Fact
+            label={
+              <span className="flex items-center gap-1">
+                Contracts
+                <Explain about="Contracts">
+                  For $100, at half the Kelly stake. What a bot buys is set on
+                  the Bot page.
+                </Explain>
+              </span>
+            }
+          >
+            {contracts(quantity)}
+          </Fact>
           <Fact label="Costs">
             {dollars(cost(trade.price, quantity))}
             <span className="ml-1 text-xs font-normal text-muted-foreground">
@@ -353,7 +365,7 @@ function Fact({
   label,
   children,
 }: {
-  label: string
+  label: React.ReactNode
   children: React.ReactNode
 }) {
   return (

@@ -20,6 +20,11 @@ import {
   shape,
 } from "@ktrader/db/check"
 import { jsonDocument } from "@ktrader/db/documents"
+import {
+  sealedAfterIn,
+  usedSealedBooks,
+} from "@ktrader/live/jobs/backtest-history"
+import { type Caller, SEALED_WORDS } from "@ktrader/live/jobs/seal"
 
 import type { RunEnd, RunView } from "../../lib/backtest/api"
 import { triesWords } from "../../lib/backtest/results"
@@ -27,7 +32,14 @@ import { readRecord } from "../../lib/backtest/server/record"
 import { type Answer, isObject, type Refusal } from "../http"
 
 import { no, yes } from "./handler"
-import { at, inCents, plainMoney, plainRule, plainStats } from "./plain"
+import {
+  at,
+  inCents,
+  plainMoney,
+  plainRule,
+  plainStats,
+  sizesField,
+} from "./plain"
 
 /** How long after its end a run may still be putting its answer away. More than a slow write takes. */
 const KEEPING_MS = 60_000
@@ -121,7 +133,8 @@ const brokeOff = (isLockedLook: boolean): Answer<never> =>
 const fromRecord = (
   { id, rule, locked }: RunView,
   { stats, verdict, account }: Extract<RunEnd, { kind: "result" }>,
-  tried: number
+  tried: number,
+  datasetId: string
 ): Answer<object> =>
   yes({
     state: "done",
@@ -131,22 +144,49 @@ const fromRecord = (
     verdict,
     ...plainTries(stats, triesBar(stats, tried), verdict),
     all: plainStats(stats),
-    account: account ? plainMoney(account) : null,
+    account: account ? plainMoney(account, datasetId) : null,
     isSaved: true,
     leftOut:
       "The whole answer could not be kept, and this is what the record of runs has. Which days were tested, the halves, the months, the checks and the rest of the account are missing.",
   })
 
+/** A kept answer from before 1 January 2027, 12:00 UTC does not say that its sums are too large. */
+const withSizesField = (
+  answer: Answer<object>,
+  datasetId: string
+): Answer<object> =>
+  answer.ok &&
+  "account" in answer.value &&
+  typeof answer.value.account === "object" &&
+  answer.value.account !== null
+    ? yes({
+        ...answer.value,
+        account: { ...sizesField(datasetId), ...answer.value.account },
+      })
+    : answer
+
+/** The answer of a run whose sums of money rest on sealed order books. What a contract made does not. */
+const withoutMoney = (answer: Answer<object> | null): Answer<object> =>
+  answer?.ok
+    ? yes({
+        ...answer.value,
+        account: SEALED_WORDS,
+        ...("checks" in answer.value && { checks: SEALED_WORDS }),
+      })
+    : no(403, "sealed", SEALED_WORDS)
+
 /**
  * The answer of a run: what `backtest_run` answered or would have, or how it stands. A run
  * that was cut off during its checks has the answer without them. Without a kept answer the
  * record of runs decides, so a run that has a result never passes for one that broke off.
+ * An agent gets no answer of a run that read sealed days.
  */
 export async function readAnswer(
   store: DocumentStore,
   viewer: Viewer,
   run: string,
-  now: number
+  now: number,
+  caller: Caller
 ): Promise<Answer<object>> {
   const { value } = await documentOf(viewer, run).load(store)
   if (value === null)
@@ -155,17 +195,25 @@ export async function readAnswer(
       "no_run",
       "The server has no answer of a run with this id. It keeps those of backtest_run and backtest_look. What a run on the Backtest page came to is under newestRuns in backtest_setup."
     )
-  const isOver = now >= value.cutOffTs
-  if (value.answer)
-    return value.isChecking && !isOver ? atWork(value) : value.answer
   const record = await readRecord(store, viewer, value.datasetId)
   const recorded =
     record === "damaged" ? undefined : record.runs.find(({ id }) => id === run)
+  // The record alone says which days it read. Without it nobody knows that they were open.
+  if ((recorded?.to ?? Infinity) > sealedAfterIn(value.datasetId, caller))
+    return no(403, "sealed", SEALED_WORDS)
   const end = recorded?.end ?? null
+  const account = end?.kind === "result" ? end.account : undefined
+  if (usedSealedBooks(value.datasetId, account?.kScores?.basis?.looks, caller))
+    return withoutMoney(value.answer)
+  const isOver = now >= value.cutOffTs
+  if (value.answer)
+    return value.isChecking && !isOver
+      ? atWork(value)
+      : withSizesField(value.answer, value.datasetId)
   if (!isOver && (end === null || now < end.ts + KEEPING_MS))
     return atWork(value)
   if (recorded && end?.kind === "result")
-    return fromRecord(recorded, end, value.tried)
+    return fromRecord(recorded, end, value.tried, value.datasetId)
   if (end?.kind === "problem") return no(422, "no_result", end.problem)
   return brokeOff(recorded?.locked ?? false)
 }

@@ -108,9 +108,16 @@ const edge = (page: Page): Locator =>
 const runButton = (page: Page): Locator =>
   settings(page).getByRole("button", { name: "Run the test" })
 
+/** The form opens on the newest 30 open days. The sample has a few more, and the tests run on all. */
+const allDays = (page: Page): Promise<void> =>
+  settings(page)
+    .getByRole("button", { name: /^Use all \d+ open days$/ })
+    .click()
+
 async function open(page: Page, origin: string): Promise<void> {
   await page.goto(`${origin}/backtest`)
   await expect(runButton(page)).toBeEnabled()
+  await allDays(page)
 }
 
 /** Runs the test and waits until the server has the result. */
@@ -147,8 +154,15 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   page,
   sample,
 }, testInfo) => {
-  await open(page, sample.origin)
+  await page.goto(`${sample.origin}/backtest`)
+  await expect(runButton(page)).toBeEnabled()
   const form = settings(page)
+  const firstDay = form.getByLabel("First day", { exact: true })
+  await expect(firstDay).toHaveValue("2026-09-12")
+  await allDays(page)
+  await expect(
+    form.getByRole("button", { name: `Use all ${OPEN_DAYS} open days` })
+  ).toHaveCount(0)
   await expect(form.getByLabel("Data", { exact: true })).toHaveValue(
     SAMPLE_DATASET
   )
@@ -171,9 +185,7 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   await expect(
     form.getByLabel("Days until a result counts half", { exact: true })
   ).toHaveValue(String(DEFAULT_EDGE.halfLifeDays))
-  await expect(form.getByLabel("First day", { exact: true })).toHaveValue(
-    "2026-09-07"
-  )
+  await expect(firstDay).toHaveValue("2026-09-07")
   await expect(form.getByLabel("Last day", { exact: true })).toHaveValue(
     "2026-10-11"
   )
@@ -284,6 +296,21 @@ test("runs a rule on the sample and shows the engine's numbers", async ({
   const tried = main(page).getByRole("region", { name: "Rules tried" })
   await expect(tried.getByRole("listitem")).toHaveCount(1)
   await expect(tried).toContainText(`${MISSING_EVENTS} events missing`)
+  // The range is a whole sentence. It takes no room from the name, and nothing sticks out.
+  const range = tried.getByText(/ trades a month, as in /)
+  await expect(range).toBeVisible()
+  expect(
+    await tried.getByRole("listitem").evaluate((row) => {
+      const edge = row.getBoundingClientRect().right
+      const name = row.querySelector("p")?.getBoundingClientRect().width ?? 0
+      return {
+        hasName: name >= 80,
+        past: [...row.querySelectorAll("p, div")].filter(
+          (part) => part.getBoundingClientRect().right > edge + 1
+        ).length,
+      }
+    })
+  ).toEqual({ hasName: true, past: 0 })
   await expect(form).toContainText("Run 2 on this data.")
   expect(await accessibilityProblems(page)).toEqual([])
   await page.screenshot({
@@ -349,6 +376,7 @@ test("tests a strategy on whole hours, one trade for all levels of an hour", asy
   await expect(form.getByLabel("Rule", { exact: true })).toHaveValue(
     `version:${version.id}`
   )
+  await allDays(page)
   await expect(form).toContainText(`${OPEN_DAYS} days`)
   await form.getByRole("button", { name: "Change the rule" }).click()
   await expect(form.getByLabel("Times per hour", { exact: true })).toHaveValue(
@@ -471,6 +499,7 @@ test("practices on made-up contracts without storage", async ({
   bare,
 }, testInfo) => {
   await page.goto(`${bare.origin}/backtest?practice`)
+  await allDays(page)
   await expect(main(page).getByText(/are made up for a test/)).toBeVisible()
   await runButton(page).click()
   await expect(

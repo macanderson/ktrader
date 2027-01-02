@@ -107,6 +107,8 @@ export interface Holding {
   kind: MarketKind
   position: Position
   worth: HeldWorth
+  /** The prices of YES that this browser reads by itself and that `worth` went by. Null when it reads none of this contract, or they are old. */
+  quote: { bid: Price | null; ask: Price | null } | null
   closeTs: number | null
   /** The contract has closed and waits for its result. */
   isOver: boolean
@@ -196,6 +198,7 @@ function holdingOf(
     kind: kindOf(ticker),
     position,
     worth,
+    quote: isPriced ? { bid: quote.bid, ask: quote.ask } : null,
     closeTs,
     isOver: closeTs !== null && closeTs <= now,
     target: here?.spec.floorStrike ?? null,
@@ -313,15 +316,21 @@ function decisionsOn(
 
 const isBuy = ({ outcome }: Decision): boolean => outcome === "bought"
 
-/** Every buy on the contracts that trade now, for the alert. */
+/** Every buy on the contracts that trade now, for the alert, also where the history is narrowed to others. */
 export const buysNow = (
   reading: BotReading,
   history: BotHistory | null,
   now: number
-): Decision[] =>
-  livePartsOf(reading).flatMap((part) =>
-    decisionsOn(part, reading, history, now).filter(isBuy)
+): Decision[] => {
+  const log = history?.log
+  const every =
+    log?.state === "ready" && log.orderLines
+      ? { log: { ...log, entries: log.orderLines } }
+      : history
+  return livePartsOf(reading).flatMap((part) =>
+    decisionsOn(part, reading, every, now).filter(isBuy)
   )
+}
 
 const partsNow = (
   reading: BotReading,

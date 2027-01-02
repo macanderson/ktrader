@@ -6,6 +6,7 @@
  * run, gets a ticket that lists what it may load, and reports what came of it.
  */
 import type {
+  IgnoredInput,
   BacktestStats,
   BacktestVerdict,
   DatasetInfo,
@@ -96,8 +97,14 @@ export interface DatasetView {
   info: DatasetInfo
   /** Oldest first. */
   days: DayView[]
+  /** Whether the first of them is the first day of the series. Not when older ones are still to be read (`earlier-datasets.ts`). */
+  isComplete?: boolean
+  /** What `tested` and `looks` leave out of a rule. The days from before the dataset began have no say in it. */
+  ignored?: IgnoredInput[]
   /** The days in between that have no data at all, oldest first. */
   emptyDays: EmptyDayView[]
+  /** The days that are kept from whoever asks (`@ktrader/live/jobs/seal`), oldest first. Missing when there are none, as for a person. */
+  sealedDays?: string[]
   /** When the oldest locked week opens. Null when nothing is locked. */
   opensTs: number | null
   /** The end of the last UTC day the history job has looked at. Null when it never ran. */
@@ -216,6 +223,7 @@ export type RefusalReason =
   | "already_looked"
   | "nothing_locked"
   | "locked"
+  | "sealed"
   | "no_run"
   | "data_changed"
 

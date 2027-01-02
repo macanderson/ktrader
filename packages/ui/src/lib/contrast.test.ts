@@ -79,8 +79,8 @@ const MARKS: [string, string[]][] = ["background", "card"].flatMap(
     ["line-4", [surface]],
   ]
 )
-// The star of Stella, in the header of the agent's panel and on the button that opens it.
-MARKS.push(["stella", ["popover"]], ["stella", ["background", "input/30"]])
+// The bolt of kAI, in the header of the agent's panel. Its button has the page behind it, above.
+MARKS.push(["up-mark", ["popover"]])
 
 describe.each(["light", "dark"] as const)("%s theme", (mode) => {
   const theme = readTheme(css, mode)

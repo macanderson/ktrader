@@ -83,6 +83,7 @@ describe.each([
     tools = {
       sample: null,
       viewer,
+      caller: "person",
       store,
       openDb: () => Promise.resolve(null),
       commit: null,

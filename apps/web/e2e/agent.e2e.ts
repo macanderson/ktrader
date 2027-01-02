@@ -3,12 +3,21 @@ import type { Chart } from "@ktrader/capabilities/chart"
 import { expect } from "@playwright/test"
 import type { Page } from "@playwright/test"
 
-import type { TurnAsked, TurnSent } from "../lib/agent/conversation"
+import {
+  type ChatSent,
+  type MessageAsked,
+  parsePlace,
+  placeText,
+  type StopAsked,
+  type TurnSent,
+} from "../lib/agent/conversation"
 import type {
   AgentSettingsAsked,
   AgentSettingsShown,
+  CredentialShown,
   TestShown,
 } from "../lib/agent/provider"
+import { PROVIDER_NAMES } from "../lib/agent/provider"
 import { accessibilityProblems, openPractice, SCHEMES, test } from "./support"
 
 /** The panel of the agent. The server's answers are made up here, so no model is asked. */
@@ -91,15 +100,47 @@ const card = (): ApprovalCard => ({
   outcome: "Started the bot with real money.",
 })
 
-/** Answers the turns with these, one after the other, and keeps what was sent. */
+/**
+ * The server's side of a conversation: it answers the messages with these, one after the other, and
+ * keeps what was sent. What is added to `turns` later arrives when the page connects again.
+ */
 async function answers(page: Page, ...turns: TurnSent[][]) {
-  const asked: TurnAsked[] = []
-  await page.route("**/api/agent/turn", async (route) => {
-    asked.push(route.request().postDataJSON() as TurnAsked)
-    const sent = turns[asked.length - 1] ?? []
+  const asked: MessageAsked[] = []
+  await page.route("**/api/agent/message", async (route) => {
+    const one = route.request().postDataJSON() as MessageAsked
+    if (!asked.some(({ id }) => id === one.id)) asked.push(one)
+    await route.fulfill({ json: {} })
+  })
+  await page.route("**/api/agent/chat?*", async (route) => {
+    const query = new URL(route.request().url()).searchParams
+    const first = asked[0]
+    const id = query.get("conversation") ?? first?.conversation
+    if (!first || id !== first.conversation)
+      return route.fulfill({
+        contentType: "text/event-stream",
+        body: `data: ${JSON.stringify({ type: "none" } satisfies ChatSent)}\n\n`,
+      })
+    const after = parsePlace(query.get("after"))
+    const lines: string[] = []
+    const line = (sent: ChatSent, at?: string) =>
+      lines.push(`${at ? `id: ${at}\n` : ""}data: ${JSON.stringify(sent)}\n\n`)
+    if (!after) line({ type: "chat", id: first.conversation, before: [] })
+    for (const [turn, { id: name, message }] of asked.entries())
+      for (const [index, sent] of [
+        { type: "asked", id: name, text: message } as const,
+        ...(turns[turn] ?? []),
+      ].entries()) {
+        const parts = index + 1
+        const isNew =
+          !after ||
+          turn > after.turn ||
+          (turn === after.turn && parts > after.parts)
+        if (isNew) line(sent, placeText({ turn, parts }))
+      }
+    line({ type: "here" })
     await route.fulfill({
       contentType: "text/event-stream",
-      body: sent.map((one) => `data: ${JSON.stringify(one)}\n\n`).join(""),
+      body: lines.join(""),
     })
   })
   return asked
@@ -113,35 +154,32 @@ const claude = (id: string, name: string, createdTs: number) => ({
   efforts: [...EFFORTS],
   thinks: true,
 })
-const NO_KEY = { state: "none", savedTs: null } as const
+/** One key of the list, as the server shows it. */
+const credential = (over: Partial<CredentialShown> = {}): CredentialShown => ({
+  id: "a",
+  name: "Anthropic",
+  provider: "anthropic",
+  api: "anthropic",
+  endpoint: "https://api.anthropic.com",
+  model: "newest:opus",
+  effort: "medium",
+  key: { state: "saved", savedTs: Date.UTC(2026, 11, 30) },
+  refused: null,
+  ...over,
+})
+const ROUTER = credential({
+  id: "b",
+  name: "OpenRouter",
+  provider: "openrouter",
+  api: "openai",
+  endpoint: "https://openrouter.ai/api/v1",
+  model: "maker/one",
+})
 
 /** The settings of the agent, kept by the test in place of the server. No key is ever in an answer. */
-async function settings(page: Page, over: Partial<AgentSettingsShown> = {}) {
+async function settings(page: Page, ...credentials: CredentialShown[]) {
   let shown: AgentSettingsShown = {
-    used: "anthropic",
-    providers: {
-      anthropic: {
-        api: "anthropic",
-        endpoint: "https://api.anthropic.com",
-        model: "newest:opus",
-        effort: "medium",
-        key: NO_KEY,
-      },
-      openrouter: {
-        api: "openai",
-        endpoint: "https://openrouter.ai/api/v1",
-        model: "maker/one",
-        effort: "medium",
-        key: NO_KEY,
-      },
-      other: {
-        api: "openai",
-        endpoint: "",
-        model: "",
-        effort: null,
-        key: NO_KEY,
-      },
-    },
+    credentials,
     claudes: [
       claude("claude-opus-5-6", "Claude Opus 5.6", 5),
       claude("claude-sonnet-5-6", "Claude Sonnet 5.6", 4),
@@ -149,9 +187,25 @@ async function settings(page: Page, over: Partial<AgentSettingsShown> = {}) {
     ],
     isLive: true,
     lacks: [],
-    ...over,
   }
   const asked: AgentSettingsAsked[] = []
+  const changed = (one: AgentSettingsAsked): CredentialShown[] => {
+    const list = shown.credentials
+    if (one.kind === "remove") return list.filter(({ id }) => id !== one.id)
+    if (one.kind === "order")
+      return one.ids.flatMap((id) => list.filter((key) => key.id === id))
+    if (one.kind === "test") return list
+    const { provider, api, endpoint, model, effort } = one
+    const before = list.find(({ id }) => id === one.id)
+    const next = credential({
+      ...before,
+      ...{ provider, api, endpoint, model, effort },
+      id: one.id ?? `new-${asked.length}`,
+      name: one.name || PROVIDER_NAMES[provider],
+    })
+    if (before) return list.map((key) => (key === before ? next : key))
+    return one.place === "first" ? [next, ...list] : [...list, next]
+  }
   await page.route("**/api/agent/settings", async (route) => {
     if (route.request().method() === "GET")
       return route.fulfill({ json: shown })
@@ -161,27 +215,7 @@ async function settings(page: Page, over: Partial<AgentSettingsShown> = {}) {
       return route.fulfill({
         json: { works: true, text: "It works." } satisfies TestShown,
       })
-    const { id, api, endpoint, model, effort, key } = one
-    const before = shown.providers[id].key
-    shown = {
-      ...shown,
-      used: id,
-      providers: {
-        ...shown.providers,
-        [id]: {
-          api,
-          endpoint,
-          model,
-          effort,
-          key:
-            key === undefined
-              ? before
-              : key === null
-                ? NO_KEY
-                : { state: "saved", savedTs: Date.UTC(2026, 11, 30) },
-        },
-      },
-    }
+    shown = { ...shown, credentials: changed(one) }
     return route.fulfill({ json: shown })
   })
   return asked
@@ -224,6 +258,41 @@ test("shows what it did, and keeps the conversation", async ({ page }) => {
   await expect(done).toHaveCount(1)
 })
 
+test("goes on with an answer after the page was left, in a new tab too, and stops only by its button", async ({
+  page,
+  context,
+}) => {
+  const turn: TurnSent[] = [
+    { type: "answer", again: false },
+    { type: "text", text: "I look. " },
+  ]
+  await answers(page, turn)
+  const stops: StopAsked[] = []
+  await context.route("**/api/agent/stop", async (route) => {
+    stops.push(route.request().postDataJSON() as StopAsked)
+    await route.fulfill({ json: {} })
+  })
+  await openPractice(page, "/")
+  await openAgent(page)
+  await say(page, "How is the bot?")
+  await expect(page.getByText("I look.")).toBeVisible()
+  await page.reload()
+  await openAgent(page)
+  await expect(page.getByText("I look.")).toHaveCount(1)
+  await expect(page.getByRole("button", { name: "Stop" })).toBeVisible()
+  expect(stops).toEqual([])
+  await page.getByRole("button", { name: "Stop" }).click()
+  await expect.poll(() => stops.length).toBe(1)
+  turn.push({ type: "text", text: "It is well." }, end("I look. It is well."))
+  await expect(page.getByText("I look. It is well.")).toHaveCount(1)
+  await expect(page.getByRole("button", { name: "Send" })).toBeVisible()
+  // A tab without anything of its own shows the newest conversation.
+  await page.evaluate(() => sessionStorage.clear())
+  await page.reload()
+  await openAgent(page)
+  await expect(page.getByText("I look. It is well.")).toHaveCount(1)
+})
+
 for (const colorScheme of SCHEMES)
   test(`draws a chart that everybody can read, ${colorScheme}`, async ({
     page,
@@ -253,7 +322,7 @@ for (const colorScheme of SCHEMES)
 test("answers with the model and the effort that were picked below the message", async ({
   page,
 }) => {
-  await settings(page)
+  await settings(page, credential())
   const asked = await answers(page, [end("One.")], [end("Two.")], [end("3.")])
   await openPractice(page, "/")
   await openAgent(page)
@@ -284,7 +353,7 @@ test("answers with the model and the effort that were picked below the message",
 test("has one model and nothing to pick with another provider", async ({
   page,
 }) => {
-  await settings(page, { used: "openrouter" })
+  await settings(page, ROUTER, credential())
   await openPractice(page, "/")
   await openAgent(page)
   await expect(page.getByText("maker/one, medium effort")).toBeVisible()
@@ -319,20 +388,83 @@ test("takes a key, tries it at once and does not show it again", async ({
   expect(asked).toEqual([
     {
       kind: "save",
-      id: "anthropic",
+      id: null,
+      name: "",
+      provider: "anthropic",
       api: "anthropic",
-      endpoint: "https://api.anthropic.com",
+      endpoint: "",
       model: "newest:opus",
       effort: "high",
       key: "made-up-key-0123456789",
+      place: "first",
     },
-    { kind: "test" },
+    { kind: "test", id: "new-1" },
   ])
+  await expect(key).toHaveCount(0)
+  await page.getByRole("button", { name: "Edit Anthropic" }).click()
   await expect(key).toHaveValue("")
   await expect(page.getByText("A key is saved since")).toBeVisible()
-  await page.getByRole("button", { name: "Remove key" }).click()
+  await page.getByRole("button", { name: "Cancel" }).click()
+  await page.getByRole("button", { name: "Remove Anthropic" }).click()
   await expect(page.getByText("Removed the key.")).toBeVisible()
-  expect(asked.at(-1)).toMatchObject({ kind: "save", key: null })
+  expect(asked.at(-1)).toEqual({ kind: "remove", id: "new-1" })
+})
+
+test("keeps several keys in the order in which they are used, each with its own model and effort", async ({
+  page,
+}) => {
+  const asked = await settings(page, ROUTER)
+  await page.goto("/settings/agent?practice")
+  const rows = page
+    .getByRole("region", { name: "Keys and models" })
+    .locator("li")
+  await expect(rows).toHaveCount(1)
+  await page.getByRole("button", { name: "Add a key" }).click()
+  await page.getByLabel("Name", { exact: true }).fill("Credit of January")
+  await page
+    .getByLabel("API key", { exact: true })
+    .fill("made-up-key-0123456789")
+  await expect(page.getByLabel("When it is used", { exact: true })).toHaveValue(
+    "first"
+  )
+  await page.getByRole("button", { name: "Save" }).click()
+  await expect(page.getByText("Saved. It works.")).toBeVisible()
+  await expect(rows).toHaveCount(2)
+  await expect(rows.nth(0)).toContainText("Credit of January")
+  await expect(rows.nth(0)).toContainText("Used first")
+  await expect(rows.nth(0)).toContainText(
+    "Anthropic, Newest Opus, now Claude Opus 5.6, medium effort"
+  )
+  await expect(rows.nth(1)).toContainText("maker/one, medium effort")
+
+  // The effort of the second one is changed without its key.
+  await page.getByRole("button", { name: "Edit OpenRouter" }).click()
+  await page.getByLabel("Effort", { exact: true }).selectOption("Low")
+  await page.getByRole("button", { name: "Save" }).click()
+  await expect(rows.nth(1)).toContainText("maker/one, low effort")
+  expect(asked.at(-2)).toMatchObject({ kind: "save", id: "b", effort: "low" })
+  expect(asked.at(-2)).not.toHaveProperty("key")
+
+  await page.getByRole("button", { name: "Move OpenRouter up" }).click()
+  await expect(rows.nth(0)).toContainText("OpenRouter")
+  await expect(rows.nth(0)).toContainText("Used first")
+  expect(asked.at(-1)).toEqual({ kind: "order", ids: ["b", "new-1"] })
+  await expect(
+    page.getByRole("button", { name: "Move OpenRouter up" })
+  ).toBeDisabled()
+})
+
+test("says when a provider refused a key, and what it said", async ({
+  page,
+}) => {
+  const text = "Your credit balance is too low."
+  await settings(
+    page,
+    credential({ refused: { ts: Date.UTC(2027, 0, 1, 12), text } }),
+    ROUTER
+  )
+  await page.goto("/settings/agent?practice")
+  await expect(page.getByText("Refused on")).toContainText(text)
 })
 
 test("takes any other provider with its address, its model and its effort", async ({
@@ -353,12 +485,15 @@ test("takes any other provider with its address, its model and its effort", asyn
   await expect(page.getByText("Saved. It works.")).toBeVisible()
   expect(asked[0]).toEqual({
     kind: "save",
-    id: "other",
+    id: null,
+    name: "",
+    provider: "other",
     api: "anthropic",
     endpoint: "https://api.example.com/v1",
     model: "maker-large",
     effort: null,
     key: "made-up-key-0123456789",
+    place: "first",
   })
 })
 
@@ -367,17 +502,14 @@ for (const colorScheme of SCHEMES)
     page,
   }) => {
     await page.emulateMedia({ colorScheme })
-    await settings(page)
-    // The answer waits until the spinner was looked at.
-    let answer = (): void => undefined
-    const looked = new Promise<void>((resolve) => (answer = resolve))
-    await page.route("**/api/agent/turn", async (route) => {
-      await looked
-      await route.fulfill({
-        contentType: "text/event-stream",
-        body: `data: ${JSON.stringify(end("Both are up."))}\n\n`,
-      })
+    await settings(page, credential({ name: "Credit of January" }), {
+      ...ROUTER,
+      refused: { ts: Date.UTC(2027, 0, 1), text: "No credit." },
     })
+    // The answer waits until the spinner was looked at.
+    const turn: TurnSent[] = []
+    await answers(page, turn)
+    const answer = (): void => void turn.push(end("Both are up."))
     const picture = async (name: string): Promise<void> => {
       if (process.env.E2E_PICTURES)
         await page.screenshot({
@@ -385,8 +517,16 @@ for (const colorScheme of SCHEMES)
         })
     }
     await openPractice(page, "/")
-    await openAgent(page)
-    await expect(page.getByRole("img", { name: "Stella" })).toBeVisible()
+    const button = page.getByRole("button", {
+      name: "kAI, the agent",
+      exact: true,
+    })
+    const mark = await button.locator("svg:visible").boundingBox()
+    const isPhone = (page.viewportSize()?.width ?? 0) < 640
+    expect(mark?.height).toBeCloseTo(isPhone ? 20 : 16, 0)
+    expect(mark?.width).toBeCloseTo(isPhone ? 20 : 36, 0)
+    await button.click()
+    await expect(page.getByRole("img", { name: "kAI" })).toBeVisible()
     await picture("empty")
     await say(page, "How are both bots doing today?")
     await expect(page.getByText("Thinking")).toBeVisible()
@@ -395,13 +535,13 @@ for (const colorScheme of SCHEMES)
     answer()
     await expect(page.getByText("Both are up.")).toBeVisible()
     await page.goto("/settings/agent?practice")
+    await expect(page.getByText("Used first")).toBeVisible()
+    expect(await accessibilityProblems(page)).toEqual([])
+    await picture("settings")
+    await page.getByRole("button", { name: "Add a key" }).click()
     await page.getByRole("radio", { name: "Another provider" }).check()
     await expect(page.getByLabel("Endpoint", { exact: true })).toBeVisible()
+    await expect(page.getByRole("button", { name: "Save" })).toBeDisabled()
     expect(await accessibilityProblems(page)).toEqual([])
     await picture("other-provider")
-    await page.getByRole("radio", { name: "Anthropic" }).check()
-    await expect(page.getByRole("button", { name: "Save" })).toBeDisabled()
-    await expect(page.getByLabel("Endpoint", { exact: true })).toBeDisabled()
-    await page.mouse.move(0, 0)
-    await picture("settings")
   })

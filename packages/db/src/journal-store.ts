@@ -42,6 +42,8 @@
  *   as it does after any lost lease, and `mayOpen` is false at once.
  * - Refused, but the store shows this very process: an earlier copy arrived and its
  *   answer got lost. The copying goes on from that version.
+ * - Gone from the Blob store: somebody removed the document. This process has the
+ *   newest books and writes them back, on the condition that there still are none.
  *
  * A SAVE THAT WAITS counts only once the Blob store has it. Until then this process
  * reads the books as they were, and none of its new lines goes into the log. So a
@@ -266,8 +268,8 @@ interface Held {
   /** A file of the log that begins after this line is new, so nobody has to ask for it. */
   lastBefore: number
   segment: Segment | null
-  /** What the Blob store has. */
-  etag: string
+  /** What the Blob store has. Null when its document vanished: then the next copy makes it again. */
+  etag: string | null
   copiedSeq: number
   copiedReach: string
   /** A save that waits for the Blob store. */
@@ -731,7 +733,13 @@ class BotJournal {
   /** The Blob store holds another version than the last one copied. */
   private async lookAgain(held: Held): Promise<void> {
     const found = await this.options.remote.read(this.stateName)
-    if (found && parse(found.body)?.lease.holder === held.holder) {
+    if (!found) {
+      // Somebody removed the books, and nobody has the lease but this process. The next round
+      // writes them back, unless another one has begun new books by then.
+      held.etag = null
+      return
+    }
+    if (parse(found.body)?.lease.holder === held.holder) {
       // A copy arrived and its answer did not. The next round writes over it.
       held.etag = found.etag
       return

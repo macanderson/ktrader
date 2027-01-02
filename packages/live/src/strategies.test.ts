@@ -82,7 +82,8 @@ async function catchUp(
   return calls
 }
 
-const read = (store: DocumentStore) => readStrategies(store, ME, "KXBTC15M")
+const read = (store: DocumentStore) =>
+  readStrategies(store, ME, "KXBTC15M", "person")
 
 async function statsOf(store: DocumentStore, { hash }: FollowedVersion) {
   const record = await read(store)
@@ -110,7 +111,7 @@ describe("advanceStrategies", () => {
     while (await follow([UP]));
     // Only Ether's contracts were read, and what the rule did there is filed under Ether.
     expect(asked.every(({ series }) => series === ether)).toBe(true)
-    const record = await readStrategies(store, ME, ether)
+    const record = await readStrategies(store, ME, ether, "person")
     expect(record?.through).toBe(CLOSE)
     expect(record?.versions.map(({ hash }) => hash)).toEqual([UP.hash])
     const [version] = record?.versions ?? []
@@ -226,7 +227,8 @@ describe("advanceStrategies", () => {
     await follow()
     // Nobody has learned yet how far those odds can be trusted.
     expect(asked).toEqual([])
-    const ofNightly = () => readStrategies(store, ME, "KXBTC15M", "nightly")
+    const ofNightly = () =>
+      readStrategies(store, ME, "KXBTC15M", "person", "nightly")
     expect(await ofNightly()).toBeNull()
 
     const days = async function* () {
@@ -236,7 +238,7 @@ describe("advanceStrategies", () => {
         yield { bars: await load({ ...request, to: through }), through }
       }
     }
-    await beginNightlyTrust(store, "KXBTC15M", days())
+    await beginNightlyTrust(store, "KXBTC15M", days(), NOW)
     await follow()
     // Neither record has the other's versions, and the usual one is as it would be alone.
     const usual = await read(store)
@@ -418,7 +420,7 @@ describe("advanceStrategies", () => {
     while (await advanceTrust(store, "KXBTCD", load, NOW));
     // The catalog has one for the hour, and the others do not trade it.
     while (await advanceStrategies(store, ME, "KXBTCD", load, NOW));
-    const record = await readStrategies(store, ME, "KXBTCD")
+    const record = await readStrategies(store, ME, "KXBTCD", "person")
     expect(record?.through).toBe(CLOSE)
     const hourly = STRATEGY_VERSIONS.filter(
       ({ rule }) => rule.market === "above"
@@ -467,7 +469,8 @@ describe("advanceStrategies for a ladder rule", () => {
           if (through !== undefined)
             yield await Promise.resolve({ bars, through })
         }
-      })()
+      })(),
+      now
     )
     return store
   }
@@ -478,7 +481,7 @@ describe("advanceStrategies for a ladder rule", () => {
       "nightly"
     )
   const recordOf = (store: DocumentStore) =>
-    readStrategies(store, ME, "KXBTCD", "nightly")
+    readStrategies(store, ME, "KXBTCD", "person", "nightly")
 
   it("counts an hour once, with the trades of a backtest of the same days", async () => {
     const store = await trustedStore(CLOSE)

@@ -16,7 +16,7 @@ import process from "node:process"
 import { text } from "node:stream/consumers"
 
 import { isBotSilent } from "@ktrader/core/bot"
-import { OLD_BOTS, withRealMoney } from "@ktrader/core/bots/list"
+import { inUse, OLD_BOTS, withRealMoney } from "@ktrader/core/bots/list"
 import {
   getViewer,
   ownerOfBot,
@@ -61,7 +61,8 @@ const LINES = 200
 
 /**
  * The bots that the owner hears of: the two that are always there, and every other one
- * with real money. The many paper bots of the list show on their pages how they are.
+ * with real money. The many paper bots of the list show on their pages how they are. Only
+ * what comes late to their threads is told (`paperThreads`).
  *
  * @param {DocumentStore} store
  * @returns {Promise<ListedBot[]>}
@@ -118,6 +119,47 @@ export function signOfLife(statuses, now, bots = OLD_BOTS) {
   return {
     isAlive: answers.every(({ isAlive }) => isAlive),
     says: answers.map(({ says }) => says).join(" "),
+  }
+}
+
+/**
+ * The threads of paper bots beside the one of the bot `paper`, which speaks for its own. One
+ * that cannot keep up hears Kalshi late for all of its bots, and the other threads do not
+ * notice. Null when a status cannot be read: then nobody can tell. A bot from before it
+ * named its thread is in none.
+ *
+ * @param {DocumentStore} store
+ * @param {Statuses} statuses
+ * @returns {Promise<import("./messages.mjs").Facts["threads"]>}
+ */
+async function paperThreads(store, statuses) {
+  try {
+    const list = await readBotList(store, await getViewer())
+    const bots = inUse(list?.bots ?? OLD_BOTS).filter(
+      ({ id, side }) => side === "paper" && id !== "paper"
+    )
+    const own = statuses.paper?.lateMessages?.thread
+    const read = await readStatuses(store, bots)
+    /** @type {Record<string, import("./messages.mjs").ThreadFacts>} */
+    const threads = {}
+    for (const { id, name } of bots) {
+      const status = read[id]
+      const thread = status?.lateMessages?.thread
+      if (!status || thread === undefined || thread === own) continue
+      const said = threads[thread]
+      // One that was left by an earlier process may name a thread that the bot is not in any more.
+      const isNewer = !said || status.heartbeatTs > said.status.heartbeatTs
+      threads[thread] = {
+        status: isNewer ? status : said.status,
+        bots: [...(said?.bots ?? []), name],
+      }
+    }
+    return threads
+  } catch (error) {
+    process.stderr.write(
+      `The threads of the paper bots could not be read: ${reasonOf(error)}\n`
+    )
+    return null
   }
 }
 
@@ -248,7 +290,9 @@ export async function news(store, statuses, input, now, listed = OLD_BOTS) {
   const release = await readBotRelease(store, viewer)
   const told = memory.standsIn.map(({ key }) => key)
   const learning = await learningOf(store, statuses, listed, told, now)
-  return newsFor(memory, { now, bots, server, release, health, learning })
+  const threads = await paperThreads(store, statuses)
+  const facts = { now, bots, threads, server, release, health, learning }
+  return newsFor(memory, facts)
 }
 
 /**

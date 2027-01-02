@@ -110,19 +110,84 @@ five of ten minutes (`terraform/README.md`).
 ## The coins
 
 `tape coins` is a second recorder in the same program, on a machine of its own (`terraform/live/market`). It needs no
-key and reads the public feeds of Kraken and Bitstamp, one connection per coin and exchange:
+key and reads the public feeds of Kraken and Bitstamp: every price that is free there, used or not (the owner's
+decision of 31 December 2026). Coins, gold as tokens, pairs of currencies, and every stock and fund that Kraken lists
+as a token. `coins.tf` there has the lists of pairs.
 
-| Stream         | Holds                                                                                                                                                              |
-| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `kraken-BTC`   | `book`, 1,000 prices on each side and every change, with Kraken's checksum. `trade`, with buyer or seller and market or limit order                                |
-| `bitstamp-BTC` | `live_orders`, every single order when it is placed, changed or taken away. `diff_order_book`, every change of a price. `live_trades`, with the ids of both orders |
+**None of these is a price that Kalshi settles on.** Kalshi settles its markets on coins on the index that it relays
+(`index` above), and no market on a book of Kraken or Bitstamp. What it relays of the other underlying prices is `pyth`.
+A pair here is one exchange's own book. A token of a stock is a claim on a share that trades day and night, and one
+token can be more or less than one share (`multiplier` in `kraken-instrument`).
 
-Files, lines and notes are as above, under `live/v1/date=<UTC>/hour=<UTC>/stream=<s>/`. The time of receipt comes first,
-the exchange's own time is in the frame. A book is whole again after `connected` and every full hour: Kraken sends a new
-`snapshot`, and for Bitstamp the line `"event":"book"` holds the answer of its REST API with every order. Drop the
-changes whose `microtimestamp` is not later than the one in it. When that line has
-not come for 65 minutes, `/health` says so, and the log has the reason of each failed try.
+| Stream                              | Connection                                          | Holds                                                                                                                                                              |
+| ----------------------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `kraken-BTC`, `kraken-USDJPY`       | One for each pair of `TAPE_KRAKEN_PAIRS`            | `book`, 1,000 prices on each side and every change, with Kraken's checksum. `trade`, with buyer or seller and market or limit order                                |
+| `kraken-tokens-00`, `-01` and so on | All of Kraken's tokens, split by a hash of the pair | The same two channels for each pair of the connection                                                                                                              |
+| `kraken-instrument`                 | One                                                 | `instrument`: every asset and pair of Kraken with its steps of price and size, its status and its `multiplier`                                                     |
+| `bitstamp-BTC`, `bitstamp-EUR`      | One for each pair of `TAPE_BITSTAMP_PAIRS`          | `live_orders`, every single order when it is placed, changed or taken away. `diff_order_book`, every change of a price. `live_trades`, with the ids of both orders |
 
-Settings: `TAPE_BUCKET`, `AWS_REGION`, `TAPE_DIR`, and `TAPE_COINS`, for example `BTC,ETH,SOL,XRP`. `/health` is on port 8788.
-Four coins write about 0.05 MB a second after compression, so about 140 GB a month. Never add an exchange that
+- **The frame names the pair, not the stream.** `symbol` in Kraken's frames, the end of `channel` in Bitstamp's.
+  A stream's name is the pair against the dollar without `USD` (`kraken-BTC`, `bitstamp-EUR`), as the first streams
+  were named, and both sides otherwise (`kraken-EURGBP`).
+- **Spelling.** Kraken's socket says `BTC/USD` and `DOGE/USD`. Its REST API says `XBT` and `XDG`, and the socket
+  refuses those. Tokens end in a small x or in `SPV`: `SPYx/USD`, `SPYSPV/USD`. Bitstamp says `btcusd`.
+- **Tokens.** The recorder reads Kraken's list (`AssetPairs?aclass_base=tokenized_asset`) at its start and every ten
+  minutes. A new token is recorded as soon as the list has it. A list that does not come takes no pair away and is
+  asked for again within seconds. A token that leaves the list gives up its book at the next full hour and keeps
+  its trades while the connection holds.
+- **Files, lines and notes** are as above, under `live/v1/date=<UTC>/hour=<UTC>/stream=<s>/`. The time of receipt
+  comes first, the exchange's own time is in the frame.
+- **A book is whole again** after `connected` and every full hour. Kraken sends a new `snapshot` for each pair. For
+  Bitstamp the line `"event":"book"` holds the answer of its REST API with every order, and `pair` says whose it is.
+  Drop the changes whose `microtimestamp` is not later than the one in it. When that line has not come for 65
+  minutes, `/health` says so, and the log has the reason of each failed try.
+- **A pair that nobody trades is not silent.** Kraken sends a `heartbeat` every second. Bitstamp says nothing by
+  itself, so it is asked every ten seconds, and its answer `bts:heartbeat` is on the tape. A connection counts as
+  broken after 25 seconds without any frame.
+- **Orders of Bitstamp that stop while the heartbeat is answered** make the connection anew. After 25 seconds without
+  an order, the book over REST is read every ten seconds: it names the time of its last change. When that is more
+  than 25 seconds after the last order and the order has not come ten seconds later either, `disconnected` says
+  `no orders`, and `/health/complete` says so until an order comes. `diff_order_book` and `live_trades` are not
+  watched: both can be worked out from the orders and the whole book of each hour.
+- **A pair that Kraken refuses** stays out, the others of its connection go on, and it is asked for again every
+  full hour. When Kraken refuses every pair of a connection, the connection is made anew. Bitstamp's socket accepts
+  any name and then says nothing: only the whole book that does not come (`no book`) shows a misspelt pair.
+- **New connections** to one exchange are spaced: 64 at once, then one every eight seconds. Kraken bans an address for
+  ten minutes after about 150 in ten minutes. Those that wait go in the order of the lists, the tokens last. While an
+  exchange is down, enough turns are kept for all to come back at once, as soon as one of them hears it (`dial.go`).
+
+`/health` on port 8788 answers 503 while something is lost: a connection is down, the list of tokens has never come,
+Bitstamp's whole book has not come for 65 minutes, or the bucket has taken no file for ten minutes. `/health/complete` answers 503 while the connections record but not
+every pair: `missing` names each one with its reason. Each has an alarm (`coins.tf`).
+
+| Name                                    | Default  | Meaning                                                                                                |
+| --------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------ |
+| `TAPE_BUCKET`, `AWS_REGION`, `TAPE_DIR` | required | As above                                                                                               |
+| `TAPE_KRAKEN_PAIRS`                     | none     | Pairs as Kraken's socket spells them, separated by commas: `BTC/USD,USD/JPY`                           |
+| `TAPE_BITSTAMP_PAIRS`                   | none     | Pairs as Bitstamp spells them: `btcusd,eurusd`                                                         |
+| `TAPE_KRAKEN_TOKEN_CONNECTIONS`         | 0        | Connections that share all of Kraken's tokens. 0 leaves them out. A change moves pairs between streams |
+
+A pair that is misspelt or named twice ends the process with code 78. Never add an exchange that
 `apps/recorder/src/sources.ts` refuses.
+
+## Polymarket
+
+`tape poly` is a third recorder in the same program, on a machine of its own. `poly.go` has its streams, format and
+settings, `match/README.md` the list of markets that it follows.
+
+**Decision of the owner, 31 December 2026** (no ADR number: cloud session): "I want to get the polymarket data but only
+for markets that have an equivalent in Kalshi. I don't want to track offensive or violent things". The recordings are
+for studies. No order ever goes to Polymarket: orders stay on Kalshi. So nothing of a market without a twin is kept,
+and the recorder reads Polymarket's documented public API without a key.
+
+**When a recording ends.** The matcher lists only markets that can still trade, and Polymarket's result comes after
+Kalshi's close, so a row that leaves the list ends nothing (`heldAsset` in `poly_match.go`). A market leaves after its
+result, a day after its last `to_ts`, or when a row names it with the kind `no`.
+
+**Whose twin a market is** goes on the tape too, in the stream `poly-match` (`poly_match.go`): the lake shuts a
+market of Polymarket by what it says (`apps/lake/twins.go`), so a list without a row leaves that market shut there.
+
+**How soon one begins.** Within 30 seconds after its row is in the list, while Polymarket takes connections
+(`TestAMarketIsOnTheTapeWithinHalfAMinuteOfItsRow`). How long after a market's opening its row is there is up to how
+often the matcher runs: for a market on the tape within a minute of its opening, its row has to be in the list within
+30 seconds of it, or before it.

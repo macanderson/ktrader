@@ -86,13 +86,13 @@ export type ReadDatabase = (
 
 /** Straight from Postgres. Null when no database is connected. */
 export async function journalFromDatabase(
-  { openDb, store }: Permanent,
+  { openDb, store, caller }: Permanent,
   quarter: number,
   { show, before, choice, most = MOST }: JournalRequest
 ): Promise<JournalPage | null> {
   const db = await openDb()
   if (!db) return null
-  return loadJournal(db, store, quarter, {
+  return loadJournal(db, store, quarter, caller, {
     choice,
     entries: {
       limit: most,
@@ -109,7 +109,7 @@ export async function readJournal(
   fromDatabase: ReadDatabase = (quarter, asked) =>
     journalFromDatabase(sources, quarter, asked)
 ): Promise<JournalRead> {
-  const { now, store } = sources
+  const { now, store, caller } = sources
   const problems: string[] = []
   const page = await fromDatabase(quarterOf(now), request).catch(() => {
     problems.push(DATABASE_PROBLEM)
@@ -127,7 +127,7 @@ export async function readJournal(
     Math.max(1, Math.ceil((now - copied) / MINUTE))
   )
   const recent = wantsRecent
-    ? await loadRecentJournal(store, now, minutes).catch(() => {
+    ? await loadRecentJournal(store, now, caller, minutes).catch(() => {
         problems.push(STORAGE_PROBLEM)
         return null
       })

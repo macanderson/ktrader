@@ -5,8 +5,15 @@
  */
 import { EventEmitter } from "node:events"
 
-import type { BotControl, LiveEvent, MarketSpec, Rule } from "@ktrader/core"
+import type {
+  BotControl,
+  FeedHealth,
+  LiveEvent,
+  MarketSpec,
+  Rule,
+} from "@ktrader/core"
 import { CONTRACT } from "@ktrader/core"
+import type { MarketEvent } from "@ktrader/core/variables/events"
 import type { DocumentStore } from "@ktrader/db"
 import { changeBotControl, memoryStore, readBotState } from "@ktrader/db"
 import { coinOfTicker } from "@ktrader/kalshi/coins"
@@ -66,6 +73,8 @@ interface Computer {
   aheadMs: number
   /** Whether a connection to Kalshi compares the two clocks as soon as it opens. */
   isCompared: boolean
+  /** Whether the answers over REST say the time as well. */
+  isWitnessed: boolean
 }
 
 /** The shared store. The bot refuses one that forgets, so this one stands in for the real one. */
@@ -107,7 +116,12 @@ export function processWith(
   } = {}
 ) {
   const step = new StepClock(START)
-  const computer: Computer = { aheadMs: 0, isCompared: true, ...made }
+  const computer: Computer = {
+    aheadMs: 0,
+    isCompared: true,
+    isWitnessed: true,
+    ...made,
+  }
   const signals = new EventEmitter()
   const lines: Line[] = []
   const hubs: OpenHubOptions[] = []
@@ -123,24 +137,33 @@ export function processWith(
   }
   const hub = hubFor(BITCOIN)
   const seen = { databases: 0, minutes: 0 }
-  const shown = { bid: 4_800, ask: 5_000 }
+  const shown = { bid: 4_800, ask: 5_000, isBookWhole: true }
   /** The official index of the other coins: whether it arrives, and what it says. */
   const index = { isAway: false, price: OTHER_PRICE }
 
   /** What a hub dates by its own clock. */
   const hubNow = (): number => hubs[0]?.clock?.now() ?? step.now()
-  const compare = ({ measure }: OpenHubOptions): void =>
-    measure?.set(step.now() - measure.base())
+  const compare = ({ measure }: OpenHubOptions): void => {
+    if (!measure) return
+    const ms = step.now() - measure.base()
+    if (computer.isWitnessed) measure.witness?.(ms - 1_000, ms + 1_000)
+    measure.set(ms)
+  }
 
   /** The latest time that a hub told a price with. */
   let toldTs = -Infinity
 
+  const bookOf = (ts: number) => ({
+    ts,
+    bids: [{ price: shown.bid, qty: 100 * CONTRACT }],
+    asks: [{ price: shown.ask, qty: 100 * CONTRACT }],
+  })
   const prices = (series: string): LiveEvent[] => {
     const ts = step.now()
     toldTs = hubNow()
     const ticker = tickerOf(series)
-    const bid = { price: shown.bid, qty: 100 * CONTRACT }
-    const ask = { price: shown.ask, qty: 100 * CONTRACT }
+    const { bids, asks } = bookOf(ts)
+    const [bid, ask] = [bids[0]!, asks[0]!]
     const quote = {
       ticker,
       ts: hubNow(),
@@ -152,7 +175,7 @@ export function processWith(
     }
     return [
       { type: "quotes", quotes: [quote] },
-      { type: "book", book: { ticker, ts, bids: [bid], asks: [ask] } },
+      { type: "book", book: { ticker, ts, bids, asks } },
       // A coin other than Bitcoin is traded on its official index only.
       ...(series === BITCOIN || index.isAway
         ? []
@@ -207,6 +230,8 @@ export function processWith(
           return () => one.listeners.delete(listener)
         },
         snapshot: () => standing(series),
+        book: (ticker) =>
+          shown.isBookWhole ? { ticker, ...bookOf(step.now()) } : null,
       }
     },
     rest: {
@@ -225,6 +250,26 @@ export function processWith(
       lines.push(JSON.parse(line) as Line)
     },
     ...changes,
+  }
+
+  /** What every hub says about its line to Kalshi, or the hub of one series. */
+  function tellHealth(
+    feed: Pick<FeedHealth, "state" | "delayMs">,
+    only?: string
+  ): void {
+    const kalshi: FeedHealth = {
+      id: "kalshi",
+      label: "Kalshi",
+      lastTs: null,
+      delayTs: hubNow(),
+      clockGapMs: 0,
+      note: null,
+      ...feed,
+    }
+    for (const [series, { listeners }] of bySeries)
+      if (only === undefined || series === only)
+        for (const listener of [...listeners])
+          listener({ type: "health", feeds: [kalshi] })
   }
 
   let code: number | null = null
@@ -248,24 +293,31 @@ export function processWith(
     /** The connections compare the clocks, and the hubs say how they are. */
     compareClocks(): void {
       hubs.forEach(compare)
-      const kalshi = {
-        id: "kalshi",
-        label: "Kalshi",
-        state: "live",
-        lastTs: null,
-        delayMs: null,
-        clockGapMs: 0,
-        note: null,
-      } as const
-      for (const { listeners } of bySeries.values())
-        for (const listener of [...listeners])
-          listener({ type: "health", feeds: [kalshi] })
+      tellHealth({ state: "live", delayMs: null })
+    },
+    /** The hubs say that the messages of Kalshi come this late, or the hub of one series does. */
+    tellDelay(delayMs: number, series?: string): void {
+      tellHealth({ state: "connecting", delayMs }, series)
+    },
+    /** The thread stands still: time passes, and no timer runs until the next step. */
+    stall(ms: number): void {
+      step.stall(ms)
     },
     shown,
     /** The prices come in now, and no time passes. */
     tellPrices(series: string = BITCOIN): void {
       for (const event of prices(series))
         for (const listener of hubFor(series).listeners) listener(event)
+    },
+    /** The book of a series changed just now, as the connection tells it before any hub does. */
+    tellChange(series: string = BITCOIN): void {
+      const event: MarketEvent = {
+        ...{ type: "change", ticker: tickerOf(series), side: "ask" },
+        ...{ price: shown.ask, delta: CONTRACT },
+        ...{ ts: step.now(), seenTs: step.now() },
+      }
+      for (const { of, onMarketEvent } of hubs)
+        if ((of?.series ?? BITCOIN) === series) onMarketEvent?.(event)
     },
     /** Lets time pass without a word from the exchange. */
     async wait(ms: number): Promise<void> {

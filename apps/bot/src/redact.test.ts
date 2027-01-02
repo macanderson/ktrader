@@ -3,7 +3,7 @@ import { closeSync, openSync } from "node:fs"
 import { devNull } from "node:os"
 import { fileURLToPath } from "node:url"
 
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { jsonLog, reasonOf } from "./log"
 import { redact } from "./redact"
@@ -49,6 +49,37 @@ describe("keys in a text", () => {
     })
     expect(clean).toContain("[a secret was here]")
     expect(clean).not.toMatch(/made-up|bWFk/)
+  })
+
+  it.each([
+    "getaddrinfo ENOTFOUND made-up-documents-123456789012.s3.us-east-2.amazonaws.com",
+    "No access to arn:aws:s3:::made-up-documents-123456789012/bot/status.json",
+  ])("hides the bucket, whose name holds the AWS account: %s", (text) => {
+    vi.stubEnv("DOCUMENTS_BUCKET", "made-up-documents-123456789012")
+    try {
+      const reason = reasonOf(new Error(text))
+      expect(reason).toContain("[a secret was here]")
+      expect(reason).not.toContain("123456789012")
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it.each([
+    // What S3 says when it refuses: the account stands in the ARN of the caller, not only in the bucket.
+    'User: arn:aws:sts::123456789012:assumed-role/bot/i-0 is not authorized to perform: s3:GetObject on resource: "arn:aws:s3:::made-up-documents-123456789012/bot/status.json"',
+    "No answer from https://sqs.us-east-2.amazonaws.com/123456789012/orders",
+  ])("hides the account where it stands without the bucket: %s", (text) => {
+    const clean = redact(text, {
+      DOCUMENTS_BUCKET: "made-up-documents-123456789012",
+    })
+    expect(clean).not.toContain("123456789012")
+  })
+
+  it("hides the account of an ARN without any setting", () => {
+    expect(redact("Refused arn:aws:iam::123456789012:role/bot.", {})).toBe(
+      "Refused arn:aws:iam::[an account was here]:role/bot."
+    )
   })
 
   it("leaves settings that are not secret, and values too short to be one", () => {
@@ -148,6 +179,23 @@ describe("the output of the process", () => {
         "Caused by: Something that cannot be read"
       ) as string,
     })
+  })
+
+  it("hides the keys when a thread ends before it can write by itself", () => {
+    const workers = new URL("./workers.ts", import.meta.url).href
+    // This thread has no `crash.ts`, like one that fails while its code is still loading.
+    const thread = `data:text/javascript,${encodeURIComponent(
+      `throw new Error(${JSON.stringify(SECRETS)})`
+    )}`
+    const { status, stdout, stderr } = crashWith(
+      `const { workersOf } = await import(${JSON.stringify(workers)})
+       const ended = await workersOf(${JSON.stringify(thread)})({})
+       process.stdout.write("ended with " + ended)`
+    )
+    expect(stderr).toContain("Error: Could not reach [an address was here] now")
+    expect(stdout + stderr).not.toMatch(HIDDEN)
+    expect(stdout).toBe("ended with 1")
+    expect(status).toBe(0)
   })
 
   it("uses the other output when the first takes nothing", () => {

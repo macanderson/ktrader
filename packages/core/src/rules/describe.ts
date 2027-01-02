@@ -8,6 +8,7 @@ import type {
   ExitPlan,
   Filters,
   OrderStyle,
+  Pace,
   Rule,
   RuleMarket,
 } from "../rule"
@@ -22,7 +23,7 @@ export interface RuleWords {
 
 export function ruleInWords(rule: Rule): RuleWords {
   const { market, entry, filters, order, exit, size } = rule
-  const { every, maxEntries } = rule
+  const { every, maxEntries, pace } = rule
   const inHour = market === "ladder" ? " an hour" : ""
   const buys =
     every !== undefined
@@ -44,8 +45,9 @@ export function ruleInWords(rule: Rule): RuleWords {
       { label: "Sells", text: exitPart(exit) },
       { label: "Size", text: sizePart(size) },
       { label: "How often", text: oftenPart(rule) },
+      ...(pace ? [{ label: "Pace", text: pacePart(pace) }] : []),
     ],
-    sentence: `${buys} ${entryWords(entry, market)}${comma}${more}.${market === "ladder" ? LADDER : ""}${waitsForMinute(entry) ? ` Decides ${MINUTE}.` : ""}${orderWords(order)} ${exitWords(exit)}.`,
+    sentence: `${buys} ${entryWords(entry, market)}${comma}${more}.${market === "ladder" ? LADDER : ""}${waitsForMinute(entry) ? ` Decides ${MINUTE}.` : ""}${orderWords(order)} ${exitWords(exit)}.${pace ? paceWords(pace) : ""}`,
   }
 }
 
@@ -181,6 +183,7 @@ function exitPart(exit: ExitPlan): string {
   const ways = [
     exit.target !== null && `up ${exit.target}¢`,
     exit.stop !== null && `down ${exit.stop}¢`,
+    exit.stopLine !== undefined && `at ${exit.stopLine}¢ or less`,
     exit.after !== null && `after ${span(exit.after)}`,
     exit.beforeClose !== null && `${span(exit.beforeClose)} before the close`,
     exit.onReversal && "when the signal turns",
@@ -221,6 +224,38 @@ function oftenPart(rule: Rule): string {
   return maxEntries === 1
     ? "Once per contract"
     : `Up to ${grouped(maxEntries)} times per contract, ${span(cooldown)} apart`
+}
+
+/** How often it decides, for a rule that says so itself. */
+function pacePart({ entries, exits, perMinute, moveBy }: Pace): string {
+  return [
+    `buys ${entries === "change" ? "at the first change of the market that is good enough" : "in its turns"}`,
+    `looks whether to get out ${exits === "change" ? "at every change" : "in its turns"}`,
+    moveBy !== undefined &&
+      `moves its order up once others bid ${moveBy}¢ more`,
+    `up to ${grouped(perMinute)} orders and cancels a minute`,
+  ]
+    .filter((part) => part !== false)
+    .join(", ")
+}
+
+/** The same as one or two sentences. */
+function paceWords({ entries, exits, moveBy }: Pace): string {
+  const buys =
+    entries === "change" ? "at every change of the market" : "in its turns"
+  const leaves =
+    exits === entries
+      ? ""
+      : exits === "change"
+        ? "at every change"
+        : "in its turns"
+  const how = leaves === "" ? "to buy or to get out" : "to buy"
+  const more = leaves === "" ? "" : `, and whether to get out ${leaves}`
+  const moves =
+    moveBy === undefined
+      ? ""
+      : ` Moves its order up once others bid ${cents(moveBy)} more.`
+  return ` Looks whether ${how} ${buys}${more}.${moves}`
 }
 
 /* The sentences */
@@ -285,7 +320,7 @@ function orderWords(order: OrderStyle): string {
 }
 
 function exitWords(exit: ExitPlan): string {
-  const { target, stop, after, beforeClose, onReversal } = exit
+  const { target, stop, stopLine, after, beforeClose, onReversal } = exit
   const reached: string[] = []
   if (target !== null) reached.push(`${article(target)} ${target} cent gain`)
   if (stop !== null) reached.push(`${article(stop)} ${stop} cent loss`)
@@ -295,6 +330,10 @@ function exitWords(exit: ExitPlan): string {
   if (reached.length > 0) ways.push(`after ${list(reached)}`)
   if (onReversal) ways.push("when the signal turns around")
   if (beforeClose !== null) ways.push(`${time(beforeClose)} before the close`)
+  if (stopLine !== undefined)
+    ways.push(
+      `once the best bid for what it holds is at ${cents(stopLine)} or less`
+    )
   if (ways.length === 0) return "Holds to the result"
   const always = after !== null || beforeClose !== null
   return `Sells ${list(ways)}${always ? "" : ", otherwise holds to the result"}`

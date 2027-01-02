@@ -49,7 +49,10 @@ export const LIMITS: RiskLimits = {
   minSecondsToClose: 5,
 }
 
-type Lateness = Pick<MarketView, "indexDelayMs" | "minuteAgeMs" | "minuteTs">
+type Lateness = Pick<
+  MarketView,
+  "indexDelayMs" | "indexTs" | "minuteAgeMs" | "minuteTs"
+>
 
 /** The odds of YES by the numbers of a night, for the rules that ask for them (`entry.numbers`). */
 export interface NightOdds {

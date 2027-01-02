@@ -26,6 +26,12 @@ import {
 } from "@ktrader/core/charts/series"
 import { BITCOIN, coinOf } from "@ktrader/kalshi/coins"
 import { loadRecentJournal } from "@ktrader/live/jobs/readers"
+import {
+  isSealedSpec,
+  isSealedTicker,
+  needsSpec,
+  SEALED_WORDS,
+} from "@ktrader/live/jobs/seal"
 
 import { type BotTools, readHistory } from "../../app/api/bot/service"
 import type { Answer } from "../http"
@@ -175,6 +181,14 @@ export async function buildChart(
     )
   })
   const candles = once(async (ticker: string) => {
+    // The name of a series does not always say that its markets are short.
+    if (needsSpec(ticker)) {
+      const [market] = await tools.rest.markets({ tickers: [ticker] })
+      if (!market || isSealedSpec(market.spec, now, "agent"))
+        throw new Missing(
+          market ? SEALED_WORDS : `Kalshi has no contract called ${ticker}.`
+        )
+    }
     sources.add("Contracts: trades on Kalshi.")
     const isLong = asked.minutes > MINUTE_CANDLES_BACK
     const found = await tools.rest.candles([ticker], {
@@ -194,6 +208,7 @@ export async function buildChart(
     const { entries } = await loadRecentJournal(
       tools.store,
       now,
+      "agent",
       Math.min(asked.minutes, ODDS_BACK)
     )
     return entries.map(({ prediction }) => prediction).reverse()
@@ -232,6 +247,8 @@ export async function buildChart(
       .filter(({ ts }) => ts >= from)
 
   async function draw(one: SeriesAsked): Promise<Drawn[]> {
+    if ("ticker" in one && isSealedTicker(one.ticker, now, "agent"))
+      throw new Missing(SEALED_WORDS)
     switch (one.data) {
       case "coin_price": {
         const bars = await coinBars(one.coin)

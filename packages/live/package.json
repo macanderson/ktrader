@@ -12,6 +12,9 @@
   "scripts": {
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
+    "news-day": "tsx src/news-days-cli.ts",
+    "judge": "tsx src/factory/cli.ts",
+    "variables": "tsx src/variables/cli.ts",
     "test": "vitest run --passWithNoTests --testTimeout 60000"
   },
   "dependencies": {
@@ -25,6 +28,7 @@
     "@ktrader/typescript-config": "workspace:*",
     "@types/node": "catalog:",
     "eslint": "catalog:",
+    "tsx": "^4.23.16",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

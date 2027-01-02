@@ -17,6 +17,7 @@
  *  4. `jobsHealth` puts them together, one sentence for each thing that is wrong.
  */
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import { WATCH_UNREAD_DAYS } from "@ktrader/core/watch/gap-day"
 import type { DatasetManifest, DocumentStore, Viewer } from "@ktrader/db"
 import { listDatasets } from "@ktrader/db"
 import {
@@ -25,16 +26,21 @@ import {
   spaceInWords,
 } from "@ktrader/db/journal"
 import type { JournalSpace } from "@ktrader/db/journal"
+import { coinOfTicker } from "@ktrader/kalshi/coins"
 import { UNDERLYING_CHARTS } from "@ktrader/kalshi/underlying-charts"
 
 import { GAP_IN_WORDS, LEFT_OUT_IN_WORDS } from "../candidate-gaps"
 import { dateOf } from "../candidate-tests"
 import { GAP_SIGNS, gapSignUnreadDays, readGapSigns } from "../gap-signs"
-import { NIGHT_LATE_MS, NIGHT_LEFT_MS } from "../nights"
+import { NIGHT_LATE_MS, NIGHT_LEFT_MS, nightsHoldUntil } from "../nights"
 import type { OwnerNews } from "../owner-news"
 import { scoresDocument, setScoresDocument } from "../scores"
 import { isUntaught } from "../trust"
-import { lateUnderlyings, readUnderlyingsKept } from "../underlyings-kept"
+import {
+  calendarNews,
+  lateUnderlyings,
+  readUnderlyingsKept,
+} from "../underlyings-kept"
 import { readWatchNews } from "../watch-state"
 import { ARCHIVE_SERIES } from "./archive"
 import { booksNews, readBooksFound } from "./books-news"
@@ -44,9 +50,11 @@ import { NIGHTLY_COINS } from "./nights"
 import { loadFreshness } from "./readers"
 import type { Freshness } from "./readers"
 import type { Missing } from "./report"
-import { readResultsState } from "./results"
-import { JOBS, readRuns } from "./runs"
-import type { JobName, JobRun } from "./runs"
+import { sumOfDay } from "./last-day"
+import { NONE_GIVEN_UP, readResultsState } from "./results"
+import type { GivenUp } from "./results"
+import { JOBS, NO_REQUESTS, readRuns } from "./runs"
+import type { JobName, JobRun, KalshiCounts } from "./runs"
 import { gapDaysLeft } from "./watch"
 
 const MINUTE = 60_000
@@ -85,8 +93,6 @@ const SCORES_LATE_MS = 36 * HOUR
  * is for what no run notices.
  */
 const WATCH_STALE_MS = 4 * DAY
-/** A day without a reading can be an outage at Kalshi. This many in a row, and the sign reads nothing. */
-const WATCH_UNREAD_DAYS = 3
 /**
  * How long ago a day may have ended that the judge of the candidates has not taken.
  * Longer than a judge that never stopped waits for a part (`CANDIDATE_PATIENCE_MS`), and
@@ -113,7 +119,9 @@ const RESULTS_LATE_MS = 2 * HOUR
 /** A day of hourly contracts takes a run of its own, and the bulk readers take turns. */
 const DAYS_LATE_MS = 12 * HOUR
 
-export interface JobHealth extends JobRun {
+export interface JobHealth extends Omit<JobRun, "kalshi"> {
+  /** Its requests to Kalshi in the last day. */
+  kalshi: KalshiCounts
   lateAfterMs: number
   isLate: boolean
 }
@@ -145,6 +153,8 @@ export interface JobsHealth {
   jobs: Record<JobName, JobHealth | null>
   journal: { copiedTs: number | null; space: JournalSpace | null } | null
   freshness: Freshness | null
+  /** What the minute job gave up in the last day. A contract without its trades never gets order sizes, and the repair job does not ask again. */
+  givenUp: GivenUp
   /**
    * What the owner has to hear of once, and what is no fault of a job: books that differ from
    * Kalshi's, and signs of the watch that an edge may have faded. It leaves `ok` as it is. The bots' server asks here and sends each one by its id.
@@ -316,6 +326,7 @@ export async function jobsHealth({
       >,
       journal: null,
       freshness: null,
+      givenUp: NONE_GIVEN_UP,
       news: [],
     }
 
@@ -351,7 +362,11 @@ export async function jobsHealth({
                 : `Its last good run ended at ${when(run.goodTs)}.`
           }${run?.failed ? ` The last one failed: ${run.failed}` : ""}`
         )
-      return [job, run && { ...run, lateAfterMs, isLate: isOld }] as const
+      const kalshi = sumOfDay(run?.kalshi ?? [], now, NO_REQUESTS)
+      return [
+        job,
+        run && { ...run, kalshi, lateAfterMs, isLate: isOld },
+      ] as const
     })
   ) as Record<JobName, JobHealth | null>
 
@@ -376,6 +391,26 @@ export async function jobsHealth({
       markLate(
         "minute",
         `Learning from ${series} goes on, but no finished market has taught it anything since ${dateOf(day)}, so its weights grow old.`
+      )
+  }
+  // The odds of the nightly numbers teach on their own, only until their newest night ends, and not before they have
+  // begun. So it counts what could be learned as long ago as the usual limit: a night that comes late, or a trust that
+  // begins late, opens many hours at once, and the job needs its time for them.
+  const askedTs = now - LEARNING_LATE_MS
+  for (const [series, through] of Object.entries(freshness.nightly)) {
+    if (through === null || (freshness.nightlyBegun[series] ?? 0) > askedTs)
+      continue
+    const until = Math.min(
+      askedTs,
+      nightsHoldUntil(freshness, coinOfTicker(series)?.id ?? "", askedTs)
+    )
+    const own = standInFrom.nightly[series] ?? through
+    if (own < until)
+      markLate(
+        "minute",
+        through < until
+          ? `Learning from the nightly odds of ${series} has only come to ${when(through)}.`
+          : `The minute job has learned nothing from the nightly odds of ${series} since ${when(own)}. The bot's server does it.`
       )
   }
   // Counted from Kalshi's first answer without a result. While it has not answered
@@ -495,9 +530,11 @@ export async function jobsHealth({
     jobs,
     journal,
     freshness,
+    givenUp: sumOfDay(results.givenUp ?? [], now, NONE_GIVEN_UP),
     news: [
       ...booksNews(await readBooksFound(store, viewer), now),
       ...(await readWatchNews(store, now)),
+      ...calendarNews(UNDERLYING_CHARTS, now),
     ],
   }
 }

@@ -22,15 +22,21 @@ interface VercelSettings {
     { maxDuration: number; supportsCancellation?: boolean }
   >
 }
-const settings = JSON.parse(
-  readFileSync(inRoot("vercel.json"), "utf8")
-) as VercelSettings
+const read = (name: string): Partial<VercelSettings> =>
+  JSON.parse(readFileSync(inRoot(name), "utf8")) as Partial<VercelSettings>
+/** The jobs are planned in `jobs.json`, which systemd's timers follow. Vercel starts none. */
+const settings = {
+  ...read("vercel.json"),
+  ...read("jobs.json"),
+} as VercelSettings
 
 /** The longest the Pro plan lets a function run, in seconds. */
 const LONGEST = 800
 
 const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
-  "app/api/agent/turn/route.ts": () => import("../agent/turn/route"),
+  "app/api/agent/chat/route.ts": () => import("../agent/chat/route"),
+  "app/api/agent/message/route.ts": () => import("../agent/message/route"),
+  "app/api/agent/stop/route.ts": () => import("../agent/stop/route"),
   "app/api/capabilities/[name]/route.ts": () =>
     import("../capabilities/[name]/route"),
   "app/api/mcp/route.ts": () => import("../mcp/route"),
@@ -53,16 +59,10 @@ const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
     import("./underlying-values/route"),
 }
 
-describe("vercel.json", () => {
-  it("brings the tables up to date before the build and outside its cache", () => {
-    // What the step does and when it stops the build is tested in packages/db/src/migrate-live.test.ts.
-    expect(settings.buildCommand).toMatch(
-      /^pnpm --filter @ktrader\/db migrate-live && .*turbo run build/
-    )
-    const { scripts } = JSON.parse(
-      readFileSync(inRoot("../../packages/db/package.json"), "utf8")
-    ) as { scripts: Record<string, string> }
-    expect(scripts["migrate-live"]).toBe("tsx scripts/migrate-live.ts")
+describe("vercel.json and jobs.json", () => {
+  it("starts no migration: the backend's server applies them", () => {
+    // What that step does and when it stops is tested in packages/db/src/migrate-live.test.ts.
+    expect(settings.buildCommand).not.toContain("migrate")
   })
 
   const jobs = readdirSync(inRoot("app/api/cron"), { withFileTypes: true })
@@ -252,13 +252,13 @@ describe("vercel.json", () => {
     }
   })
 
-  it("lets the stream and the agent hear when their reader is gone, and nothing that has to finish", () => {
+  it("lets the two streams hear when their reader is gone, and nothing that has to finish", () => {
     const cancellable = Object.entries(settings.functions)
       .filter(([, { supportsCancellation }]) => supportsCancellation)
       .map(([file]) => file)
-    // The agent stops paying for models then. A change that began goes on in `waitUntil`.
+    // The first only reads what was saved. The answer itself is never tied to a reader.
     expect(cancellable.sort()).toEqual([
-      "app/api/agent/turn/route.ts",
+      "app/api/agent/chat/route.ts",
       "app/api/stream/route.ts",
     ])
   })

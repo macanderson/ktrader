@@ -1,7 +1,7 @@
 /**
  * What the pages are told about all bots, about one run and about the runs of one
  * strategy version. The server's side is `api/bots`. Every figure comes from
- * `@ktrader/core`: `runLedger`, `ledgerTotals` and `againstTest`.
+ * `@ktrader/core`: `runLedger`, `ledgerTotals`, `againstTest` and `projectedMonths`.
  */
 import type { Micros, RunMode, StopReason } from "@ktrader/core"
 import type { BotList, ListedBot } from "@ktrader/core/bots/list"
@@ -10,12 +10,19 @@ import type {
   LedgerTrade,
 } from "@ktrader/core/records/run-ledger"
 import type { AgainstTest } from "@ktrader/core/strategy/against-test"
+import type {
+  NothingProjected,
+  ProjectedMonths,
+} from "@ktrader/core/strategy/projected-months"
 import type { FeedState } from "@ktrader/ui/lib/contract"
 
 import type { SetLeg } from "../bot/plan-set"
 
 /** What a run made, without its curve. */
 export type RunTotals = Omit<LedgerTotals, "curve">
+
+/** How a run compares with its tests. Null when the tests could not be read. `no_strategy`: no strategy of the run is for the chosen contracts. */
+export type RunAgainst = AgainstTest | "no_strategy" | null
 
 /** One run in a list: what it made, and how that compares with the tests of what it trades. */
 export interface RunLine {
@@ -29,7 +36,7 @@ export interface RunLine {
   stopReason: StopReason | null
   totals: RunTotals
   /** Null when the tests could not be read. */
-  against: AgainstTest | null
+  against: RunAgainst
 }
 
 /** One strategy of a run on one series. */
@@ -50,6 +57,8 @@ export interface RunPart {
 export interface RunLedger {
   now: number
   bot: ListedBot
+  /** Every series that one of `runs` traded or its plan names, whatever was chosen. Missing from a backend older than the pages. */
+  series?: string[]
   /** The newest runs of this bot, newest first. */
   runs: RunLine[]
   /** The run that was asked for, or the newest. Null for a bot that never ran. */
@@ -60,8 +69,12 @@ export interface RunLedger {
         /** The profit after each trade that is over. */
         curve: LedgerTotals["curve"]
         parts: RunPart[]
+        /** Each month beside what the tests had projected for it. A word says why nothing was projected. Null when the tests could not be read. Missing from a backend older than the pages: they go live some minutes before it (`docs/web-on-aws.md`). */
+        months?: ProjectedMonths | NothingProjected | null
         /** False when the signal log did not answer: then no trade says what its edge was. */
         knowsEdges: boolean
+        /** The sums of every contract of this run, whatever was chosen. Missing from a backend older than the pages, which also narrows nothing. */
+        every?: RunTotals
       })
     | null
 }

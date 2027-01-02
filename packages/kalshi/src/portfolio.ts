@@ -124,6 +124,23 @@ export class Portfolio {
     return asRow(body.order, "order")
   }
 
+  /**
+   * How many contracts wait ahead of an order at its price. One try, and none at all while
+   * fewer than `spare` tokens of the rate limit would be left.
+   */
+  queuePosition(
+    orderId: string,
+    { spare, timeoutMs }: { spare: number; timeoutMs: number }
+  ): Promise<Answer> {
+    return this.rest.send({
+      method: "GET",
+      path: "/portfolio/orders/{order_id}/queue_position",
+      params: { order_id: orderId },
+      spare,
+      timeoutMs,
+    })
+  }
+
   fills(filter: { orderId?: string; ticker?: string }): Promise<Row[]> {
     const { orderId, ticker } = filter
     return this.rest.list("/portfolio/fills", "fills", {

@@ -1074,6 +1074,21 @@ const sampleAccount = ((): AccountResult => {
       profitable: 0.93,
       dead: 0,
       fall: 0.21,
+      basis: {
+        ...{ from: SAMPLE_NOW - 90 * DAY, to: SAMPLE_NOW - 2 * DAY },
+        ...{ trades: 1284, tradingDays: 86, net: 62, margin: 48 },
+        ...{ tradesADay: 14.6, lately: 11.2, isLocked: false, looks: 412 },
+      },
+      weaker: {
+        half: {
+          ...{ low: dollars(71), middle: dollars(143), high: dollars(318) },
+          profitable: 0.74,
+        },
+        none: {
+          ...{ low: dollars(52), middle: dollars(91), high: dollars(168) },
+          profitable: 0.31,
+        },
+      },
     },
     settings: DEFAULT_ACCOUNT,
     end,
@@ -1310,6 +1325,7 @@ export const samplePredictions: {
       ts,
       index: PRICE - i * 19,
       indexSource: "official",
+      spot: { price: PRICE - i * 19 + 4, venue: "kraken", ts },
       bid: cents(market - 1),
       ask: cents(market + 1),
       model: (blended + 2) / 100,

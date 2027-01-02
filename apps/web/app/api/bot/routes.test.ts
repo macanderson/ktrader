@@ -1,13 +1,28 @@
-import { DEFAULT_LIMITS, type BotStatus } from "@ktrader/core"
+import {
+  type BotStatus,
+  DEFAULT_LIMITS,
+  type SignalEntry,
+  type SignalLine,
+} from "@ktrader/core"
 import { findVersion, versionName } from "@ktrader/core/strategy/catalog"
 import type { DocumentStore, Viewer } from "@ktrader/db"
 import type * as Db from "@ktrader/db"
 import {
   activityOf,
+  appendSignals,
+  chainSignal,
   memoryStore,
   NO_SIGNALS,
   writeBotStatus,
 } from "@ktrader/db"
+import { startResultSign } from "@ktrader/core/watch/result-sign"
+import type { WatchStanding } from "@ktrader/live/gap-sign-standing"
+import {
+  NO_RESULT_SIGNS,
+  resultSignDocuments,
+  streamKey,
+} from "@ktrader/live/result-signs"
+import type { SavedResultStream } from "@ktrader/live/result-signs"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type {
@@ -30,6 +45,7 @@ import { GET as getHistory } from "./history/route"
 import { POST as postOwnPrice } from "./own-trades/route"
 import { GET as getReport } from "./report/route"
 import { GET as getReading } from "./route"
+import { GET as getWatch } from "./watch/route"
 
 const { getViewer, getDocuments, getDb } = vi.hoisted(() => ({
   getViewer: vi.fn<typeof Db.getViewer>(),
@@ -52,6 +68,20 @@ const HOUR = 3_600_000
 
 const owner: Viewer = { userId: "owner", role: "owner" }
 const member: Viewer = { userId: "someone", role: "member" }
+
+const signalOf = (
+  ticker: string,
+  order: Extract<SignalLine, { kind: "signal" }>["order"]
+): SignalLine => ({
+  ...{ kind: "signal", ts: Date.UTC(2026, 11, 28, 19), runId: "run-1" },
+  ...{ ticker, side: "yes", closeTs: Date.UTC(2026, 11, 28, 19, 30) },
+  ...{ reason: "Cheap", book: null, model: 0.6, blended: 0.6, index: null },
+  quote: {
+    ...{ ts: Date.UTC(2026, 11, 28, 19), bid: 5_200, bidQty: 100 },
+    ...{ ask: 5_400, askQty: 100 },
+  },
+  ...{ order, refused: order ? null : "Held back." },
+})
 
 const STATUS: BotStatus = {
   runId: null,
@@ -349,6 +379,38 @@ describe("GET /api/bot/history", () => {
     expect(((await response.json()) as Refusal).error).toMatch(/no asset "<b>"/)
   })
 
+  it("sends the lines about orders of every contract beside a narrowed log, for the alert of a buy", async () => {
+    const order = {
+      ...{ clientId: "a", book: "bid" as const, price: 5_400, qty: 100 },
+      expiresTs: null,
+    }
+    await appendSignals(
+      store,
+      { ...owner, side: "paper" },
+      [
+        signalOf("KXBTC15M-26DEC281430-30", order),
+        signalOf("KXBTC15M-26DEC281445-45", null),
+      ].reduce<SignalEntry[]>(
+        (entries, line) => [
+          ...entries,
+          chainSignal(entries.at(-1) ?? NO_SIGNALS, line),
+        ],
+        []
+      )
+    )
+    const logOf = async (query: string) => {
+      const { log } = (await (await history(query)).json()) as BotHistory
+      if (log.state !== "ready") throw new Error("The log was read.")
+      return log
+    }
+    const euro = await logOf("?bot=paper&asset=EURUSD")
+    expect(euro.entries).toEqual([])
+    expect(euro.orderLines?.map(({ seq }) => seq)).toEqual([1])
+    const whole = await logOf("?bot=paper")
+    expect(whole.entries).toHaveLength(2)
+    expect(whole).not.toHaveProperty("orderLines")
+  })
+
   it("refuses somebody who may not use the bot", async () => {
     getViewer.mockResolvedValue(member)
     const response = await history("?check=1")
@@ -376,6 +438,58 @@ describe("GET /api/bot/report", () => {
     const response = await report("?from=2026-12-01&to=2026-12-30")
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ state: "no_database" })
+  })
+})
+
+describe("GET /api/bot/watch", () => {
+  const watch = (query = "") =>
+    getWatch(new Request(ORIGIN + PATHS.watch + query))
+  const streamOf = (
+    side: "paper" | "real",
+    changes: Partial<SavedResultStream> = {}
+  ): SavedResultStream => ({
+    side,
+    series: "KXETH15M",
+    hash: "a".repeat(64),
+    version: null,
+    has: true,
+    seenTs: Date.now(),
+    state: startResultSign(),
+    rounds: [],
+    rang: [],
+    doubted: [],
+    runs: ["run-1"],
+    ...changes,
+  })
+
+  it("tells of the signs that the bot has now, and of no other bot's", async () => {
+    const streams = [
+      streamOf("paper"),
+      streamOf("real"),
+      streamOf("paper", { series: "KXSOL15M", has: false }),
+      streamOf("paper", { series: "KXXRP15M", seenTs: 1 }),
+    ]
+    await resultSignDocuments.results.save(store, {
+      ...NO_RESULT_SIGNS,
+      streams: Object.fromEntries(streams.map((one) => [streamKey(one), one])),
+    })
+    for (const [query, bot] of [
+      ["", "paper"],
+      ["?bot=real", "real"],
+    ] as const) {
+      const response = await watch(query)
+      expect(response.status).toBe(200)
+      const { signs, resultSigns } = (await response.json()) as WatchStanding
+      expect(signs).toHaveLength(4)
+      expect(resultSigns.map((one) => [one.bot, one.series])).toEqual([
+        [bot, "KXETH15M"],
+      ])
+    }
+  })
+
+  it("refuses somebody who may not read the journal", async () => {
+    getViewer.mockResolvedValue(member)
+    expect((await watch()).status).toBe(403)
   })
 })
 

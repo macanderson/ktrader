@@ -235,7 +235,8 @@ export function tradeDay(
         held: heldAt(contract),
         out: all,
         cash: worth - open - (aside - (asideAt[contract] ?? 0)),
-        inTurns: seat.rule.every !== undefined,
+        // An order without an ask is a sale, also that of a rule in turns at its stop line.
+        inTurns: seat.rule.every !== undefined && ask !== null,
         fees: seat.fees,
       },
       bounds
@@ -273,7 +274,7 @@ export function tradeDay(
     const closing = closes({ book }, mine)
       ? Math.min(Math.abs(mine.qty), went)
       : 0
-    // Only a rule that buys in turns turns its position around.
+    // Only a buy of a rule that buys in turns turns its position around.
     const isSale = ask === null || (closing > 0 && rule.every === undefined)
     const qty = isSale ? closing : went
     if (qty === 0) return

@@ -30,6 +30,7 @@ import type { CandidateGap } from "../candidate-gaps"
 import { candidateTestsDocument, startCandidateTests } from "../candidate-tests"
 import { systemClock } from "../clock"
 import { GAP_SIGNS, gapSignsDocument } from "../gap-signs"
+import { rememberNights } from "../nights"
 import type { OwnerNews } from "../owner-news"
 import { scoresDocument, setScoresDocument } from "../scores"
 import { ONE } from "../testing/candidate-days"
@@ -42,6 +43,7 @@ import { watchStateDocument } from "../watch-state"
 import { ARCHIVE_SERIES } from "./archive"
 import { jobsHealth, LATE_AFTER_MS } from "./health"
 import { DATASETS } from "./history"
+import { noAnswers } from "./kalshi"
 import { KALSHI_LEASE, takeLease } from "./lease"
 import { collectResults, followPredictions } from "./results"
 import { JOBS, readRuns, saveRun } from "./runs"
@@ -206,6 +208,7 @@ describe("jobsHealth", () => {
       lastTs: NOW - MINUTE,
       goodTs: NOW - MINUTE,
       failed: null,
+      kalshi: { asked: 0, refused: 0 },
       lateAfterMs: LATE_AFTER_MS.minute,
       isLate: false,
     })
@@ -271,6 +274,105 @@ describe("jobsHealth", () => {
     expect(health.problems).toEqual([
       "The nightly numbers of Ethereum, Solana are old. The oldest are from 2026-12-26 00:00 UTC.",
     ])
+  })
+
+  it("names the series whose nightly odds teach nothing any more, although the usual ones do", async () => {
+    const trust = (through: number, standInFrom?: number) =>
+      store.write(
+        "trust/nightly/KXBTC15M.json",
+        JSON.stringify({ through, learned: null, nights: [], standInFrom })
+      )
+    const nights = (ts: number) =>
+      store.write(
+        "jobs/nights.json",
+        JSON.stringify({ nights: { BTC: ts }, stuck: {} })
+      )
+    // A trust that has not begun is no fault: a coin that is new waits for its saved days.
+    await nights(TODAY)
+    expect(await look()).toMatchObject({ ok: true })
+
+    await trust(NOW - 6 * HOUR)
+    expect(await look()).toMatchObject({ ok: true })
+    await trust(NOW - 6 * HOUR - 1)
+    expect(await look()).toMatchObject({
+      late: ["minute"],
+      problems: [
+        "Learning from the nightly odds of KXBTC15M has only come to 2026-12-28 11:01 UTC.",
+      ],
+    })
+
+    await trust(NOW, NOW - 6 * HOUR - 1)
+    expect(await look()).toMatchObject({
+      late: ["minute"],
+      problems: [
+        "The minute job has learned nothing from the nightly odds of KXBTC15M since 2026-12-28 11:01 UTC. The bot's server does it.",
+      ],
+    })
+
+    // Without the night of today nobody can learn past midnight, and that is the nights job's to make.
+    await nights(TODAY - DAY)
+    await trust(TODAY)
+    expect((await look()).late).toEqual(["nights"])
+  })
+
+  describe("hours of the nightly odds that open all at once", () => {
+    const { load } = fakePast({ since: TODAY - DAY })
+    /** One look, when all but the nightly odds has kept up. */
+    const lookAt = async (now: number) => {
+      await saveRun(store, "minute", { ts: now, failed: null })
+      for (const series of PAST_SERIES)
+        while (await advanceTrust(store, series, load, now));
+      const { problems } = await look(now)
+      return problems.filter((one) => one.includes("nightly odds"))
+    }
+    const trust = (state: object) =>
+      store.write(
+        "trust/nightly/KXBTC15M.json",
+        JSON.stringify({ learned: null, nights: [], ...state })
+      )
+    const onlyTo = (moment: string) => [
+      `Learning from the nightly odds of KXBTC15M has only come to ${moment} UTC.`,
+    ]
+    const CAME = TODAY + 7 * HOUR
+
+    it("gives the minute job its six hours from when a late night came", async () => {
+      await rememberNights(store, { nights: { BTC: TODAY - DAY } })
+      await trust({ through: TODAY })
+      expect(await lookAt(CAME - MINUTE)).toEqual([])
+      await rememberNights(store, { nights: { BTC: TODAY }, madeTs: CAME })
+      expect(await lookAt(CAME)).toEqual([])
+      expect(await lookAt(CAME + 6 * HOUR - 1)).toEqual([])
+      expect(await lookAt(CAME + 6 * HOUR)).toEqual(onlyTo("2026-12-28 00:00"))
+
+      // The same when the server is quick and the job is not.
+      await trust({ through: CAME + 6 * HOUR, standInFrom: TODAY })
+      expect(await lookAt(CAME + 6 * HOUR - 1)).toEqual([])
+      expect(await lookAt(CAME + 6 * HOUR)).toEqual([
+        "The minute job has learned nothing from the nightly odds of KXBTC15M since 2026-12-28 00:00 UTC. The bot's server does it.",
+      ])
+    })
+
+    it("still names what the job left before the night came", async () => {
+      await rememberNights(store, { nights: { BTC: TODAY - DAY } })
+      await rememberNights(store, {
+        nights: { BTC: TODAY },
+        madeTs: TODAY + 5 * MINUTE,
+      })
+      const stopped = TODAY - 5 * HOUR
+      await trust({ through: stopped })
+      expect(await lookAt(stopped + 6 * HOUR)).toEqual([])
+      expect(await lookAt(stopped + 6 * HOUR + 1)).toEqual(
+        onlyTo("2026-12-27 19:00")
+      )
+    })
+
+    it("gives it six hours from when the trust began", async () => {
+      await rememberNights(store, { nights: { BTC: TODAY } })
+      await trust({ through: TODAY, begunTs: CAME })
+      expect(await lookAt(CAME)).toEqual([])
+      expect(await lookAt(CAME + 6 * HOUR - 1)).toEqual([])
+      expect(await lookAt(CAME + 6 * HOUR)).toEqual(onlyTo("2026-12-28 00:00"))
+    })
   })
 
   it("names learning that moves on although no finished market teaches anything", async () => {
@@ -720,6 +822,28 @@ describe("jobsHealth", () => {
     ])
   })
 
+  it("finds no late price on New Year's Day where the market is shut, and finds the one that is missing where it is open", async () => {
+    const eve = Date.UTC(2026, 11, 31, 22)
+    const until = Object.fromEntries(
+      UNDERLYING_CHARTS.map(({ id }) => [id, eve])
+    )
+    // Shanghai closes earlier. The live app called the yuan late at 3:25.
+    until.USDCNY = Date.UTC(2026, 11, 31, 15, 30)
+    await saveUnderlyingsKept(store, { pausedUntil: 0, kept: keptWith(until) })
+    const pricesAt = async (hour: number, minute = 0): Promise<string[]> => {
+      const now = Date.UTC(2027, 0, 1, hour, minute)
+      const { problems, news } = await look(now)
+      // The holidays of the year are known, so nobody is asked for more.
+      expect(news).toEqual([])
+      return problems.filter((problem) => problem.includes("saved price"))
+    }
+    expect(await pricesAt(3, 25)).toEqual([])
+    // Oil and gas trade through the holiday.
+    expect(await pricesAt(12)).toEqual([
+      "The newest saved prices are too old while the market is open: WTI crude oil (2026-12-31 22:00 UTC), Brent crude oil (2026-12-31 22:00 UTC), US natural gas (2026-12-31 22:00 UTC).",
+    ])
+  })
+
   it("says so when the job that saves the prices of the underlyings never gets its turn, though its runs count as good", async () => {
     vi.useFakeTimers()
     vi.setSystemTime(NOW)
@@ -794,6 +918,7 @@ describe("jobsHealth", () => {
     const first = NOW - 8 * HOUR
     const none = new KalshiError("Kalshi has no such event.", 404, "not_found")
     let gaveUp = 0
+    expect((await look()).givenUp).toEqual({ results: 0, tapes: 0 })
     const step = 5 * MINUTE
     for (let ts = first - step; ts <= NOW; ts += step) {
       // One contract closes every hour, and none of them ever gets a result.
@@ -802,6 +927,8 @@ describe("jobsHealth", () => {
       expect((await look(ts)).ok).toBe(ts <= first + 2 * HOUR)
     }
     expect(gaveUp).toBeGreaterThan(3)
+    expect((await look()).givenUp).toEqual({ results: gaveUp, tapes: 0 })
+    expect((await look(NOW + 2 * DAY)).givenUp.results).toBe(0)
   })
 
   it("says so when the journal does not reach the database", async () => {
@@ -878,6 +1005,79 @@ describe("jobsHealth", () => {
 })
 
 describe("saveRun", () => {
+  it("counts for a day how often a job asked Kalshi and was refused", async () => {
+    const answers = {
+      ...noAnswers(),
+      bulk: { asked: 10, refused: 4 },
+      quick: { asked: 2, refused: 0 },
+    }
+    const run = (ts: number) =>
+      saveRun(store, "archive", { ts, failed: null, answers })
+    // Longer ago than a day, then two in one hour.
+    for (const ts of [NOW - 26 * HOUR, NOW - 1, NOW]) await run(ts)
+    expect((await look()).jobs).toMatchObject({
+      archive: { kalshi: { asked: 24, refused: 8 } },
+      minute: { kalshi: { asked: 0, refused: 0 } },
+    })
+    // What is over goes with the next run.
+    expect((await readRuns(store)).archive?.kalshi).toHaveLength(1)
+    // An app from before this was counted finds everything that it knows.
+    expect((await readRuns(store)).archive).toMatchObject({
+      lastTs: NOW,
+      goodTs: NOW,
+      failed: null,
+    })
+  })
+
+  it("counts a run once when it was saved and the answer of the store got lost", async () => {
+    const answers = { ...noAnswers(), bulk: { asked: 100, refused: 20 } }
+    const run = (to: DocumentStore, ts: number) =>
+      saveRun(to, "archive", { ts, failed: null, answers })
+    await run(store, NOW - 1)
+    let isLost = false
+    await run(
+      {
+        ...store,
+        compareAndSwap: async (...write) => {
+          const etag = await store.compareAndSwap(...write)
+          if (isLost) return etag
+          isLost = true
+          return null
+        },
+      },
+      NOW
+    )
+    expect(isLost).toBe(true)
+    expect((await readRuns(store)).archive).toMatchObject({
+      lastTs: NOW,
+      kalshi: [{ asked: 200, refused: 40 }],
+    })
+  })
+
+  it("counts both runs when another one was saved first", async () => {
+    const answers = { ...noAnswers(), bulk: { asked: 100, refused: 20 } }
+    const run = (to: DocumentStore, ts: number) =>
+      saveRun(to, "archive", { ts, failed: null, answers })
+    let isFirst = true
+    await run(
+      {
+        ...store,
+        compareAndSwap: async (...write) => {
+          if (isFirst) {
+            isFirst = false
+            await run(store, NOW - 1)
+          }
+          return store.compareAndSwap(...write)
+        },
+      },
+      NOW
+    )
+    expect((await readRuns(store)).archive).toMatchObject({
+      lastTs: NOW,
+      kalshi: [{ asked: 200, refused: 40 }],
+    })
+  })
+
   it("keeps the last good time while runs fail", async () => {
     await saveRun(store, "pack", { ts: NOW, failed: "It broke." })
     expect((await readRuns(store)).pack).toEqual({

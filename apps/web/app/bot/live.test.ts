@@ -396,6 +396,8 @@ describe("what is held and what waits", () => {
     // DOWN sells for what UP is offered below a dollar: 45 cents.
     expect(held?.worth).toMatchObject({ side: "no", entry: 3_700, exit: 4_500 })
     expect(held?.worth.ifSold).toBeGreaterThan(0)
+    // The prices that it went by come with it, for the table of both sides.
+    expect(held?.quote).toEqual({ bid: 5_300, ask: 5_500 })
     expect(held && goalWords(held)).toBe(
       "Pays $1 a contract if Bitcoin ends below $50,000.00."
     )
@@ -428,6 +430,7 @@ describe("what is held and what waits", () => {
     const current = { spec, quote: quote(NOW - 11 * SECOND, 5_300, 5_500) }
     const [held] = viewWith({ reading, current }).holdings
     expect(held?.worth).toMatchObject({ exit: null, ifSold: null })
+    expect(held?.quote).toBeNull()
   })
 
   it("puts the open contract before one that waits for its result", () => {
@@ -476,6 +479,22 @@ describe("what is held and what waits", () => {
       "the same as the bot"
     )
     expect(comparedWords(mine, { side: "both", price: 3_700 })).toBeNull()
+  })
+})
+
+describe("the alert of a buy", () => {
+  it("hears of a buy that the history on the page is narrowed away from, also from a bot that tells no turns", () => {
+    const whole = historyWith(BOUGHT_DOWN)
+    if (whole.log.state !== "ready") throw new Error("The log was read.")
+    const narrowed: BotHistory = {
+      ...whole,
+      log: { ...whole.log, entries: [], orderLines: whole.log.entries },
+    }
+    const reading = readingWith({ turns: undefined })
+    expect(buysNow(reading, whole, NOW)).toHaveLength(1)
+    expect(buysNow(reading, narrowed, NOW)).toEqual(
+      buysNow(reading, whole, NOW)
+    )
   })
 })
 

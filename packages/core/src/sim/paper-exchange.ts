@@ -39,6 +39,62 @@ export type PaperEvent = Extract<
   { type: "order" | "fill" | "settled" }
 >
 
+/** The newest prices of a market that the pretend exchange goes by. */
+export interface PaperPicture {
+  /** When they were right, by the exchange's clock. */
+  ts: number
+  /** `Book.seq`. Null where nobody knows it, as with the best prices alone. */
+  seq: number | null
+}
+
+/** Why a waiting order is where it is in the line: what was there when it arrived, a newer picture with fewer contracts at its price, or a trade. */
+export type QueueMove = "arrival" | "book" | "trade"
+
+/**
+ * What the pretend exchange did with an order, for the notes of studies alone
+ * (`records/study-log.ts`). `ts` is the exchange's clock here, which the caller's `now` sets.
+ */
+export type PaperStep =
+  /** It left, and is taken to arrive `delayMs` later. */
+  | {
+      kind: "sent"
+      clientId: string
+      ts: number
+      arrivesTs: number
+      delayMs: number
+    }
+  | {
+      kind: "arrived"
+      clientId: string
+      ts: number
+      picture: PaperPicture | null
+    }
+  /** How many contracts of others trade before it. Null while nobody can say. */
+  | {
+      kind: "queue"
+      clientId: string
+      ts: number
+      ahead: Qty | null
+      by: QueueMove
+      picture: PaperPicture | null
+      /** The trade that moved it. */
+      print?: PrintSeen
+    }
+  | {
+      kind: "fill"
+      clientId: string
+      ts: number
+      price: Price
+      qty: Qty
+      maker: boolean
+      picture: PaperPicture | null
+      /** The trade that reached a waiting order. Left out when the book did it. */
+      print?: PrintSeen
+    }
+
+/** One trade of others. `ts` is the exchange's own time. */
+export type PrintSeen = Pick<Print, "id" | "ts" | "price" | "qty">
+
 export interface PaperExchange {
   /** Takes in one event of the live stream and answers with everything that came of it. */
   push(event: LiveEvent, now: number): PaperEvent[]
@@ -69,6 +125,8 @@ export interface PaperOptions {
   account: Account
   /** Milliseconds from sending an order or a cancel to its effect. An order meant to trade at once expires after 3 seconds, so this has to be well below that. */
   delayMs: number
+  /** Hears every step of every order. Nothing here goes by what it does. */
+  trace?: (step: PaperStep) => void
 }
 
 interface Market {
@@ -82,6 +140,7 @@ interface Market {
   hasBook: boolean
   /** The time of that picture. */
   seenTs: number
+  seq: number | null
   /** Contracts that we took from a price that is still shown. */
   taken: Record<BookSide, Map<Price, Qty>>
 }
@@ -92,6 +151,8 @@ interface OwnOrder {
   queue: Queue
   /** Trades already counted, in case the stream repeats itself. */
   prints: Set<string>
+  /** The place in the line that `trace` heard last. Left out before the first one. */
+  told?: Qty | null
 }
 
 /**
@@ -115,7 +176,7 @@ const meets = (book: BookSide, price: Price, other: Price): boolean =>
 const openQty = ({ qty, filledQty }: Order): Qty => qty - filledQty
 
 export function createPaperExchange(options: PaperOptions): PaperExchange {
-  const { delayMs } = options
+  const { delayMs, trace } = options
   let { account } = options
   let clock = -Infinity
   let lastId = 0
@@ -147,6 +208,26 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
     return happened
   }
 
+  /** Tells where a waiting order is in the line, when that is news. */
+  function tellQueue(
+    own: OwnOrder,
+    market: Market,
+    ts: number,
+    by: QueueMove,
+    print?: Print
+  ): void {
+    if (!trace) return
+    const known = aheadIn(own.queue)
+    const ahead = known === Infinity ? null : Math.max(0, known)
+    if (own.told === ahead) return
+    own.told = ahead
+    trace({
+      ...{ kind: "queue", clientId: own.order.clientId, ts, ahead, by },
+      picture: pictureOf(market),
+      ...(print && { print: seenPrint(print) }),
+    })
+  }
+
   /* Orders */
 
   function report(order: Order, ts: number, changes: Partial<Order>): void {
@@ -170,6 +251,10 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
   function arrive(own: OwnOrder, ts: number): void {
     const { order } = own
     const market = markets.get(order.ticker)
+    trace?.({
+      ...{ kind: "arrived", clientId: order.clientId, ts },
+      picture: market ? pictureOf(market) : null,
+    })
     const problem = market
       ? refusal(order, market, ts)
       : "This market is not being followed."
@@ -185,6 +270,7 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
       return report(order, ts, { status: "canceled", error })
     }
     joinQueue(own, market)
+    tellQueue(own, market, ts, "arrival")
     report(order, ts, { status: "resting" })
   }
 
@@ -245,9 +331,11 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
     price: Price,
     qty: Qty,
     liquidity: Liquidity,
-    { spec }: Market,
-    ts: number
+    market: Market,
+    ts: number,
+    print?: Print
   ): void {
+    const { spec } = market
     const { clientId, ticker, book, orderId, filledQty, avgPrice } = order
     const fee = feeOnFill(book, price, qty, spec.fees, liquidity)
     const trade: Fill = {
@@ -268,6 +356,11 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
     order.fees += fee
     account = recordFill(account, trade)
     events.push({ type: "fill", ts, fill: trade })
+    trace?.({
+      ...{ kind: "fill", clientId, ts, price, qty, maker: trade.maker },
+      picture: pictureOf(market),
+      ...(print && { print: seenPrint(print) }),
+    })
   }
 
   /** Buys what others offer within the limit. True when it ran into an order of our own, which the exchange does not allow. */
@@ -302,12 +395,16 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
       own.queue = moveUp(own.queue, print.ts, left)
       // What goes past the queue reaches us.
       const past = isThrough ? left : -aheadIn(own.queue)
-      if (past <= 0) continue
+      if (past <= 0) {
+        tellQueue(own, market, ts, "trade", print)
+        continue
+      }
       // Now nobody is ahead, and one large order can be reported as several trades of the same moment.
       own.queue = [{ ts: print.ts - 1, ahead: 0 }]
+      tellQueue(own, market, ts, "trade", print)
       const got = Math.min(openQty(order), past)
       left -= got
-      fillWaiting(own, got, market, ts)
+      fillWaiting(own, got, market, ts, print)
     }
   }
 
@@ -315,9 +412,10 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
     { order }: OwnOrder,
     qty: Qty,
     market: Market,
-    ts: number
+    ts: number,
+    print?: Print
   ): void {
-    fill(order, order.price, qty, "maker", market, ts)
+    fill(order, order.price, qty, "maker", market, ts, print)
     report(order, ts, openQty(order) === 0 ? { status: "filled" } : {})
   }
 
@@ -331,16 +429,20 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
     ticker: string,
     seenTs: number,
     isBook: boolean,
+    seq: number | null,
     next: (last: Record<BookSide, BookLevel[]>) => Record<BookSide, BookLevel[]>
   ): void {
     const market = markets.get(ticker)
     if (!market || seenTs < market.seenTs) return
     market.seenTs = seenTs
+    market.seq = seq
     market.hasBook ||= isBook
     // Without a book the levels of the last picture are not added to the new one.
     const last = market.hasBook ? market.levels : null
     market.levels = next(last ?? { bid: [], ask: [] })
     for (const book of ["bid", "ask"] as const) {
+      // Most of the time nothing was taken, and every bot on paper sees every book.
+      if (market.taken[book].size === 0) continue
       const shown = new Set(market.levels[book].map(({ price }) => price))
       const best = market.levels[book][0]?.price
       for (const price of market.taken[book].keys()) {
@@ -358,6 +460,7 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
   function meetBook(own: OwnOrder, market: Market): void {
     const { book, price } = own.order
     joinQueue(own, market)
+    tellQueue(own, market, clock, "book")
     let got = 0
     for (const level of market.levels?.[OPPOSITE[book]] ?? []) {
       if (!meets(book, price, level.price)) break
@@ -384,6 +487,7 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
           levels: null,
           hasBook: false,
           seenTs: -Infinity,
+          seq: null,
           taken: { bid: new Map(), ask: new Map() },
         })
       if (spec.status !== "open")
@@ -416,17 +520,18 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
           market.levels = null
           market.hasBook = false
           market.seenTs = -Infinity
+          market.seq = null
         }
         return
       case "markets":
         return follow(event.markets)
       case "book": {
-        const { ticker, ts, bids, asks } = event.book
-        return show(ticker, ts, true, () => ({ bid: bids, ask: asks }))
+        const { ticker, ts, bids, asks, seq = null } = event.book
+        return show(ticker, ts, true, seq, () => ({ bid: bids, ask: asks }))
       }
       case "quotes":
         for (const { ticker, ts, bid, bidQty, ask, askQty } of event.quotes)
-          show(ticker, ts, false, (last) => ({
+          show(ticker, ts, false, null, (last) => ({
             bid: withBest(last.bid, "bid", bid, bidQty),
             ask: withBest(last.ask, "ask", ask, askQty),
           }))
@@ -473,6 +578,10 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
       known.set(order.clientId, order)
       open.push(own)
       send(now, (ts) => arrive(own, ts))
+      trace?.({
+        ...{ kind: "sent", clientId: order.clientId, ts: clock, delayMs },
+        arrivesTs: clock + delayMs,
+      })
       return { ...order }
     },
     cancel(clientId, now) {
@@ -498,6 +607,14 @@ export function createPaperExchange(options: PaperOptions): PaperExchange {
     account: () => account,
   }
 }
+
+/** Null before there are any prices. */
+const pictureOf = ({ seenTs, seq }: Market): PaperPicture | null =>
+  seenTs === -Infinity ? null : { ts: seenTs, seq }
+
+const seenPrint = ({ id, ts, price, qty }: Print): PrintSeen => ({
+  ...{ id, ts, price, qty },
+})
 
 /** The levels less what we took from each. */
 const without = (

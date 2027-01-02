@@ -55,6 +55,10 @@ import type { BotRun, Viewer } from "@ktrader/db"
 import { seriesOf } from "@ktrader/kalshi/coins"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import { PAST_SERIES } from "@ktrader/live/bars"
+import {
+  sealedAfterIn,
+  usedSealedBooks,
+} from "@ktrader/live/jobs/backtest-history"
 import { DATASETS } from "@ktrader/live/jobs/history"
 import { readScores, type StrategyScore } from "@ktrader/live/scores"
 import { readStrategies, seriesOfMarket } from "@ktrader/live/strategies"
@@ -371,9 +375,21 @@ function moneyOf(end: RunView["end"]): RunMoney | null {
   return money
 }
 
-/** The same backtests with what only the record of runs in file storage knows. */
+/** Whether an agent may not see what the money became: `usedSealedBooks`. */
+const restsOnSealed = (
+  datasetId: string,
+  end: RunView["end"],
+  caller: BotTools["caller"]
+): boolean =>
+  end?.kind === "result" &&
+  usedSealedBooks(datasetId, end.account?.kScores?.basis?.looks, caller)
+
+/**
+ * The same backtests with what only the record of runs in file storage knows. An agent gets
+ * none of those that read sealed days, or may have: the record alone says which days a run read.
+ */
 async function withRecord(
-  { store, viewer }: Pick<BotTools, "store" | "viewer">,
+  { store, viewer, caller }: Pick<BotTools, "store" | "viewer" | "caller">,
   backtests: FromDatabase["backtests"]
 ): Promise<FromDatabase["backtests"]> {
   const datasets = new Set(
@@ -390,18 +406,20 @@ async function withRecord(
     )
   )
   return new Map(
-    Array.from(backtests, ([hash, one]) => {
+    Array.from(backtests).flatMap(([hash, one]) => {
       const run = runs.get(one.id)
-      return [
-        hash,
-        run
-          ? {
-              ...one,
-              tradesADay: tradesADay(one.stats.trades, run.from, run.to),
-              account: moneyOf(run.end),
-            }
-          : one,
-      ]
+      if ((run?.to ?? Infinity) > sealedAfterIn(one.datasetId, caller))
+        return []
+      const known = run
+        ? {
+            ...one,
+            tradesADay: tradesADay(one.stats.trades, run.from, run.to),
+            account: restsOnSealed(one.datasetId, run.end, caller)
+              ? null
+              : moneyOf(run.end),
+          }
+        : one
+      return [[hash, known] as const]
     })
   )
 }
@@ -430,7 +448,7 @@ const testKey = (hash: string, series: string): string => `${series} ${hash}`
 
 /** Every series is asked, each by itself: a rule for up-or-down contracts is followed on those of every coin. */
 async function readFollowed(
-  { store }: Pick<BotTools, "store">,
+  { store, caller }: Pick<BotTools, "store" | "caller">,
   viewer: Viewer,
   now: number
 ): Promise<AllFollowed> {
@@ -438,7 +456,7 @@ async function readFollowed(
     PAST_SERIES.flatMap((series) =>
       ([undefined, "nightly"] as const).map(async (numbers) => ({
         series,
-        record: await readStrategies(store, viewer, series, numbers),
+        record: await readStrategies(store, viewer, series, caller, numbers),
       }))
     )
   )
@@ -472,14 +490,14 @@ interface NightlyDataset {
 
 /** In the order of `DATASETS`: Bitcoin's two first. */
 async function readNightly(
-  { store }: Pick<BotTools, "store">,
+  { store, caller }: Pick<BotTools, "store" | "caller">,
   viewer: Viewer
 ): Promise<NightlyDataset[]> {
   const found = await Promise.all(
     DATASETS.map(async ({ id, series }) => {
       const [manifest, record] = await Promise.all([
         loadDataset(store, id),
-        readScores(store, viewer, id),
+        readScores(store, viewer, id, caller),
       ])
       return manifest ? { series, lines: record?.strategies ?? {} } : null
     })

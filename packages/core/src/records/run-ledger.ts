@@ -7,6 +7,9 @@
  * that closes a position is a sale (`isSaleOrder` in `orders.ts`).
  *
  * Prices are those of the side that was bought. Profit is after fees everywhere.
+ *
+ * What the coin cost at the buy and how far that was from the strike are in `spot` and
+ * `gap`: `position-marks.ts` has the arithmetic.
  */
 import type { BotPlan, SignalEntry } from "../bot"
 import { signalCosts } from "../bot"
@@ -18,6 +21,7 @@ import { onYesScale } from "../rules/side"
 import { PRICE_ONE } from "../units"
 import type { Micros, Qty } from "../units"
 import { type BotTrade, type TradeStats, tradeStats } from "./bot-trades"
+import { type StrikeEdges, type StrikeGap, strikeGap } from "./position-marks"
 
 export interface LedgerFill extends Pick<
   Fill,
@@ -64,12 +68,18 @@ export interface LedgerTrade {
   fees: Micros
   /** Null while some of it is open. */
   pnl: Micros | null
-  /** The chance that the side wins, 0 to 1, by the bot's odds when it bought. Null where the strategy goes by no odds, or when the log does not tell. */
+  /** The chance that the side wins, 0 to 1, by the odds of ours that the strategy goes by, when it bought. Null where the strategy goes by no odds, or when the log does not tell. */
   odds: number | null
   /** The edge at the trade: what the odds said a contract is worth, minus what it cost with its fee, in price units. */
   edge: number | null
   /** What the price of the side was three minutes after the trade, minus what a contract cost with its fee. */
   gain3m: number | null
+  /** What the coin cost when the bot bought, in dollars, averaged by the contracts of each order. Null where the log does not tell. */
+  spot: number | null
+  /** Between which prices of the coin YES wins. Null where nobody knows the strike. */
+  strike: StrikeEdges | null
+  /** How far `spot` was from the strike. Null without one of the two. */
+  gap: StrikeGap | null
 }
 
 export interface LedgerInputs {
@@ -81,6 +91,8 @@ export interface LedgerInputs {
   /** The lines of the signal log about this run. */
   signals: readonly SignalEntry[]
   results: ReadonlyMap<string, Ending>
+  /** The strikes that are known, by market. Left out, none is. */
+  strikes?: ReadonlyMap<string, StrikeEdges>
 }
 
 interface Lot extends Pick<LedgerTrade, "ticker" | "leg" | "side"> {
@@ -179,11 +191,14 @@ function lotsOf({ fills, plans }: LedgerInputs): Lot[] {
   return lots
 }
 
-/** What the log says of each order: the odds of the side it bought, when its market closes, and the price three minutes later. */
+type Odds = "blended" | "model"
+
+/** What the log says of each order: our two odds of the side it bought, when its market closes, the price three minutes later, and what the coin cost. */
 interface Seen {
-  odds: number | null
+  odds: Readonly<Record<Odds, number | null>>
   closeTs: number
   gain3m: number | null
+  index: number | null
 }
 
 function seenOf(signals: readonly SignalEntry[]): Map<string, Seen> {
@@ -194,11 +209,13 @@ function seenOf(signals: readonly SignalEntry[]): Map<string, Seen> {
   const seen = new Map<string, Seen>()
   for (const { seq, line } of signals) {
     if (line.kind === "signal") {
-      const yes = line.blended ?? line.model
+      const ofSide = (yes: number | null): number | null =>
+        yes === null || line.side === "yes" ? yes : 1 - yes
       const one: Seen = {
-        odds: yes === null || line.side === "yes" ? yes : 1 - yes,
+        odds: { blended: ofSide(line.blended), model: ofSide(line.model) },
         closeTs: line.closeTs,
         gain3m: gains.get(seq) ?? null,
+        index: line.index,
       }
       bySignal.set(seq, one)
       if (line.order) seen.set(line.order.clientId, one)
@@ -231,10 +248,31 @@ function averageOf(
   return qty === 0 ? null : sum / qty
 }
 
+/**
+ * The odds that the strategy of a lot bought by. A signal line has both of ours, whatever the
+ * strategy goes by: the blended ones lie near the price, so they show next to no edge for a
+ * strategy that bought by the model's own. Where nobody knows the strategy any more, the
+ * blended ones are taken, as most go by them.
+ */
+function oddsBoughtBy(
+  { runId, leg }: Lot,
+  plans: LedgerInputs["plans"]
+): (odds: Seen["odds"]) => number | null {
+  const plan = plans.get(runId)
+  const entry =
+    plan && legsOf(plan, {}).find(({ id }) => id === leg)?.rule.entry
+  if (entry && entry.kind !== "edge") return () => null
+  return entry?.odds === "model"
+    ? ({ model }) => model
+    : ({ blended, model }) => blended ?? model
+}
+
 function tradeOfLot(
   lot: Lot,
+  plans: LedgerInputs["plans"],
   seen: ReadonlyMap<string, Seen>,
-  results: ReadonlyMap<string, Ending>
+  results: ReadonlyMap<string, Ending>,
+  strikes: ReadonlyMap<string, StrikeEdges>
 ): LedgerTrade {
   const { ticker, leg, side, bought, sold } = lot
   const held = heldOf(lot)
@@ -242,8 +280,13 @@ function tradeOfLot(
   const payout =
     held === 0 ? 0 : result === null ? null : held * paidFor(side, result)
   const fees = bought.fees + (sold?.fees ?? 0)
-  const oddsOf = (clientId: string): number | null =>
-    seen.get(clientId)?.odds ?? null
+  const boughtBy = oddsBoughtBy(lot, plans)
+  const oddsOf = (clientId: string): number | null => {
+    const one = seen.get(clientId)
+    return one ? boughtBy(one.odds) : null
+  }
+  const spot = averageOf(lot, (clientId) => seen.get(clientId)?.index ?? null)
+  const strike = strikes.get(ticker) ?? null
   return {
     ...{ ticker, leg, side, bought, sold, held, result, payout, fees },
     end:
@@ -267,6 +310,7 @@ function tradeOfLot(
       return odds === null ? null : odds * PRICE_ONE - cost / qty
     }),
     gain3m: averageOf(lot, (clientId) => seen.get(clientId)?.gain3m ?? null),
+    ...{ spot, strike, gap: strike && strikeGap(spot, strike) },
   }
 }
 
@@ -275,7 +319,15 @@ export function runLedger(inputs: LedgerInputs): LedgerTrade[] {
   const seen = seenOf(inputs.signals)
   return lotsOf(inputs)
     .filter(({ runId }) => runId === inputs.runId)
-    .map((lot) => tradeOfLot(lot, seen, inputs.results))
+    .map((lot) =>
+      tradeOfLot(
+        lot,
+        inputs.plans,
+        seen,
+        inputs.results,
+        inputs.strikes ?? new Map()
+      )
+    )
     .sort((a, b) => b.bought.toTs - a.bought.toTs)
 }
 
@@ -300,7 +352,7 @@ export interface LedgerTotals {
 }
 
 /** When a trade was over: with its last sale, or with its market. */
-const overTs = ({ end, sold, closeTs, bought }: LedgerTrade): number =>
+export const overTs = ({ end, sold, closeTs, bought }: LedgerTrade): number =>
   end === "sold" && sold ? sold.toTs : (closeTs ?? bought.toTs)
 
 const asBotTrade = ({

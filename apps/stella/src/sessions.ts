@@ -38,6 +38,8 @@ export interface Tools {
   stella: readonly string[]
   overlayOf: (effort: NonNullable<Saved["effort"]>) => string
   atOnce: number
+  /** How long one turn may run. */
+  turnLimitMs: number
   /** Where the owner puts the keys. */
   parameters: string
   now: () => number
@@ -49,7 +51,9 @@ export interface Tools {
 export class Refusal extends Error {
   constructor(
     readonly status: number,
-    message: string
+    message: string,
+    /** A code for a program that reads it. */
+    readonly reason?: string
   ) {
     super(message)
   }
@@ -314,6 +318,7 @@ export function openSessions(tools: Tools): Sessions {
         updatedTs: at,
         turns: 0,
         costUsd: 0,
+        isCostReported: true,
         pull: null,
         stella: null,
         next: [],
@@ -404,6 +409,7 @@ const shown = ({
   updatedTs,
   turns,
   costUsd,
+  isCostReported,
   pull,
 }: Saved): CodingSession => ({
   id,
@@ -419,5 +425,6 @@ const shown = ({
   updatedTs,
   turns,
   costUsd,
+  isCostReported,
   pull,
 })

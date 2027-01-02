@@ -87,7 +87,15 @@ let running: Desk[] = []
 function setup(startTs: number, live: readonly string[] = []) {
   vi.setSystemTime(startTs)
   const opened: Opened[] = []
+  const readings: LiveEventOf<"index">[] = []
+  /** How late Kalshi's messages are, as the hub of each series said it last. */
+  const delays: Record<string, [ms?: number | null, ts?: number]> = {}
   const desk = createDesk({
+    onIndex: (event) => readings.push(event),
+    onHealth(series, feeds) {
+      const kalshi = feeds.find(({ id }) => id === "kalshi")
+      delays[series] = [kalshi?.delayMs, kalshi?.delayTs]
+    },
     inputs: {
       learned: {},
       events: [],
@@ -115,6 +123,10 @@ function setup(startTs: number, live: readonly string[] = []) {
                   one.asked = markets
                 },
                 status: () => one.status,
+                book: (ticker) => ({
+                  ...{ ticker, ts: Date.now() },
+                  ...{ bids: [], asks: [] },
+                }),
                 stop: () => undefined,
               }
             }
@@ -137,7 +149,7 @@ function setup(startTs: number, live: readonly string[] = []) {
   const events: LiveEvent[] = [...desk.snapshot()]
   desk.on((event) => events.push(event))
   desk.start()
-  return { desk, events, opened }
+  return { desk, events, opened, readings, delays }
 }
 
 /** A reading of the official index, as the live feed hands it over. */
@@ -232,6 +244,24 @@ describe("what the desk follows", SLOW, () => {
   })
 })
 
+it("tells of the index of every coin apart from the stream, which has the home coin's alone", async () => {
+  const { desk, events, opened, readings } = setup(NOON + 5 * MINUTE, [
+    "KXBTC15M",
+    "KXETH15M",
+  ])
+  desk.follow(["KXETH15M"])
+  await pass(SECOND)
+  official(opened[0], 50_010)
+  official(opened[1], 3_001)
+  const valuesOf = (all: readonly LiveEventOf<"index">[], coin: string) =>
+    all
+      .filter((event) => (event.coin ?? "BTC") === coin)
+      .map(({ tick }) => tick.value)
+  expect(valuesOf(readings, "BTC")).toContain(50_010)
+  expect(valuesOf(readings, "ETH")).toEqual([3_001])
+  expect(valuesOf(only(events, "index"), "ETH")).toEqual([])
+})
+
 describe("a plan that names nothing but Bitcoin's hourly levels", SLOW, () => {
   it("gets the 15-minute window and the levels around its strike, and lets go of every hour that is over", async () => {
     const { desk, events, opened } = setup(NOON + 5 * MINUTE, ["KXBTC15M"])
@@ -316,9 +346,35 @@ describe("the one stream", SLOW, () => {
       .join(" ")
     expect(notes).not.toContain("Ethereum")
   })
+
+  it("tells its owner how the line of every coin is, not only the home coin's", async () => {
+    const { desk, events, opened, delays } = setup(NOON + 5 * MINUTE, [
+      "KXBTC15M",
+      "KXETH15M",
+    ])
+    desk.follow(["KXETH15M"])
+    const [, ether] = opened
+    if (ether) ether.status = { ...LIVE, delayMs: 20_000, delayTs: NOON }
+    await pass(10 * SECOND)
+    expect(delays).toEqual({
+      KXBTC15M: [null, undefined],
+      KXETH15M: [20_000, NOON],
+    })
+    const heard = only(events, "health").flatMap(({ feeds }) => feeds)
+    expect(heard.map(({ delayMs }) => delayMs)).not.toContain(20_000)
+  })
 })
 
 describe("what a rule sees", SLOW, () => {
+  it("has the whole book of a contract from the feed of its own series alone", async () => {
+    const { desk } = setup(NOON + 5 * MINUTE, ["KXETH15M"])
+    desk.follow(["KXETH15M"])
+    await pass(2 * SECOND)
+    expect(desk.book(ETHER[0] ?? "")).toMatchObject({ ticker: ETHER[0] })
+    expect(desk.book(BITCOIN[0] ?? "")).toBeNull()
+    expect(desk.book("KXNOBODY-1")).toBeNull()
+  })
+
   it("asks the engine of the contract's own series", async () => {
     const { desk, opened } = setup(NOON + 5 * MINUTE, ["KXBTC15M", "KXETH15M"])
     desk.follow(["KXETH15M"])

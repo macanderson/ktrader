@@ -17,6 +17,7 @@ import {
 import {
   type Check,
   exactly,
+  isBoolean,
   isCount,
   isId,
   isText,
@@ -40,6 +41,19 @@ import { requestSources } from "@/app/journal/sources"
 import { readLab } from "@/app/lab/load"
 import { readNews } from "@/app/news/load"
 import { requireOwnerPage, requireViewerPage } from "@/app/owner"
+import {
+  type ChangesAsked,
+  readLabChanges,
+  readLabExperiment,
+  readLabExperiments,
+  readLabResults,
+  requestLab,
+  type ResultsAsked,
+} from "@/lib/lab/experiments/load"
+import type {
+  AskedStatus,
+  ExperimentsAsked,
+} from "@/lib/lab/experiments/address"
 import { readCandidates, requestCandidates } from "@/app/shepherd/candidates"
 import { beforeOf, readShepherdPage, requestWakes } from "@/app/shepherd/load"
 import { readDeletedStrategies } from "@/app/strategies/deleted"
@@ -51,6 +65,7 @@ import { readContract, readTrading } from "@/app/trading/load"
 import { readSetup } from "@/lib/backtest/server/service"
 import { lockedFields } from "@/lib/settings/access"
 import { fieldsOf, findPage } from "@/lib/settings/registry"
+import { readLabStrategies, readLabStrategy } from "@/lib/lab/strategies/load"
 import { missingSettings, type SettingId } from "@/lib/setup"
 
 import type { MissingSetting } from "@ktrader/ui/kit/setup-notice"
@@ -75,6 +90,16 @@ const isShow = oneOf<JournalRequest["show"]>({
   scored: true,
   calls: true,
   all: true,
+})
+const isStatus = oneOf<AskedStatus>({
+  planned: true,
+  running: true,
+  done: true,
+  abandoned: true,
+  passes: true,
+  fails: true,
+  unclear: true,
+  repeated: true,
 })
 const isSetting = oneOf<SettingId>({
   prices: true,
@@ -244,6 +269,45 @@ export const READINGS = {
     return { page }
   }),
 
+  /** What the research has found so far. Null for an account without it. */
+  labResults: reading(
+    exactly<ResultsAsked>({ isUnusedWhole: isBoolean }),
+    async (asked) => {
+      const context = await requestLab()
+      return context && readLabResults(asked, context)
+    }
+  ),
+
+  /** The experiment registry. Null for an account without it. */
+  experiments: reading(
+    exactly<ExperimentsAsked>({
+      text: orNull(isId),
+      subject: orNull(isId),
+      status: orNull(isStatus),
+      partOf: orNull(isId),
+      before: orNull(isId),
+    }),
+    async (asked) => {
+      const context = await requestLab()
+      return context && readLabExperiments(asked, context)
+    }
+  ),
+
+  /** One experiment, whole. */
+  experiment: reading(isId, async (id) => {
+    const context = await requestLab()
+    return context && readLabExperiment(id, context)
+  }),
+
+  /** What was changed about the trading, by anybody. */
+  changes: reading(
+    exactly<ChangesAsked>({ before: orNull(isId) }),
+    async (asked) => {
+      const context = await requestLab()
+      return context && readLabChanges(asked, context)
+    }
+  ),
+
   backtest: reading(isNothing, async () => {
     const tools = await backtestTools()
     return can(tools.viewer, "backtest") ? readSetup(tools) : null
@@ -276,6 +340,20 @@ export const READINGS = {
       cachedScores(sample, quarter)
     )
     return { sample, read }
+  }),
+
+  /** The strategies of the catalog for the Lab. Null for an account without bots. */
+  labStrategies: reading(isNothing, async () => {
+    const tools = await botTools("paper")
+    if (!can(tools.viewer, "practice_bot")) return null
+    return { sample: tools.sample, ...(await readLabStrategies(tools)) }
+  }),
+
+  /** One of them. `found` is null when the catalog has none with this id. */
+  labStrategy: reading(isId, async (id) => {
+    const tools = await botTools("paper")
+    if (!can(tools.viewer, "practice_bot")) return null
+    return { sample: tools.sample, ...(await readLabStrategy(id, tools)) }
   }),
 
   news: reading(isNothing, async () => {

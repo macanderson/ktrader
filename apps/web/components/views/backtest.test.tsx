@@ -1,10 +1,13 @@
 import type { BacktestResult } from "@ktrader/core"
+import { became } from "@ktrader/ui/lib/format"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
 import { quietBacktest, sampleBacktest } from "@/app/kit/samples"
+import { endsWords } from "@/components/strategy-results/projection-words"
+import { breaksLines } from "@/lib/testing/breaks-lines"
 
-import { BacktestView } from "./backtest"
+import { BacktestView, type TriedRun } from "./backtest"
 
 vi.mock("@ktrader/ui/kit/explain", () => import("@ktrader/ui/testing/explain"))
 
@@ -51,6 +54,22 @@ describe("the result of a backtest", () => {
       "On one contract",
     ].map(at)
     expect(order).toEqual([...order].sort((a, b) => a - b))
+  })
+
+  it("says beside the sum that sizes were left out, and nothing where there is no sum", () => {
+    const shown = (result: BacktestResult) =>
+      renderToStaticMarkup(
+        <BacktestView
+          data={{
+            dataset: { title: "Sample contracts", from: 0, to: 86_400_000 },
+            ...{ result, trials: [], sizesLeftOut: "The sum is too large." },
+          }}
+        />
+      )
+    expect(shown(sampleBacktest)).toContain("The sum is too large.")
+    expect(shown({ ...sampleBacktest, account: undefined })).not.toContain(
+      "The sum is too large."
+    )
   })
 
   it("shows both scores above the money", () => {
@@ -158,5 +177,36 @@ describe("the result of a backtest", () => {
     ].map((part) => text.indexOf(part))
     expect(order).not.toContain(-1)
     expect(order).toEqual([...order].sort((a, b) => a - b))
+  })
+})
+
+describe("the rules tried", () => {
+  const { kScores } = account
+  if (!kScores?.basis) throw new Error("the sample has no range")
+  const { start } = account.settings
+  const htmlOf = (scores: typeof kScores | undefined): string => {
+    const { all: stats, verdict, rule } = sampleBacktest
+    const run: TriedRun = {
+      ...{ id: "one", ts: 0, rule, locked: false },
+      outcome: {
+        ...{ stats, verdict },
+        account: { ...account, start, kScores: scores },
+      },
+    }
+    return renderToStaticMarkup(
+      <BacktestView data={null} controls="-" runs={{ list: [run], count: 1 }} />
+    )
+  }
+
+  // `e2e/backtest.e2e.ts` measures the same row in a browser.
+  it("say the range with its count on a line that can break, so that the name keeps its room", () => {
+    const html = htmlOf(kScores)
+    expect(endsWords(kScores)).toMatch(/ trades a month, as in /)
+    expect(breaksLines(html, endsWords(kScores))).toBe(true)
+    expect(breaksLines(html, became(start, account.end))).toBe(false)
+  })
+
+  it("say so when a run has no range", () => {
+    expect(htmlOf(undefined)).toContain("No range")
   })
 })

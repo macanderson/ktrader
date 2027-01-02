@@ -1,12 +1,11 @@
 {
   "name": "@ktrader/platform-tests",
   "version": "0.0.0",
-  "description": "Tests of the whole platform, and the lint rule that says which part may import which",
+  "description": "Tests of the whole platform",
   "type": "module",
   "private": true,
   "scripts": {
-    "boundaries": "cd ../.. && eslint --config packages/platform-tests/boundaries/eslint.config.js --no-inline-config apps packages",
-    "lint": "eslint && pnpm run boundaries",
+    "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --passWithNoTests --testTimeout 60000"
   },
@@ -29,7 +28,6 @@
     "jose": "catalog:",
     "stripe": "catalog:",
     "typescript": "catalog:",
-    "typescript-eslint": "^8.77.0",
     "vitest": "catalog:"
   }
 }

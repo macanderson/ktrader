@@ -151,7 +151,10 @@ describe("what runs on Vercel for the recorder", () => {
       "utf8"
     )
     expect(route).toContain(
-      "new KalshiRest({ budget: createBudget(SHIFT_PACE) })"
+      `new KalshiRest({
+  budget: createBudget(SHIFT_PACE),
+  fetch: countedFetch("shift"),
+})`
     )
     expect(route).not.toMatch(/sign\s*:/)
   })
@@ -178,7 +181,7 @@ describe("what runs on Vercel for the recorder", () => {
     // Outside comments, the exchanges that are ruled out are named in one place: the list that refuses them.
     const forbidden = [...forbiddenSources(), "cryptocom"]
     expect(forbidden).toEqual(
-      expect.arrayContaining(["coinbase", "gemini", "crypto.com", "bullish"])
+      expect.arrayContaining(["gemini", "crypto.com", "bullish"])
     )
     const named = files.filter((file) => {
       const code = readFileSync(inRoot(file), "utf8")

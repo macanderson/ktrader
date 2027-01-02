@@ -5,8 +5,8 @@
  */
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { readFileSync } from "node:fs"
-import { join } from "node:path"
+import { existsSync, readFileSync } from "node:fs"
+import { dirname, join } from "node:path"
 import { describe, it } from "node:test"
 
 const ROOT = join(import.meta.dirname, "../..")
@@ -27,7 +27,12 @@ const planned = (args) => {
       execFileSync(
         "pnpm",
         ["exec", "turbo", "run", ...args.split(" "), "--dry=json"],
-        { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }
+        {
+          ...{ cwd: ROOT, encoding: "utf8" },
+          stdio: ["ignore", "pipe", "ignore"],
+          // The plan names every file that goes into a task, and has outgrown Node's 1 MiB.
+          maxBuffer: 64 * 1024 * 1024,
+        }
       )
     )
     // Turbo also lists a workspace that has no script for the task.
@@ -104,24 +109,49 @@ describe("the parts of CI", () => {
     assert.deepEqual(changed("--filter=!bot ", ""), ["bot#test: 1/2, 2/2, 1/1"])
   })
 
-  it("leave no test file without a script that runs it", () => {
-    const folders = new Set(
-      execFileSync("git", ["ls-files", "apps", "packages"], {
-        cwd: ROOT,
-        encoding: "utf8",
-      }).match(/^(apps|packages)\/[^/]+(?=\/.*\.test\.[cm]?[jt]sx?$)/gm)
-    )
-    const tested = planned("test").map((id) => id.split("#test")[0])
-    const forgotten = [...folders].filter((folder) => {
-      const file = join(ROOT, folder, "package.json")
-      return !tested.includes(JSON.parse(readFileSync(file, "utf8")).name)
+  /**
+   * The folders whose test files nothing runs. A workspace needs a "test" script, which a part
+   * then runs. A folder that is no workspace (a Go program with tests in JavaScript beside its
+   * SQL, as apps/lake) needs a step that names the tests of each of its folders.
+   * @param {string} text
+   */
+  const forgotten = (text = workflow) => {
+    const files = execFileSync("git", ["ls-files", "apps", "packages"], {
+      cwd: ROOT,
+      encoding: "utf8",
     })
+      .split("\n")
+      .filter((file) => /\.test\.[cm]?[jt]sx?$/.test(file))
+    const folders = new Set(files.map((file) => /^[^/]+\/[^/]+/.exec(file)[0]))
     assert.ok(folders.size > 10)
+    const tested = planned("test").map((id) => id.split("#test")[0])
+    return [...folders].filter((folder) => {
+      const file = join(ROOT, folder, "package.json")
+      if (existsSync(file))
+        return !tested.includes(JSON.parse(readFileSync(file, "utf8")).name)
+      return files
+        .filter((test) => test.startsWith(`${folder}/`))
+        .some(
+          (test) =>
+            !text.includes(
+              `      - run: node --test "${dirname(test)}/*.test.mjs"\n`
+            ) || !test.endsWith(".test.mjs")
+        )
+    })
+  }
+
+  it("leave no test file without a script that runs it", () => {
     assert.deepEqual(
-      forgotten,
+      forgotten(),
       [],
-      `These have tests, but no "test" script in their package.json, so nothing runs them.`
+      `These have tests that nothing runs. A workspace: give its package.json a "test" script. Any other folder: give ${CI} a step "- run: node --test "<folder of the tests>/*.test.mjs"".`
     )
+  })
+
+  it("may not leave out the tests of a folder that is no workspace", () => {
+    const step = '      - run: node --test "apps/lake/sql/*.test.mjs"\n'
+    assert.ok(workflow.includes(step), `${CI} no longer has "${step}".`)
+    assert.deepEqual(forgotten(workflow.replace(step, "")), ["apps/lake"])
   })
 })
 
@@ -151,11 +181,11 @@ describe("the research programs", () => {
 describe("the last job", () => {
   const last = job("check")
 
-  it("waits for the parts, the build and the research tests, under the name that main requires", () => {
+  it("waits for the parts, the build, the research tests and the migrations, under the name that main requires", () => {
     assert.match(last, /^ {4}name: Lint, type-check, test, build$/m)
     assert.match(
       last,
-      /^ {4}needs: \[part, build, research\]\n {4}if: always\(\)$/m
+      /^ {4}needs: \[part, build, research, migrations\]\n {4}if: always\(\)$/m
     )
     // An image goes to its server only when this job is green.
     assert.match(job("release"), /^ {6}- check$/m)
@@ -195,14 +225,14 @@ describe("the last job", () => {
 
   it("is green only when all of them are", () => {
     const [, command = ""] = /^ {6}- run: (.+)$/m.exec(last) ?? []
-    const isGreen = (PARTS, BUILD, RESEARCH) =>
-      spawnSync("bash", ["-ec", command], { env: { PARTS, BUILD, RESEARCH } })
-        .status === 0
-    assert.ok(isGreen("success", "success", "success"))
-    for (const result of ["failure", "cancelled", "skipped", ""]) {
-      assert.equal(isGreen(result, "success", "success"), false, result)
-      assert.equal(isGreen("success", result, "success"), false, result)
-      assert.equal(isGreen("success", "success", result), false, result)
-    }
+    const isGreen = (PARTS, BUILD, RESEARCH, MIGRATIONS) =>
+      spawnSync("bash", ["-ec", command], {
+        env: { PARTS, BUILD, RESEARCH, MIGRATIONS },
+      }).status === 0
+    const all = ["success", "success", "success", "success"]
+    assert.ok(isGreen(...all))
+    for (const result of ["failure", "cancelled", "skipped", ""])
+      for (const at of all.keys())
+        assert.equal(isGreen(...all.with(at, result)), false, result)
   })
 })

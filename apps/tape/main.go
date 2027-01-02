@@ -5,6 +5,7 @@
 // connection and what it reads. commander.go what it asks for. wait.go how long before the
 // next try. segment.go files on disk. store.go the bucket. report.go health. watch.go when it is not ok. main.go joins them.
 // coins.go is `tape coins`, a recorder of Kraken and Bitstamp that shares files and bucket.
+// poly.go is `tape poly`, a recorder of Polymarket's twins of Kalshi's markets, and has its own map and format.
 package main
 
 import (
@@ -86,25 +87,35 @@ func readSettings(env func(string) string) (settings, error) {
 
 func main() {
 	log.SetFlags(0)
-	if len(os.Args) > 1 && os.Args[1] == "coins" {
-		set, err := readCoinSettings(os.Getenv)
-		if err != nil {
-			log.Print(err)
-			os.Exit(badSettings)
-		}
-		if err := recordCoins(set); err != nil {
-			log.Fatal(err)
-		}
-		return
+	recorder := ""
+	if len(os.Args) > 1 {
+		recorder = os.Args[1]
 	}
-	set, err := readSettings(os.Getenv)
+	var err error
+	switch recorder {
+	case "":
+		err = started(readSettings, record)
+	case "coins":
+		err = started(readCoinSettings, recordCoins)
+	case "poly":
+		err = started(readPolySettings, recordPoly)
+	default:
+		log.Printf("%q is no recorder: give no word for Kalshi, or coins, or poly", recorder)
+		os.Exit(badSettings)
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
+// started runs one recorder with its settings from the environment. Wrong settings end the process.
+func started[S any](read func(func(string) string) (S, error), run func(S) error) error {
+	set, err := read(os.Getenv)
 	if err != nil {
 		log.Print(err)
 		os.Exit(badSettings)
 	}
-	if err := record(set); err != nil {
-		log.Fatal(err)
-	}
+	return run(set)
 }
 
 func record(set settings) error {

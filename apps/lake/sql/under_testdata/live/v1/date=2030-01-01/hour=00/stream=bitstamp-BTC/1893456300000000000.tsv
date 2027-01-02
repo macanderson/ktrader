@@ -1,0 +1,32 @@
+1893456300000000001	{"data":{"id":880100,"timestamp":"1893456300","amount":0.5,"amount_str":"0.50000000","price":50000.5,"price_str":"50000.50","type":0,"microtimestamp":"1893456300000001","buy_order_id":1,"sell_order_id":2,"new_in_trade":true},"channel":"live_trades_btcusd","event":"trade","new_in_frame":[1]}
+
+1893456300000000002	{"data":{"id":"880101","timestamp":"1893456299","amount":0.5,"amount_str":"0.50000001","price":50000.5,"type":2,"microtimestamp":"1893456300000002","buy_order_id":-1,"sell_order_id":null},"channel":"live_trades_btcusd","event":"trade"}
+
+1893456301000000001	{"data":{"id":9000000000000200,"id_str":"9000000000000201","order_type":"0","order_subtype":null,"datetime":"1893456301","microtimestamp":"abc","amount":0.1,"amount_str":"0.10000000","amount_traded":"none","amount_at_create":0.1,"price":50000.1,"price_str":"50000.10","is_liquidation":"no"},"channel":"live_orders_btcusd","event":"order_created","event_id":5,"order_source":"orderbook"}
+
+1893456302000000001	{"data":{"timestamp":"1893456302","microtimestamp":"1893456302000001","bids":[["50000.10","0.5","9"],["x","1"],{"price":"1"}],"asks":[["50000.20"],[50000.3,0.5]],"depth":2},"channel":"diff_order_book_btcusd","event":"data"}
+
+1893456302000000002	{"book":{"timestamp":"1893456302","microtimestamp":"1893456302500000","bids":[["50000.10","0.25000000","0101"],["50000.10","0.25000000"],["50000.00","1.00000000","9000000000000300"]],"asks":[7],"sequence":12},"event":"book","type":"tape","new_in_note":1}
+
+1893456302000000003	{"book":{"timestamp":"1893456302","microtimestamp":"1893456302600000","bids":[],"asks":[]},"event":"book","type":"tape"}
+
+1893456303000000001	{"data":"x","channel":"live_trades_btcusd","event":"trade"}
+
+1893456303000000002	{"data":{"id":1,"id":2},"channel":"live_trades_btcusd","event":"trade"}
+
+1893456303000000003	{"data":{"timestamp":"1893456303","microtimestamp":"1893456303000001","bids":[]},"channel":"diff_order_book_btcusd","event":"data"}
+
+1893456303000000004	{"data":{"id":1},"channel":"live_trades_","event":"trade"}
+
+1893456303000000005	{"data":{"id":9000000000000400},"channel":"live_orders_btcusd","event":"order_filled"}
+
+1893456303000000006	{"book":{"bids":[]},"event":"book","type":"tape"}
+
+1893456303000000007	{"event":"bts:error","channel":"","data":{"code":null,"message":"Bad subscription string."}}
+
+1893456304000000001	not a frame
+
+1893456306000000001	{"book":{"timestamp":"1893456306","microtimestamp":"1893456306250000","bids":[],"asks":[["50010.00","0.50000000","9000000000000201"]]},"event":"book","pair":7,"type":"tape"}
+
+1893456308000000001	{"data":{"id":8100,"timestamp":"1893456308","amount":0.5,"amount_str":"0.50000000","price":50000.1,"price_str":"50000.10","type":0,"microtimestamp":"1893456308000000","buy_order_id":123456789012345678901234,"sell_order_id":9000000000000201},"channel":"live_trades_btcusd","event":"trade"}
+

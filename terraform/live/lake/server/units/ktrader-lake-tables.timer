@@ -1,0 +1,9 @@
+[Unit]
+Description=Looks for new tables of the lake, every minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

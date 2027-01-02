@@ -3,10 +3,10 @@
  * saved file or a link. What passes makes sense as a whole, not just field by field.
  */
 import { z } from "zod"
-import { BID_FIRST_LEAD, holdsToResult } from "../rule"
+import { BID_FIRST_LEAD, FEWEST_A_MINUTE, leavesOnlyAtLine } from "../rule"
 import type { Entry, Rule, RuleMarket } from "../rule"
 import { MOST_DOLLARS, priceFromCents } from "../units"
-import { hashOf } from "./hash"
+import { hashOf, onceForEach } from "./hash"
 
 /** Seconds from open to close. For the ladder of an hour, the last quarter that such a rule trades. */
 const LIFE: Record<RuleMarket, number> = {
@@ -152,6 +152,7 @@ const fields = z.strictObject({
   exit: z.strictObject({
     target: between(0.1, 99).nullable(),
     stop: between(0.1, 99).nullable(),
+    stopLine: between(1, 99).optional(),
     after: seconds.nullable(),
     beforeClose: seconds.nullable(),
     onReversal: z.boolean(),
@@ -169,6 +170,14 @@ const fields = z.strictObject({
   maxEntries: count(Number.MAX_SAFE_INTEGER),
   cooldown: whole(0, 3_600),
   every: whole(30, 900).optional(),
+  pace: z
+    .strictObject({
+      entries: z.enum(["turn", "change"]),
+      exits: z.enum(["turn", "change"]),
+      perMinute: whole(FEWEST_A_MINUTE, 600),
+      moveBy: between(0.1, 50).optional(),
+    })
+    .optional(),
 }) satisfies z.ZodType<Rule>
 
 /** A rule that was saved before a Kelly size had a bankroll and a cap. */
@@ -196,6 +205,7 @@ function* contradictions({
   exit,
   size,
   every,
+  pace,
 }: Rule): Generator<[field: string, message: string]> {
   const { secondsLeft, price, hours } = filters
   if (secondsLeft.min >= secondsLeft.max)
@@ -264,6 +274,11 @@ function* contradictions({
       "exit.stop",
       `A contract bought at ${price.min}¢ cannot fall by ${exit.stop}¢. Lower the stop or raise the lowest price.`,
     ]
+  if (exit.stopLine !== undefined && exit.stopLine >= price.min)
+    yield [
+      "exit.stopLine",
+      `A contract bought at ${price.min}¢ is at this line already and would be sold at once. Lower the line or raise the lowest price.`,
+    ]
   if (exit.target !== null && price.min + exit.target >= 100)
     yield ["exit.target", "No contract this rule buys can rise that far."]
   if (exit.after !== null && exit.after >= secondsLeft.max)
@@ -330,11 +345,36 @@ function* contradictions({
       "Only a rule that buys in turns can wait for the minute. Say how often it buys, or leave this out.",
     ]
 
+  if (pace !== undefined) {
+    // Kalshi's whole book comes for the up-or-down contracts alone, and no change is decided without one.
+    if (market !== "updown")
+      yield [
+        "pace",
+        "Only a rule for up-or-down contracts can have a pace of its own: the bot hears the whole order book of no others.",
+      ]
+    if (
+      every === undefined &&
+      (pace.entries === "turn" || pace.exits === "turn")
+    )
+      yield [
+        "pace",
+        'A rule without turns has no turn to decide in. Set both to "change", or say how often it buys.',
+      ]
+    if (pace.moveBy !== undefined && order.kind !== "wait")
+      yield [
+        "pace.moveBy",
+        "Only an order that waits can move. Choose such an order, or leave this out.",
+      ]
+  }
+
   if (every === undefined) return
   if (order.kind !== "take")
     yield ["every", "Buying in turns only works with orders that buy at once."]
-  if (!holdsToResult({ exit }))
-    yield ["every", "A rule that buys in turns has to hold to the result."]
+  if (!leavesOnlyAtLine({ exit }))
+    yield [
+      "every",
+      "A rule that buys in turns has to hold to the result. It can only sell at a stop line.",
+    ]
   if (size.kind !== "contracts")
     yield [
       "every",
@@ -387,4 +427,4 @@ export function parseRule(input: unknown): ParsedRule {
  * difference, everything else does. Whether two rules trade alike is a question
  * for `tradeHash`.
  */
-export const ruleHash = (rule: Rule): string => hashOf(rule)
+export const ruleHash = onceForEach((rule: Rule): string => hashOf(rule))

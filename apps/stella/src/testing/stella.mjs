@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
  * A stand-in for the `stella` program. Its words and events are those of stella 0.9.539. The
- * prompt says what it does, line by line: `say x`, `use x`, `fail x`, `wait`, `steer x`. The
- * conversation `ses-cut` was cut off in the middle of a turn.
+ * prompt says what it does, line by line: `say x`, `use x`, `fail x`, `wait`, `hang`, `steer x`,
+ * `event {…}`. The conversation `ses-cut` was cut off in the middle of a turn.
  */
+import { spawn } from "node:child_process"
 import { appendFileSync } from "node:fs"
 
 const args = process.argv.slice(2)
@@ -60,6 +61,15 @@ for (const line of prompt.split("\n")) {
   if (word === "crash") {
     console.error(text)
     process.exit(101)
+  }
+  // An event as Stella's program writes it, word for word.
+  if (word === "event") say(JSON.parse(text))
+  // Takes no notice of a stop, and a program it started holds on to its output.
+  if (word === "hang") {
+    process.removeAllListeners("SIGTERM").on("SIGTERM", () => undefined)
+    const held = spawn("sleep", ["60"], { stdio: ["ignore", 1, 2] })
+    say({ type: "text", text: `hangs, with ${held.pid}` })
+    await new Promise((resolve) => setTimeout(resolve, 6e4))
   }
   if (word === "wait") await new Promise((resolve) => setTimeout(resolve, 6e4))
 }

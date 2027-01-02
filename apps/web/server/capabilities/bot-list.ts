@@ -11,11 +11,12 @@ import {
 import { ownerOfBot, readBotList, readBotStatus } from "@ktrader/db"
 
 import type { BotTools } from "../../app/api/bot/service"
-import { Refused } from "../../app/api/bot/service"
+import { askedContracts, Refused } from "../../app/api/bot/service"
 import { changeBots, planOfNewBot } from "../../app/api/bots/changes"
 import { readBots } from "../../app/api/bots/list"
 import { readListChanges } from "../../app/api/bots/list-log"
 import { readRunLedger, readVersionRuns } from "../../app/api/bots/runs"
+import { readBotsSummary } from "../../app/api/bots/summary/summary"
 import type { BotListChange, VersionBot } from "../../app/bots/api"
 import { shareWords } from "../../app/bots/words"
 import { marketName } from "../../app/strategies/markets"
@@ -26,6 +27,7 @@ import { planOfWanted } from "./bot-sets"
 import { botWords, detail, money, plan, planDetails } from "./change-words"
 import { plainListChanges } from "./given-commands"
 import {
+  agentOf,
   type ChangeContext,
   type Changes,
   no,
@@ -34,6 +36,7 @@ import {
 } from "./handler"
 import { at, inDollars } from "./plain"
 import { plainBot, plainLedger, plainLine, plainNewest } from "./plain-runs"
+import { plainSummary } from "./plain-summary"
 
 /** Enough to see who made a bot, put one away or set the shares last. */
 const NEWEST_CHANGES = 5
@@ -66,7 +69,7 @@ const plainToMake = ({
 
 export const botListReaders: Pick<
   Readers,
-  "bots_list" | "bot_ledger" | "strategy_runs"
+  "bots_list" | "bots_summary" | "bot_ledger" | "strategy_runs"
 > = {
   async bots_list(_, { tools }) {
     const paper = await tools.bot("paper")
@@ -99,11 +102,22 @@ export const botListReaders: Pick<
     })
   },
 
-  async bot_ledger({ bot, run, most }, { tools }) {
+  async bots_summary(_, { tools }) {
+    const answer = await readBotsSummary(await tools.bot("paper"), tools.rest, {
+      everyPaperBot: true,
+    })
+    return answer.ok ? yes(plainSummary(answer.value)) : answer
+  },
+
+  async bot_ledger({ bot, run, most, ...asked }, { tools }) {
+    const choice = askedContracts(asked)
+    if (!choice.ok) return choice
     const listed = await tools.listedBot(bot)
     if (!listed.ok) return listed
-    const answer = await readRunLedger(listed.value, run)
-    return answer.ok ? yes(plainLedger(answer.value, most)) : answer
+    const answer = await readRunLedger(listed.value, run, choice.value)
+    return answer.ok
+      ? yes(plainLedger(answer.value, most, choice.value))
+      : answer
   },
 
   async strategy_runs({ strategy }, { tools }) {
@@ -135,7 +149,7 @@ async function creationOf(
   const { subaccount } = input
   const old = ownerOfBot(tools.viewer, { id: side, side })
   const status = await readBotStatus(tools.store, old)
-  const wanted = await planOfWanted(strategies, null, status, tools)
+  const wanted = await planOfWanted(strategies, null, side, status, tools)
   if (!wanted.ok) return wanted
   const { legs } = wanted.value
   return yes({
@@ -147,11 +161,15 @@ async function creationOf(
 
 /** Sends a change of the list, and says what came of it. */
 async function change(
-  { tools, via }: ChangeContext,
+  context: ChangeContext,
   asked: BotListChange,
   done: string
 ): Promise<Answer<string>> {
-  const answer = await changeBots(await tools.bot("paper"), asked, via)
+  const answer = await changeBots(
+    await context.tools.bot("paper"),
+    asked,
+    agentOf(context)
+  )
   if (!answer.ok) return answer
   const { bot, problem } = answer.value
   if (problem !== null) return yes(problem)

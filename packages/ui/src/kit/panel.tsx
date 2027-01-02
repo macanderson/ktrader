@@ -3,6 +3,9 @@ import * as React from "react"
 import { Explain } from "@ktrader/ui/kit/explain"
 import { cn } from "@ktrader/ui/lib/utils"
 
+/** As far back as the icon is wide. */
+const BESIDE_LAST_WORD = "-ml-6 align-middle"
+
 /** A titled block of the page. The heading, not a box, is what separates it from its neighbours. */
 export function Panel({
   title,
@@ -38,13 +41,21 @@ export function Panel({
         )}
       >
         <div className="min-w-0">
-          <div className="flex items-center gap-1">
-            <h2 id={id} className="text-xl headline">
+          {/* The heading leaves the icon its room after the last word, and the icon takes none of its own, so it never stands on a line alone. */}
+          <div className="text-xl headline">
+            <h2
+              id={id}
+              className={cn("inline", (explain || details) && "pr-7")}
+            >
               {title}
             </h2>
-            {explain && <Explain about={title}>{explain}</Explain>}
+            {explain && (
+              <Explain about={title} className={BESIDE_LAST_WORD}>
+                {explain}
+              </Explain>
+            )}
             {details && (
-              <Explain about={title} isLong>
+              <Explain about={title} isLong className={BESIDE_LAST_WORD}>
                 {details}
               </Explain>
             )}

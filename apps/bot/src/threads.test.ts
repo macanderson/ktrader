@@ -97,7 +97,7 @@ function threaded(
             }
           },
         }
-        const key = `${task.botId}/${task.attempt}`
+        const key = `${task.thread}/${task.attempt}`
         const died = new Promise<number>((resolve) => deaths.set(key, resolve))
         return Promise.race([
           died,
@@ -145,14 +145,14 @@ function threaded(
 }
 
 describe("the threads of the process", () => {
-  it("gives each bot with real money its own, and all paper bots the first", async () => {
+  it("gives each bot with real money its own, and the first paper bots the first", async () => {
     const store = sharedStore()
     await changeBotList(store, OWNER, (bots) =>
       addBot(addBot(bots, bot("b00001", "real")), bot("b00002", "paper"))
     )
     const all = threaded(store)
     await all.run(3_000)
-    expect(all.tasks.map(({ botId, attempt }) => [botId, attempt])).toEqual([
+    expect(all.tasks.map(({ thread, attempt }) => [thread, attempt])).toEqual([
       ["real", 1],
       ["b00001", 1],
     ])
@@ -181,7 +181,7 @@ describe("the threads of the process", () => {
       addBot(addBot(bots, bot("b00001", "real")), bot("b00002", "paper"))
     )
     await all.run(8_000)
-    expect(all.tasks.map(({ botId }) => botId)).toEqual(["real", "b00001"])
+    expect(all.tasks.map(({ thread }) => thread)).toEqual(["real", "b00001"])
     expect(await all.status("b00002", "paper")).not.toBeNull()
     await all.list((bots) =>
       putAway(
@@ -274,7 +274,7 @@ describe("the threads of the process", () => {
     all.die("b00001/1")
     // Far sooner than the lease of the one that died runs out.
     await all.run(AGAIN_MS + 3_000)
-    expect(all.tasks.map(({ botId, attempt }) => [botId, attempt])).toEqual([
+    expect(all.tasks.map(({ thread, attempt }) => [thread, attempt])).toEqual([
       ["real", 1],
       ["b00001", 1],
       ["b00001", 2],
@@ -282,6 +282,50 @@ describe("the threads of the process", () => {
     expect(all.process.events()).toContain("thread_ended")
     expect((await all.books("b00001", "real"))?.lease.holder).toBe(`${first}-2`)
     expect((await all.books("real", "real"))?.lease.holder).toBe(other)
+  })
+
+  const tenMore = async (store: DocumentStore): Promise<void> => {
+    const ids = Array.from({ length: 10 }, (_, i) => `b0000${i}`)
+    await changeBotList(store, OWNER, (bots) =>
+      ids.reduce((all, id) => addBot(all, bot(id, "paper")), bots)
+    )
+  }
+
+  it("starts a thread of paper bots that died again, and the first one goes on", async () => {
+    const store = sharedStore()
+    await tenMore(store)
+    const all = threaded(store)
+    await all.run(6_000)
+    const holder = async (id: string) =>
+      (await all.books(id, "paper"))?.lease.holder
+    const first = await holder("b00000")
+    expect(await holder("b00009")).toBe(first)
+    all.die("paper-2/1")
+    await all.run(AGAIN_MS + 3_000)
+    expect(await holder("b00009")).toBe(`${first}-2`)
+    expect(await holder("b00000")).toBe(first)
+  })
+
+  it("learns what a paper bot of another thread trades by", async () => {
+    const orders: SelfLearningOrder[] = []
+    const store = sharedStore()
+    await tenMore(store)
+    const all = threaded(store, {
+      startSelfLearning: (order) => {
+        orders.push(order)
+        return {
+          ended: new Promise(() => undefined),
+          end: () => undefined,
+          kill: () => undefined,
+        }
+      },
+    })
+    await leaveLearning(store, all.process.now() - DAY, undefined, ETHER)
+    // It runs in the second thread, and no other bot trades anything.
+    await all.start("b00009", WAITS, { plan: onEther(WAITS) })
+    for (let minutes = 0; orders.length === 0 && minutes < 30; minutes++)
+      await all.run(MINUTE)
+    expect(orders).toMatchObject([{ usual: [ETHER], nightly: [], nights: [] }])
   })
 
   it("starts one process that learns in place of the web app, for the bots of all threads", async () => {
@@ -339,7 +383,7 @@ describe("the threads of the process", () => {
   })
 })
 
-describe("ten paper bots in one process", () => {
+describe("eleven paper bots in two threads", () => {
   const ids = Array.from({ length: 10 }, (_, i) => `b0000${i}`)
 
   it("trade side by side, and what happens to one happens to no other", async () => {
@@ -377,6 +421,19 @@ describe("ten paper bots in one process", () => {
       )
     await all.run(10_000)
     const healthy = ids.filter((id) => id !== "b00003")
+    // With the paper bot that is always there they are eleven, so the last one has a second thread.
+    expect(all.tasks.map(({ thread }) => thread)).toEqual(["real", "paper-2"])
+    // Each names its thread, so that the heartbeat can tell which ones hear Kalshi late.
+    for (const [id, side, thread] of [
+      ["real", "real", "real"],
+      ["paper", "paper", "paper-1"],
+      ["b00000", "paper", "paper-1"],
+      ["b00009", "paper", "paper-2"],
+    ] as const)
+      expect(
+        (await readBotStatus(store, ownerOf(id, side)))?.lateMessages?.thread,
+        id
+      ).toBe(thread)
     for (const id of healthy) {
       const books = await all.books(id, "paper")
       expect(books?.run?.id.slice(-6), id).toBe(id)

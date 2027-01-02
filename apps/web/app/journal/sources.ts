@@ -14,6 +14,7 @@ import {
   getViewer,
   type Viewer,
 } from "@ktrader/db"
+import type { Caller } from "@ktrader/live/jobs/seal"
 import { cookies } from "next/headers"
 
 import { requireOwnerPage } from "../owner"
@@ -24,6 +25,8 @@ export interface Sources {
   /** Epoch ms. A stand-in has a clock of its own. */
   now: number
   viewer: Viewer
+  /** An agent gets nothing of the sealed weeks (`@ktrader/live/jobs/seal`). */
+  caller: Caller
   store: DocumentStore
   /** Null when no database is connected. Rejects when there is one that cannot be reached. */
   openDb: () => Promise<Db | null>
@@ -44,6 +47,7 @@ export async function openSources(sample: string | null): Promise<Sources> {
       sample,
       now: Date.now(),
       viewer: await getViewer(),
+      caller: "person",
       store: getDocuments(),
       openDb: getDb,
     }
@@ -58,7 +62,7 @@ export async function openSources(sample: string | null): Promise<Sources> {
  * The permanent journal: Postgres, and the file storage that its old days are packed in.
  * What is kept between requests reads this and no more: it may not know who is asking.
  */
-export type Permanent = Pick<Sources, "store" | "openDb">
+export type Permanent = Pick<Sources, "store" | "openDb" | "caller">
 
 /**
  * The stores for the request at hand, for the owner only: anybody else is sent
