@@ -7,7 +7,8 @@
  *    profit on the search days is so many standard errors above zero that the best of all
  *    rules ever scored gets there by luck one time in twenty (`luck.ts`), and when enough
  *    trades and days stand behind it.
- * 2. REPLAYED, 50 a round at most, one for each group of near-copies. It passes when half
+ * 2. REPLAYED, 50 a round at most, one for each group of near-copies: one that a
+ *    bot can trade as it is (`toRule`) before one that somebody would have to write first. It passes when half
  *    of the rules half a step beside it earn after fees too, when both halves of the search days
  *    made money, when it still earns with one order in four late (`withLate`), and when it
  *    still earns with every fill one step of the price worse. What is left with every order
@@ -29,7 +30,9 @@ import { MIN_DAYS, MIN_TRADES } from "../sim/stats"
 import type { Confirmed } from "./confirm"
 import { barOfTries, effectiveTries, heightOf, LUCK_CHANCE } from "./luck"
 
-/** 2: a rule too thin to pass the first bar is counted and goes no further. In 1 it could take a place among the sets that are tried in every way, and blow up the luck of that part. */
+/**
+ * 2: near-copies are spoken for by one that a bot can trade, where one passed the bar. And a rule too thin to pass the first bar is counted and goes no further. In 1 it could take a place among the sets that are tried in every way, and blow up the luck of that part.
+ */
 export const TIERS_VERSION = 2
 
 export const MOST_REPLAYS = 50

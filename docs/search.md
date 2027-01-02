@@ -60,6 +60,11 @@ same plan gives the same rules in the same order. Singles and pairs come before 
    So this is a filter and no proof.
 4. **Candidate**, 5 in any 7 days at most. Only markets that open later judge it (`docs/shepherd.md`, section 3).
 
+**A bot has to be able to trade it.** A strategy rule has one signal and some filters, and most rules of a
+search have more than that. So a group of near-copies is spoken for by one that `toRule` can write down,
+where one of them passed the bar. A rule without such a form can pass every tier and then waits: its
+`waitsFor` says what a bot lacks, and somebody has to write it as a strategy of its own.
+
 **Places go by independence, after the bar and never in its place.** `together.ts` has the formula. A rule
 with too few days in common with another is unknown to it, and counts as a near-copy.
 

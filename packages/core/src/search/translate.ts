@@ -119,11 +119,11 @@ export function fromRule(rule: Rule): SearchRule | string {
     where("spread@1", "at_most", maxSpread),
   ]
   if (hours !== null) {
-    if (hours.from >= hours.to) return "Its hours go past midnight."
-    when.push(
-      where("hour@1", "at_least", hours.from),
-      where("hour@1", "below", hours.to)
-    )
+    // Until 0 is until midnight.
+    if (hours.from >= hours.to && hours.to !== 0)
+      return "Its hours go past midnight."
+    when.push(where("hour@1", "at_least", hours.from))
+    if (hours.to !== 0) when.push(where("hour@1", "below", hours.to))
   }
   const found = canonicalRule({
     form: 1,
@@ -217,18 +217,17 @@ export function toRule(given: SearchRule, contracts = 1): Rule | string {
     maxSpread: spread.to
       ? tenths(spread.to.threshold, spread.to.comparison === "below", "down")
       : 100,
-    hours:
-      hour.from || hour.to
-        ? { from: from(hour, 0), to: to(hour, 23) + 1 }
-        : null,
+    hours: null,
     skipNews: false,
   }
+  const [begin, end] = [from(hour, 0), to(hour, 23) + 1]
+  if (begin >= end) return "No hour fits."
+  // Until midnight is until 0 there, and all day is no bound at all.
+  if (begin > 0 || end < 24) filters.hours = { from: begin, to: end % 24 }
   if (filters.secondsLeft.min > filters.secondsLeft.max)
     return "No look is left between its times."
   if (filters.price.min > filters.price.max) return "No price fits."
   if (filters.maxSpread < STEP) return "No spread fits."
-  if (filters.hours && filters.hours.from >= filters.hours.to)
-    return "No hour fits."
   const entry = entryOf(given, ranges)
   if (typeof entry === "string") return entry
   // In turns of a minute the bot looks when the search looked, and not at every second between.

@@ -168,6 +168,13 @@ export const PARITY_RULES: readonly { name: string; rule: Rule }[] = [
     rule: rule({ kind: "always", side: "yes" }, { hours: { from: 8, to: 12 } }),
   },
   {
+    name: "leader from the evening of New York to midnight",
+    rule: rule(
+      { kind: "leader", pick: "leader" },
+      { price: { min: 60, max: 95 }, hours: { from: 20, to: 0 } }
+    ),
+  },
+  {
     name: "always NO, five turns, 30 to 60 cents",
     rule: rule(
       { kind: "always", side: "no" },

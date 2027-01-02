@@ -10,9 +10,10 @@ import type { Axis, Lane, SearchPlan } from "./plan"
 import { newRound, roundSteps } from "./round"
 import type { Ledger, RoundInput, RoundState } from "./round"
 import { HOLD, plainly } from "./rule"
-import type { SearchRule } from "./rule"
+import type { Condition, SearchRule } from "./rule"
 import { scorerOf } from "./score"
 import { checkProblem, isThick, MOST_CHECKS, MOST_REPLAYS } from "./tiers"
+import { toRule } from "./translate"
 import { trialOf } from "./trial"
 import { summarize } from "../sim/stats"
 
@@ -60,6 +61,14 @@ const looks = looksOf(
   markets.filter(({ closeTs }) => closeTs <= plan.search.to)
 )
 const scorer = scorerOf(looks)
+/** The same days, but whoever leads after the first minute wins: always when the price moved 3 cents in it, and two times in three otherwise. */
+const gifted = looksOf(
+  looks.markets.map((market, at) => {
+    const isBig = (market.high[0] ?? 0) - (market.low[0] ?? 0) >= 300
+    const isYes = (market.bid[0] ?? 0) > 5_000 === (isBig || at % 3 > 0)
+    return { ...market, result: isYes ? ("yes" as const) : ("no" as const) }
+  })
+)
 const cuts = cutsOf(looks, plan)
 const variants = variantsOf(plan, lane, cuts)
 
@@ -189,6 +198,39 @@ describe("a round", () => {
       return score.pnl > 0 && !isThick(score)
     })
     expect(thin.length).toBeGreaterThan(0)
+  })
+
+  it("lets a rule that a bot can trade speak for its near-copies", async () => {
+    // Both make nearly the same trades. Only the base alone has a form for a bot.
+    const base: Condition[] = [
+      { ...axis("middle@1"), comparison: "above", threshold: 50 },
+      { ...axis("price@1"), comparison: "at_most", threshold: 85 },
+      { ...axis("minutes-left@1"), comparison: "at_least", threshold: 14 },
+    ]
+    const odd: Lane = {
+      ...lane,
+      ...{ base: [[base]], axes: [{ ...axis("bar-range@1"), cuts: [3] }] },
+      ...{ depth: 1, triples: 0, waysFor: 0 },
+    }
+    const given = {
+      ...inputOf(empty()),
+      // So much is paid to the leader here that both pass any bar.
+      looks: gifted,
+      scorer: scorerOf(gifted),
+      ...{ lane: odd, cuts: cutsOf(gifted, { ...plan, lanes: [odd] }) },
+    }
+    const all = variantsOf(plan, odd, given.cuts)
+    const round = roundSteps(
+      { ...given, variants: all },
+      newRound(1, plan, odd, 0, all.length)
+    )
+    while (round.state().stage !== "replay") await round.step()
+    const { kept, passed, stands } = round.state()
+    expect(passed).toBeGreaterThan(1)
+    expect(stands[0]?.group).toBeGreaterThan(1)
+    // The odd one looks better, and the one that can be traded stands for it.
+    expect(kept[0] && typeof toRule(kept[0].rule)).toBe("string")
+    expect(typeof toRule(stands[0]?.rule ?? plainly([]))).toBe("object")
   })
 
   it("ends the same when it was stopped and stored in between", async () => {

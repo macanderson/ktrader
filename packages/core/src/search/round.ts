@@ -39,6 +39,7 @@ import {
 import type { Bar, RoundLuck } from "./tiers"
 import { chosen, COPY_SHARE, groupsOf, overlapOf, pairOf } from "./together"
 import type { PairFigures, Track } from "./together"
+import { toRule } from "./translate"
 import { summarize } from "../sim/stats"
 import { PRICE_ONE } from "../units"
 
@@ -334,8 +335,16 @@ export function roundSteps(input: RoundInput, started: RoundState): RoundSteps {
     // A rule whose orders wait stands for nobody while one is there that can be replayed.
     const waits = ({ rule }: { rule: SearchRule }): number =>
       rule.order.kind === "wait" ? 1 : 0
+    // Near-copies make the same trades, and only one that a bot can trade gets a paper bot. Each has passed the bar by itself.
+    const isSpare = ({ rule }: { rule: SearchRule }): number =>
+      typeof toRule(rule) === "string" ? 1 : 0
     const groups = groupsOf(
-      ranked.toSorted((a, b) => waits(a) - waits(b) || b.smooth - a.smooth)
+      ranked
+        .map((one) => ({ ...one, spare: isSpare(one) }))
+        .toSorted(
+          (a, b) =>
+            waits(a) - waits(b) || a.spare - b.spare || b.smooth - a.smooth
+        )
     )
     // A single peak at the head of a group does not speak against the broad area beside it.
     const broad = groups.flatMap((group) => {
