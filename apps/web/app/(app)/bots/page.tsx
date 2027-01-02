@@ -37,7 +37,7 @@ async function Bots({
     return (
       <>
         <BotsHeader />
-        <NoAnswer />
+        <NoAnswer why={read.why} />
       </>
     )
   if (!read.value)
