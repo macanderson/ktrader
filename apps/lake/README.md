@@ -70,6 +70,17 @@ apps/lake/ask/lake ask "SELECT count() FROM lake.loaded" --purpose "issue 251: h
   | One hour of all markets          | 1.4 s, 0.3 GB    |                        |
   | 4 and 5, one market of 300 × 150 | 0.1 s, 12 MB     |                        |
 
+- **A gap of one recorder is filled from the other** (`fill.go`). A stream is loaded from one node an hour, and where that
+  one was away the messages that it lacks come from the other, each once. They keep their own `node` and `src_key`, so a
+  row whose `node` is not that of its neighbours was filled in. `lake.notes` has the notes of the picked node alone.
+  `lake holes <day>` on the server says when each node was away or lacked books, and when both did.
+- **Build a book from one node at a time.** In a filled gap a change of one node can be received a moment after the
+  whole book of the other that already holds it. Start from a `book_full` of a node and take `book_changes` of that
+  node, until `gap`, `disconnected` or `connected`.
+- **Lag.** `recv_ns / 1e6 - sent_ms` is the way from Kalshi to the recorder, and `clock` in `lake.notes` how far that
+  machine's clock was off (`offset_us`, in `extra` or `body`). When a row was safe on the recorder's disk: the first note
+  `saved` of its `src_key` at or after its `recv_ns`. Older files have neither. `apps/tape/README.md` has both.
+- **Coinbase** is in `under_book` and `under_trades` with `exchange = 'coinbase'`. `side` is the taker's there as for the others.
 - **Polymarket: what is not there is not missing.** A market of Polymarket is kept shut as the Kalshi market
   is whose twin it is (`match`), and also while `match` names no twin of it, because nobody can tell then. So
   `poly_*` shows fewer markets than were recorded, and a market appears when its twin is known (`twins.go`).

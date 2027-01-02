@@ -1,0 +1,30 @@
+1893456001000000001	{"type":"tape","event":"connected"}
+
+1893456002000000002	{"type":"snapshot","product_id":"BTC-USD","asks":[["50001.00","0.30000000"],["50002.50","1.00000000"]],"bids":[["50000.10","0.25000000"]],"time":"2030-01-01T00:00:01.000250Z"}
+
+1893456003000000003	{"type":"subscriptions","channels":[{"name":"level2_batch","product_ids":["BTC-USD"],"account_ids":null}]}
+
+1893456004000000004	{"type":"last_match","trade_id":9001,"maker_order_id":"made-up-maker","taker_order_id":"made-up-taker","side":"buy","size":"0.00000011","price":"50000.10","product_id":"BTC-USD","sequence":77000001,"time":"2030-01-01T00:00:01.100000Z"}
+
+1893456005000000005	{"type":"l2update","product_id":"BTC-USD","changes":[["buy","50000.10","0.00000000"],["sell","50001.00","0.12000000"],["buy","49999.00","4.00000000"]],"time":"2030-01-01T00:00:02.050000Z"}
+
+1893456006000000006	{"type":"match","trade_id":9002,"maker_order_id":"made-up-maker-2","taker_order_id":"made-up-taker-2","side":"sell","size":"0.18","price":"50001","product_id":"BTC-USD","sequence":77000002,"time":"2030-01-01T00:00:03.000001Z"}
+
+1893456007000000007	{"type":"heartbeat","last_trade_id":9002,"product_id":"BTC-USD","sequence":77000003,"time":"2030-01-01T00:00:04.000000Z"}
+
+1893456008000000008	{"type":"l2update","product_id":"BTC-USD","changes":[],"time":"2030-01-01T00:00:05.5Z"}
+
+1893456009000000009	{"type":"l2update","product_id":"BTC-USD","changes":[["hold","1","2"],["buy","1e5","2"],["sell","7","8","9"],{"new":true}],"time":null,"added":"x"}
+
+1893456010000000010	{"type":"snapshot","product_id":"BTC-USD","asks":[],"bids":[["1","2","3"]],"time":"2030-01-01T00:00:06.000000Z"}
+
+1893456011000000011	{"type":"match","trade_id":"9003","side":"up","size":3,"price":"-0","product_id":7,"time":"soon"}
+
+1893456012000000012	{"type":"match","trade_id":9004,"side":"buy","size":"1","price":"2","product_id":"BTC-USD","time":"2030-01-01T00:00:09.000000Z","odd":0.12345678901234567890123}
+
+1893456013000000013	{"type":"error","message":"Failed to subscribe","reason":"NOPE-USD is not a valid product"}
+
+1893456014000000014	{"type":"snapshot","product_id":"BTC-USD","asks":"none","bids":[]}
+
+1893456015000000015	{"type":"made-up"}
+

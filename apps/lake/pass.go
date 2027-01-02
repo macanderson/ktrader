@@ -19,9 +19,11 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -60,9 +62,9 @@ type scope struct {
 
 // list gives the raw files of a source in a scope, all nodes together.
 func (l *loader) list(ctx context.Context, s *source, sc scope) ([]rawFile, error) {
-	nodes := s.nodes
-	if len(nodes) == 0 {
-		nodes = []string{""}
+	nodes := slices.Clone(s.nodes)
+	if len(nodes) == 0 || s.bare {
+		nodes = append(nodes, "")
 	}
 	var files []rawFile
 	for _, node := range nodes {
@@ -112,7 +114,7 @@ func (l *loader) listFolder(ctx context.Context, s *source, folder, glob string)
 }
 
 func newState() unitState {
-	return unitState{done: map[string]bool{}, held: map[string]bool{}, breaks: map[string]uint64{}}
+	return unitState{done: map[string]bool{}, held: map[string]bool{}, breaks: map[string]uint64{}, filled: map[string]string{}, again: map[string]bool{}}
 }
 
 // stateOf adds to `state` what the lake knows of a source's files of one day: which are loaded, and
@@ -140,21 +142,47 @@ func (l *loader) stateOf(ctx context.Context, s *source, day string, files []raw
 	}
 	for _, row := range loaded {
 		state.held[row.Key] = true
-		if f, listed := byKey[row.Key]; listed && f.etag == row.Etag && l.version(f, said) == row.Version {
-			state.done[row.Key] = true
+		version, fill, isFiller := strings.Cut(row.Version, fillMark)
+		if f, listed := byKey[row.Key]; listed && f.etag == row.Etag && l.version(f, said) == version {
+			if isFiller {
+				state.filled[row.Key] = fill
+			} else {
+				state.done[row.Key] = true
+			}
 		}
 	}
 	var seen []struct {
 		Key    string `json:"src_key"`
 		Etag   string `json:"etag"`
 		Breaks uint64 `json:"breaks"`
+		Rule   uint8  `json:"rule"`
 	}
-	if err := l.db.rows(ctx, "", "SELECT src_key, etag, breaks FROM lake_load.seen WHERE _partition_id = "+partition, &seen); err != nil {
+	if err := l.db.rows(ctx, "", "SELECT src_key, etag, breaks, rule FROM lake_load.seen WHERE _partition_id = "+partition, &seen); err != nil {
 		return err
 	}
+	// The first file of each node in each stream and hour.
+	firsts := map[string]uint64{}
+	for _, f := range files {
+		name := f.node + " " + f.unit()
+		if first, found := firsts[name]; !found || f.slot() < first {
+			firsts[name] = f.slot()
+		}
+	}
 	for _, row := range seen {
-		if f, listed := byKey[row.Key]; listed && f.etag == row.Etag {
+		f, listed := byKey[row.Key]
+		switch {
+		case !listed || f.etag != row.Etag:
+		case row.Rule == breakRule:
 			state.breaks[row.Key] = row.Breaks
+			delete(state.again, row.Key)
+		case row.Breaks == 0 && firsts[f.node+" "+f.unit()] == f.slot():
+			if _, counted := state.breaks[row.Key]; !counted {
+				state.again[row.Key] = true
+			}
+		default:
+			if _, counted := state.breaks[row.Key]; !counted {
+				state.breaks[row.Key] = row.Breaks
+			}
 		}
 	}
 	return nil
@@ -379,12 +407,37 @@ func (l *loader) behind() (raw, known uint64) {
 // how far a source is: the receive times of its newest raw file and of its newest loaded one.
 type newest struct{ raw, known uint64 }
 
+// looked is what `unit` went by when it last looked through an hour for what another node has, and what it found.
+type looked struct {
+	said   string
+	filled map[string]string
+}
+
+func lookOf(node string, files []rawFile, state unitState) string {
+	sum := sha256.New()
+	for _, f := range files {
+		fmt.Fprintln(sum, f.key, f.etag, state.isYoung(f.slot()), state.breaks[f.key])
+	}
+	return fmt.Sprintf("%s %x", node, sum.Sum(nil))
+}
+
+// filledOf gives the fillers among these files, each with its name.
+func (s unitState) filledOf(files []rawFile) map[string]string {
+	mine := map[string]string{}
+	for _, f := range files {
+		if name, filled := s.filled[f.key]; filled {
+			mine[f.key] = name
+		}
+	}
+	return mine
+}
+
 // unit handles the files of one stream and hour. `state` is read only: it belongs to all workers.
 // A key that is loaded and that the list did not name is left alone: raw files are never
 // deleted, so a missing one is a list that went wrong.
 func (l *loader) unit(ctx context.Context, worker int, s *source, files []rawFile, state unitState) (worked bool, err error) {
 	newestFirst(files)
-	mine := unitState{done: state.done, held: map[string]bool{}, breaks: map[string]uint64{},
+	mine := unitState{done: state.done, held: map[string]bool{}, breaks: map[string]uint64{}, filled: state.filled, again: map[string]bool{},
 		settled: l.now().Sub(time.Unix(0, int64(files[0].ns))) > settledAfter,
 		young:   uint64(l.now().Add(-onItsWay).UnixNano()) / slotLength}
 	for _, f := range files {
@@ -393,6 +446,9 @@ func (l *loader) unit(ctx context.Context, worker int, s *source, files []rawFil
 		}
 		if n, counted := state.breaks[f.key]; counted {
 			mine.breaks[f.key] = n
+		}
+		if state.again[f.key] {
+			mine.again[f.key] = true
 		}
 	}
 	everyNode := s.everyNode(files[0].stream)
@@ -416,9 +472,53 @@ func (l *loader) unit(ctx context.Context, worker int, s *source, files []rawFil
 				}
 			}
 			mine.breaks[f.key] = n
+			delete(mine.again, f.key)
 		}
 		plan = planUnit(files, everyNode, mine)
 	}
+	// What the picked node lacks inside the hour: fill.go.
+	var fill []filler
+	look, name := lookOf(plan.node, files, mine), files[0].source.name+" "+files[0].unit()
+	l.mu.Lock()
+	before, found := l.looked[name]
+	l.mu.Unlock()
+	// Also what was found then has to be in the lake still: another list of what is kept shut converts it again.
+	same := found && before.said == look && maps.Equal(before.filled, mine.filledOf(files))
+	keep := func() {
+		for _, f := range files {
+			if name, filled := mine.filled[f.key]; filled {
+				fill = append(fill, filler{file: f, name: name})
+			}
+		}
+	}
+	if same {
+		// Nothing came since the last look, and an hour that has passed is not read again every round.
+		keep()
+	} else if slices.ContainsFunc(files, func(f rawFile) bool {
+		n, counted := mine.breaks[f.key]
+		return !counted || n == unreadable && f.node == plan.node
+	}) {
+		// An hour of long ago after the disk was lost: nobody knows its breaks any more, and that is not "it has none". Or a
+		// file of the picked node that cannot be read now: what it has would count as missing.
+		keep()
+	} else if plan.node != noNode {
+		breaks, near, err := l.breaksOf(ctx, workDB(worker), files, plan.node, mine)
+		switch {
+		case err == nil:
+			fill = fillers(files, plan.node, breaks.holes, breaks.away, near, plan.want, mine)
+		case killed(ctx, err):
+			return false, err
+		default:
+			// The hour is loaded all the same, and what filled it before stays.
+			if failed == nil {
+				failed = fmt.Errorf("looking for what node %s lacks: %w", plan.node, err)
+			}
+			keep()
+		}
+	}
+	plan.unload = slices.DeleteFunc(plan.unload, func(key string) bool {
+		return slices.ContainsFunc(fill, func(one filler) bool { return one.file.key == key })
+	})
 	for _, key := range plan.unload {
 		f, ok := l.fileOf(key)
 		if !ok {
@@ -435,7 +535,8 @@ func (l *loader) unit(ctx context.Context, worker int, s *source, files []rawFil
 			// It is wanted all the same: no other node has these five minutes.
 			continue
 		}
-		if err := l.loadFile(ctx, worker, f, state.held[f.key]); err != nil {
+		_, counted := mine.breaks[f.key]
+		if err := l.loadFile(ctx, worker, filler{file: f, uncounted: !counted && len(s.nodes) > 1 && !everyNode}, state.held[f.key]); err != nil {
 			if killed(ctx, err) {
 				return worked, err
 			}
@@ -447,6 +548,32 @@ func (l *loader) unit(ctx context.Context, worker int, s *source, files []rawFil
 		}
 		worked = true
 		l.known(f)
+	}
+	for _, one := range fill {
+		if now, filled := mine.filled[one.file.key]; filled && now == one.name {
+			continue
+		}
+		if err := l.loadFile(ctx, worker, one, state.held[one.file.key]); err != nil {
+			if killed(ctx, err) {
+				return worked, err
+			}
+			if failed == nil {
+				failed = err
+			}
+			continue
+		}
+		worked = true
+	}
+	if failed == nil {
+		l.mu.Lock()
+		if l.looked == nil {
+			l.looked = map[string]looked{}
+		}
+		l.looked[name] = looked{look, map[string]string{}}
+		for _, one := range fill {
+			l.looked[name].filled[one.file.key] = one.name
+		}
+		l.mu.Unlock()
 	}
 	return worked, failed
 }

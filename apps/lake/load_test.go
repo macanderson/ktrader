@@ -17,7 +17,7 @@ func TestEveryLineIsOneRowOnce(t *testing.T) {
 		t.Fatal("the loader found nothing to do in a bucket full of files")
 	}
 	// One node for each stream and hour, and both for trades.
-	loaded := strings.Split(w.ask("SELECT src_key FROM lake.loaded ORDER BY src_key"), "\n")
+	loaded := strings.Split(w.ask("SELECT src_key FROM lake.loaded WHERE position(version, '"+fillMark+"') = 0 ORDER BY src_key"), "\n")
 	if len(loaded) != len(lines) {
 		t.Errorf("%d files are loaded, wanted %d", len(loaded), len(lines))
 	}
@@ -25,6 +25,11 @@ func TestEveryLineIsOneRowOnce(t *testing.T) {
 		if _, wanted := lines[key]; !wanted {
 			t.Errorf("%s is loaded, and the other node's file was to be taken", key)
 		}
+	}
+	// Node b was away in the books, so node a's file was compared with its own. It has nothing that b lacks.
+	if got, want := w.ask("SELECT src_key, lines, rows FROM lake.loaded WHERE position(version, '"+fillMark+"') > 0"),
+		fmt.Sprintf("tape/v1/node=a/date=2030-01-01/hour=00/stream=books-00/%d.tsv.zst\t0\t0", testdataStart+7); got != want {
+		t.Errorf("filled from %q, wanted %q", got, want)
 	}
 	for _, part := range []string{"_fast", "_older", ""} {
 		rows := w.rowsOf(part)
