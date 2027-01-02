@@ -63,6 +63,14 @@ export function useSessionDrawer({
     store.get
   )
   const isList = place.at === "list"
+  const isCovered = place.at !== "chat"
+  const button = React.useRef<HTMLButtonElement>(null)
+  const wasCovered = React.useRef(false)
+  React.useEffect(() => {
+    // The button that closed the list is gone, and the keyboard goes on where it opened.
+    if (wasCovered.current && !isCovered) button.current?.focus()
+    wasCovered.current = isCovered
+  }, [isCovered])
   React.useEffect(
     () => store.start(isList ? LIST_EVERY_MS : DOT_EVERY_MS),
     [store, isList]
@@ -120,7 +128,7 @@ export function useSessionDrawer({
 
   return {
     /** Whether something lies over the conversation. */
-    isCovered: place.at !== "chat",
+    isCovered,
     isElsewhere,
     isOpening: opening !== null,
     /** Why a branch or older messages did not come. Said in the conversation. */
@@ -152,6 +160,7 @@ export function useSessionDrawer({
     },
     button: (
       <Button
+        ref={button}
         variant="ghost"
         size="icon"
         aria-label="Sessions"
@@ -166,7 +175,7 @@ export function useSessionDrawer({
           <StatusDot
             status="waiting"
             isNamed
-            className="absolute top-0.5 right-0.5 size-2 ring-2"
+            className="absolute top-[calc(50%-0.75rem)] left-[calc(50%+0.375rem)] size-2 ring-2"
           />
         )}
       </Button>

@@ -135,12 +135,49 @@ Both do what `invoke()` does and add no rule of their own.
 checkout, a branch and a conversation of its own, several at once. `coding_list`, `coding_read`,
 `coding_send` and `coding_stop` do the rest, for the panel, MCP and the CLI alike. The server keeps
 the sessions, and the web app only passes on (`server/capabilities/coding.ts`). A session takes the
-model and effort of the agent unless it is given others, and the key that the server has.
+model and effort of the agent unless it is given others, and the key that the server has. `coding_list`
+answers with ten at a time and with `next`, the cursor of the ones after them.
 
 ```bash
 node apps/cli/bin/ktrader.mjs coding_start --title "Fix the footer" --task "On the start page the footer …"
 node apps/cli/bin/ktrader.mjs coding_list
 ```
+
+## The list of sessions
+
+The button with the lines in the drawer opens one list of conversations and coding sessions
+(`components/agent/sessions`). `session_list`, `conversation_read`, `session_archive`, `session_topic_set`,
+`session_delete` and `conversation_branch` do the same for MCP and the CLI.
+
+| File in `apps/web`               | Its one job                                                                            |
+| -------------------------------- | -------------------------------------------------------------------------------------- |
+| `lib/agent/sessions.ts`          | The types, the words of each state, topics from keywords, titles, costs in words       |
+| `lib/agent/session-store.ts`     | The list in the page: polling, "Read more", what the browser remembers of the view     |
+| `server/agent/session-status.ts` | The only place that decides how a session stands                                       |
+| `server/agent/session-groups.ts` | Groups by time (days of New York) or topic, and which rows an answer holds             |
+| `server/agent/session-list.ts`   | The list, and every read and change of one session. Each goes by the viewer            |
+| `server/agent/session-book.ts`   | `agent/<owner>/sessions.json`: a line for each conversation, what was put away, topics |
+| `server/agent/transcripts.ts`    | The conversations themselves, a document for each and one for each answer              |
+| `app/api/agent/sessions`         | The doors of the page                                                                  |
+
+- **State comes from what is stored,** never from the words of a session. A conversation works while its answer
+  says so and is saved at least every `ALIVE_EVERY_MS`. After `GONE_AFTER_MS` without that it has failed.
+- **Waiting has to be said.** The agent calls its tool `ask_owner`, and a coding session runs
+  `coding-session ask < question.md`. The next message of the owner clears it. News of CI does not.
+- **Never the whole list.** An answer holds about ten rows, each "Read more" ten more of one group, and no answer more
+  than `MOST_ROWS` of a group. What waits for the owner has a group of its own at the top.
+- **Archived** is out of sight and nothing else: what runs goes on. One that asks or fails afterwards comes back by
+  itself, and a message brings it back too.
+- **Deleted** is gone with all that was said. A coding session is stopped first, and its branch, pull request and merged
+  work stay on GitHub. What it cost stays in the total. A conversation whose answer is being written is refused. The log of
+  changes keeps what the agent did, and a branch of a deleted conversation says so.
+- **A branch** copies what was saved up to one answer into a new conversation. It runs no tool and asks no model.
+- **A conversation that only a tab has,** from before the server kept them, joins the list when the drawer opens (`keep`).
+- **An older server for coding** has neither `remove` nor `question`. Deleting is then refused, and nothing is stopped.
+
+These are decisions of an agent from 2 January 2027 that wait for a record in `docs/adr`, which a cloud session
+could not number: documents instead of a table, because the conversations of one owner are few and are read whole by
+their owner alone, and a topic from keywords instead of a model, because it costs nothing and says the same each time.
 
 ## Research papers
 
@@ -483,5 +520,5 @@ What is logged, and what the page is sent of a turn, passes `withoutSecrets` in
 `apps/web/server/secrets.ts`. It knows a secret setting by its name, and `secrets.test.ts` fails when the
 code reads one that nobody sorted.
 
-A conversation is kept in the browser's tab and nowhere else. Changes and what came of them are in the
-Blob store, below `agent/<account>/`.
+Conversations ("The list of sessions"), changes and what came of them are in the Blob store, below
+`agent/<account>/`. The tab keeps a copy of the conversation that is open.

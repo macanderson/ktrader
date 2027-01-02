@@ -26,7 +26,7 @@ export function AnswerActions({
     return () => clearTimeout(timer)
   }, [copied])
   return (
-    <div className="-mt-1.5 -ml-2 flex items-center gap-2 text-muted-foreground">
+    <div className="-my-1.5 -ml-2 flex items-center gap-2 text-muted-foreground">
       <Button
         variant="ghost"
         size="icon"

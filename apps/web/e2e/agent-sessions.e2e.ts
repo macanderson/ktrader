@@ -141,17 +141,29 @@ for (const colorScheme of SCHEMES)
 
     await list(page).getByRole("button", { name: "Topic", exact: true }).click()
     await expect(group(page, "App and code")).toBeVisible()
-    await group(page, "App and code").click()
-    // Closed, it still says what goes on in it.
+    // The rows of the groups above fill the screen. Closed, it still says what goes on in it.
+    const isOpen = (is: boolean) =>
+      expect(group(page, "App and code")).toHaveAttribute(
+        "aria-expanded",
+        String(is)
+      )
+    await isOpen(false)
     await expect(group(page, "App and code")).toContainText("Failed")
     await expect(group(page, "App and code")).toContainText("Working")
     await expect(rowOf(page, "Show fees")).toHaveCount(0)
     await picture(page, `topic-${colorScheme}`)
+    await group(page, "App and code").click()
+    await expect(rowOf(page, "Show fees")).toBeVisible()
+    await group(page, "Markets and data").click()
+    await expect(rowOf(page, "An older talk")).toHaveCount(0)
+    await isOpen(true)
+    await picture(page, `topic-open-${colorScheme}`)
     // Both choices are still there after a reload.
     await page.reload()
     await page.getByRole("button", { name: "Agent" }).click()
     await page.getByRole("button", { name: "Sessions" }).click()
-    await expect(group(page, "App and code")).toHaveAttribute(
+    await isOpen(true)
+    await expect(group(page, "Markets and data")).toHaveAttribute(
       "aria-expanded",
       "false"
     )
@@ -179,7 +191,10 @@ test("archives, brings back, moves and deletes", async ({ page }) => {
   await open(page)
   const pick = async (title: string, entry: string): Promise<void> => {
     await page.getByRole("button", { name: `More for ${title}` }).click()
-    await page.getByRole("menuitem", { name: entry, exact: true }).click()
+    await page
+      .getByRole("menu", { name: `More for ${title}` })
+      .getByRole("menuitem", { name: entry, exact: true })
+      .click()
   }
   const TITLE = "Add gold to the page of markets"
   await pick(TITLE, "Archive")
@@ -260,12 +275,12 @@ test("shows a coding session, and writes to it", async ({ page }) => {
   const fake = await fakeSessions(page, {
     rows: rows(),
     entries: [
-      { ts: 1, kind: "asked", text: "Move the recorder to a larger disk." },
+      { kind: "asked", text: "Move the recorder to a larger disk." },
       ...Array.from({ length: 12 }, (_, n) => ({
-        ...{ ts: 2 + n, kind: "did" as const },
+        kind: "did" as const,
         text: `bash: echo step ${n + 1}\nthe second line of a longer step`,
       })),
-      { ts: 20, kind: "said", text: "The new disk is there." },
+      { kind: "said", text: "The new disk is there." },
     ],
   })
   await open(page)
@@ -274,15 +289,15 @@ test("shows a coding session, and writes to it", async ({ page }) => {
   await expect(session).toContainText("The new disk is there.")
   await expect(session).toContainText("It asks you")
   await expect(session).toContainText("about $4.10")
-  await expect(session.getByText("echo step 1", { exact: false })).toHaveCount(
-    3
-  )
+  await expect(
+    session.getByText("Move the recorder to a larger disk.", { exact: true })
+  ).toHaveCount(0)
   await session.getByRole("button", { name: "Show earlier" }).click()
   await expect(
     session.getByText("Move the recorder to a larger disk.", { exact: true })
   ).toBeVisible()
   await expect(session.getByText("second line").first()).toBeHidden()
-  await session.getByText("bash: echo step 12").click()
+  await session.getByText("bash: echo step 12", { exact: true }).click()
   await expect(session.getByText("second line").last()).toBeVisible()
   expect(await accessibilityProblems(page)).toEqual([])
   await picture(page, "coding")
@@ -311,6 +326,7 @@ test("says so when there is nothing, or when a part is missing", async ({
   // The keyboard gets there and back.
   await list(page).getByRole("button", { name: "Back to" }).press("Enter")
   await expect(list(page)).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Sessions" })).toBeFocused()
   await expect(
     page.getByLabel("Message to the agent", { exact: true })
   ).toBeVisible()

@@ -6,7 +6,8 @@ agent. Both are behind one address, `STELLA_URL`, and one password, `STELLA_TOKE
 A session is a checkout, a branch and a conversation of its own, and works through Stella's own
 program (`stella run`). It writes code, pushes, opens a pull request and ends its turn. The server
 then watches CI, conflicts and deploys, and wakes the session with what happened. A session can
-start others with `coding-session`.
+start others with `coding-session`, and ask the owner something with `coding-session ask`. The question is
+`question` of the session until somebody writes to it.
 
 ## Where things are
 
@@ -22,7 +23,7 @@ start others with `coding-session`.
 | `src/github.ts`          | Signs in as the GitHub App, a new key every hour                             |
 | `src/secrets.ts`         | Keys from Parameter Store, read again every minute                           |
 | `src/prompt.ts`          | What a new session is told                                                   |
-| `bin/coding-session.mjs` | The command with which a session starts and reads others                     |
+| `bin/coding-session.mjs` | The command with which a session starts and reads others, and asks the owner |
 | `deploy/`                | The machine: `install.sh` makes it, `update.sh` renews it, `units/` runs it  |
 | `terraform/live/stella`  | Machine, disk, network, rights, CloudFront, alarm                            |
 

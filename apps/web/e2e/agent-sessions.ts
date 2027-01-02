@@ -79,7 +79,7 @@ export async function fakeSessions(
         return "Branched."
       }
       case "send":
-        fake.entries.push({ ts: Date.now(), kind: "asked", text: asked.text })
+        fake.entries.push({ kind: "asked", text: asked.text })
         if (row) {
           row.status = "working"
           row.note = null

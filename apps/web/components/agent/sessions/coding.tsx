@@ -26,6 +26,8 @@ import {
 import { createPoll, pageSeen } from "@/lib/poll"
 
 const EVERY_MS = 5_000
+/** So close to the end, the newest entry stays in view. */
+const NEAR_PX = 60
 
 /** The session with everything that was loaded of it, and what came since. */
 function useCoding(id: string) {
@@ -102,8 +104,10 @@ export function CodingView({
   const end = React.useRef<HTMLDivElement>(null)
   React.useEffect(() => back.current?.focus(), [])
   const newest = shown?.next
+  /** Whoever reads further up stays there when something new comes. */
+  const isAtEnd = React.useRef(true)
   React.useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" })
+    if (isAtEnd.current) end.current?.scrollIntoView({ block: "end" })
   }, [newest])
   const row = shown?.row
   const isWorking = row?.status === "working" || row?.status === "queued"
@@ -168,6 +172,10 @@ export function CodingView({
         aria-label="What the session was asked, said and did"
         aria-busy={shown === null && problem === null}
         tabIndex={0}
+        onScroll={({ currentTarget: log }) => {
+          isAtEnd.current =
+            log.scrollHeight - log.scrollTop - log.clientHeight < NEAR_PX
+        }}
         className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overscroll-contain p-4 outline-none focus-visible:ring-3 focus-visible:ring-ring/50 focus-visible:ring-inset"
       >
         {shown === null && problem === null && (
@@ -248,12 +256,12 @@ const Entry = React.memo(function Entry({ entry }: { entry: CodingEntry }) {
       const line = firstLine(text)
       if (line === text && text.length <= LONG_STEP)
         return (
-          <p className="-my-1 pl-4.5 font-mono text-xs break-words text-muted-foreground">
+          <p className="-my-1.5 pl-4.5 font-mono text-xs break-words text-muted-foreground">
             {text}
           </p>
         )
       return (
-        <details className="group -my-1 text-xs text-muted-foreground">
+        <details className="group -my-1.5 text-xs text-muted-foreground">
           <summary className="flex cursor-pointer list-none items-center gap-1 rounded-md font-mono outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
             <ChevronRightIcon
               aria-hidden="true"
