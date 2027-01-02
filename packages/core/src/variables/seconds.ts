@@ -10,6 +10,7 @@ import {
   BookHistory,
   FactsHistory,
   IndexHistory,
+  MinuteHistory,
   TradeHistory,
 } from "./history"
 import {
@@ -92,6 +93,7 @@ interface Subject {
   trades: TradeHistory
   index: IndexHistory
   facts: FactsHistory | null
+  minutes: MinuteHistory | null
   /** Since when its trades are complete. Infinity while they are not. */
   since: number
   /** When it was last heard of: a change, a trade, a reading, or news about the line. Its seconds count for "usual" by this. */
@@ -133,7 +135,12 @@ export function createSeconds({
   /** Nothing older is looked at: two spans, or the reach of the bars. */
   const reachMs =
     Math.ceil(
-      Math.max(2 * (spansSeconds.at(-1) ?? 0), barReachSeconds) +
+      Math.max(
+        2 * (spansSeconds.at(-1) ?? 0),
+        barReachSeconds,
+        // The newest minute is the newest for as long.
+        ageSeconds.minutes === undefined ? 0 : 60
+      ) +
         Math.max(...STREAMS.map((stream) => ageSeconds[stream] ?? 0)) +
         // A reading of the index counts for a second.
         1
@@ -152,9 +159,13 @@ export function createSeconds({
     trades: { all: 0, late: 0 },
     index: { all: 0, late: 0 },
     facts: { all: 0, late: 0 },
+    minutes: { all: 0, late: 0 },
   }
   /** Without a variable that reads them they are not taken in, so a registry from before them counts what it counted. */
-  const readsFacts = variables.some(({ inputs }) => inputs.facts !== undefined)
+  const reads = (stream: Stream): boolean =>
+    variables.some(({ inputs }) => inputs[stream] !== undefined)
+  const readsFacts = reads("facts")
+  const readsMinutes = reads("minutes")
   let allSince = Infinity
   /** The next second to finish. Null before the first event. */
   let next: number | null = null
@@ -208,6 +219,7 @@ export function createSeconds({
       trades: new TradeHistory(of, reachMs),
       index: new IndexHistory(indexReachMs),
       facts: kind === "market" ? new FactsHistory() : null,
+      minutes: kind === "market" ? new MinuteHistory() : null,
       since: allSince,
       heardTs: -Infinity,
       freshTs: -Infinity,
@@ -276,6 +288,7 @@ export function createSeconds({
       tradesSince,
       index,
       facts: subject.facts,
+      minutes: subject.minutes,
       indexReachMs,
       indexOf: (id) => {
         const other = subjects.get(id)
@@ -389,6 +402,15 @@ export function createSeconds({
         }
         return []
       }
+      case "minute": {
+        if (!readsMinutes) return []
+        const subject = subjectOf(event.ticker, "market", seenTs)
+        if (subject?.minutes?.add(event.bar)) {
+          arrived("minutes", event.bar.endTs, seenTs)
+          subject.freshTs = seenTs
+        }
+        return []
+      }
       case "gap": {
         const about = markets(event.tickers, seenTs)
         if (event.stream === "book")
@@ -430,6 +452,7 @@ export function createSeconds({
       trades: { ...arrivals.trades },
       index: { ...arrivals.index },
       facts: { ...arrivals.facts },
+      minutes: { ...arrivals.minutes },
     }),
     tallies: (asset) =>
       (asset === undefined

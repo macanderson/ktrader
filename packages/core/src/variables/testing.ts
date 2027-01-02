@@ -4,7 +4,7 @@ import { createRandom } from "../testing/random"
 import type { BookSide } from "../orders"
 import { WHOLE_CENTS } from "../ticks"
 import type { Price } from "../units"
-import type { MarketEvent, MarketFacts, Stream } from "./events"
+import type { MarketEvent, MarketFacts, MinuteBar, Stream } from "./events"
 import type { DayTally } from "./past"
 import { columnOf, registryOf } from "./registry"
 import type { Registry, Variable } from "./registry"
@@ -31,7 +31,8 @@ export const MORE_SETTINGS: VariableSettings = {
 /** The same with what a contract says of itself and the clock. */
 export const ALL_SETTINGS: VariableSettings = {
   ...MORE_SETTINGS,
-  ageSeconds: { ...MORE_SETTINGS.ageSeconds, facts: 1 },
+  ageSeconds: { ...MORE_SETTINGS.ageSeconds, facts: 1, minutes: 2 },
+  minuteSpans: [1, 2],
   stockHours: {
     week: [[], ...Array.from({ length: 5 }, () => [[570, 960]] as const), []],
     days: { "2030-01-01": [], "2030-01-03": [[570, 780]] },
@@ -184,6 +185,24 @@ export const madeUpFacts = (
   seenTs: from + 100,
 })
 
+/** Bars of a made-up market: one for each whole minute after `from`, and none of what its trades really did. */
+export const madeUpMinutes = (
+  minutes: number,
+  from = NOON,
+  own: (minute: number) => Partial<MinuteBar> = () => ({}),
+  ticker = TICKER
+): MarketEvent[] =>
+  Array.from({ length: minutes }, (_, i) => {
+    const endTs = from + (i + 1) * 60_000
+    const bar = {
+      ...{ endTs, bid: 4_500 + 100 * i, ask: 4_700 + 200 * i },
+      price: { high: 4_800 + 100 * i, low: 4_400, close: 4_600 },
+      ...{ qty: 1_000 * (i + 1), openInterest: 5_000 * (i + 1) },
+      ...own(i + 1),
+    }
+    return { type: "minute", ticker, bar, seenTs: endTs + 500 }
+  })
+
 /** By arrival. Those that arrive at once stay in the order they were in. */
 export const inOrder = (events: readonly MarketEvent[]): MarketEvent[] =>
   [...events].sort((a, b) => a.seenTs - b.seenTs)
@@ -217,6 +236,8 @@ function timeOf(event: MarketEvent): [keyof Inputs, number] | null {
       return ["index", event.ts]
     case "facts":
       return ["facts", event.ts]
+    case "minute":
+      return ["minutes", event.bar.endTs]
     case "gap":
     case "complete":
     case "end":
@@ -286,6 +307,16 @@ function lies(t: number, inputs: Inputs): MarketEvent[] {
     Math.min(t, t - (inputs[stream] ?? 0) * 1_000 + 1)
   const seenTs = t
   return [
+    {
+      type: "minute",
+      ticker: TICKER,
+      bar: {
+        endTs: tooFresh("minutes"),
+        ...{ bid: 100, ask: 9_900, qty: 7_777_700, openInterest: 7_777_700 },
+        price: { high: 9_900, low: 100, close: 100 },
+      },
+      seenTs,
+    },
     {
       ...madeUpFacts(NOON, {
         kind: "range",

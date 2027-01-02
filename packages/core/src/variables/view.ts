@@ -3,11 +3,13 @@
  * view refuses whatever is fresher than the age that the variable states for that input. So a
  * variable cannot read what a bot would not have had yet: it fails.
  */
-import type { MarketFacts, Stream } from "./events"
+import type { MarketFacts, MinuteBar, Stream } from "./events"
 import type {
   BookHistory,
   FactsHistory,
   IndexHistory,
+  MinuteHistory,
+  PriceRange,
   Top,
   TopFlow,
   TradeHistory,
@@ -76,6 +78,12 @@ export interface View {
   qtySince(start: number, to: number): Qty | null
   /** What the contract says of itself, as it was known `ago` seconds before. */
   facts(ago: number): MarketFacts | null
+  /** The newest minute that was over `ago` seconds before, or the one `back` minutes before that one. */
+  minute(ago: number, back?: number): MinuteBar | null
+  /** The contracts of the `count` newest minutes that were over `ago` seconds before. Null when a bar is missing. */
+  minuteQty(ago: number, count: number): Qty | null
+  /** The trades of all minutes after the moment `start` that were over `ago` seconds before. Null when a bar is missing. */
+  minuteRange(ago: number, start: number): PriceRange | null
   /** The moment of this second, in ms. */
   now(): number
   /** How many seconds ago a time of the exchange was. */
@@ -103,6 +111,7 @@ export interface Seen {
   tradesSince: number
   /** Null for an index: it has none. */
   facts: FactsHistory | null
+  minutes: MinuteHistory | null
   index: IndexHistory
   /** How far back the index is remembered for sure. */
   indexReachMs: number
@@ -257,6 +266,18 @@ export function viewsOf(seen: Seen): (name: string, inputs: Inputs) => View {
       facts(ago) {
         check("facts", ago)
         return seen.facts?.at(at(ago)) ?? null
+      },
+      minute(ago, back) {
+        check("minutes", ago)
+        return seen.minutes?.at(at(ago), back) ?? null
+      },
+      minuteQty(ago, count) {
+        check("minutes", ago)
+        return seen.minutes?.qty(at(ago), count) ?? null
+      },
+      minuteRange(ago, start) {
+        check("minutes", ago)
+        return seen.minutes?.range(at(ago), start) ?? null
       },
       now() {
         check("clock", 0)

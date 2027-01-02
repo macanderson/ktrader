@@ -3,9 +3,12 @@
  * them makes the facts here, a bot and a table of the past alike, or the two would not be equal.
  */
 import type { MarketSpec } from "@ktrader/core"
-import type { MarketFacts } from "@ktrader/core/variables/events"
+import { PRICE_ONE } from "@ktrader/core/units"
+import type { Qty } from "@ktrader/core/units"
+import type { MarketFacts, MinuteBar } from "@ktrader/core/variables/events"
 
 import { seriesOf } from "./coins"
+import type { Candle } from "./normalize"
 import { COINS, KALSHI_SERIES } from "./series-rows"
 
 /** The decimals of a market that does not say: whole cents (`MarketSpec.decimals`). */
@@ -72,3 +75,19 @@ export function marketFacts(
     before,
   }
 }
+
+/**
+ * A candle of one minute as the variables read it. Kalshi writes an empty side as a bid of 0 or an ask of 100 cents.
+ * `Candle` does not carry the open interest: give it where it is known.
+ */
+export const minuteBar = (
+  { endTs, bid, ask, price, qty }: Candle,
+  openInterest: Qty | null = null
+): MinuteBar => ({
+  endTs,
+  bid: bid && bid.close > 0 ? bid.close : null,
+  ask: ask && ask.close < PRICE_ONE ? ask.close : null,
+  price: price && { high: price.high, low: price.low, close: price.close },
+  qty,
+  openInterest,
+})

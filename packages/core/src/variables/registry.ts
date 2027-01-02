@@ -11,6 +11,7 @@ import { clockOf } from "./clock-variables"
 import { contractOf } from "./contract-variables"
 import { spreadOf } from "./history"
 import { moreIndexOf } from "./index-variables"
+import { minutesOf } from "./minute-variables"
 import { moreTradesOf } from "./trade-variables"
 import type { Stream } from "./events"
 import { COUNTING } from "./past"
@@ -319,6 +320,7 @@ export const createRegistry = (
       ...moreIndexOf(settings),
       ...contractOf(settings),
       ...clockOf(settings),
+      ...minutesOf(settings),
     ].filter((one) => only === undefined || only.includes(columnOf(one)))
   )
 
@@ -367,6 +369,10 @@ function idOf(settings: VariableSettings, columns: string[]): string {
       ? [`leading ${settings.leadingIndexes.join(",")}`]
       : []),
     ...(age.facts === undefined ? [] : [`facts ${age.facts}`]),
+    ...(age.minutes === undefined ? [] : [`minutes ${age.minutes}`]),
+    ...(settings.minuteSpans
+      ? [`minute spans ${settings.minuteSpans.join(",")}`]
+      : []),
     ...(settings.stockHours
       ? [`stock hours ${checksum([JSON.stringify(settings.stockHours)])}`]
       : []),

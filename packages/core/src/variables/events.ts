@@ -12,8 +12,28 @@ import type { BookSide } from "../orders"
 import type { Price, Qty } from "../units"
 
 /** A line of data that arrives by itself, and is late or broken by itself. */
-export type Stream = "book" | "trades" | "index" | "facts"
-export const STREAMS: readonly Stream[] = ["book", "trades", "index", "facts"]
+export type Stream = "book" | "trades" | "index" | "facts" | "minutes"
+export const STREAMS: readonly Stream[] = [
+  "book",
+  "trades",
+  "index",
+  "facts",
+  "minutes",
+]
+
+/** One whole minute of a market, as Kalshi's candles have it. `minuteBar` in `@ktrader/kalshi` makes it. */
+export interface MinuteBar {
+  /** The moment the minute was over. Nothing in it was known before. */
+  endTs: number
+  /** The best prices at that moment. Null: nobody was there, or nobody knows. */
+  bid: Price | null
+  ask: Price | null
+  /** The trades of the minute. Null when there were none. */
+  price: { high: Price; low: Price; close: Price } | null
+  qty: Qty
+  /** Contracts that were open at that moment. Null when nobody said. */
+  openInterest: Qty | null
+}
 
 /** What a contract says of itself, and where it stands in its event and its series. `marketFacts` in `@ktrader/kalshi` makes it. */
 export interface MarketFacts extends Pick<
@@ -71,6 +91,8 @@ export type MarketEvent = Seen &
      * was read: nobody knew it before. Saying the same again is no news.
      */
     | { type: "facts"; ticker: string; ts: number; facts: MarketFacts }
+    /** A minute without a bar is not known. Who knows that nobody traded in it sends a bar that says so. */
+    | { type: "minute"; ticker: string; bar: MinuteBar }
     /** `index` is the id of the index: "BRTI". */
     | { type: "index"; index: string; ts: number; value: number }
     /**

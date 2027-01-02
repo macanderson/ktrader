@@ -9,6 +9,7 @@ nothing trades on one until a new strategy version reads it and somebody chooses
 | `registry.ts`                                 | The entries: name, version, inputs with their age, units, code. Start here       |
 | `trade-variables.ts`, `index-variables.ts`    | More entries: of public trades, of the official index                            |
 | `contract-variables.ts`, `clock-variables.ts` | And: of the contract's own facts and its strike against the index, of the clock  |
+| `minute-variables.ts`                         | And: of Kalshi's minute bars, for markets whose book nobody kept                 |
 | `settings.ts`                                 | The numbers behind them: ages, spans, bars, what is big. A file gives them       |
 | `view.ts`                                     | All that an entry may look at. Throws `TooFreshError` for what it did not state  |
 | `history.ts`, `past.ts`                       | One market's last minutes, and the tallies of the asset's past days              |
@@ -95,6 +96,10 @@ that they gave:
 - `ageSeconds.facts`: how old the facts of a contract are when a bot can use them. With it come the variables of the contract
   and of the clock. `marketFacts` in `packages/kalshi/src/market-facts.ts` makes the event `facts`, and **nobody sends one yet**:
   neither the bot's socket nor the reader of the lake. Until both do, and send the same at the same time, these are null.
+- `ageSeconds.minutes`: how long after its end a minute bar can be read. With it come the variables of minute bars, and more
+  of them with `ageSeconds.facts`. `minuteBar` in the same file makes the bar of the event `minute`, which **nobody sends
+  yet** either. A minute without a bar is unknown and not silent: who knows that nobody traded in it sends a bar that says so.
+- `minuteSpans`: their lookbacks, in whole minutes.
 - `stockHours`: when US stocks trade, with the holidays and short days of every year that is filled.
 
 `LEAST_KNOWN` in `index-variables.ts`, how much of a span may be missing, is a proposal and was not measured.

@@ -18,7 +18,9 @@ import {
   laterReads,
   madeUpMarket,
   ALL_SETTINGS,
+  inOrder,
   madeUpFacts,
+  madeUpMinutes,
   neverCloses,
   NOON,
   pastDay,
@@ -29,13 +31,16 @@ import { TooFreshError } from "./view"
 
 const DAY = 86_400_000
 const registry = createRegistry(ALL_SETTINGS)
-const events = [
-  madeUpFacts(),
-  ...madeUpMarket({ seed: 1, seconds: 200 }),
-].toSorted((a, b) => a.seenTs - b.seenTs)
+const eventsOf = (seed: number, from = NOON) =>
+  inOrder([
+    madeUpFacts(from),
+    ...madeUpMinutes(3, from),
+    ...madeUpMarket({ seed, seconds: 200, from }),
+  ])
+const events = eventsOf(1)
 /** The two days before, at the same hour. A bar has a size from the first and a usual speed from the second. */
 const [twoAgo, yesterday] = [3, 2].map((seed) =>
-  madeUpMarket({ seed, seconds: 200, from: NOON - (seed - 1) * DAY })
+  eventsOf(seed, NOON - (seed - 1) * DAY)
 )
 function talliesOf(some: Registry) {
   const first = pastDay(some, twoAgo ?? [])
@@ -96,6 +101,9 @@ describe("no variable reads what a bot does not have yet", () => {
       (view) => view.lastTrades(100, 5, 60)?.seconds ?? null,
       (view) => view.qtySince(NOON, 5),
       (view) => view.facts(5)?.openTs ?? null,
+      (view) => view.minute(5)?.bid ?? null,
+      (view) => view.minuteQty(5, 1),
+      (view) => view.minuteRange(5, NOON)?.low ?? null,
       (view) => view.now(),
       // The facts name the index of a market, so they are read, too.
       (view) => view.index(5),
@@ -335,6 +343,11 @@ describe("the registry", () => {
         ...ALL_SETTINGS,
         ageSeconds: { ...ALL_SETTINGS.ageSeconds, facts: 2 },
       }),
+      createRegistry({
+        ...ALL_SETTINGS,
+        ageSeconds: { ...ALL_SETTINGS.ageSeconds, minutes: 3 },
+      }),
+      createRegistry({ ...ALL_SETTINGS, minuteSpans: [1, 3] }),
       createRegistry({
         ...ALL_SETTINGS,
         stockHours: { week: ALL_SETTINGS.stockHours?.week ?? [], days: {} },

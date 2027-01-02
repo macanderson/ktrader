@@ -40,6 +40,8 @@ export interface VariableSettings {
   indexSpansSeconds?: readonly number[]
   /** The ids of indexes that every other index is read against, such as the one of Bitcoin. Left out: none. */
   leadingIndexes?: readonly string[]
+  /** Lookbacks over whole minutes, in minutes, shortest first. Left out: no variable of them. */
+  minuteSpans?: readonly number[]
   /** When US stocks trade, with the holidays and the short days of the years in question. Left out: no variable of them. */
   stockHours?: Timetable
 }
@@ -89,7 +91,12 @@ const isRising = (list: readonly number[]): boolean =>
 /** Throws unless the numbers make sense. They come from a file. */
 export function checkSettings(settings: VariableSettings): VariableSettings {
   const { ageSeconds, spansSeconds, bigAbove, smallBelow, bars } = settings
-  const { indexSpansSeconds, leadingIndexes = [], stockHours } = settings
+  const {
+    indexSpansSeconds,
+    leadingIndexes = [],
+    minuteSpans = [],
+    stockHours,
+  } = settings
   const whole = [
     ...spansSeconds,
     ...bars,
@@ -123,7 +130,12 @@ export function checkSettings(settings: VariableSettings): VariableSettings {
               ? "leadingIndexes are ids of indexes, each named once"
               : !Object.values(ageSeconds).every(isAge)
                 ? "every age in ageSeconds is from 0 up and in whole milliseconds"
-                : hoursProblem && `stockHours: ${hoursProblem}`
+                : !minuteSpans.every(
+                      (one, i) =>
+                        Number.isInteger(one) && one > (minuteSpans[i - 1] ?? 0)
+                    )
+                  ? "minuteSpans are whole minutes, the shortest first"
+                  : hoursProblem && `stockHours: ${hoursProblem}`
   if (problem !== null)
     throw new Error(`Settings of the variables: ${problem}.`)
   return settings
