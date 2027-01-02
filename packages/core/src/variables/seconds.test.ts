@@ -249,15 +249,16 @@ describe("a second counts for usual", () => {
 
   /** One order on each side from the start, and then only these changes, each of five contracts. */
   const thin = (
-    changes: readonly { s: number; side: "bid" | "ask"; delta: number }[]
+    changes: readonly { s: number; side: "bid" | "ask"; delta: number }[],
+    from = NOON
   ): MarketEvent[] => [
-    { type: "complete", tickers: [TICKER], seenTs: NOON },
+    { type: "complete", tickers: [TICKER], seenTs: from },
     {
-      ...{ type: "book", ticker: TICKER, ts: NOON, seenTs: NOON },
+      ...{ type: "book", ticker: TICKER, ts: from, seenTs: from },
       ...{ bids: [[4_500, 500]], asks: [[4_700, 500]] },
     },
     ...changes.map(({ s, side, delta }): MarketEvent => {
-      const ts = NOON + s * 1_000
+      const ts = from + s * 1_000
       const price = side === "bid" ? 4_500 : 4_700
       return {
         ...{ type: "change", ticker: TICKER, ts, seenTs: ts },
@@ -300,7 +301,50 @@ describe("a second counts for usual", () => {
     }
     const whole = until(midnight + 200_000)
     expect(whole.map(({ day }) => day)).toEqual([dayOf(NOON), dayOf(NOON) + 1])
+    expect(whole.map(({ hours }) => Object.keys(hours))).toEqual([
+      ["23"],
+      ["0"],
+    ])
     expect(until(midnight)).toEqual(whole.slice(0, 1))
+  })
+
+  it("from midnight on when a market was quiet across it, and up to a change at midnight itself", () => {
+    const midnight = (dayOf(NOON) + 1) * DAY_MS
+    /** Changes at these seconds after midnight. What each day then counts, hour by hour. */
+    const around = (...changes: readonly number[]) => {
+      const from = midnight - 60_000
+      const seconds = createSeconds({ registry: short, tallies: () => [] })
+      const events = thin(
+        changes.map((s) => ({ s: s + 60, side: "bid", delta: 500 })),
+        from
+      )
+      for (const event of events) seconds.hear(event)
+      seconds.advance(midnight + 400_000)
+      return seconds
+        .tallies("KXTEST15M")
+        .flatMap(({ day, hours }) =>
+          Object.entries(hours).map(([hour, means]) => [
+            day - dayOf(NOON),
+            Number(hour),
+            means.ask_volume_v1?.seconds,
+          ])
+        )
+    }
+    // Seconds 1 to 29. The second that ends at midnight is the last of the day before.
+    expect(around(-40, 30)).toEqual([[1, 0, 29]])
+    expect(around(-40, 0)).toEqual([[0, 23, 40]])
+  })
+
+  it("not up to a change that the book refuses, because a gap made it unknown", () => {
+    const events = thin([
+      { s: 2, side: "bid", delta: 500 },
+      { s: 60, side: "bid", delta: 500 },
+    ])
+    const lost: MarketEvent = {
+      ...{ type: "gap", stream: "book", tickers: null, seenTs: NOON + 40_000 },
+    }
+    expect(counted(events, "ask_volume")).toBe(58)
+    expect(counted([...events, lost], "ask_volume")).toBe(0)
   })
 })
 
