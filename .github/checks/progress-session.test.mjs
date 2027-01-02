@@ -12,7 +12,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { afterEach, describe, it } from "node:test"
 import { fileURLToPath } from "node:url"
 
@@ -609,6 +609,24 @@ describe("the program", () => {
     rmSync(join(place, "more.txt"))
     assert.equal(program(["save"], second).stderr, "")
     assert.deepEqual(await ids(Date.now() + LATER), [])
+  })
+
+  it("puts a folder that was on no branch back on one that says so", async () => {
+    const folder = clone()
+    git(folder, "switch", "-q", "--detach")
+    write(folder, { "loose.txt": "loose\n" })
+    commit(folder, "on no branch")
+    session(ask("Look around", { cwd: folder }) + say("Half"), "on-none")
+    const own = { env: { CLAUDE_CODE_SESSION_ID: "on-none" } }
+    assert.equal(program(["start"], own).stderr, "")
+    const store = await reader("reader-none")
+    await take(store, "on-none", "other", Date.now() + LATER, nothing)
+    const [place] = placesOf(join(settings.KTRADER_WORK, "on-none"))
+    assert.equal(git(place, "log", "-1", "--format=%s"), "on no branch")
+    assert.equal(
+      git(place, "branch", "--show-current"),
+      `${basename(folder)}-saved-0`
+    )
   })
 
   it("gives a lane back at the first try when its session saved work of its own elsewhere", async () => {

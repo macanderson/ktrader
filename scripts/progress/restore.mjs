@@ -116,7 +116,8 @@ export async function restore(
   const done = []
   const clones = new Clones(folder)
   const used = new Set()
-  const nameFor = (repo, wanted, number) => {
+  // A folder that was on no branch has only its own name, and that is no branch's name.
+  const nameFor = (repo, wanted, number, folder) => {
     // git cannot have the branches "a" and "a/b" at the same time.
     const taken = [...used].some(
       (one) =>
@@ -126,7 +127,7 @@ export async function restore(
     )
     const name =
       !wanted || NO_WORK.test(wanted) || taken
-        ? `${(wanted ?? "work").replaceAll("/", "-")}-saved-${number}`
+        ? `${(wanted ?? folder).replaceAll("/", "-")}-saved-${number}`
         : wanted
     used.add(`${repo}:${name}`)
     return name
@@ -138,7 +139,8 @@ export async function restore(
       await git(clone, ["stash", "store", "-m", row.title, ref])
       return `- ${clone}: stash "${row.title}". Was ${from}.${notesOn(row)}`
     }
-    const branch = nameFor(row.repo, row.branch ?? row.name, n)
+    const wanted = row.kind === "branch" ? row.name : row.branch
+    const branch = nameFor(row.repo, wanted, n, safe(row.name))
     if (row.kind === "branch") {
       await git(clone, ["branch", "-f", "--no-track", branch, ref])
       return `- ${clone}: branch ${branch}, not checked out, ${row.ahead} commits that GitHub does not have, the last one "${row.title}". Was ${from}.${notesOn(row)}`
