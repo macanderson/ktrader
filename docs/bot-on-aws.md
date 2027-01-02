@@ -484,11 +484,11 @@ that the server cannot fetch new versions. CI warns about it too.
 **When nothing new shows up**, the panel "Version" under Settings says why. On the server,
 `journalctl -u ktrader-bot-releases -n 50` has the details.
 
-**The image has no private package.** It is public, and everybody can read what is in it. A
-strategy that goes by the odds of ktrader's own package therefore buys nothing on this server and
+**The public image has no private package.** It is public, and everybody can read what is in it. A
+strategy that goes by the odds of ktrader's own package therefore buys nothing with it and
 says so (`docs/bot.md`, "Strategies that go by a package"). Never add that package to this image, to
-this repository or to a log of its CI. `docs/bot-private-package.md` is the design of the way it
-gets there.
+this repository or to a log of its CI. With the parameter `BOT_IMAGES` the server takes a private image with the
+package instead, and everything above about the public one changes as `docs/bot-private-package.md` says.
 
 **By hand.** On your own computer, in the folder of this repository:
 

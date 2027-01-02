@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest"
 import {
   afterLook,
   afterMove,
+  askedPackage,
   type BotRelease,
   isMoving,
   isReleaseNews,
@@ -261,5 +262,126 @@ describe("what the owner may ask for", () => {
     expect(problem(asked())).toContain("right now")
     expect(problem(saved(), NEWER.commit)).toContain("not ready")
     expect(problem(saved(), NOW_ON.commit)).toContain("not ready")
+  })
+})
+
+describe("two versions of one commit, with the private package and without", () => {
+  const one = { ...NOW_ON, package: "0.1.0" }
+  const two = { ...NOW_ON, package: "0.2.0" }
+  /** Trades `current`, as the server says it. */
+  const at = (changes: Partial<ReleaseFacts>) =>
+    afterLook(null, facts({ current: NOW_ON, ready: null, ...changes }), NOW)
+      .release
+  const look = (release: BotRelease, changes: Partial<ReleaseFacts>) =>
+    afterLook(release, facts(changes), NOW + SECOND)
+  const press = (release: BotRelease, ask: object) =>
+    withMove(
+      release,
+      { id: "m1", commit: NOW_ON.commit, strategies: KEEP, ...ask },
+      NOW
+    )
+
+  it("names a move by the commit alone while no image has a package", () => {
+    expect(askedPackage(saved(), NEW)).toEqual({})
+    expect(
+      afterLook(asked(), facts(), NOW + SECOND).step?.move
+    ).not.toHaveProperty("package")
+  })
+
+  it("moves from the public image to the private one of the same commit", () => {
+    const server = { current: NOW_ON, ready: readyOf(one) }
+    const release = at(server)
+    expect(askedPackage(release, one)).toEqual({ package: "0.1.0" })
+    const ask = { commit: NOW_ON.commit, strategies: KEEP, package: "0.1.0" }
+    expect(moveProblem(release, ask, NOW, [])).toBeNull()
+    const { step } = look(press(release, { package: "0.1.0" }), server)
+    expect(step).toMatchObject({ kind: "move", move: { package: "0.1.0" } })
+  })
+
+  it("goes back from the private image to the public one, and forward again", () => {
+    const server = { current: one, ready: null, previous: NOW_ON }
+    const release = at(server)
+    const back = askedPackage(release, NOW_ON)
+    expect(back).toEqual({ package: null })
+    const { release: moving, step } = look(press(release, back), server)
+    expect(step).toMatchObject({ kind: "move", move: { package: null } })
+    const done = afterMove(moving, "m1", { ok: true, problem: null }, NOW)
+    expect(done?.current).toEqual(NOW_ON)
+    expect(done?.previous).toBeNull()
+    const forward = at({ current: NOW_ON, ready: readyOf(one) })
+    const ended = afterMove(
+      look(press(forward, { package: "0.1.0" }), {
+        current: NOW_ON,
+        ready: readyOf(one),
+      }).release,
+      "m1",
+      { ok: true, problem: null },
+      NOW
+    )
+    expect(ended).toMatchObject({ current: one, previous: NOW_ON })
+  })
+
+  it("tells a new package from the one before it, both ways", () => {
+    const server = { current: one, ready: readyOf(two), previous: NOW_ON }
+    const release = at(server)
+    expect(
+      look(press(release, { package: "0.2.0" }), server).step
+    ).toMatchObject({ kind: "move", move: { package: "0.2.0" } })
+    expect(look(press(release, { package: null }), server).step).toMatchObject({
+      kind: "move",
+      move: { package: null },
+    })
+    expect(at({ ...server, ready: readyOf(two) }).ready?.package).toBe("0.2.0")
+  })
+
+  it("has a move that was cut off after the change brought to its end", () => {
+    const moving = press(at({ current: NOW_ON, ready: readyOf(one) }), {
+      package: "0.1.0",
+    })
+    expect(look(moving, { current: one, previous: NOW_ON }).step?.kind).toBe(
+      "finish"
+    )
+  })
+
+  it("takes a press of a page from before packages when only one version is meant", () => {
+    const server = { current: NOW_ON, ready: readyOf(one) }
+    const old = { commit: NOW_ON.commit, strategies: KEEP }
+    expect(moveProblem(at(server), old, NOW, [])).toBeNull()
+    expect(look(press(at(server), {}), server).step).toMatchObject({
+      kind: "move",
+      move: { package: "0.1.0" },
+    })
+  })
+
+  it("refuses it, and does not call it done, when two versions could be meant", () => {
+    const server = { current: one, ready: readyOf(two), previous: NOW_ON }
+    const release = at(server)
+    const old = { commit: NOW_ON.commit, strategies: KEEP }
+    expect(moveProblem(release, old, NOW, [])).toContain("Name the one")
+    const { release: after, step } = look(press(release, {}), server)
+    expect(step).toBeNull()
+    expect(after.move?.state).toBe("failed")
+  })
+
+  it("calls a move to the public image done when the private one of its commit arrives before its end is written", () => {
+    // Public images only, and a click for the new commit. The move succeeds, and the store
+    // does not take the end of it. Then the private image of that commit becomes ready.
+    const publicOnly = { current: NOW_ON, ready: readyOf(NEW) }
+    const clicked = look(asked(), publicOnly).release
+    expect(clicked.move).toMatchObject({ state: "moving" })
+    expect(clicked.move).not.toHaveProperty("package")
+    const after = look(clicked, {
+      current: NEW,
+      ready: readyOf({ ...NEW, package: "0.1.0" } as typeof NEW),
+      previous: NOW_ON,
+    })
+    expect(after.step).toMatchObject({ kind: "finish" })
+    const done = afterMove(
+      after.release,
+      "m1",
+      { ok: true, problem: null },
+      NOW
+    )
+    expect(done?.move).toMatchObject({ state: "done", problem: null })
   })
 })
