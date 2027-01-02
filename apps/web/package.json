@@ -54,7 +54,7 @@
     "@ktrader/eslint-config": "workspace:*",
     "@ktrader/share-out": "workspace:*",
     "@ktrader/typescript-config": "workspace:*",
-    "@playwright/test": "1.63.0",
+    "@playwright/test": "1.66.1",
     "@tailwindcss/postcss": "^4",
     "@types/node": "catalog:",
     "@types/react": "^19",
