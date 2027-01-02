@@ -31,6 +31,7 @@ import type {
   StopReason,
 } from "./orders"
 import { rulesOf, setProblem } from "./plan-legs"
+import type { EngineSpeed } from "./records/engine-speed"
 import type { LegStatus, PlanMarket, SetPlan } from "./plan-legs"
 import { feePerContract } from "./fees"
 import { roundingIn, STANDARD_FEES } from "./risk/account"
@@ -1029,6 +1030,8 @@ export interface BotStatusDetails {
   pings?: PingReport
   /** Whether Kalshi's messages come in time. Bots on paper that share a thread say the same. */
   lateMessages?: LateMessagesReport
+  /** How fast it follows the market and what that costs, by its last whole minute. Left out before the first one is over. */
+  engineSpeed?: EngineSpeed
   /** True for a bot that reads amounts that are shares of the account, and the setting for the edge following. An older one takes commands with them for damaged and stays off. */
   shares?: boolean
   /** What the account is worth right now: its cash, what is open at what it cost, and the cash that the bot is bringing from `cashElsewhere`. Stakes and shares of the account are worked out from it. */

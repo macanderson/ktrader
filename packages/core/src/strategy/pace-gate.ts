@@ -18,6 +18,9 @@
  * The web app asks it before a bot with real money gets a rule or is started on one, and the bot
  * asks it again for itself: a command can be older than the app that reads it.
  */
+import type { BotPlan } from "../bot"
+import type { RunMode } from "../orders"
+import { rulesOf } from "../plan-legs"
 import type { Rule } from "../rule"
 import { followsChanges } from "../rule"
 import { bodyHash } from "./catalog"
@@ -41,4 +44,17 @@ export function paceProblem(
   const hash = bodyHash(rule)
   if (passed.some((one) => one.hash === hash)) return null
   return "This strategy decides at every change of the market, and that pace has not passed its test against the same strategy once a turn. Until then it trades on paper only. Choose the version that decides in its turns for real money."
+}
+
+/** The same for everything that a bot is told to trade. Only real money asks: paper and the demo exchange are where such a rule is tried. */
+export function planPaceProblem(
+  plan: BotPlan | null,
+  mode: RunMode
+): string | null {
+  if (plan === null || mode !== "live") return null
+  for (const rule of rulesOf(plan)) {
+    const problem = paceProblem(rule)
+    if (problem !== null) return problem
+  }
+  return null
 }

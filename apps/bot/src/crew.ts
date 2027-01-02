@@ -30,6 +30,9 @@ export const PAPER_BOTS_A_THREAD = 10
 const paperThread = (number: number): string => `paper-${number}`
 /** The name of the thread that reads the list of bots. It also runs the first paper bots. */
 export const FIRST_THREAD = paperThread(1)
+/** Whether a thread other than the first runs paper bots. That of a bot with real money has the bot's id, which never looks like this. */
+export const isPaperThread = (thread: string): boolean =>
+  /^paper-\d+$/.test(thread) && thread !== FIRST_THREAD
 
 /** What one bot says of itself: `wordOf` in `shared-capital.ts`. */
 export interface Word {

@@ -38,6 +38,8 @@ import type {
   Viewer,
 } from "@ktrader/db"
 import { watchExchanges } from "@ktrader/feeds/exchanges/watch"
+import type { MarketEvent } from "@ktrader/core/variables/events"
+import { seriesOf, upDownOfTicker } from "@ktrader/kalshi/coins"
 import type { Coin } from "@ktrader/kalshi/coins"
 import { DEMO_HOSTS, LIVE_HOSTS } from "@ktrader/kalshi/hosts"
 import type { IndexListOptions } from "@ktrader/kalshi/index-list"
@@ -57,6 +59,7 @@ import { readLearning } from "@ktrader/live/trust"
 import type { Learning } from "@ktrader/live/trust"
 
 import { ActivityLog } from "./activity"
+import { ChangeMeter, threadLoad } from "./change-meter"
 import { kalshiClock } from "./clock"
 import { ConfigError, readConfig } from "./config"
 import type { Env } from "./config"
@@ -85,7 +88,8 @@ import {
   sentence,
 } from "./log"
 import type { Log } from "./log"
-import { FollowedMarkets, lookLoop } from "./look-loop"
+import { LiveInputs, tickerOf } from "./live-inputs"
+import { FollowedMarkets, lookLoop, seriesAtChanges } from "./look-loop"
 import { nightNews } from "./nights"
 import { OrderTimes, timesWords } from "./order-times"
 import { openRestartPlace } from "./restart-place"
@@ -189,6 +193,9 @@ interface RunningBot {
   /** `LookLoop.wouldLook`. */
   wouldLook: (begins: () => void) => void
   isAbout: (event: LiveEvent) => boolean
+  /** Whether a change of the market of this series is worth a look by itself: a rule of its run follows every change there. */
+  followsChangesOf: (series: string) => boolean
+  meter: ChangeMeter
   /** Resolves when it has handed over. */
   ended: Promise<void>
 }
@@ -490,6 +497,22 @@ export async function runBot(
             : []
         ),
     })
+    /** What the connections bring beside the prices. Each event changes it in place, so nothing ever queues here. */
+    const live = new LiveInputs({
+      book: (ticker) => desk.book(ticker),
+      indexOf: (ticker) => upDownOfTicker(ticker)?.coin.index ?? null,
+    })
+    const hearMarket = (event: MarketEvent): void => {
+      live.hear(event)
+      const ticker = tickerOf(event)
+      if (ticker === null) return
+      const series = seriesOf(ticker)
+      for (const { followsChangesOf, meter, wake } of bots.values())
+        if (followsChangesOf(series)) {
+          meter.hear()
+          wake()
+        }
+    }
     const desk = createDesk({
       openHub: (of) =>
         clients.openHub({
@@ -507,6 +530,7 @@ export async function runBot(
           clock,
           measure: clock.measure,
           ...(switches.allowDemo && { hosts: DEMO_HOSTS }),
+          onMarketEvent: hearMarket,
         }),
       onIndex: (event) => {
         orderTimes.hear(event, clock.now())
@@ -700,7 +724,11 @@ export async function runBot(
     }
     /** The bots that this thread runs right now, by their ids. */
     const bots = new Map<string, RunningBot>()
-    const traderOf = (bot: ListedBot, page: ActivityLog): Trader => {
+    const traderOf = (
+      bot: ListedBot,
+      page: ActivityLog,
+      meter: ChangeMeter
+    ): Trader => {
       const owner = ownerOfBot(viewer, bot)
       const prefix = prefixOf(bot)
       let allotment: Allotment | null = null
@@ -754,6 +782,11 @@ export async function runBot(
         trace: traceTo(page, prefix),
         turns: (turn) => {
           turns.add(turn)
+        },
+        live,
+        meter,
+        decisions: (decision) => {
+          turns.addDecision(decision)
         },
       })
     }
@@ -809,15 +842,22 @@ export async function runBot(
     /** Puts a bot to work. It hears everything from now on, and looks for the first time once `ready` resolves. */
     const begin = (bot: ListedBot, ready: Promise<unknown>): void => {
       const page = pageOf(bot)
-      const trader = traderOf(bot, page)
+      const meter = new ChangeMeter({
+        steady: () => clock.measure.base(),
+        load: threadLoad,
+      })
+      const trader = traderOf(bot, page, meter)
       /** The series whose events are worth a look: see `seriesNeeded`. Worked out once a look, not once an event. */
       let needed = new Set<string>()
+      /** The series that a rule of the run follows at every change. Worked out with it. */
+      let changing = new Set<string>()
       const loop = lookLoop({
         clock,
         look: async (now) => {
           await look(bot, trader, page, now)
           const { state } = trader
           needed = new Set(state ? seriesNeeded(state) : [])
+          changing = seriesAtChanges(legsOn(trader))
           // The first thread knows its own paper bots.
           if (state && (bot.side === "real" || !isFirst))
             crew.say(bot.id, {
@@ -838,6 +878,8 @@ export async function runBot(
           loop.wouldLook(begins)
         },
         isAbout: (event) => followed.isAbout(event, needed),
+        followsChangesOf: (series) => changing.has(series),
+        meter,
         ended: ready
           .then(() => loop.run())
           .then(() => {
@@ -865,9 +907,11 @@ export async function runBot(
       tellOfClock(event)
       followed.hear(event)
       orderTimes.hear(event, now)
-      for (const { trader, wake, isAbout } of bots.values()) {
+      for (const { trader, wake, isAbout, meter } of bots.values()) {
         trader.hear(event, now)
-        if (isAbout(event)) wake()
+        if (!isAbout(event)) continue
+        meter.hear()
+        wake()
       }
     }
 

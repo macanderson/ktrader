@@ -20,6 +20,7 @@ import { legsOf } from "@ktrader/core/plan-legs"
 import type { BotRelease } from "@ktrader/core/release"
 import { isHopeless } from "@ktrader/core/risk/order-machine"
 import { sinceTurn } from "@ktrader/core/sim/rule-engine"
+import { planPaceProblem } from "@ktrader/core/strategy/pace-gate"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 import { parseMarket } from "@ktrader/kalshi/tickers"
 
@@ -202,7 +203,7 @@ export function readingOf(parts: ReadingParts): BotReading {
     // Whether the demo exchange is allowed is not in the status. The bot's own note says so when it is not.
     // Nor is the end of the last run: an arm that is older than it reads as given here, and the note says more.
     permission: permission(control, { allowDemo: true }, 0, now),
-    planProblem: planProblem(plan),
+    planProblem: planProblem(plan) ?? planPaceProblem(plan, control.mode),
     checksum: plan?.kind === "rule" ? ruleChecksum(plan.rule) : null,
     stops: status ? stopDistances(status) : null,
   }

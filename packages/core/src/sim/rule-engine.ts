@@ -337,7 +337,9 @@ export const sinceTurn = (
   ts: number
 ): number => (everyMs - ((closeTs - ts) % everyMs)) % everyMs
 
-const buysAtChanges = ({ pace }: Rule): boolean => pace?.entries === "change"
+/** Whether a rule in turns looks for a buy at every change, and not at its turn alone. */
+export const buysAtChanges = ({ pace }: Pick<Rule, "pace">): boolean =>
+  pace?.entries === "change"
 
 /**
  * Whether a turn that began `late` ms ago can still be decided. At the pace of the turns only
