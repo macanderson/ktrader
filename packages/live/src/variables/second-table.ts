@@ -10,6 +10,7 @@ import { createSeconds } from "@ktrader/core/variables/seconds"
 import type { SecondRow, Seconds } from "@ktrader/core/variables/seconds"
 import { DAY_MS, dayOf } from "@ktrader/core/variables/past"
 import type { DayTally } from "@ktrader/core/variables/past"
+import { looksBack } from "@ktrader/core/variables/look-back"
 import { columnOf } from "@ktrader/core/variables/registry"
 import type { Registry } from "@ktrader/core/variables/registry"
 import { closeOf } from "@ktrader/kalshi/tickers"
@@ -52,6 +53,7 @@ export const describe = ({ variables }: Registry) =>
     column: columnOf(variable),
     of: variable.of,
     ageSeconds: variable.inputs,
+    looksBack: looksBack(variable),
     value:
       variable.unit === "itself"
         ? "the same as the raw number"
