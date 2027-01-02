@@ -106,7 +106,7 @@ export const rowsOf = (
     deletedRuns: new Set(deletedRuns),
   })
 
-/** The lines of the signal log since a moment, oldest first. */
+/** The lines of the signal log since a moment, oldest first. Those of a log that was put aside since are missing (`docs/bot.md`). */
 export async function signalsSince(
   { store, owner, deletedRuns }: BotAt,
   sinceTs: number
