@@ -8,29 +8,33 @@
  *
  * A source keeps an order book, so each connection needs a reader of its own.
  */
-import { get, list, num, text, time } from "../json"
+import { get, list, microsOf, num, text, time } from "../json"
+
+/** When the exchange says something happened, and when it sent the message. Null when it did not say. */
+interface When {
+  ts: number | null
+  sentTs: number | null
+  /** The microseconds after `ts` and after `sentTs`, 0 to 999. Missing where that one is null. */
+  tsUs?: number
+  sentUs?: number
+}
 
 export type DeepEvent =
-  | {
+  | (When & {
       kind: "quote"
-      /** When the exchange says it happened, and when it sent the message. Null when it did not say. */
-      ts: number | null
-      sentTs: number | null
       bid: number
       bidQty: number
       ask: number
       askQty: number
-    }
-  | {
+    })
+  | (When & {
       kind: "trade"
-      ts: number | null
-      sentTs: number | null
       id: string
       price: number
       qty: number
       /** Who crossed the spread. Coinbase itself names the maker's side. */
       taker: "buy" | "sell" | null
-    }
+    })
   /** Trades are missing before this message. The book is whole. */
   | { kind: "missed" }
   | { kind: "restart"; reason: string }
@@ -106,7 +110,7 @@ class Book {
   }
 
   /** The best prices. Nothing while a side is empty or the book is crossed, as in an auction. */
-  top(ts: number | null, sentTs: number | null): DeepEvent[] {
+  top(when: When): DeepEvent[] {
     const { bids, asks } = this
     if (bids.size > MOST_LEVELS || asks.size > MOST_LEVELS)
       return [{ kind: "restart", reason: "The order book grew too large." }]
@@ -115,8 +119,7 @@ class Book {
     return [
       {
         kind: "quote",
-        ts,
-        sentTs,
+        ...when,
         bid: bids.best,
         bidQty: bids.bestQty,
         ask: asks.best,
@@ -124,6 +127,20 @@ class Book {
       },
     ]
   }
+}
+
+/** The moment of a date such as "2027-01-05T14:30:00.123456Z", as an event and as a sending. */
+function happened(date: unknown): Pick<When, "ts" | "tsUs"> {
+  const ts = time(date)
+  return ts === null ? { ts } : { ts, tsUs: microsOf(date) }
+}
+/** To compare two of them. Below all others when there is none. */
+const micros = ({ ts, tsUs = 0 }: Pick<When, "ts" | "tsUs">): number =>
+  ts === null ? -Infinity : ts * 1_000 + tsUs
+
+function sent(date: unknown): Pick<When, "sentTs" | "sentUs"> {
+  const sentTs = time(date)
+  return sentTs === null ? { sentTs } : { sentTs, sentUs: microsOf(date) }
 }
 
 const UNREADABLE: DeepEvent = {
@@ -137,7 +154,10 @@ function takerOf(maker: unknown): "buy" | "sell" | null {
   return side === "buy" ? "sell" : side === "sell" ? "buy" : null
 }
 
-function tradeOf(trade: unknown, sentTs: number | null): DeepEvent[] {
+function tradeOf(
+  trade: unknown,
+  sending: Pick<When, "sentTs" | "sentUs">
+): DeepEvent[] {
   const price = num(get(trade, "price"))
   const qty = num(get(trade, "size"))
   const id = get(trade, "trade_id")
@@ -146,8 +166,8 @@ function tradeOf(trade: unknown, sentTs: number | null): DeepEvent[] {
   return [
     {
       kind: "trade",
-      ts: time(get(trade, "time")),
-      sentTs,
+      ...happened(get(trade, "time")),
+      ...sending,
       id: String(id),
       price,
       qty,
@@ -182,7 +202,7 @@ export const coinbaseSpot = (product: string): DeepExchange => ({
           },
         ]
       if (get(message, "product_id") !== product) return []
-      const ts = time(get(message, "time"))
+      const when = { ...happened(get(message, "time")), ...sent(null) }
       switch (type) {
         case "snapshot": {
           book = new Book()
@@ -191,7 +211,7 @@ export const coinbaseSpot = (product: string): DeepExchange => ({
               const [price, qty] = list(level)
               if (!book.set(side, price, qty)) return [UNREADABLE]
             }
-          return book.top(ts, null)
+          return book.top(when)
         }
         case "l2update": {
           if (!book) return []
@@ -201,7 +221,7 @@ export const coinbaseSpot = (product: string): DeepExchange => ({
               word === "buy" ? "bids" : word === "sell" ? "asks" : null
             if (!book.set(side, price, qty)) return [UNREADABLE]
           }
-          return book.top(ts, null)
+          return book.top(when)
         }
         // The newest trade from before the subscription. Only its number is of use.
         case "last_match":
@@ -214,7 +234,7 @@ export const coinbaseSpot = (product: string): DeepExchange => ({
           if (id !== null) lastTrade = Math.max(lastTrade ?? id, id)
           return [
             ...(missed ? [{ kind: "missed" } as const] : []),
-            ...tradeOf(message, null),
+            ...tradeOf(message, sent(null)),
           ]
         }
         default:
@@ -253,7 +273,7 @@ export const coinbaseFuture = (product: string): DeepExchange => ({
           return [{ kind: "restart", reason: "Messages are missing." }]
         lastSeq = seq
       }
-      const sentTs = time(get(message, "timestamp"))
+      const sending = sent(get(message, "timestamp"))
       const events = list(get(message, "events"))
       const found: DeepEvent[] = []
       if (get(message, "channel") === "market_trades") {
@@ -262,7 +282,7 @@ export const coinbaseFuture = (product: string): DeepExchange => ({
           if (get(event, "type") === "update")
             for (const trade of list(get(event, "trades")))
               if (get(trade, "product_id") === product)
-                found.push(...tradeOf(trade, sentTs))
+                found.push(...tradeOf(trade, sending))
         return found
       }
       if (get(message, "channel") !== "l2_data") return []
@@ -271,7 +291,7 @@ export const coinbaseFuture = (product: string): DeepExchange => ({
         const isWhole = get(event, "type") === "snapshot"
         if (isWhole) book = new Book()
         if (!book) continue
-        let ts: number | null = null
+        let newest = happened(null)
         for (const update of list(get(event, "updates"))) {
           const word = get(update, "side")
           const side =
@@ -284,10 +304,11 @@ export const coinbaseFuture = (product: string): DeepExchange => ({
             )
           )
             return [UNREADABLE]
-          const at = time(get(update, "event_time"))
-          if (at !== null && !isWhole) ts = Math.max(ts ?? at, at)
+          if (isWhole) continue
+          const at = happened(get(update, "event_time"))
+          if (micros(at) > micros(newest)) newest = at
         }
-        found.push(...book.top(ts, sentTs))
+        found.push(...book.top({ ...newest, ...sending }))
       }
       return found
     }

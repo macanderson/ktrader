@@ -166,14 +166,16 @@ export class FastFeed {
           break
         }
         case "trade": {
-          const { ts, sentTs, id, price, qty, taker } = event
+          const { ts, tsUs, sentTs, sentUs, id, price, qty, taker } = event
           const { venue } = one
           one.seenTs = now
           this.options.write({
             t: "print",
             ts,
+            tsUs,
             seenTs: now,
             sentTs,
+            sentUs,
             venue,
             coin: COIN,
             id,
@@ -199,14 +201,16 @@ export class FastFeed {
   }
 
   private writeQuote(one: Watched, quote: Quote, now: number): void {
-    const { ts, sentTs, bid, bidQty, ask, askQty } = quote
+    const { ts, tsUs, sentTs, sentUs, bid, bidQty, ask, askQty } = quote
     one.writtenTs = one.seenTs = now
     this.gaps.end(one.key, now)
     this.options.write({
       t: "quote",
       ts,
+      tsUs,
       seenTs: now,
       sentTs,
+      sentUs,
       venue: one.venue,
       coin: COIN,
       bid,
