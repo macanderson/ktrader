@@ -773,16 +773,17 @@ news: reading(isNothing, async () => {
 }),
 ```
 
-`apps/web/app/api/owner-check.test.ts` fails for a route or a file that reaches storage without
-asking. Some older ones ask without a feature (`requireOwner`, `requireUser`): that test
-lists them, and a new one does not join them. `app/api/tenants.test.ts` beside it asks each of them as two other people.
+`apps/web/app/api/owner-check.test.ts` fails for a route that is made in another way, and for a
+file that reaches storage without asking. Some older readers of pages ask only who is signed in
+(`requireUserPage`): that test lists them with the place that asks for the feature, and a new one
+does not join them. `app/api/tenants.test.ts` beside it asks each route as two other people.
 
 **What needs no session:** the sign-in page, `/api/session` and
 `/api/session/sign-out`, Next's built files, the files listed in
 `apps/web/lib/public-files.ts` (icons, manifest, start screens, link preview,
 offline page and service worker), and `/api/cron/*`. The jobs keep their own check: they are called with
 `CRON_SECRET` and without a cookie. `/api/recorder/health` and
-`/api/jobs/health` need a session or `CRON_SECRET`, so that a monitor can ask. `/api/mcp` and `/api/capabilities` take a session or
+`/api/jobs/health` need the owner's session or `CRON_SECRET` (`monitors: true`), so that a monitor can ask. `/api/mcp` and `/api/capabilities` take a session or
 `AGENT_ACCESS_TOKEN` (`docs/agent.md`), and `/api/mcp` also `KTRADER_MCP_TOKEN`, which opens nothing else. `/api/bots/summary` takes a session or
 `KTRADER_WIDGET_TOKEN`, which opens nothing else (`apps/widget/README.md`). The sample gallery under `/kit` does
 not exist on the production site: it answers `404` there, with a session too.

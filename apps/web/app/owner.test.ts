@@ -161,10 +161,22 @@ describe("the secret of the scheduled jobs", () => {
     CRON_SECRET: MADE_UP_JOB_SECRET,
   }
 
+  const expectShut = async (owner: Awaited<ReturnType<typeof startedWith>>) => {
+    expect((await owner.requireOwnerOrJob())?.status).toBe(401)
+    expect(await owner.requireSession({ monitors: true })).toMatchObject({
+      status: 401,
+    })
+  }
+
   it("opens what a monitor may ask, and nothing else", async () => {
     const owner = await startedWith(settings)
     carry(null, `Bearer ${MADE_UP_JOB_SECRET}`)
     expect(await owner.requireOwnerOrJob()).toBeNull()
+    expect(await owner.requireSession({ monitors: true })).toEqual({
+      who: "owner",
+    })
+    for (const doors of [{}, { widgets: true }, { programs: "mcp" }] as const)
+      expect(await owner.requireSession(doors)).toMatchObject({ status: 401 })
     expect((await owner.requireOwner())?.status).toBe(401)
     await expect(owner.requireUserPage()).rejects.toThrow("redirect")
   })
@@ -178,13 +190,13 @@ describe("the secret of the scheduled jobs", () => {
       "Bearer ",
     ]) {
       carry(null, authorization)
-      expect((await owner.requireOwnerOrJob())?.status).toBe(401)
+      await expectShut(owner)
     }
     vi.stubEnv("CRON_SECRET", "")
     carry(null, "Bearer ")
-    expect((await owner.requireOwnerOrJob())?.status).toBe(401)
+    await expectShut(owner)
     carry(null, "Bearer undefined")
-    expect((await owner.requireOwnerOrJob())?.status).toBe(401)
+    await expectShut(owner)
   })
 })
 
@@ -270,6 +282,9 @@ describe.each<[string, Record<string, string>, boolean]>([
     carry(null, `Bearer ${MADE_UP_JOB_SECRET}`)
     expect((await owner.requireOwner())?.status).toBe(401)
     expect(await owner.requireOwnerOrJob()).toBeNull()
+    expect(await owner.requireSession({ monitors: true })).toEqual({
+      who: "owner",
+    })
   })
 })
 
@@ -389,6 +404,15 @@ describe("a member who is signed in", () => {
     const owner = await started()
     expect((await owner.requireOwner())?.status).toBe(403)
     expect((await owner.requireOwnerOrJob())?.status).toBe(403)
+    // Their own session counts first, also beside the secret of the jobs: `route` then asks for `system`.
+    carry(
+      await makeMemberSession(MADE_UP_KEY, WHO, NOW + SESSION_MS),
+      `Bearer ${MADE_UP_JOB_SECRET}`
+    )
+    expect(await owner.requireSession({ monitors: true })).toEqual({
+      who: "member",
+      ...WHO,
+    })
     expect(await owner.ownerRefusal()).toMatchObject({ reason: "not_allowed" })
     expect(lookUp).not.toHaveBeenCalled()
   })

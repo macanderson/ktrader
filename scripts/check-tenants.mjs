@@ -30,7 +30,6 @@ const OPENERS = {
     "The key of whoever asks, which is none for a member.",
   "apps/web/app/owner.ts": "Says who is asking.",
   "apps/web/proxy.ts": "Names the account of the owner's own session.",
-  "apps/web/app/api/jobs/health/route.ts": "The super user's, or a job's.",
   "apps/web/app/api/jobs/health/health.ts": "The super user's, or a job's.",
   "apps/web/app/api/recorder/health/health.ts": "The super user's, or a job's.",
   "apps/web/app/api/kalshi/check/check.ts": "The super user's alone.",
