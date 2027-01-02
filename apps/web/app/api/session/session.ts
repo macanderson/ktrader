@@ -94,12 +94,20 @@ export function createSignIn({
  * `lib/settings/who.ts`. The form in the header sends this, so the answer is
  * the page to show next.
  */
-export function signOut({
+export const signOut = ({
   request,
-}: Pick<Asked<unknown>, "request">): Response {
+}: Pick<Asked<unknown>, "request">): Response => goodbye(request)
+
+/** Ends what this browser holds of a session, and leads to the sign-in page. */
+export function goodbye(
+  request: Request,
+  answer = new Response(null, {
+    status: 303,
+    headers: { ...HEADERS, Location: SIGN_IN_PATH },
+  })
+): Response {
   const isSecure = needsSecureCookie(request)
-  const headers = new Headers({ ...HEADERS, Location: SIGN_IN_PATH })
-  headers.append("Set-Cookie", sessionCookie("", isSecure))
-  headers.append("Set-Cookie", accountCookie("", isSecure))
-  return new Response(null, { status: 303, headers })
+  answer.headers.append("Set-Cookie", sessionCookie("", isSecure))
+  answer.headers.append("Set-Cookie", accountCookie("", isSecure))
+  return answer
 }

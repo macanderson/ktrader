@@ -26,6 +26,7 @@ import type { BacktestTools } from "../../lib/backtest/server/service"
 import type { Answer } from "../http"
 import { getDeadline, waitUntil } from "../running"
 import { signalsFor, storageOf } from "../storage"
+import { userTools, type UserTools } from "../users/service"
 
 import { codingServer } from "./coding-server"
 import { issueServer } from "./issues"
@@ -64,6 +65,8 @@ export interface Tools {
   issues: IssueServer | null
   /** Starts runs of the Study workflow. Null without `LAB_GITHUB_TOKEN`. */
   studies: Studies | null
+  /** The users of ktrader. Null for everybody but the super user. */
+  users: UserTools | null
   /** Keeps this function alive for work that goes on after its answer. */
   waitUntil(work: Promise<unknown>): void
   /** When this function is cut off, whatever it is doing. Such work has to be over by then. */
@@ -126,6 +129,7 @@ export function openTools(viewer: Viewer): Tools {
     coding: isOwner ? codingServer(process.env) : null,
     issues: isOwner ? issueServer(process.env) : null,
     studies: isOwner ? studiesOf(process.env) : null,
+    users: isOwner ? userTools(viewer) : null,
     waitUntil,
     cutOffTs: () => getDeadline()?.getTime() ?? now() + LONGEST_MS,
   }

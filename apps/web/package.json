@@ -13,11 +13,13 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@aws-sdk/client-sesv2": "catalog:",
     "@better-auth/passkey": "catalog:",
     "@ktrader/agent": "workspace:*",
     "@ktrader/billing": "workspace:*",
     "@ktrader/capabilities": "workspace:*",
     "@ktrader/charts": "workspace:*",
+    "@ktrader/reports": "workspace:*",
     "@ktrader/core": "workspace:*",
     "@ktrader/db": "workspace:*",
     "@ktrader/feeds": "workspace:*",
@@ -36,7 +38,6 @@
     "lucide-react": "^1.96.0",
     "next": "16.5.3",
     "next-themes": "^0.4.6",
-    "pdf-lib": "1.17.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-markdown": "^10.1.0",
@@ -56,6 +57,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "catalog:",
+    "pdf-lib": "1.17.1",
     "typescript": "catalog:",
     "vitest": "catalog:"
   },

@@ -35,6 +35,7 @@ const LONGEST = 800
 const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
   "app/api/agent/chat/route.ts": () => import("../agent/chat/route"),
   "app/api/agent/message/route.ts": () => import("../agent/message/route"),
+  "app/api/agent/queue/route.ts": () => import("../agent/queue/route"),
   "app/api/agent/stop/route.ts": () => import("../agent/stop/route"),
   "app/api/capabilities/[name]/route.ts": () =>
     import("../capabilities/[name]/route"),

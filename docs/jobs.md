@@ -543,6 +543,9 @@ trade.
 - It is about the two bots from before the list of bots. Another paper bot can trade the same
   strategy on the same market at the same time, and one line would count both trades as one.
 
+Afterwards it writes down what each strategy that is shared with users made (`refreshSharedResults`, [shared-strategies.md](shared-strategies.md)).
+When something does not answer, the results from before stay, and the run is a good one all the same.
+
 No bot reads these documents, and the job changes nothing that a bot wrote.
 
 It also takes the strategies that are new in the code into the store of the Lab (`takeStrategyCatalog`,

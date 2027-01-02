@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from "vitest"
 
-import { signIn } from "./sign-in"
+import {
+  askForLink,
+  isSignedInNow,
+  pressLink,
+  signIn,
+  typeCode,
+} from "./sign-in"
 import { MADE_UP_KEY } from "./testing"
 
 describe("signIn", () => {
@@ -8,7 +14,10 @@ describe("signIn", () => {
     const send = vi.fn<typeof fetch>(() =>
       Promise.resolve(Response.json({ ok: true }))
     )
-    expect(await signIn(MADE_UP_KEY, send)).toEqual({ ok: true })
+    expect(await signIn(MADE_UP_KEY, send)).toEqual({
+      ok: true,
+      value: { ok: true },
+    })
     expect(send).toHaveBeenCalledExactlyOnceWith("/api/session", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -29,6 +38,7 @@ describe("signIn", () => {
     expect(await signIn("wrong", send)).toEqual({
       ok: false,
       problem: "That is not the access key.",
+      reason: "wrong_key",
     })
   })
 
@@ -46,6 +56,7 @@ describe("signIn", () => {
         ok: false,
         problem:
           "The server could not sign you in (502). Try again in a moment.",
+        reason: null,
       })
     }
   })
@@ -58,6 +69,36 @@ describe("signIn", () => {
       ok: false,
       problem:
         "The server did not answer. Check the connection, then try again.",
+      reason: null,
     })
+  })
+})
+
+describe("signing in by mail", () => {
+  it("sends each secret in the body, and never in an address", async () => {
+    const send = vi.fn<typeof fetch>(() =>
+      Promise.resolve(Response.json({ kind: "code", code: "123456" }))
+    )
+    await askForLink("ruth@example.com", send)
+    await pressLink("a-token", send)
+    expect(await typeCode("123 456", send)).toEqual({
+      ok: true,
+      value: { kind: "code", code: "123456" },
+    })
+    expect(send.mock.calls.map(([path, init]) => [path, init?.body])).toEqual([
+      ["/api/session/email", '{"email":"ruth@example.com"}'],
+      ["/api/session/link", '{"token":"a-token"}'],
+      ["/api/session/code", '{"code":"123 456"}'],
+    ])
+  })
+
+  it("knows whether this browser is signed in by now", async () => {
+    const answers = (status: number) =>
+      isSignedInNow(() => Promise.resolve(new Response(null, { status })))
+    expect(await answers(200)).toBe(true)
+    expect(await answers(401)).toBe(false)
+    expect(
+      await isSignedInNow(() => Promise.reject(new TypeError("offline")))
+    ).toBe(false)
   })
 })
