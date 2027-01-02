@@ -250,8 +250,14 @@ test.describe("What the bots do in every market", () => {
     await show(main, "Now")
     const trades = panel(main, "Open trades")
     await expect(trades).toContainText("2 open, 1 order waiting")
-    // The first row of the table is its headings.
-    await expectAboveTheFold(page, trades.getByRole("row").nth(1))
+    // What the first trade is, what was paid and what it makes if sold now are there before anybody
+    // scrolls. A row also has both sides, the book, the coin and the strike, and on a phone all of
+    // that is longer than the screen. The first row of the table is its headings.
+    const first = trades.getByRole("row").nth(1)
+    await expect(first.getByRole("rowheader")).toContainText("12 UPEthereum")
+    await expectAboveTheFold(page, first.getByRole("rowheader"))
+    await expectAboveTheFold(page, first.getByRole("cell").nth(1))
+    await expect(first.getByRole("cell").nth(1)).toContainText("If sold now")
     await expectNoSidewaysScroll(page)
     await looksRight(page, "bot-trading")
   })
