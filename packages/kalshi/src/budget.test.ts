@@ -180,6 +180,22 @@ describe("createBudget", () => {
     expect(time.slept).toEqual([200, 1_000])
   })
 
+  it("gives to whoever can do without only what the others do not need", async () => {
+    const time = clock()
+    const budget = createBudget({ capacity: 100, perSecond: 50, ...time })
+    expect(budget.tryTake(10, 50)).toBe(true)
+    await budget.take(40)
+    // 50 are left, and 10 less would be too few.
+    expect(budget.tryTake(10, 50)).toBe(false)
+    time.advance(200)
+    expect(budget.tryTake(10, 50)).toBe(true)
+    const served = budget.take(10)
+    expect(budget.tryTake(1, 0)).toBe(false)
+    await served
+    expect(budget.tryTake(1, 0)).toBe(true)
+    expect(time.slept).toEqual([])
+  })
+
   it("goes on at the same pace when the computer's clock is set back", async () => {
     const time = clock()
     const budget = createBudget({ capacity: 100, perSecond: 50, ...time })

@@ -218,10 +218,13 @@ func (r *recorder) wholeRound(ctx context.Context) error {
 	return errors.Join(problems...)
 }
 
-// changeRound asks every list of changes once.
-func (r *recorder) changeRound(ctx context.Context) error {
+// changeRound asks every list of changes once, comboRound those of the combos.
+func (r *recorder) changeRound(ctx context.Context) error { return r.allChanged(ctx, changeLists) }
+func (r *recorder) comboRound(ctx context.Context) error  { return r.allChanged(ctx, comboLists) }
+
+func (r *recorder) allChanged(ctx context.Context, lists []list) error {
 	var problems []error
-	for _, l := range changeLists {
+	for _, l := range lists {
 		if ctx.Err() != nil {
 			break
 		}

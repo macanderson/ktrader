@@ -30,7 +30,7 @@ export default function StrategiesPage() {
 async function StrategiesBody() {
   await connection()
   const read = await pageReading("strategies", null)
-  if (!read.ok) return <NoAnswer />
+  if (!read.ok) return <NoAnswer why={read.why} />
   if (!read.value)
     return (
       <EmptyState

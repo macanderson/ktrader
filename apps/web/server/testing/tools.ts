@@ -77,6 +77,8 @@ export function testTools(
         statuses: [],
       }),
     arxiv: () => Promise.reject(new Error("A test reached for the network.")),
+    askProvider: () =>
+      Promise.reject(new Error("A test reached for the network.")),
     wait: (ms) => {
       clock.now += ms
       return Promise.resolve()

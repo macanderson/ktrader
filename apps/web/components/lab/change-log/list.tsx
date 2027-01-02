@@ -23,7 +23,7 @@ export async function LabChanges({
   const params = await searchParams
   const before = beforeIn(params)
   const read = await pageReading("changes", { before })
-  if (!read.ok) return <NoAnswer />
+  if (!read.ok) return <NoAnswer why={read.why} />
   if (!read.value) return <ExperimentsLocked />
   if (isPractice(params))
     return (

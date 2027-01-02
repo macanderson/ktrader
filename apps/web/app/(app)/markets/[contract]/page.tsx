@@ -82,7 +82,7 @@ async function WithBots({
     return (
       <>
         {live}
-        <NoAnswer />
+        <NoAnswer why={read.why} />
       </>
     )
   if (!read.value) return live

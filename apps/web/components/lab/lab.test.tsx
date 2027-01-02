@@ -377,7 +377,7 @@ describe("the strategies", () => {
   })
 })
 
-it("says that the server does not answer, or that the account has no such page", async () => {
+it("says that the server does not answer or is older than the page, or that the account has no such page", async () => {
   const pages = [
     () => LabResults(asking()),
     () => LabExperiments(asking()),
@@ -386,8 +386,12 @@ it("says that the server does not answer, or that the account has no such page",
     () => LabStrategyDetail(one("learned-odds")),
   ]
   for (const page of pages) {
-    pageReading.mockResolvedValue({ ok: false })
+    pageReading.mockResolvedValue({ ok: false, why: "silent" })
     expect(await html(page())).toContain("server does not answer")
+    pageReading.mockResolvedValue({ ok: false, why: "older" })
+    const older = await html(page())
+    expect(older).toContain("This page is newer than ktrader&#x27;s server")
+    expect(older).not.toContain("server does not answer")
     told(null)
     expect(await html(page())).toContain("for the account holder only")
   }
