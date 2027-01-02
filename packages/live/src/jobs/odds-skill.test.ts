@@ -167,6 +167,23 @@ describe("the job that scores the odds", () => {
     expect((await saved(OPEN))?.sums[EVERYTHING]?.events).toBe(1)
   })
 
+  it("knows the coin of every series, also of hourly levels of another coin", async () => {
+    await journal([
+      {
+        ...{ series: "KXETHD", event: "KXETHD-A", closeTs: OPEN + HOUR },
+        result: "yes",
+      },
+      {
+        ...{ series: "KXSOL15M", event: "KXSOL15M-A", closeTs: OPEN + HOUR },
+        result: "no",
+      },
+    ])
+    await run(OPEN + 2 * DAY)
+    expect((await saved(OPEN))?.sums).toMatchObject({
+      ...{ coin_ETH: { events: 1 }, coin_SOL: { events: 1 } },
+    })
+  })
+
   it("leaves out the contracts of the January test, also on days that a person may see", async () => {
     await journal([
       {

@@ -24,7 +24,7 @@ import {
   listPredictions,
   updateDocument,
 } from "@ktrader/db"
-import { coinOfTicker } from "@ktrader/kalshi/coins"
+import { factsOf } from "@ktrader/kalshi/contract-kinds"
 
 import {
   SKILL_DAYS,
@@ -182,7 +182,7 @@ function rowOf({
   if (model === null || blended === null || market === null) return null
   return {
     ...{ event: eventTicker, closeTs, ts, ours: blended, kalshi: market },
-    coin: coinOfTicker(seriesTicker)?.id ?? null,
+    coin: factsOf(seriesTicker).asset.id,
     liveliness: livelinessOf(features, featureVersion),
   }
 }
