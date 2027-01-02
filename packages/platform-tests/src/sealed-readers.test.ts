@@ -5,7 +5,7 @@
  * keeps the sealed weeks shut. A new one fails here.
  *
  * To fix a failure: read through a reader that takes a `Caller` (`jobs/readers.ts`,
- * `jobs/backtest-history.ts`, `strategies.ts`, `scores.ts`, `track.ts`), or ask the seal in the
+ * `jobs/backtest-history.ts`, `strategies.ts`, `scores.ts`, `track.ts`, `candidate-standing.ts`), or ask the seal in the
  * file itself, and add the line to `READERS`. Write "open" only with the reason why an agent
  * may have it.
  *
@@ -72,7 +72,7 @@ function closure(start: readonly string[]): string[] {
 
 /** What hands out history and does not ask for whom. */
 const RAW =
-  /(?<!function )\b(loadDataset|loadEarlierDataset|listDatasets|readDatasets|loadWholeDatasets?|readShard|readCandidateSeriesDay|listPredictions|listTierDays|listTierTotals|listWhaleOrders|listTrials|readOffers|readCandidatesStanding|scoresDocument|setScoresDocument|trackDocument)\(|(?:\brest|\btools\.rest)\.(markets|books|trades|candles|event)\(|\b(?:tools\.|backtest\.)?store\.(read|list)\(|\bdb\b[\s.]*\.(select|execute)\(/g
+  /(?<!function )\b(loadDataset|loadEarlierDataset|listDatasets|readDatasets|loadWholeDatasets?|readShard|readCandidateSeriesDay|listPredictions|listTierDays|listTierTotals|listWhaleOrders|listTrials|readOffers|readCandidateTests|scoresDocument|setScoresDocument|trackDocument)\(|(?:\brest|\btools\.rest)\.(markets|books|trades|candles|event)\(|\b(?:tools\.|backtest\.)?store\.(read|list)\(|\bdb\b[\s.]*\.(select|execute)\(/g
 
 const rawIn = (path: string): string[] => [
   ...new Set(
@@ -141,10 +141,6 @@ const READERS: Readonly<
     uses: ["store.list"],
     seal: "open: the versions of one report. What it holds of a market came through a capability, asked as an agent",
   },
-  "apps/web/server/capabilities/candidates-read.ts": {
-    uses: ["readCandidatesStanding"],
-    seal: "sealed",
-  },
   "apps/web/server/capabilities/charts.ts": {
     uses: ["rest.candles", "rest.markets"],
     seal: "sealed",
@@ -172,6 +168,10 @@ const READERS: Readonly<
   "packages/live/src/candidate-door.ts": {
     uses: ["loadDataset"],
     seal: "open: which days are saved, no market of them",
+  },
+  "packages/live/src/candidate-standing.ts": {
+    uses: ["readCandidateTests"],
+    seal: "sealed",
   },
   "packages/live/src/capture/day.ts": {
     uses: ["readCandidateSeriesDay"],
@@ -251,7 +251,7 @@ describe("what a capability can read", () => {
     for (const [path, { seal }] of Object.entries(READERS))
       if (seal === "sealed")
         expect(codeOf(path), path).toMatch(
-          /\b(sealedFor|sealedAfter|sealedAfterIn|sealedSeries|isSealedMarket|isSealedTicker|isSealedDay|backtestHistory)\(/
+          /\b(sealedFor|sealedAfter|sealedAfterIn|sealedSeries|isSealedMarket|isSealedTicker|isSealedDay|backtestHistory|candidatesShownTo)\(/
         )
   })
 

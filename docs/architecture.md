@@ -925,6 +925,7 @@ names a series, except for the live odds that only Bitcoin's contracts have (`ha
 | `/lab/experiments`      | Every experiment of the registry, newest first, and each on `/lab/experiments/<id>`. `/lab/experiments/new` registers one |
 | `/lab/changes`          | Every change to the trading, with its reason and what came of it                                                          |
 | `/lab/strategies`       | The strategies, and on `/lab/strategies/<id>` each version, what is new in it, and its tests                              |
+| `/lab/bench`            | How far each strategy is, from a paper bot to real money, its evidence and what it needs. It changes nothing              |
 | `/lab/gaps`             | What the gap scanner finds on paper, and its switch (`docs/gap-scan.md`)                                                  |
 | `/lab/odds`             | How ktrader makes up its mind, and how good its odds have been                                                            |
 | `/shared`               | For a member: what is shared with them, and their bot (`docs/shared-strategies.md`)                                       |

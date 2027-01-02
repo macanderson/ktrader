@@ -6,6 +6,7 @@
  * type checker insists), and say in `apps/web/server/capabilities/parity.test.ts` which
  * route or reader it covers. Nothing else has to change.
  */
+import { BENCH_STATES } from "@ktrader/core/bench/states"
 import {
   EXPERIMENT_FOLLOWED,
   EXPERIMENT_STATUSES,
@@ -866,7 +867,7 @@ export const CAPABILITIES = {
   candidates_list: capability({
     title: "List candidate rules",
     description:
-      'Every rule written down to be judged on the markets that open after its entry, newest first: its place, when it was written, what it claims, its rule, its series and what it has to make. An entry never changes and is never taken out. "test" says how each one stands: its rounds, what a stake of 1 on its claim has become, what it needs for its place, how far it is on the way, when it earned one or why its test ended, and the days without a round. "dropsAt" is when a rule without a place is dropped for good. An earned place says that the markets since the entry spoke for the claim more than chance easily does. It proves and promises nothing. "judged" says up to which day the tests are counted, why none is shown when the stored list or tests cannot be used, and in earnedPlaces the place of every rule that holds an earned one, on whatever page it is. Also says which series a candidate can name, which of them count only from a later day, and which have no saved day. system_health says whether the judge still runs.',
+      'Every rule written down to be judged on the markets that open after its entry, newest first: its place, when it was written, its claim, its rule, its series and what it has to make. An entry never changes. "test" says how each stands: its rounds, what a stake of 1 on its claim has become and has to become, when it earned a place or why it ended, and the days without a round. "dropsAt": when a rule without a place is dropped for good. An earned place says that the markets since spoke for the claim more than chance easily does. It proves and promises nothing. While a rule on sealed markets is listed, what would tell how it stands is left out, and judged.sealed and whyNoTest say why. "judged": up to which day the tests are counted, why none is shown when list or tests cannot be used, and in earnedPlaces every rule with a place. Also which series a candidate can name, which of them count only from a later day, and which have no saved day. system_health says whether the judge runs.',
     needs: "system",
     effect: "read",
     input: z.strictObject({
@@ -930,6 +931,33 @@ export const CAPABILITIES = {
         .describe(
           "How many experiments of each group, and twice as many subjects. The default is about 2,000 tokens."
         ),
+    }),
+  }),
+  bench_read: capability({
+    title: "Read the bench of strategies",
+    description:
+      "Every leg, a strategy version on one series, with its state, why, and what the next one needs, the furthest first. live: a bot with real money that is on has it. resting: the same, and its results took its stake below a tenth. ready: the judge of the candidates said yes. candidate: on the list of the judge. paper: a paper bot has it. retired: given up. idle: on no bot. also tells what else is true. null is not known, and never zero. unread names what could not be read: counts that rest on it are null, and a leg that it could move says so. isOn null: the bot could not be asked. note: when one that is on was last heard, or that no run trades the leg. expected is what its test made, arrived what bots made, paper and real money apart: never add them up. totals counts every leg, whatever you ask for, aboveZero those that stay above zero at the low end of their margin, byLuck roughly how many luck alone puts there, for independent trades. States are worked out as you ask and have no date. strategy_read takes ref.",
+    needs: "system",
+    effect: "read",
+    // No filter by family, which issue 419 of ktrader-data asks for: nothing stores the family of a version yet.
+    input: z.strictObject({
+      state: z
+        .enum(BENCH_STATES)
+        .nullable()
+        .default(null)
+        .describe("Only the legs in this state."),
+      series: z
+        .string()
+        .regex(/^[A-Z0-9]{2,40}$/)
+        .nullable()
+        .default(null)
+        .describe("Only the legs on this series, such as KXETH15M."),
+      most: z
+        .int()
+        .min(0)
+        .max(500)
+        .default(10)
+        .describe("How many legs. found says how many there are."),
     }),
   }),
   gap_scan_read: capability({

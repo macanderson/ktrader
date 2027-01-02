@@ -754,7 +754,7 @@ const ASKED: Partial<Record<ReadingName, (ids: Ids) => unknown[]>> = {
 const SYSTEM_READINGS: readonly ReadingName[] = [
   ...(["missing", "strategies", "strategy", "wakes", "candidates"] as const),
   ...(["labResults", "experiments", "experiment", "changes"] as const),
-  ...(["labStrategies", "labStrategy", "labGaps"] as const),
+  ...(["labStrategies", "labStrategy", "labGaps", "labBench"] as const),
 ]
 
 describe("every reading of a page", () => {

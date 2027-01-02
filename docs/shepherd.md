@@ -305,6 +305,8 @@ How a new rule earns its place:
    Beside a list with a problem of its own it tells no test, as the judge judges nobody of such a list: the
    tests fit a list by place and hash alone, so a changed entry would be shown with the test of the rule that
    stood there before.
+   A candidate on sealed markets has no test for an agent, and the others then lack what would tell how it
+   stands: `packages/live/src/candidate-sealed.ts`, which every reader of the tests goes through.
    `candidate_write` writes an entry down at once. An entry is never taken back. No later candidate has to
    show less because it was written down, and most have to show more, so write only what is meant.
 2. **Tested on data it has never seen.** A backtest on history is a screen, and each one is counted

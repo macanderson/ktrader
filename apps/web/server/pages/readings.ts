@@ -35,6 +35,7 @@ import { requestSources } from "@/app/journal/sources"
 import { readLab } from "@/app/lab/load"
 import { readNews } from "@/app/news/load"
 import { requireUserPage, requireViewerPage } from "@/app/owner"
+import { readLabBench } from "@/lib/lab/bench/load"
 import { readLabGaps } from "@/lib/lab/gaps/load"
 import {
   type ChangesAsked,
@@ -294,6 +295,15 @@ export const READINGS = {
   labSearch: reading(isNothing, async () => {
     const context = await requestLab()
     return context && readLabSearch(context)
+  }),
+
+  /** Every strategy with its state, its evidence and what it needs. Null for an account without the research. */
+  labBench: reading(isNothing, async () => {
+    const viewer = await requireViewerPage("system")
+    const bots = viewer && (await bothBots())
+    return (
+      bots && { sample: bots.paper.sample, bench: await readLabBench(bots) }
+    )
   }),
 
   /** What the gap scanner found, on paper. Null for an account without the research. */

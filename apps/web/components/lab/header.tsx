@@ -36,6 +36,12 @@ const TABS: readonly { tab: LabTab; label: string; explain: string }[] = [
       "Every strategy that comes with ktrader, with all of its versions.",
   },
   {
+    tab: "bench",
+    label: "Bench",
+    explain:
+      "How far each strategy is on its way to real money, on each kind of contract, with its evidence and what it still needs.",
+  },
+  {
     tab: "gaps",
     label: "Gaps",
     explain:
@@ -64,7 +70,7 @@ export function LabHeader({
       />
       <nav
         aria-label="Lab"
-        // Six tabs do not fit beside each other on a small phone, so they take a second line.
+        // The tabs do not fit beside each other on a small phone, so they take more lines.
         className="mb-6 flex flex-wrap gap-1"
       >
         {TABS.map((one) => (
