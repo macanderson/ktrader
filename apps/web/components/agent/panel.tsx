@@ -45,10 +45,9 @@ const newThread = (): Thread => ({
 })
 
 /** The conversation of this tab, followed while the panel is open. The answer never depends on it. */
-function useChat(): ChatLink | null {
-  const [chat, setChat] = React.useState<ChatLink | null>(null)
-  React.useEffect(() => {
-    const link = openLink({
+function useChat(): ChatLink {
+  const [chat] = React.useState(() =>
+    openLink({
       ask,
       thread: parseThread(sessionStorage.getItem(STORED)) ?? newThread(),
       keep(thread) {
@@ -60,21 +59,23 @@ function useChat(): ChatLink | null {
       },
       newId: () => crypto.randomUUID(),
     })
+  )
+  React.useEffect(() => {
     // A browser lets a hidden tab sleep, and cuts its connections.
     const wakeUp = (): void => {
-      if (document.visibilityState === "visible") link.wakeUp()
+      if (document.visibilityState === "visible") chat.wakeUp()
     }
+    chat.open()
     document.addEventListener("visibilitychange", wakeUp)
     window.addEventListener("pageshow", wakeUp)
     window.addEventListener("online", wakeUp)
-    setChat(link)
     return () => {
       document.removeEventListener("visibilitychange", wakeUp)
       window.removeEventListener("pageshow", wakeUp)
       window.removeEventListener("online", wakeUp)
-      link.close()
+      chat.close()
     }
-  }, [])
+  }, [chat])
   return chat
 }
 
@@ -111,10 +112,6 @@ export function AgentPanel() {
 /** Mounted only while the panel is open. */
 function Conversation() {
   const chat = useChat()
-  return chat && <Shown chat={chat} />
-}
-
-function Shown({ chat }: { chat: ChatLink }) {
   const { thread, isCutOff, stopProblem } = React.useSyncExternalStore(
     chat.subscribe,
     chat.get

@@ -66,7 +66,7 @@ export function openLink({
     stopProblem: null,
   }
   const hearers = new Set<() => void>()
-  const closed = new AbortController()
+  let life = new AbortController()
   let connection = new AbortController()
   let heardMs = 0
   let isNudged = false
@@ -82,18 +82,18 @@ export function openLink({
     show({ thread: { ...seen.thread, ...next } })
 
   /** Waits for `ms`, or for a nudge when that is null. */
-  const pause = (ms: number | null): Promise<void> =>
-    new Promise<void>((resolve) => {
-      if (isNudged || closed.signal.aborted) return resolve()
-      const timer = ms === null ? undefined : setTimeout(resolve, ms)
-      go = () => {
-        clearTimeout(timer)
-        resolve()
-      }
-    }).finally(() => {
-      isNudged = false
-      go = () => undefined
-    })
+  const pause = async (ms: number | null, over: AbortSignal): Promise<void> => {
+    if (!isNudged && !over.aborted)
+      await new Promise<void>((resolve) => {
+        const timer = ms === null ? undefined : setTimeout(resolve, ms)
+        go = () => {
+          clearTimeout(timer)
+          resolve()
+        }
+      })
+    // One that is over says nothing to the one that follows now.
+    if (!over.aborted) isNudged = false
+  }
   /** Connects now, in place of the connection that there is. */
   const connectAgain = (): void => {
     isNudged = true
@@ -127,21 +127,21 @@ export function openLink({
     return "ended"
   }
 
-  async function follow(): Promise<void> {
+  async function follow(over: AbortSignal): Promise<void> {
     let failed = 0
-    while (!closed.signal.aborted) {
+    while (!over.aborted) {
       const { isFresh, place, pending } = seen.thread
       // The server has nothing yet of a conversation that was just begun.
       if (!isFresh && !place && !pending) {
-        await pause(null)
+        await pause(null, over)
         continue
       }
       isNudged = false
-      connection = new AbortController()
-      const { signal } = connection
+      const own = (connection = new AbortController())
+      const { signal } = own
       const startedMs = (heardMs = Date.now())
       const watch = setInterval(() => {
-        if (Date.now() - heardMs > SILENT_MS) connection.abort()
+        if (Date.now() - heardMs > SILENT_MS) own.abort()
       }, 5_000)
       let isMissing = false
       try {
@@ -151,16 +151,16 @@ export function openLink({
       } finally {
         clearInterval(watch)
       }
-      if (closed.signal.aborted) return
+      if (over.aborted) return
       if (isNudged) continue
       if (isMissing) {
         // Nobody has written yet, or the message has not arrived.
-        await pause(null)
+        await pause(null, over)
         continue
       }
       failed = heardMs > startedMs ? 0 : failed + 1
       if (failed >= 2 && !seen.isCutOff) show({ isCutOff: true })
-      await pause(Math.min(pauseMs * 2 ** failed, LONGEST_PAUSE_MS))
+      await pause(Math.min(pauseMs * 2 ** failed, LONGEST_PAUSE_MS), over)
     }
   }
 
@@ -177,7 +177,7 @@ export function openLink({
     const isStill = (): boolean =>
       seen.thread.id === conversation && seen.thread.pending?.id === id
     const startedMs = Date.now()
-    for (let tries = 0; isStill() && !closed.signal.aborted; tries++)
+    for (let tries = 0; isStill() && !life.signal.aborted; tries++)
       try {
         await ask(
           "/api/agent/message",
@@ -220,8 +220,13 @@ export function openLink({
     running !== undefined ||
     (pending !== undefined && pending.problem === undefined)
 
-  void follow()
   return {
+    /** Connects, until `close`. React does this twice when it looks for mistakes. */
+    open(): void {
+      life.abort()
+      life = new AbortController()
+      void follow(life.signal)
+    },
     get: (): Seen => seen,
     subscribe(hear: () => void): () => void {
       hearers.add(hear)
@@ -270,7 +275,7 @@ export function openLink({
     },
     /** Ends the connection, and nothing else. */
     close(): void {
-      closed.abort()
+      life.abort()
       connection.abort()
       go()
     },

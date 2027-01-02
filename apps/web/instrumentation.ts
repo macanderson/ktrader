@@ -16,13 +16,16 @@ import { logError, pathOf, requestIdOf } from "./server/log"
 export async function register(): Promise<void> {
   const isFrontend = backendAddress() !== null
   // The build for another runtime leaves out what is behind this condition.
+  // eslint-disable-next-line turbo/no-undeclared-env-vars -- Next.js fills it in, nobody sets it.
   if (process.env.NEXT_RUNTIME === "nodejs") {
     const isOnVercel = VERCEL_SIGNS.some((name) =>
       Boolean(process.env[name]?.trim())
     )
     if (isFrontend || isOnVercel) return
     const { startSweeping } = await import("./server/agent/deployed")
-    startSweeping()
+    const { getViewer } = await import("@ktrader/db")
+    // With tenants: every owner with an answer that runs, each with a viewer of its own.
+    startSweeping(getViewer)
   }
 }
 

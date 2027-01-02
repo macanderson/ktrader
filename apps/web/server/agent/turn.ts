@@ -51,6 +51,12 @@ export interface Parts {
   signal: AbortSignal
 }
 
+/** What a tool answered, for the model and for the book. */
+export interface Came extends ToolAnswer {
+  /** It broke off in the middle, so nobody knows whether the change happened. */
+  isUnknown?: boolean
+}
+
 export interface CallBook {
   /** Resolves with null once the call is saved and may be made, or with the answer in place of it. */
   begin(call: {
@@ -60,8 +66,11 @@ export interface CallBook {
     isChange: boolean
   }): Promise<ToolAnswer | null>
   /** What came of it. Never rejects: the call was made. */
-  end(id: string, answer: ToolAnswer): Promise<void>
+  end(id: string, answer: Came): Promise<void>
 }
+
+const LOOK_FIRST =
+  "It may or may not have happened: look before you ask for it again."
 
 const TOOLS: readonly Tool[] = listAll().map(
   ({ name, description, input, effect }) => ({
@@ -94,7 +103,6 @@ export async function answerMessage(
   context: Context,
   { stella, askers, purse, book, soFar, send, signal }: Parts
 ): Promise<void> {
-  const purse = openPurse(limitUsd)
   const asker = {
     ...context,
     web: openVisit(purse, [
@@ -120,19 +128,22 @@ export async function answerMessage(
       isChange: isCapabilityName(name) && isChange(name),
     })
     if (refused) return refused
-    const answer = await use(name, input, over)
+    const answer = await call(name, input, over)
     await book.end(id, answer)
     return answer
   }
 
-  async function use(
+  async function call(
     name: string,
     input: unknown,
     over: AbortSignal
-  ): Promise<ToolAnswer> {
+  ): Promise<Came> {
     try {
       const answer = await invoke(name, input, { ...asker, over })
-      if (!answer.ok) return { ok: false, text: answer.refusal.error }
+      if (!answer.ok) {
+        const { reason, error: text } = answer.refusal
+        return { ok: false, text, isUnknown: reason === "outcome_unknown" }
+      }
       const outcome = answer.value
       if (outcome.approval)
         send({ type: "approval", approval: outcome.approval })
@@ -141,7 +152,10 @@ export async function answerMessage(
       return { ok: true, text: forModel(name, outcome) }
     } catch (error) {
       logError(`answering the agent's ${name}`, error)
-      return { ok: false, text: "The storage or Kalshi did not answer." }
+      const text = "The storage or Kalshi did not answer."
+      return isCapabilityName(name) && isChange(name)
+        ? { ok: false, text: `${text} ${LOOK_FIRST}`, isUnknown: true }
+        : { ok: false, text }
     }
   }
 

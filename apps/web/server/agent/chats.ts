@@ -9,7 +9,7 @@
  * |---|---|
  * | `chats/<chat>.json` | `Chat`: the messages, in order |
  * | `chats/<chat>/<turn>.json` | `Answer`: one answer as far as it got |
- * | `running/<chat>/<turn>.json` | There while that answer is not over, for `sweep.ts` |
+ * | `running/<chat>/<turn>.json` | There while that answer is not over, for `startSweeping` in `deployed.ts` |
  * | `latest-chat.json` | The conversation that the last message went to |
  *
  * All are changed by compare-and-swap only. The parsers let fields pass that they do not know:

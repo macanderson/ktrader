@@ -13,8 +13,7 @@
 import { setTimeout as sleep } from "node:timers/promises"
 
 import { openPurse } from "@ktrader/agent/purse"
-import type { ToolAnswer } from "@ktrader/agent/turn"
-import { CAPABILITIES, isCapabilityName } from "@ktrader/capabilities/registry"
+import type { CapabilityName } from "@ktrader/capabilities/registry"
 import type { Viewer } from "@ktrader/db"
 
 import type { Said, TurnSent } from "../../lib/agent/conversation"
@@ -32,7 +31,7 @@ import {
   chatsOf,
   type ChatTurn,
 } from "./chats"
-import { answerMessage, type CallBook, type Parts } from "./turn"
+import { answerMessage, type CallBook, type Came, type Parts } from "./turn"
 import { listen, wake } from "./wake"
 
 /** How long words wait to be saved together. Readers get only what is saved. */
@@ -69,9 +68,6 @@ export interface Runner {
   /** Shorter in a test. */
   graceMs?: number
 }
-
-const titleOf = (name: string): string =>
-  isCapabilityName(name) ? CAPABILITIES[name].title : name
 
 const endWith = (
   ok: boolean,
@@ -269,6 +265,19 @@ const sameKey = (name: string, input: unknown): string => {
   return JSON.stringify([name, sorted(input, true)])
 }
 
+/** Reads that say nothing of how things stand in ktrader, so they are no look after a change. */
+const NO_LOOK: ReadonlySet<string> = new Set<CapabilityName>([
+  "market_read",
+  "coin_history",
+  "signals_now",
+  "flow_history",
+  "news_read",
+  "chart_draw",
+  "arxiv_search",
+  "web_search",
+  "web_read",
+])
+
 const NOT_SAVED =
   "The storage did not answer, so this could not be written down and was not done."
 
@@ -352,6 +361,7 @@ export async function runAnswer(key: AnswerKey, runner: Runner): Promise<void> {
 
   function send(sent: TurnSent): void {
     let event = sent
+    if (event.type === "tool") event = { ...event, id: idOf(event.id) }
     if (event.type === "answer" && isResumed) {
       // Half a sentence of the run before gives way to the new one.
       event = { type: "answer", again: true }
@@ -371,6 +381,9 @@ export async function runAnswer(key: AnswerKey, runner: Runner): Promise<void> {
     })
   }
 
+  /** Stella counts anew in each run, and the events of all of them stand in one list. */
+  const idOf = (id: string): string => `${answer.runs}-${id}`
+
   const setCall = (id: string, next: Partial<Call>): void =>
     change({
       calls: answer.calls.map((call) =>
@@ -379,7 +392,8 @@ export async function runAnswer(key: AnswerKey, runner: Runner): Promise<void> {
     })
 
   const book: CallBook = {
-    async begin({ id, name, input, isChange }) {
+    async begin({ id: request, name, input, isChange }) {
+      const id = idOf(request)
       if (isChange) {
         const same = answer.calls.find(
           (call) =>
@@ -396,7 +410,7 @@ export async function runAnswer(key: AnswerKey, runner: Runner): Promise<void> {
         if (answer.mustLook)
           return {
             ok: false,
-            text: "Not done. The server stopped in the middle of an earlier change, and nobody knows whether that happened. Read how things stand first, such as bot_status or bot_activity. Then change only what is still needed.",
+            text: "Not done. An earlier change broke off in the middle, and nobody knows whether that happened. Read how things stand first, such as bot_status or bot_activity. Then change only what is still needed.",
           }
       }
       change({
@@ -413,19 +427,24 @@ export async function runAnswer(key: AnswerKey, runner: Runner): Promise<void> {
       if (!isChange) return null
       try {
         await save()
+        // After a pause this long somebody else may have taken the answer over.
+        if (tools.now() - savedTs > GIVE_UP_MS) throw new Lost()
       } catch {
         setCall(id, { state: "failed", result: NOT_SAVED })
         return { ok: false, text: NOT_SAVED }
       }
       return null
     },
-    async end(id, { ok, text }: ToolAnswer) {
+    async end(request, { ok, text, isUnknown }: Came) {
+      const id = idOf(request)
       const call = answer.calls.find((one) => one.id === id)
       setCall(id, {
-        state: ok ? "done" : "failed",
+        state: ok ? "done" : isUnknown ? "unknown" : "failed",
         result: text.slice(0, KEPT_LETTERS),
       })
-      if (ok && !call?.isChange) change({ mustLook: false })
+      if (isUnknown) change({ mustLook: true })
+      else if (ok && call && !call.isChange && !NO_LOOK.has(call.name))
+        change({ mustLook: false })
       if (call?.isChange)
         await save().catch((error: unknown) =>
           logError("saving what came of a change", error)

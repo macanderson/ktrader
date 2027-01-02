@@ -1,6 +1,6 @@
 /** The agent of this deployment: what the routes and the sweep work answers out with. */
 import { connectStella } from "@ktrader/agent/stella"
-import { getViewer, type Viewer } from "@ktrader/db"
+import type { Viewer } from "@ktrader/db"
 
 import { no, yes } from "../capabilities/handler"
 import { openTools } from "../capabilities/tools"
@@ -44,10 +44,8 @@ export function goOn(key: AnswerKey, runner: Runner): void {
   )
 }
 
-/** Goes on with every answer whose server is gone. */
-export async function sweepAnswers(): Promise<void> {
-  // With tenants: every owner with an answer that runs, each with a viewer of its own.
-  const viewer = await getViewer()
+/** Goes on with every answer of this owner whose server is gone. */
+async function sweepAnswers(viewer: Viewer): Promise<void> {
   const runner = deployedRunner(viewer)
   if (runner.stopping.aborted) return
   const chats = chatsOf(runner.tools.store, viewer)
@@ -56,11 +54,16 @@ export async function sweepAnswers(): Promise<void> {
 
 const SWEEP_MS = 30_000
 
-/** `instrumentation.ts` calls this once on a server of our own. On Vercel whoever follows an answer does it. */
-export function startSweeping(): void {
+/**
+ * `instrumentation.ts` calls this once on a server of our own and says whose answers they are. On
+ * Vercel whoever follows an answer does it.
+ */
+export function startSweeping(ownerOfThem: () => Promise<Viewer>): void {
   setInterval(() => {
-    sweepAnswers().catch((error: unknown) =>
-      logError("looking for answers that broke off", error)
-    )
+    void ownerOfThem()
+      .then(sweepAnswers)
+      .catch((error: unknown) =>
+        logError("looking for answers that broke off", error)
+      )
   }, SWEEP_MS).unref()
 }

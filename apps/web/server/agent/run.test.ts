@@ -177,6 +177,7 @@ function page(
     newId: () => `page-${links.length}-${++ids}`,
     pauseMs: 5,
   })
+  link.open()
   links.push(link)
   return { link, kept, items: () => link.get().thread.items }
 }
@@ -389,6 +390,70 @@ it("lets the agent make the change after it has looked", async () => {
   ])
   await runAnswer(KEY, runner)
   expect(await isOn()).toBe(true)
+})
+
+it("does not take a search of the web for a look at how things stand", async () => {
+  await died({ calls: [{ ...startCall, state: "started", result: null }] })
+  const { runner, asked } = server([
+    {
+      say: {
+        calls: [
+          {
+            name: "chart_draw",
+            input: {
+              title: "Bitcoin",
+              minutes: 1_440,
+              panes: [{ series: [{ data: "coin_price" }] }],
+            },
+          },
+        ],
+      },
+    },
+    { say: START },
+    { say: { text: "I did not look." } },
+  ])
+  await runAnswer(KEY, runner)
+  expect(await isOn()).toBe(false)
+  expect(JSON.stringify(asked[2]?.messages)).toContain("Not done.")
+  expect(await saved()).toMatchObject({
+    mustLook: true,
+    calls: [{ state: "unknown" }, { name: "chart_draw", state: "done" }],
+  })
+})
+
+it("has the agent look first after a change that broke off without the server dying", async () => {
+  await begin()
+  const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined)
+  const { store } = tools
+  const swap = store.compareAndSwap.bind(store)
+  let isDown = true
+  const broken = vi
+    .spyOn(store, "compareAndSwap")
+    .mockImplementation((name, body, expected) => {
+      if (isDown && name.includes("approvals")) {
+        isDown = false
+        return Promise.reject(new Error("down"))
+      }
+      return swap(name, body, expected)
+    })
+  const { runner, asked } = server([
+    { say: NOTE },
+    { say: NOTE },
+    { say: LOOK },
+    { say: NOTE },
+    { say: { text: "Noted." } },
+  ])
+  await runAnswer(KEY, runner)
+  broken.mockRestore()
+  quiet.mockRestore()
+  expect(isDown).toBe(false)
+  expect((await saved()).calls.map(({ state }) => state)).toEqual([
+    "unknown",
+    "done",
+    "done",
+  ])
+  expect(JSON.stringify(asked[2]?.messages)).toContain("Not done.")
+  expect(await notes()).toBe(1)
 })
 
 it("does not repeat a change that was done before the server died", async () => {
