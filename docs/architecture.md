@@ -611,7 +611,8 @@ nothing else. A version that is new in the list gets the last 45 days too.
 
 The saved prices are one a minute. A version that they cannot answer (`savedDaysProblem`
 in `packages/core/src/sim/backtest.ts`) is not followed: the replay would trade it on
-another signal than the bot's. The page then says why it has no test.
+another signal than the bot's. The page then says why it has no test. `isVersionFollowed` in
+`packages/live/src/strategies.ts` answers for the job and the pages whether a version is followed on a series.
 
 All price levels of an hour settle on one number, so an hour counts as one result however
 many levels a rule traded. The hour that ends at 5 PM in New York is left out, because its

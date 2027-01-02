@@ -70,6 +70,17 @@ describe("the words of a reason", () => {
     expect(wordsFor((_, to) => (to === last?.hash ? null : SAME))).toEqual([
       `None of the ${count - 1} versions that could be compared did clearly better. 1 more cannot be compared yet.`,
     ])
+    const begin = `None of the ${count - 2} versions that could be compared did clearly better.`
+    const without =
+      (ofLast: null | "never"): ProposalEvidence =>
+      (_, to) =>
+        to === last?.hash ? ofLast : to === rest[0]?.hash ? "never" : SAME
+    expect(wordsFor(without("never"))).toEqual([
+      `${begin} The daily tests cannot compare 2 others.`,
+    ])
+    expect(wordsFor(without(null))).toEqual([
+      `${begin} 1 more cannot be compared yet. The daily tests cannot compare 1 other.`,
+    ])
     // The owner deleted all but one, and no word is said of those.
     expect(
       wordsFor(
@@ -97,6 +108,14 @@ describe("the words of a reason", () => {
     expect(wordsFor(() => "too_old", both)).toEqual([
       "The last full day of the tests on Bitcoin is more than 3 days back, so nothing can be compared.",
     ])
+    expect(
+      wordsFor(
+        (_from, _to, series) => (series === "KXSOL15M" ? "never" : null),
+        both
+      )
+    ).toEqual([
+      "The daily tests cannot compare its versions on Solana. What they make on paper can show which is better.",
+    ])
   })
 
   it("do not say 0 of 28 days for tests that stopped days ago, also when a version has none", () => {
@@ -114,11 +133,14 @@ describe("the words of a reason", () => {
         ({ versions }) => versions
       )
     expect(versionsFor(() => SAME)).toEqual([
-      { compared: count, notCompared: 0 },
+      { compared: count, notCompared: 0, neverCompared: 0 },
     ])
     expect(versionsFor((_, to) => (to === last?.hash ? null : SAME))).toEqual([
-      { compared: count - 1, notCompared: 1 },
+      { compared: count - 1, notCompared: 1, neverCompared: 0 },
     ])
+    expect(
+      versionsFor((_, to) => (to === last?.hash ? "never" : SAME))
+    ).toEqual([{ compared: count - 1, notCompared: 0, neverCompared: 1 }])
     expect(versionsFor(() => null)).toEqual([null])
   })
 

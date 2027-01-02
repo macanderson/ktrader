@@ -15,6 +15,7 @@ const SHORT: Record<NoProposalReason, string> = {
   tests_too_old: "tests too old for",
   // For agents alone. The page is read by a person.
   tests_sealed: "tests kept unseen for",
+  never_tested: "no daily tests for",
   no_other_version: "nothing to compare for",
   not_in_catalog: "nothing to compare for",
   no_series: "nothing to compare for",
@@ -25,11 +26,17 @@ const SHORT: Record<NoProposalReason, string> = {
   tests_unread: "not known for",
 }
 
-/** Never "no better version" while some could not be compared: nobody knows that yet. */
-const shortOf = ({ reason, versions }: NoProposal): string =>
-  versions && versions.notCompared > 0
-    ? "no better version among those compared so far for"
+/**
+ * Never "no better version" while some could not be compared: nobody knows that yet, or ever. An
+ * older backend leaves `neverCompared` out (`docs/web-on-aws.md`, "New versions").
+ */
+function shortOf({ reason, versions }: NoProposal): string {
+  if (versions && versions.notCompared > 0)
+    return "no better version among those compared so far for"
+  return versions && versions.neverCompared > 0
+    ? "no better version among those compared for"
     : SHORT[reason]
+}
 
 /** "Of 7 strategies: no better version for 2, nothing to compare for 5." */
 function sumsOf(reasons: readonly NoProposal[]): string {

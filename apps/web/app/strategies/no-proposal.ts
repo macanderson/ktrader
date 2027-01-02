@@ -38,10 +38,15 @@ export interface NoProposal {
   contracts: string[]
   reason: NoProposalReason
   /**
-   * For `none_better`: how many other versions were compared, and how many could not be yet.
-   * Only with 0 of the second is it the best there is. Null for every other reason.
+   * For `none_better`: how many other versions were compared, how many could not be yet, and how
+   * many never can be, because no daily test follows them. Only with 0 of the last two is it the
+   * best there is. Null for every other reason.
    */
-  versions: { compared: number; notCompared: number } | null
+  versions: {
+    compared: number
+    notCompared: number
+    neverCompared: number
+  } | null
   /** The reason in a sentence or two. They name neither the bot nor the strategy. */
   words: string
 }
@@ -73,8 +78,8 @@ function wordsOf(
     case "bot_too_old":
       return `${shortVersionName(why.better)} did clearly better, but the bot on your server is too old for it. Update the bot first with "Move both bots" on the Bot page.`
     case "none_better": {
-      const { compared, notCompared } = why
-      const isAll = notCompared === 0
+      const { compared, notCompared, neverCompared } = why
+      const isAll = notCompared + neverCompared === 0
       const which = isAll
         ? `other version${compared === 1 ? "" : "s"}`
         : `version${compared === 1 ? "" : "s"} that could be compared`
@@ -85,9 +90,17 @@ function wordsOf(
         compared === 1 ? "did not do clearly better" : "did clearly better",
         ...(isOne ? [] : ["on all its contracts"]),
       ].join(" ")
-      return isAll
-        ? `${verdict}.`
-        : `${verdict}. ${notCompared} more cannot be compared yet.`
+      return [
+        `${verdict}.`,
+        ...(notCompared > 0
+          ? [`${notCompared} more cannot be compared yet.`]
+          : []),
+        ...(neverCompared > 0
+          ? [
+              `The daily tests cannot compare ${neverCompared} other${neverCompared === 1 ? "" : "s"}.`,
+            ]
+          : []),
+      ].join(" ")
     }
     case "too_few_days":
       return `Too few shared days to compare${on(why.series)}: ${why.held} of ${PROPOSAL_DAYS.bar}.`
@@ -96,6 +109,8 @@ function wordsOf(
       return `The last full day of the tests${on(why.series)} is more than ${MOST_DAYS_BACK} days back, so nothing can be compared.`
     case "tests_sealed":
       return `The newest tests${on(why.series)} are kept unseen for agents until the January test has its result, so nothing can be compared.`
+    case "never_tested":
+      return `The daily tests cannot compare its versions${on(why.series)}. What they make on paper can show which is better.`
   }
 }
 
@@ -142,7 +157,11 @@ export function noProposalsFor(
           reason: why.kind,
           versions:
             why.kind === "none_better"
-              ? { compared: why.compared, notCompared: why.notCompared }
+              ? {
+                  compared: why.compared,
+                  notCompared: why.notCompared,
+                  neverCompared: why.neverCompared,
+                }
               : null,
           words: wordsOf(why, contracts),
         },

@@ -1,7 +1,8 @@
 /** Each reason for which nothing is proposed, on the Strategies page and in `strategies_list`, from the same stored documents. Ethereum, because an agent reads no sealed day of Bitcoin. */
 import { DEFAULT_LIMITS, type Rule } from "@ktrader/core"
-import { findVersion } from "@ktrader/core/strategy/catalog"
+import { findVersion, STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import { assignSet, type DocumentStore, writeBotStatus } from "@ktrader/db"
+import { isVersionFollowed } from "@ktrader/live/strategies"
 import { sampleDays, saveStrategies } from "@ktrader/live/testing/strategies"
 import { renderToStaticMarkup } from "react-dom/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -50,7 +51,7 @@ const followed = (
     more = 1,
   }: {
     days?: number
-    series?: "KXETH15M" | "KXBTC15M"
+    series?: string
     late?: number
     more?: number
   } = {}
@@ -90,7 +91,7 @@ interface Told {
   strategy?: string
   contracts?: string[]
   reason: NoProposalReason
-  versions?: { compared: number; notCompared: number }
+  versions?: { compared: number; notCompared: number; neverCompared: number }
   why: string
 }
 
@@ -149,7 +150,11 @@ describe("why nothing is proposed for a bot", () => {
       {
         strategy: "Learned odds 4",
         contracts: ["Ethereum"],
-        versions: { compared: 1, notCompared: expect.any(Number) as number },
+        versions: {
+          compared: 1,
+          notCompared: expect.any(Number) as number,
+          neverCompared: 0,
+        },
       },
     ],
     [
@@ -261,6 +266,91 @@ describe("why nothing is proposed for a bot", () => {
       expect(line).toContain(found[0]?.why)
     }
   )
+
+  it.each([
+    // It decides at every change of the market, and the saved prices are one a minute.
+    ["pace-test@2", "KXETH15M", "Ethereum"],
+    ["pace-test@4", "KXETH15M", "Ethereum"],
+    // Nothing follows these contracts.
+    ["learned-odds@12", "KXINX15M", "S&P 500"],
+    ["learned-odds@12", "KXGOLD15M", "Gold"],
+    ["above-98@1", "KXINXU", "S&P 500"],
+    ["above-98@1", "KXETHD", "KXETHD"],
+    // Zcash gets no nightly numbers, which this version goes by.
+    ["learned-odds@12", "KXZEC15M", "Zcash"],
+  ])(
+    "does not promise a test of %s on %s, which never comes",
+    async (id, series, name) => {
+      // All that the daily tests have, at their fullest.
+      const all = STRATEGY_VERSIONS.filter((one) =>
+        isVersionFollowed(one, series)
+      )
+      await followed(
+        all.map((one) => one.id),
+        { days: 90, series, more: 0 }
+      )
+      await onDuty(["one", versionOf(id).rule, series])
+      const { line, told: found } = await told()
+      const words =
+        "The daily tests cannot compare its versions. What they make on paper can show which is better."
+      expect(line).toContain(`No suggestion for the paper bot. ${words}`)
+      expect(found).toMatchObject([{ reason: "never_tested", why: words }])
+      expect(found[0]?.versions).toBeUndefined()
+      expect(found[0]?.contracts?.join()).toContain(name)
+    }
+  )
+
+  it("counts the versions that can never be compared apart from those that wait", async () => {
+    await followed(["pace-test@1", "pace-test@3"], { days: 90, more: 0 })
+    await onDuty(["eth", versionOf("pace-test@1").rule, "KXETH15M"])
+    const { line, told: found } = await told()
+    const words =
+      "The one version that could be compared did not do clearly better. The daily tests cannot compare 2 others."
+    expect(line).toContain(words)
+    expect(found).toMatchObject([
+      {
+        reason: "none_better",
+        versions: { compared: 1, notCompared: 0, neverCompared: 2 },
+        why: words,
+      },
+    ])
+
+    // While its one equal waits for its test, that is the reason.
+    await followed(["pace-test@1"], { days: 90 })
+    expect((await told()).told).toMatchObject([
+      {
+        reason: "too_few_days",
+        why: "Too few shared days to compare: 0 of 28.",
+      },
+    ])
+  })
+
+  it("shows the counts of a backend that does not know yet what is never compared", async () => {
+    await followed(["pace-test@1", "pace-test@3"], { days: 90, more: 0 })
+    await onDuty(
+      ["eth", versionOf("pace-test@1").rule, "KXETH15M"],
+      ["alone", ALONE.rule, "KXETH15M"]
+    )
+    expect((await told()).line).toContain(
+      "Of 2 strategies: no better version among those compared for 1, nothing to compare for 1."
+    )
+    const [paper, real] = await Promise.all([
+      tools.bot("paper"),
+      tools.bot("real"),
+    ])
+    const read = await readStrategiesPage({ paper, real })
+    const noProposals = read.noProposals.map(({ versions, ...one }) => {
+      if (versions === null) return { ...one, versions }
+      const { neverCompared, ...older } = versions
+      expect(neverCompared).toBe(2)
+      return { ...one, versions: older as typeof versions }
+    })
+    expect(
+      renderToStaticMarkup(<StrategiesView {...{ ...read, noProposals }} />)
+    ).toContain(
+      "Of 2 strategies: no better version for 1, nothing to compare for 1."
+    )
+  })
 
   it("counts the reasons of a bot that has several, and lists each strategy behind the icon", async () => {
     await followed([ON_DUTY.id, BETTER.id], { more: 0 })
