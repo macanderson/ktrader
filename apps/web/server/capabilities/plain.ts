@@ -67,7 +67,7 @@ import {
 import { percentOf, strategyOf } from "../../app/bot/plan-set"
 import { legName, stakeWords } from "../../app/bot/plan-words"
 import { nightFacts, withoutNightWords } from "../../app/bot/night-words"
-import { lostOrders } from "../../app/bot/reading"
+import { isPlanUnknown, lostOrders } from "../../app/bot/reading"
 import { type SetupChoice, setupWords } from "../../app/bot/setup-words"
 import { setupsWithout } from "../../app/bot/setups"
 import { speedWords } from "../../app/bot/speed-words"
@@ -540,6 +540,8 @@ export function plainReading(
     storage: reading.storage,
     strategy: strategyNow(reading),
     trades: control.plan && plainPlan(control.plan),
+    /** What a change takes as `onPlan`. Null while nobody can tell what the plan is. */
+    planName: isPlanUnknown(reading) ? null : planKey(control.plan),
     until: permission.ok ? (at(control.armedUntil) ?? "stopped by you") : null,
     size: sizingSentence(money.sizing),
     bounds: boundsSentence(money),

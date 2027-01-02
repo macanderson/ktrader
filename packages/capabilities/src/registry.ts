@@ -359,13 +359,13 @@ const botName = z
   .min(1)
   .max(40)
   .describe("What the bot is called. No other bot has the same name.")
-const onPlan = z
+const planName = z
   .string()
   .regex(/^[\w-]{1,100}$/)
   .optional()
-  .describe(
-    "The plan that this change was made for, as a proposal of strategies_list names it. The change is refused when the bot has another plan by now, unless that is the plan asked for. Left out, it replaces any plan."
-  )
+const onPlan = planName.describe(
+  "The plan that this change was made for, as planName of bot_status and a proposal of strategies_list name it. The change is refused when the bot has another plan by now, unless that is the plan asked for. Left out, it replaces any plan."
+)
 
 export const CAPABILITIES = {
   /* The market */
@@ -1555,6 +1555,12 @@ export const CAPABILITIES = {
         .nullable()
         .default(null)
         .describe("The same for real money."),
+      onPlan: z
+        .strictObject({ paper: planName, real: planName })
+        .optional()
+        .describe(
+          "The plan of each bot that gets a new strategy, as planName of bot_status names it. The new version assigns the strategy minutes later. A bot that has another plan by then keeps it, and the move still ends well. Left out for a bot, its new strategy replaces any plan."
+        ),
     }),
   }),
   bot_run_delete: capability({

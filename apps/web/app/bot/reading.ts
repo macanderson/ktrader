@@ -46,6 +46,8 @@ export interface ReadingParts {
   statusUnreachable: boolean
   /** None when it is left out. */
   release?: BotRelease | null
+  /** Nothing when it is left out. */
+  plans?: BotReading["plans"]
 }
 
 /** Whether the owner's permission to trade holds at this moment. One without an end holds until it is taken back. */

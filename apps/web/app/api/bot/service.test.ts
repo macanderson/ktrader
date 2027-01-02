@@ -22,6 +22,7 @@ import {
   paperRunMoney,
 } from "@ktrader/core/go-live/paper-run"
 import { addBot } from "@ktrader/core/bots/list"
+import { planKey } from "@ktrader/core/plan-key"
 import type { BotRelease } from "@ktrader/core/release"
 import { LADDER_ABOVE_98 } from "@ktrader/core/rules/ladder-above-98"
 import { LEARNED_ODDS } from "@ktrader/core/rules/learned-odds"
@@ -67,7 +68,6 @@ import {
   keptRef,
   madeFor,
   parseEdit,
-  planKey,
   type SetLeg,
   withPercent,
   withStrategy,

@@ -11,6 +11,7 @@
  * What gets no proposal gets a reason: `no-proposal.ts`.
  */
 import { type BotPlan, defaultPlan, planFor } from "@ktrader/core"
+import { planKey } from "@ktrader/core/plan-key"
 import { EVERY_SERIES, legsOf, rulesOf } from "@ktrader/core/plan-legs"
 import { STRATEGY_VERSIONS, versionName } from "@ktrader/core/strategy/catalog"
 import {
@@ -26,7 +27,7 @@ import { engineGap } from "@ktrader/core/strategy/version"
 import { DEFAULT_SERIES } from "@ktrader/kalshi/plan-series"
 
 import type { BotCommand, BotReading } from "../bot/api"
-import { planKey, strategyOf } from "../bot/plan-set"
+import { strategyOf } from "../bot/plan-set"
 import { isPlanUnknown } from "../bot/reading"
 import type { BotSide } from "../bot/side"
 
