@@ -307,7 +307,7 @@ before(async () => {
   await Promise.all(TABLES.map(makeTable))
   await boss(
     `CREATE TABLE lake.loaded_fast ENGINE = MergeTree ORDER BY src_key AS
-     SELECT DISTINCT src_key FROM (${TABLES.map((name) => `SELECT toString(src_key) AS src_key FROM stage.${name}`).join(" UNION ALL ")})
+     SELECT DISTINCT src_key, '1.0' AS version FROM (${TABLES.map((name) => `SELECT toString(src_key) AS src_key FROM stage.${name}`).join(" UNION ALL ")})
      WHERE startsWith(src_key, 'tape/')`
   )
   // The loader's scaffolding is no part of the lake: what stays is what a reader could reach.
