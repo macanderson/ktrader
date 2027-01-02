@@ -38,7 +38,7 @@ import {
   TradesNow,
 } from "@/components/strategies/confirm"
 
-import { type Held, heldBy } from "./held"
+import { type Held, heldBy, heldOnPage } from "./held"
 import type { StrategiesRead, StrategyRow } from "./load"
 import type { StrategyRef } from "./names"
 import { scoreBook, type ScoreBook } from "./picked"
@@ -170,11 +170,8 @@ function asksFirst(
  */
 export function AssignButtons({
   row,
-  paperRunEnds,
-  strategiesOn,
-  canAdd,
-  onPlan,
   onAssigned,
+  ...before
 }: {
   row: Pick<
     StrategyRow,
@@ -207,12 +204,7 @@ export function AssignButtons({
                 forget()
                 setAsked({
                   side,
-                  held: {
-                    paperRunEnds: side === "paper" ? paperRunEnds : null,
-                    strategiesOn: strategiesOn[side],
-                    canAdd: canAdd[side],
-                    onPlan: onPlan[side],
-                  },
+                  held: heldOnPage(side, before),
                 })
                 setAsking(true)
               }}

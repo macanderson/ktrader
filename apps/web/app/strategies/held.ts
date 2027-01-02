@@ -10,6 +10,8 @@ import type { BotReading } from "../bot/api"
 import { planKey } from "../bot/plan-set"
 import { endsPaperRunWords } from "../bot/plan-words"
 import { isPlanUnknown } from "../bot/reading"
+import type { BotSide } from "../bot/side"
+import type { StrategiesRead } from "./load"
 
 export interface Held {
   /** What any other strategy does to the paper run that the bot is on (`endsPaperRunWords`). Null while it is on none. */
@@ -24,6 +26,27 @@ export interface Held {
    */
   onPlan: string
 }
+
+/**
+ * What the page that was read says of one bot. A backend that is some minutes older than the
+ * page leaves `onPlan` out (`docs/web-on-aws.md`, "New versions"). The name then is one that no
+ * plan has: the server refuses the press, and a newer one says with it what the bot trades now.
+ */
+export const heldOnPage = (
+  side: BotSide,
+  {
+    paperRunEnds,
+    strategiesOn,
+    canAdd,
+    onPlan,
+  }: Pick<StrategiesRead, "paperRunEnds" | "strategiesOn" | "canAdd"> &
+    Partial<Pick<StrategiesRead, "onPlan">>
+): Held => ({
+  paperRunEnds: side === "paper" ? paperRunEnds : null,
+  strategiesOn: strategiesOn[side],
+  canAdd: canAdd[side],
+  onPlan: onPlan?.[side] ?? "not-told",
+})
 
 /** The plan of the next start of a bot, or of the run it is on. Null while nobody can tell. */
 export const assignedPlan = (reading: BotReading | null): BotPlan | null =>

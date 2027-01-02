@@ -51,7 +51,7 @@ import {
   type StrategyRow,
 } from "./load"
 import { deleteStrategies, restoreStrategies } from "./deleted"
-import { heldBy } from "./held"
+import { heldBy, heldOnPage } from "./held"
 import { ruleOf } from "./names"
 
 const HOUR = 3_600_000
@@ -961,6 +961,24 @@ describe("a bot that trades several strategies at once", () => {
     expect((await readStrategiesPage(tools)).onPlan.real).toBe(
       (await pageOf()).onPlan.real
     )
+  })
+
+  it("lets Assign undo nothing either when the backend is too old to name the plan", async () => {
+    const store = blobStore()
+    const tools = toolsFor("older", store, () => Promise.resolve(null))
+    const { onPlan, ...older } = await readStrategiesPage(tools)
+    const press = (named: string) =>
+      sendCommand(tools.real, {
+        ...{ kind: "assign", strategy: "version:learned-odds@2" },
+        onPlan: named,
+      })
+    expect(heldOnPage("real", { ...older, onPlan }).onPlan).toBe(onPlan.real)
+    const refused = await press(heldOnPage("real", older).onPlan)
+    if (refused.ok) throw new Error("It assigned without the plan's name.")
+    expect(refused.refusal.reason).toBe("plan_changed")
+    // The next press is made for the plan that came with the refusal.
+    const told = heldBy(refused.refusal.botNow ?? null)
+    expect(await press(told.onPlan)).toMatchObject({ ok: true })
   })
 
   it("asks about the paper run once it was started behind the page, before a press can end it", async () => {
