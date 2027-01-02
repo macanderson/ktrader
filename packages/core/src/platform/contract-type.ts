@@ -82,11 +82,23 @@ export interface Following {
 export type ModelInputs = Omit<EngineInputs, "settings">
 
 export interface SignalModel {
+  /** Readings of an underlying come in the order of time, each of them and not the newest alone. One that was held up can come late. One that is missing stays missing. */
   push(event: LiveEvent): void
   /** Replaces what is given and keeps the rest. */
   update(inputs: Partial<ModelInputs>): void
   /** One board, and the signals of all strategies that came up since the last read. */
   read(now: number): { board: Board; signals: Signal[] }
+  /**
+   * For a model that knows more than it can hear, such as what was learned over weeks or the
+   * minutes of the last day. Takes that in, in the package's own form, and as JSON can hold
+   * it. Whoever runs the model calls it before the readings that came since the memory was
+   * made, and again whenever there is a newer one. Some readings from before it can come too, so the
+   * model goes by their times. Until then the model has no odds and says
+   * why. It makes nothing heavy in here: a job does that before.
+   */
+  remember?(memory: unknown): void
+  /** What `remember` of the same `modelVersion` takes, when it has changed since the last call and is worth saving. Null when there is nothing. */
+  toSave?(): unknown
 }
 
 /** What the page of a contract type shows. The same for everybody. */

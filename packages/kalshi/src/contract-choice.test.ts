@@ -52,6 +52,10 @@ describe("which contracts a choice means", () => {
     expect(seriesChosen(choiceOf({ class: "currencies" }))).toEqual([
       "KXEURUSD15M",
       "KXEURUSDAH",
+      "KXUSDJPY15M",
+      "KXGBPUSD15M",
+      "KXUSDCAD15M",
+      "KXAUDUSD15M",
     ])
     expect(
       seriesChosen(choiceOf({ asset: "BTC,KXHIGHNY", kind: "above-60,other" }))

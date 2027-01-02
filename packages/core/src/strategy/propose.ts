@@ -150,6 +150,7 @@ function wantTheSame({ entry: a }: Rule, { entry: b }: Rule): boolean {
   return (
     a.odds !== b.odds ||
     a.numbers !== b.numbers ||
+    a.modelVersion !== b.modelVersion ||
     a.waitsForMinute !== b.waitsForMinute ||
     (a.minEdge < (b.maxEdge ?? Infinity) && b.minEdge < (a.maxEdge ?? Infinity))
   )
