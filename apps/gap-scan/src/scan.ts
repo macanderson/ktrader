@@ -323,12 +323,6 @@ export class Scan {
           markets: event.markets.filter(({ closeTs }) => closeTs > now),
         }))
       )
-      // The list has only contracts that trade. So one that it still has goes on, also when the
-      // news of that was missed.
-      for (const { markets } of events)
-        for (const { ticker } of markets)
-          if ((this.pausedTs.get(ticker) ?? Infinity) < askedTs)
-            this.pause(ticker, false)
       const choice = chooseLines(lines, config.limits)
       const before = this.lines
       this.lines = new Map(
@@ -337,6 +331,11 @@ export class Scan {
           return [line.rules.id, old && isSameLine(old, line) ? old : line]
         })
       )
+      // The list has only contracts that trade. So one that it still has goes on, also when the
+      // news of that was missed. One that it has no more is on no line, and the news of every
+      // contract on Kalshi comes here, so what is not forgotten would fill the memory.
+      for (const [ticker, ts] of this.pausedTs)
+        if (ts < askedTs) this.pause(ticker, false)
       this.gaps.setLines([...this.lines.values()], now)
       const tickers = this.gaps.tickers()
       this.feed.want(tickers)
@@ -382,6 +381,8 @@ export class Scan {
       this.gaps
         .awaited()
         .filter(({ payTs }) => now - payTs > RESULT_AFTER_MS)
+        // The newest first: some of a game that was put off for weeks must not hold up the rest.
+        .sort((a, b) => b.payTs - a.payTs)
         .map(({ ticker }) => ticker)
     )
     if (late.size === 0) return

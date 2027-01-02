@@ -363,10 +363,17 @@ all() {
   passes day "$yesterday"
   passes speed "$yesterday"
   passes shut
+  # Of sealed rows nobody hears more than that there are some.
+  ! grep -q '[0-9]' "$work/said" || fail "The check of the sealed rows says a number: $(cat "$work/said")"
   passes sizes "$yesterday"
 }
 all
 cat "$work/said"
+# One of the made-up perps is sealed: what is said of the table is what lies open of it.
+open=$(ask "SELECT sum(rows) FROM system.parts WHERE active AND database = 'lake' AND table = 'perp_quotes_fast' AND partition_id = '${yesterday//-/}'")
+shut=$(ask "SELECT sum(rows) FROM system.parts WHERE active AND database = 'lake_sealed' AND table = 'perp_quotes_fast' AND partition_id = '${yesterday//-/}'")
+[[ $shut =~ ^[1-9][0-9]*$ ]] || fail "No perp is sealed yesterday, so the next line shows nothing: $shut"
+[[ $(awk '/ perp_quotes / { print $(NF - 1) }' "$work/said") == "${open:-0}" ]] || fail "The sizes of a day count sealed rows: $(cat "$work/said"), and $open lie open."
 # What the app reads of the lake, before and after a day was counted against its raw files.
 # Read on the machine: the file belongs to a user of its own, and nobody else here may open it.
 written() { inside cat /s3/ktrader-documents-123456789012/lake/health.json; }
@@ -383,6 +390,12 @@ told ".counted[0].day == \"$yesterday\" and .counted[0].state == \"verified\""
 ask "INSERT INTO lake.loaded_fast (src_key) VALUES ('poly/v1/date=2026-01-01/hour=00/stream=poly-match/1.tsv.zst')"
 [[ $(code verify backlog 2026-01-01)$(code verify backlog 2026-01-01) == 33 ]] || fail "A file of Polymarket's list passed for a backlog that is done."
 ask "ALTER TABLE lake.loaded_fast DROP PARTITION ID '20260101'"
+# A file that is to be sorted again is read by nobody, and the backlog is not done before it is.
+ask "INSERT INTO lake_load.unsorted SELECT src_key FROM lake.loaded_fast"
+[[ $(count author lake.trades_heard) == 0 && $(count judge lake.trades_heard) == 0 ]] || fail "author and judge read rows of files that are to be sorted again."
+[[ $(code verify backlog "$yesterday")$(code verify backlog "$yesterday") == 33 ]] || fail "The backlog passed with files that are to be sorted again."
+ask "TRUNCATE TABLE lake_load.unsorted"
+[[ $(count author lake.trades_heard) =~ ^[1-9][0-9]*$ ]] || fail "author reads no trade after every file is sorted."
 [[ $(code verify list 0) == 1 ]] || fail "Another list than the one that was applied passed."
 [[ $(code verify speed 2026-01-01) == 1 ]] || fail "A day without a trade passed as a fast one."
 [[ $(code verify log "$purpose, the log")  == 1 ]] || fail "A purpose that nobody gave is not in the log."

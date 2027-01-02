@@ -1,6 +1,8 @@
 /**
  * Writes down how every strategy does with paper and with real money, beside what its test
- * had promised (`../track.ts`). Once an hour, and safe to run at any time and twice.
+ * had promised (`../track.ts`). Once an hour, and safe to run at any time and twice. It also
+ * takes the strategies that are new in the code into the store of the Lab
+ * (`takeStrategyCatalog`), which only the Lab and agents read.
  *
  * What the bots made is worked out again from the database at every run, all of it, so a
  * result that came late and a run that was deleted are right an hour later. What a test had
@@ -19,6 +21,7 @@
  */
 import { type BotSide, newYorkDay, type RunMode } from "@ktrader/core"
 import { SCORING } from "@ktrader/core/sim/scoring"
+import { STRATEGIES } from "@ktrader/core/strategy/catalog"
 import { legRuns } from "@ktrader/core/strategy/run-legs"
 import {
   type KnownTest,
@@ -29,11 +32,14 @@ import {
   tradedDays,
 } from "@ktrader/core/strategy/track"
 import {
+  type CatalogTaken,
   type Db,
   type DocumentStore,
   listEveryRun,
   listLegTallies,
+  NO_STRATEGY_STORE,
   notedPayouts,
+  takeStrategyCatalog,
   updateDocument,
   type Viewer,
 } from "@ktrader/db"
@@ -61,6 +67,8 @@ export interface TrackDid {
   lines: number
   /** The months whose document was written: "2026-12". */
   written: string[]
+  /** What the store of the Lab took from the code. Null without a database or before its tables are there. */
+  catalog: CatalogTaken | null
   problem: string | null
 }
 
@@ -70,8 +78,10 @@ export async function runTrack(
   const { store, clock, viewer } = request
   const startedTs = clock.now()
   const did: TrackDid = {
-    ...{ state: "up_to_date", lines: 0, written: [], problem: null },
+    ...{ state: "up_to_date", lines: 0, written: [] },
+    ...{ catalog: null, problem: null },
   }
+  let catalogLeft: string | null = null
   const done = (left: string | null = null) =>
     reportOf("track", request, startedTs, {
       did,
@@ -91,6 +101,16 @@ export async function runTrack(
     if (!db) {
       did.state = "no_database"
       return done("There is no database to read the trades of the bots from.")
+    }
+    try {
+      const taken = await takeStrategyCatalog(db, viewer, STRATEGIES, startedTs)
+      if (taken !== NO_STRATEGY_STORE) {
+        did.catalog = taken
+        catalogLeft = taken.differs.join(" ") || null
+      }
+    } catch (error) {
+      // Beside the main task, so the run has not failed: the next one tries again.
+      catalogLeft = `The strategies of the code could not be taken into the Lab. ${sentenceOf(error)}`
     }
     const [traded, months] = await Promise.all([
       readBots(db, request),
@@ -125,7 +145,7 @@ export async function runTrack(
   } catch (error) {
     did.problem = sentenceOf(error)
   }
-  return done()
+  return done(catalogLeft)
 }
 
 /**

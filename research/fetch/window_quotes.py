@@ -30,7 +30,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from kalshi_15m import CANDLE_COLUMNS, MARKET_FIELDS, atomic_write_parquet, build_markets_frame, candle_row, rows_to_frame
+from kalshi_15m import CANDLE_COLUMNS, MARKET_FIELDS, atomic_write_parquet, build_markets_frame, candle_row, rows_to_frame, whole_lines
 from kalshi_api import Kalshi
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -61,10 +61,9 @@ def list_markets(api: Kalshi, series: str, out: Path) -> None:
     file, state = out / f"{series}_markets.parquet", out / f"_{series}_list.json"
     raw = out / f"_{series}_raw.jsonl"
     store = Rows()
-    if raw.exists():
-        for line in raw.read_text().splitlines():
-            m = json.loads(line)
-            store.rows[m["ticker"]] = m
+    for line in whole_lines(raw):
+        m = json.loads(line)
+        store.rows[m["ticker"]] = m
     done = json.loads(state.read_text()) if state.exists() else {}
     for tier, path, extra in (("live", "/markets", {"status": "settled"}), ("historical", "/historical/markets", {})):
         complete = done.get(tier) == "complete"
@@ -73,7 +72,8 @@ def list_markets(api: Kalshi, series: str, out: Path) -> None:
 
         def keep() -> None:
             with raw.open("a") as handle:
-                handle.writelines(json.dumps(store.rows[t]) + "\n" for t in store.rows.keys() - before)
+                # The oldest first: a kill in between then leaves out the newest alone, and the next run reads down to what is known.
+                handle.writelines(json.dumps(store.rows[t]) + "\n" for t in reversed(store.rows) if t not in before)
             before.update(store.rows)
 
         for markets, cursor in api.pages(path, "markets", cursor=cursor, series_ticker=series, limit=1000, **extra):

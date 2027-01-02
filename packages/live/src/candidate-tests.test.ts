@@ -313,6 +313,10 @@ describe("readCandidateTests", () => {
       }),
     ],
     [
+      "a candidate that was dropped without a round",
+      withFirst({ last: null, stopped: { ts: END, why: "time_over" } }),
+    ],
+    [
       "a gap on the last day, in which each day waited in vain",
       sound({
         gaps: [{ ...part("ONE"), first: PLACE, last: PLACE + 1, waited: true }],

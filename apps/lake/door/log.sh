@@ -13,7 +13,7 @@ ask() { "${CLICKHOUSE:-clickhouse}" client --host 127.0.0.1 --port "${CLICKHOUSE
 file=$(mktemp)
 trap 'rm -f "$file"' EXIT
 
-ask --query "SYSTEM FLUSH LOGS"
+ask --query "SYSTEM FLUSH LOGS query_log"
 id=$(ask --query "SELECT uuid FROM system.tables WHERE database = 'system' AND name = 'query_log'")
 [[ -n $id ]] || { echo "The server keeps no log of queries: system.query_log is missing." >&2; exit 1; }
 day="toDate(fromUnixTimestamp64Milli(at_ms, 'UTC'))"

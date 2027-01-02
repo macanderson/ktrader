@@ -110,8 +110,8 @@ export interface SocketOptions {
    * It runs in the socket's own turn, so it may not throw.
    */
   onMarketEvent?: (event: MarketEvent) => void
-  /** The id of the official index to receive, as `Coin.index` has it. Bitcoin's unless told otherwise. */
-  index?: string
+  /** The id of the official index to receive, as `Coin.index` has it. Bitcoin's unless told otherwise. Null: none. */
+  index?: string | null
   /** The series whose news to pass on. Bitcoin's three unless told otherwise. */
   series?: readonly string[]
   /** The real exchange unless told otherwise. */
@@ -165,6 +165,7 @@ export class KalshiSocket {
   private readonly emit: (event: SocketEvent) => void
   private readonly onMarketEvent: ((event: MarketEvent) => void) | undefined
   private readonly timers: Timers
+  /** Empty: this connection asks for no index. */
   private readonly indexId: string
   private readonly series: ReadonlySet<string>
   private stopTicking: (() => void) | undefined
@@ -210,7 +211,7 @@ export class KalshiSocket {
     this.emit = onEvent
     this.onMarketEvent = onMarketEvent
     this.timers = options.timers ?? REAL_TIMERS
-    this.indexId = index ?? BITCOIN.index
+    this.indexId = index === null ? "" : (index ?? BITCOIN.index)
     this.series = new Set(series ?? BITCOIN_SERIES)
     this.connection = new Connection({
       ...options,
@@ -281,6 +282,7 @@ export class KalshiSocket {
       problem,
       index: {
         canArrive:
+          this.indexId !== "" &&
           !isRefused &&
           this.connection.refusal(INDEX) === null &&
           heardTs !== null &&
@@ -293,7 +295,7 @@ export class KalshiSocket {
   }
 
   private channels(): Channel[] {
-    return [
+    const all: Channel[] = [
       {
         name: BOOKS,
         byMarket: true,
@@ -409,6 +411,7 @@ export class KalshiSocket {
         },
       },
     ]
+    return all.filter(({ name }) => name !== INDEX || this.indexId !== "")
   }
 
   /** Up to when we know all there is to know, by Kalshi's clock where it says the time. */
@@ -707,6 +710,7 @@ export class KalshiSocket {
   }
 
   private indexProblem(now: number): string | null {
+    if (this.indexId === "") return null
     if (this.connection.refusal(INDEX) !== null)
       return "This API key may not read the official index."
     const { indexSeenTs } = this

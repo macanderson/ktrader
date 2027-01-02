@@ -12,10 +12,14 @@ import { priceToCents } from "@ktrader/core/units"
 import type { CandidateEntry } from "@ktrader/core/watch/candidate-list"
 import {
   type CandidateSeries,
+  entryDropsAt,
   readCandidateDoor,
   seriesCountsFrom,
 } from "@ktrader/live/candidate-door"
-import { readCandidatesStanding } from "@ktrader/live/candidate-standing"
+import {
+  type CandidateTestTold,
+  readCandidatesStanding,
+} from "@ktrader/live/candidate-standing"
 import { type Caller, SEALED_WORDS, sealedAfter } from "@ktrader/live/jobs/seal"
 
 import { type Context, type Readers, yes } from "./handler"
@@ -24,14 +28,18 @@ import { at, plainRule } from "./plain"
 /** A candidate is replayed at one contract, so its rule is put into words with that size. */
 const ONE_CONTRACT = { kind: "contracts", contracts: 1 } as const
 
+/** The latest moment that a date can hold. A list that was changed by hand can name a later one. */
+const LAST_DATE = 8.64e15
+
+/** A moment of an entry. Null for one that no date can hold. */
+const atOrNull = (ts: number): string | null =>
+  Math.abs(ts) <= LAST_DATE ? at(ts) : null
+
 /** A stored rule. Null for one that a newer ktrader than this one wrote. */
 export function ruleOf(body: CandidateEntry["body"]): Rule | null {
   const read = readBody(body)
   return read.ok ? toRule(read.body, ONE_CONTRACT) : null
 }
-
-/** The latest moment that a date can hold. A list that was changed by hand can name a later one. */
-const LAST_DATE = 8.64e15
 
 function told(entry: CandidateEntry) {
   const rule = ruleOf(entry.body)
@@ -39,7 +47,7 @@ function told(entry: CandidateEntry) {
   return {
     place: entry.place,
     // Null for a time that is none: the list is then shown with its problem.
-    written: Math.abs(entry.ts) <= LAST_DATE ? at(entry.ts) : null,
+    written: atOrNull(entry.ts),
     by: entry.by.kind === "person" ? "a signed-in person" : "an agent",
     claim: entry.claim,
     // As `strategies_list` and `strategy_read` name it, when the catalog has this very rule.
@@ -51,6 +59,19 @@ function told(entry: CandidateEntry) {
     lineCents: priceToCents(entry.line),
   }
 }
+
+/**
+ * When the candidate is dropped unless it has earned its place by then. Null once it has
+ * earned one or its test has ended. It follows from the entry alone, so it is told beside
+ * a test that is not shown, and then whatever that test says.
+ */
+const dropsAtTold = (
+  entry: CandidateEntry,
+  shown: CandidateTestTold | null
+): string | null =>
+  shown?.state === "earned" || shown?.state === "ended"
+    ? null
+    : atOrNull(entryDropsAt(entry))
 
 const openTold = ({ open }: CandidateSeries): string[] =>
   open.map(({ series }) => series)
@@ -117,11 +138,15 @@ export async function candidatesPage(
       .slice(from, upTo)
       // By where an entry stands, as its test is kept: `candidateTestsStanding`.
       // Null while `judged.problem` says why no test is shown.
-      .map((entry, at) => ({
-        ...told(entry),
-        test: isSealed(entry) ? null : (tests?.[from + at] ?? null),
-        ...(isSealed(entry) && { whyNoTest: SEALED_WORDS }),
-      }))
+      .map((entry, at) => {
+        const test = isSealed(entry) ? null : (tests?.[from + at] ?? null)
+        return {
+          ...told(entry),
+          dropsAt: dropsAtTold(entry, test),
+          test,
+          ...(isSealed(entry) && { whyNoTest: SEALED_WORDS }),
+        }
+      })
       .reverse(),
   }
 }

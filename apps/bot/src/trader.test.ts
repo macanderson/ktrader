@@ -9,6 +9,7 @@ import {
   ruleChecksum,
   signalCosts,
 } from "@ktrader/core"
+import { causeOfLine } from "@ktrader/core/capture/causes"
 import { PAPER_RUN_PLAN } from "@ktrader/core/go-live/paper-run"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import {
@@ -528,9 +529,18 @@ describe("the paper bot", () => {
     expect(desk.sends.every(({ saved, logged }) => saved && logged)).toBe(true)
     const lines = (await desk.signals()).map(({ line }) => line)
     expect(lines[0]).toMatchObject({ kind: "run" })
-    expect(
-      lines.filter(({ kind }) => kind === "signal").length
-    ).toBeGreaterThan(1)
+    const signals = lines.filter((line) => line.kind === "signal")
+    expect(signals.length).toBeGreaterThan(1)
+    // The capture ledger knows by this line that the bot was too slow, although its time was not over yet.
+    const given = lines
+      .filter((line) => line.kind === "order")
+      .find(({ clientId }) => clientId === first?.order.clientId)
+    const wanted = signals.find(
+      ({ order }) => order?.clientId === given?.clientId
+    )
+    if (!given || !wanted) throw new Error("Both are in the log.")
+    expect(given.ts).toBeLessThan(wanted.order?.expiresTs ?? 0)
+    expect(causeOfLine(wanted, undefined, given)).toBe("too_slow")
     expect(await desk.checkLog(trader)).toMatchObject({ ok: true })
     expect((await desk.status())?.problem).toBe(null)
   })

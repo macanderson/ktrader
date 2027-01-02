@@ -74,9 +74,10 @@ export const commit = (folder, message) => {
 }
 let count = 0
 /** A new clone of the made-up macanderson/ktrader. */
-export function clone(...options) {
+export const clone = (...options) => cloneOf("ktrader", ...options)
+export function cloneOf(repo, ...options) {
   const folder = join(top, `clone-${count++}`)
-  git(top, "clone", "-q", ...options, `file://${hub}/ktrader.git`, folder)
+  git(top, "clone", "-q", ...options, `file://${hub}/${repo}.git`, folder)
   return folder
 }
 export const program = (args, { input = "", env = {}, cwd = top } = {}) =>
@@ -134,10 +135,12 @@ before(() => {
     const first = join(top, `first-${repo}`)
     git(top, "clone", "-q", bare, first)
     mkdirSync(join(first, "notes"))
+    mkdirSync(join(first, "data"))
     write(first, {
       "a.txt": "one\n",
       "gone.txt": "here\n",
       "made-up.txt": `${KEY}\n`,
+      "data/large.txt": "large\n",
       "notes/a.md": "# a\nStatus: working - a\nBranch: x\n",
       ".gitignore": "ignored/\n",
     })

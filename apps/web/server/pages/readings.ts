@@ -354,7 +354,7 @@ export const READINGS = {
     return { sample, read }
   }),
 
-  /** The strategies of the catalog for the Lab. Null for an account without bots. */
+  /** The strategies for the Lab. Null for an account without bots. */
   labStrategies: reading(isNothing, async () => {
     const viewer = await requireViewerPage("system")
     if (!viewer) return null
@@ -362,7 +362,7 @@ export const READINGS = {
     return { sample: tools.sample, ...(await readLabStrategies(tools)) }
   }),
 
-  /** One of them. `found` is null when the catalog has none with this id. */
+  /** One of them. `found` is null when there is none with this id. */
   labStrategy: reading(isId, async (id) => {
     const viewer = await requireViewerPage("system")
     if (!viewer) return null

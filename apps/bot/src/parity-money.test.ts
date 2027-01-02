@@ -126,6 +126,26 @@ it(
 )
 
 it(
+  "names a sale that waits at the target a sale, although it goes without `reduceOnly`",
+  async () => {
+    const plain = ruleOf("learned-odds@1")
+    const { backtest, bot } = await runBoth(
+      quarterDay,
+      {
+        ...plain,
+        exit: { ...plain.exit, target: 6, targetStyle: "wait" },
+      },
+      halfKelly(100)
+    )
+    const sales = (orders: readonly BuyOrder[]) =>
+      orders.filter(({ isSale, filledQty }) => isSale && filledQty > 0)
+    expect(sales(backtest.orders).length).toBeGreaterThan(0)
+    expect(sales(bot.orders)).toHaveLength(sales(backtest.orders).length)
+  },
+  LONG
+)
+
+it(
   "goes on like a backtest of what is left after a person takes 60 dollars out",
   async () => {
     const { all, traded } = quarterDay

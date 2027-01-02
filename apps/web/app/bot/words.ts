@@ -800,7 +800,7 @@ function refName(strategy: string): string {
 }
 
 /** The name of a strategy in the middle of a sentence. */
-const named = (name: string): string =>
+export const strategyInSentence = (name: string): string =>
   name.startsWith(OWN_RULE)
     ? `a rule of your own${name.slice(OWN_RULE.length)}`
     : name
@@ -894,8 +894,8 @@ export function runningWords(
     )
   const { name, running } = strategyNow(reading)
   return isOn
-    ? `Trades ${named(running ?? name)} with ${money}, ${untilWords(control)}.`
-    : `Nothing trades now. A start trades ${named(name)} with ${money}.`
+    ? `Trades ${strategyInSentence(running ?? name)} with ${money}, ${untilWords(control)}.`
+    : `Nothing trades now. A start trades ${strategyInSentence(name)} with ${money}.`
 }
 
 /** What happens to open positions when a run ends. */
@@ -1094,8 +1094,8 @@ export function actionWords(
           return [lostWords(lost), noBotForReal(reading, now)]
         return [
           control.mode === "live"
-            ? `The bot buys and sells on your Kalshi account by itself, with real money. It trades ${named(startStrategyName(reading))}.`
-            : `The bot trades ${named(startStrategyName(reading))} with ${MODE_MONEY[control.mode]}. No real money is involved.`,
+            ? `The bot buys and sells on your Kalshi account by itself, with real money. It trades ${strategyInSentence(startStrategyName(reading))}.`
+            : `The bot trades ${strategyInSentence(startStrategyName(reading))} with ${MODE_MONEY[control.mode]}. No real money is involved.`,
           stakeWords(reading),
           control.mode === "live" && reading.status?.movesCash === true
             ? moveCashSentence(settingsNow(reading).money)
@@ -1348,12 +1348,12 @@ export function commandWords({ command, outcome }: CommandEntry): LogWords {
       case "disarm":
         return "Take the permission to trade back"
       case "assign":
-        return `Assign ${named(refName(command.strategy))}`
+        return `Assign ${strategyInSentence(refName(command.strategy))}`
       case "start_over":
         return `Start over with ${dollars(DEFAULT_MONEY.bankroll, 0)} on ${
           "legs" in command
             ? sentName(command.legs)
-            : named(refName(command.strategy))
+            : strategyInSentence(refName(command.strategy))
         }`
       case "assign_set":
         return `Assign ${sentName(command.legs)}`

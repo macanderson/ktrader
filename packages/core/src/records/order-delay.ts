@@ -33,14 +33,18 @@ export interface DelayOf extends Omit<TimeOf, "count"> {
   orders: number
 }
 
-export interface DelayDay {
-  /** In New York, by the moment that the order left. */
-  day: string
-  /** Orders that left on it and whose times are in the log. */
+/** The steps of several orders. Null for a step that none of them has. */
+export interface DelaySums {
+  /** Orders whose times are in the log. */
   timed: number
   tickToOrder: DelayOf | null
   heardToOrder: DelayOf | null
   orderToAnswer: DelayOf | null
+}
+
+export interface DelayDay extends DelaySums {
+  /** In New York, by the moment that the order left. */
+  day: string
 }
 
 const between = (from?: number, to?: number): number | null =>
@@ -77,6 +81,13 @@ function sumUp(times: readonly (number | null)[]): DelayOf | null {
   return { orders, ...rest }
 }
 
+export const delaySums = (delays: readonly OrderDelay[]): DelaySums => ({
+  timed: delays.length,
+  tickToOrder: sumUp(delays.map((one) => one.tickToOrderMs)),
+  heardToOrder: sumUp(delays.map((one) => one.heardToOrderMs)),
+  orderToAnswer: sumUp(delays.map((one) => one.orderToAnswerMs)),
+})
+
 /** The days in which an order with times left, newest first. */
 export function delayDays(entries: readonly SignalEntry[]): DelayDay[] {
   const days = new Map<string, OrderDelay[]>()
@@ -87,11 +98,5 @@ export function delayDays(entries: readonly SignalEntry[]): DelayDay[] {
   }
   return [...days]
     .sort(([a], [b]) => (a < b ? 1 : -1))
-    .map(([day, delays]) => ({
-      day,
-      timed: delays.length,
-      tickToOrder: sumUp(delays.map((one) => one.tickToOrderMs)),
-      heardToOrder: sumUp(delays.map((one) => one.heardToOrderMs)),
-      orderToAnswer: sumUp(delays.map((one) => one.orderToAnswerMs)),
-    }))
+    .map(([day, delays]) => ({ day, ...delaySums(delays) }))
 }

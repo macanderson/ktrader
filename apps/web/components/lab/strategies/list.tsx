@@ -14,7 +14,7 @@ import { pageReading } from "@/server/pages/ask"
 
 import { StrategiesLocked } from "./locked"
 
-/** Every strategy of the catalog. `/strategies` is where one is given to a bot, and where its results are. */
+/** Every strategy of the catalog and of the store. `/strategies` is where one is given to a bot, and where its results are. */
 export async function LabStrategies({
   searchParams,
 }: {

@@ -4,13 +4,15 @@
 // which files to count, to load and to take out. Listing is the one thing that costs money for
 // nothing, so a round lists little:
 //
-//	every round        the hour that is being written and the one before
+//	every round        the hour that is being written and the one before, first and to their end
 //	every 15 minutes   today and yesterday whole: a file can come late, and an hour's node is
 //	                   picked anew while its files are young (`settledAfter`)
-//	the backlog        one earlier day a round, back to the recorders' first day and then the days
+//	the backlog        when those two are done, one earlier day a round, back to the recorders' first day and then the days
 //	                   that a source of the past has files of (`pastDays`), and each of
 //	                   them again a day later. A day with a file that failed comes again
 //	                   after 15 minutes, and the days before it are not kept waiting
+//	                   A whole day gets `dayFor` a round and goes on in the next one: the newest
+//	                   hour, the match list and the list of what is kept shut do not wait for it
 //	once a start       every file of the stream that says what Polymarket's other streams mean
 //	                   (`source.first`): twins.go
 package main
@@ -20,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -40,6 +43,8 @@ const (
 	onItsWay = 5 * time.Minute
 	// A day of the backlog with a file that failed is listed again this often.
 	retryEvery = 15 * time.Minute
+	// So long a round works on a whole day before it looks at the newest hours again.
+	dayFor = 2 * time.Minute
 	// A stream and hour that failed this many rounds in a row is a problem for `lake health`.
 	patience = 3
 )
@@ -49,6 +54,8 @@ type scope struct {
 	day time.Time
 	// -1: the whole day.
 	hour int
+	// After this moment no further stream and hour is begun, and the next round goes on. Zero: all of it.
+	until time.Time
 }
 
 // list gives the raw files of a source in a scope, all nodes together.
@@ -160,7 +167,8 @@ func (l *loader) pass(ctx context.Context, sc scope) (worked bool, failures int,
 	if err := l.recover(ctx); err != nil {
 		return false, 0, err
 	}
-	for _, s := range l.sources {
+	l.cut = false
+	for _, s := range l.inOrder() {
 		if sc.day.Before(s.since) {
 			continue
 		}
@@ -179,6 +187,20 @@ func (l *loader) pass(ctx context.Context, sc scope) (worked bool, failures int,
 		}
 	}
 	return worked, failures, nil
+}
+
+// inOrder gives the sources with the one first that has a match list: what it says shuts rows that lie in the
+// lake already, and the tape of a whole day would keep it waiting.
+func (l *loader) inOrder() []*source {
+	return slices.SortedStableFunc(slices.Values(l.sources), func(a, b *source) int {
+		switch {
+		case a.first != "" && b.first == "":
+			return -1
+		case a.first == "" && b.first != "":
+			return 1
+		}
+		return 0
+	})
 }
 
 // ended notes for `report` how a stream and hour, or a whole source, came out of a round.
@@ -204,7 +226,7 @@ func (l *loader) source(ctx context.Context, s *source, sc scope) (worked bool, 
 		if err != nil {
 			return false, 0, err
 		}
-		if worked, failures, err = l.files(ctx, s, files); err != nil || failures > 0 {
+		if worked, failures, err = l.files(ctx, s, files, time.Time{}); err != nil || failures > 0 {
 			return worked, failures, err
 		}
 		l.ready[s.name] = true
@@ -229,19 +251,20 @@ func (l *loader) source(ctx context.Context, s *source, sc scope) (worked bool, 
 				rest = append(rest, f)
 			}
 		}
-		did, failed, err := l.files(ctx, s, first)
+		did, failed, err := l.files(ctx, s, first, time.Time{})
 		worked, failures = worked || did, failures+failed
 		if err != nil || failed > 0 {
 			return worked, failures, err
 		}
 		files = rest
 	}
-	did, failed, err := l.files(ctx, s, files)
+	did, failed, err := l.files(ctx, s, files, sc.until)
 	return worked || did, failures + failed, err
 }
 
-// files does what plan.go asks for with listed files of one source, several streams and hours at a time.
-func (l *loader) files(ctx context.Context, s *source, files []rawFile) (worked bool, failures int, err error) {
+// files does what plan.go asks for with listed files of one source, several streams and hours at a time. After
+// `until` it begins no further one once it has loaded something, and says so in `loader.cut`.
+func (l *loader) files(ctx context.Context, s *source, files []rawFile, until time.Time) (worked bool, failures int, err error) {
 	if len(files) == 0 {
 		return false, 0, nil
 	}
@@ -268,16 +291,21 @@ func (l *loader) files(ctx context.Context, s *source, files []rawFile) (worked 
 	}
 	// The newest hour first. Within an hour the order of the streams does not matter.
 	sort.Sort(sort.Reverse(sort.StringSlice(names)))
+	// What failed in the round before comes last, so that it never takes the whole time of a day.
+	slices.SortStableFunc(names, func(a, b string) int { return min(l.failing[a], 1) - min(l.failing[b], 1) })
 	jobs := make(chan string)
 	var wait sync.WaitGroup
 	var dead error
+	cut := false
 	for worker := range l.set.workers {
 		wait.Add(1)
 		go func() {
 			defer wait.Done()
 			for unit := range jobs {
 				l.mu.Lock()
-				stop := dead != nil
+				late := worked && !until.IsZero() && l.now().After(until)
+				stop := dead != nil || late
+				cut = cut || late
 				l.mu.Unlock()
 				if stop {
 					continue
@@ -306,10 +334,15 @@ func (l *loader) files(ctx context.Context, s *source, files []rawFile) (worked 
 	}
 	close(jobs)
 	wait.Wait()
+	l.cut = l.cut || cut
 	if dead != nil {
 		return worked, failures, dead
 	}
 	if l.moved[s.name] {
+		// First of all nobody reads what is shut now. Then it is sorted.
+		if err := l.hide(ctx, s); err != nil {
+			return worked, failures, err
+		}
 		if err := l.twinsMoved(ctx, s); err != nil {
 			return worked, failures, err
 		}
@@ -439,6 +472,13 @@ func (l *loader) start(ctx context.Context) error {
 	if err := l.ensure(ctx); err != nil {
 		return err
 	}
+	// Hidden first: `recover` can be refused, and what has to be shut stays shut meanwhile.
+	if err := l.recall(ctx); err != nil {
+		return err
+	}
+	if err := l.hide(ctx, l.sources...); err != nil {
+		return err
+	}
 	if err := l.recover(ctx); err != nil {
 		return err
 	}
@@ -463,54 +503,72 @@ var loaderSettings = map[string]string{
 	"output_format_compression_level": "9",
 }
 
-// round is one turn of `lake load`: the newest hours, now and then both days, one day of the backlog.
+// round is one turn of `lake load`: the newest hours, now and then both days, one day of the backlog. What was
+// not finished of today and yesterday goes on in the next round, and an earlier day waits for them.
 func (l *loader) round(ctx context.Context) (worked bool, err error) {
 	if err := l.readSealAgain(); err != nil {
 		return false, err
+	}
+	if l.grown {
+		if err := l.hide(ctx, l.sources...); err != nil {
+			return false, err
+		}
+		l.grown = false
 	}
 	if err := l.slide(ctx); err != nil {
 		return false, err
 	}
 	now := l.now().UTC()
-	var scopes []scope
+	for _, at := range []time.Time{now, now.Add(-time.Hour)} {
+		did, _, err := l.pass(ctx, scope{day: at.Truncate(24 * time.Hour), hour: at.Hour()})
+		worked = worked || did
+		if err != nil {
+			return worked, err
+		}
+	}
 	if now.Sub(l.warm) >= warmEvery {
-		scopes = append(scopes, scope{l.today(), -1}, scope{l.today().AddDate(0, 0, -1), -1})
 		l.warm = now
-	} else {
-		for _, at := range []time.Time{now, now.Add(-time.Hour)} {
-			scopes = append(scopes, scope{at.Truncate(24 * time.Hour), at.Hour()})
+		for _, day := range []time.Time{l.today(), l.today().AddDate(0, 0, -1)} {
+			did, _, err := l.pass(ctx, l.wholeDay(day))
+			worked = worked || did
+			if err != nil {
+				return worked, err
+			}
+			if l.cut {
+				l.warm = time.Time{}
+				return true, l.report(ctx)
+			}
 		}
 	}
 	days, err := l.backlogDays(ctx)
 	if err != nil {
 		return false, err
 	}
-	backlog := time.Time{}
 	for _, day := range days {
-		if now.Sub(l.checked[day.Format(time.DateOnly)]) >= backlogEvery {
-			backlog = day
-			scopes = append(scopes, scope{day, -1})
-			break
+		if now.Sub(l.checked[day.Format(time.DateOnly)]) < backlogEvery {
+			continue
 		}
-	}
-	for _, sc := range scopes {
-		did, failures, err := l.pass(ctx, sc)
-		worked = worked || did
+		did, failures, err := l.pass(ctx, l.wholeDay(day))
 		if err != nil {
-			return worked, err
+			return worked || did, err
 		}
-		if sc.day.Equal(backlog) && !did {
+		if !did {
 			// Nothing was left to do there, so the next round takes the day before. A day with
 			// work is listed again first. A day where all that is left has failed comes again
 			// after `retryEvery`, and does not keep the days before it waiting.
-			l.checked[backlog.Format(time.DateOnly)] = now
+			l.checked[day.Format(time.DateOnly)] = now
 			if failures > 0 {
-				l.checked[backlog.Format(time.DateOnly)] = now.Add(retryEvery - backlogEvery)
+				l.checked[day.Format(time.DateOnly)] = now.Add(retryEvery - backlogEvery)
 			}
-			worked = true
 		}
+		worked = true
+		break
 	}
 	return worked, l.report(ctx)
+}
+
+func (l *loader) wholeDay(day time.Time) scope {
+	return scope{day: day, hour: -1, until: l.now().Add(dayFor)}
 }
 
 // readSealAgain reads the list of what is kept shut from its file. Another list than before
@@ -521,13 +579,11 @@ func (l *loader) readSealAgain() error {
 		return nil
 	}
 	lines, err := readSeal(l.sealFile)
-	if err != nil {
+	if err != nil || sameSeal(lines, l.seal) {
 		return err
 	}
-	if !sameSeal(lines, l.seal) {
-		log.Printf("the list of the series that are kept shut has changed: every day is looked at again")
-		l.seal, l.checked, l.warm = lines, map[string]time.Time{}, time.Time{}
-	}
+	log.Printf("the list of the series that are kept shut has changed: every day is looked at again")
+	l.seal, l.checked, l.warm, l.grown = lines, map[string]time.Time{}, time.Time{}, true
 	return nil
 }
 

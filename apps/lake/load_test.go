@@ -99,7 +99,8 @@ func TestRowsThatAreKeptShutGoToTheirOwnPlace(t *testing.T) {
 	w.load()
 	from := madeUpSeal[0].from.UnixNano()
 	for _, table := range []string{"trades", "quotes", "book_changes", "book_full", "life"} {
-		shut := fmt.Sprintf("startsWith(ticker, 'KXSHUT') AND recv_ns >= %d", from)
+		// And a row that has to say its market and does not: the line of the list touches every file here.
+		shut := fmt.Sprintf("((startsWith(ticker, 'KXSHUT') AND recv_ns >= %d) OR ticker = '')", from)
 		if table == "life" {
 			// A message about an event or a series names no market, and any message can name
 			// the series somewhere else in its text.

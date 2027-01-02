@@ -15,7 +15,8 @@
 //	LAKE_LOCK           the file whose lock `load` and `rebuild` hold, so that one of them runs: lock.go
 //
 // Files: main.go the commands and settings. sources.go where raw files lie and which tables a
-// stream feeds. plan.go which node's files are loaded. seal.go which rows are kept shut.
+// stream feeds. plan.go which node's files are loaded. seal.go which rows are kept shut, hidden.go which
+// nobody reads until they are sorted again.
 // twins.go the same for Polymarket's markets, by Kalshi's twins of them.
 // tables.go the databases, tables and views. window.go which days lie on the fast disk. load.go a file's way into the lake, step by step,
 // and what a start finds of a loader that was killed. pass.go what one round lists and does.
@@ -49,8 +50,9 @@
 //   - A market of Polymarket is kept shut as its twins on Kalshi are, by the table `match`, and also
 //     while it has none there (twins.go). `match` comes from the raw stream `poly-match` of `tape poly`,
 //     because the lake can be made anew from raw files only when they say which twin was known when.
-//   - Every whole message of Kalshi, in `life` and in `notes`, is kept shut by each series that it
-//     names (seal.go).
+//   - A row is kept shut by each series that one of its texts names, a whole message or `extra`, and when it
+//     has to say its market and does not (`table.texts` and `table.untold`, seal.go).
+//   - What is kept shut from now on is hidden at once and sorted afterwards (hidden.go).
 package main
 
 import (
