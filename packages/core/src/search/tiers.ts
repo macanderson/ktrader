@@ -8,7 +8,7 @@
  *    rules ever scored gets there by luck one time in twenty (`luck.ts`), and when enough
  *    trades and days stand behind it.
  * 2. REPLAYED, 50 a round at most, one for each group of near-copies. It passes when half
- *    of the rules one step beside it earn after fees too, when both halves of the search days
+ *    of the rules half a step beside it earn after fees too, when both halves of the search days
  *    made money, when it still earns with one order in four late (`withLate`), and when it
  *    still earns with every fill one step of the price worse. What is left with every order
  *    late, and with every fill a whole cent worse, is shown and is no bar: the first is the
@@ -38,7 +38,7 @@ export const MOST_CANDIDATES = 5
 export const CANDIDATE_DAYS = 7
 /** How often a round without any edge may send a rule past the check. The loop stays off above it. */
 export const NO_EDGE_LEVEL = 0.05
-/** The share of neighbours that has to earn after fees: the quantiles at which a plan cuts are far apart, so more would ask for an edge in places where there is none. */
+/** The share of neighbours (`neighboursOf`) that has to earn after fees. At the border of an edge half of them are outside. */
 export const BROAD = 0.5
 /** Trades on the check days, below which nothing is said. */
 export const FEWEST_CHECK_TRADES = 30

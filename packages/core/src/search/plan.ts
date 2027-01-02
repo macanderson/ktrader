@@ -260,8 +260,10 @@ export function placesOf({ base }: Lane, cuts: Cuts): Cuts {
 }
 
 /**
- * The rules one step away: one cut moved to the next place on its axis. An edge that is real
- * is there too. A condition that is cut at no known place has no neighbours.
+ * The rules beside one: each cut moved halfway to the next place on its axis, up and down.
+ * An edge that is real is there too. Not the whole way: the places of a plan are far apart,
+ * and the next one can lie outside of an edge that is there. A condition that is cut at no
+ * known place has no neighbours.
  */
 export function neighboursOf(
   { when, ...rest }: SearchRule,
@@ -276,7 +278,10 @@ export function neighboursOf(
         ? []
         : (variantOf({
             ...rest,
-            when: when.with(at, { ...one, threshold }),
+            when: when.with(at, {
+              ...one,
+              threshold: (one.threshold + threshold) / 2,
+            }),
           }) ?? [])
     )
   })
