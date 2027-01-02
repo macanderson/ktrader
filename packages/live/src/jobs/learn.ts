@@ -11,6 +11,7 @@ import type { MarketBars } from "@ktrader/core"
 import type { Numbers } from "@ktrader/core/pricing/nightly"
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
 import type { DocumentStore } from "@ktrader/db"
+import { errorWords } from "@ktrader/db/error-words"
 import type { Viewer } from "@ktrader/db/viewer"
 import { coinOfTicker } from "@ktrader/kalshi/coins"
 
@@ -341,6 +342,9 @@ export async function learn(
   }
 }
 
-/** An error as something that fits into a report. Kalshi's messages never hold a key. */
+/**
+ * An error as something that fits into a report, which `system_health` gives to an agent. Kalshi's
+ * messages never hold a key, and of an error of the database no value is left.
+ */
 export const sentenceOf = (error: unknown): string =>
-  error instanceof Error ? error.message : "Something went wrong."
+  error instanceof Error ? errorWords(error) : "Something went wrong."

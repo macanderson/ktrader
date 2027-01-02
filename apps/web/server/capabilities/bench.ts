@@ -5,8 +5,8 @@
  * the state is `@ktrader/core/bench/leg-state`, what is known of a leg comes from
  * `bench-legs.ts`, and nothing acts on the answer.
  *
- * The state is worked out each time and never stored, so there is no log of moves and no
- * "since when" yet.
+ * The state is worked out each time and never stored. Since when a leg has it, and the last moves,
+ * come from the log that a job writes once an hour (`bench-moves.ts`).
  */
 import type { BacktestStats } from "@ktrader/core"
 import { type BenchBot, benchBotNote } from "@ktrader/core/bench/bots"
@@ -31,6 +31,12 @@ import type { BotSide } from "../../app/bot/side"
 import { marketName } from "../../app/strategies/markets"
 import { logError } from "../log"
 import { benchLegsOf, type BenchExpected, type FoundLeg } from "./bench-legs"
+import {
+  type BenchLog,
+  type BenchMoveTold,
+  type BenchSinceTold,
+  readBenchLog,
+} from "./bench-moves"
 import { type Reader, yes } from "./handler"
 import { inCents } from "./plain"
 
@@ -56,7 +62,7 @@ export interface BenchBotTold extends Pick<
   note: string | null
 }
 
-export interface BenchLegTold {
+export interface BenchLegTold extends BenchSinceTold {
   /** The name that `strategy_read` takes. Null for a rule that it does not know. */
   ref: string | null
   /** "learned-odds@2". Null for a rule that is no version. */
@@ -94,6 +100,9 @@ export interface StrategyBench {
   /** How many of the legs that were read fit what was asked for. `legs` has the first of them. */
   found: number
   legs: BenchLegTold[]
+  /** The last ten into or out of the state and on the series that were asked for. Null: `movesNote`. */
+  moves: BenchMoveTold[] | null
+  movesNote: string | null
 }
 
 export interface BenchAsked {
@@ -128,12 +137,13 @@ const botTold = (bot: BenchBot): BenchBotTold => {
   }
 }
 
-const legTold = (leg: Judged): BenchLegTold => {
+const legTold = (leg: Judged, { sinceOf }: BenchLog): BenchLegTold => {
   const { ref, version, name, rule, series, evidence, expected, standing } = leg
   return {
     ...{ ref, version, name, series },
     contracts: series === null ? null : marketName(series, rule),
     ...standing,
+    ...sinceOf(leg, standing.state),
     bots: evidence.bots.map(botTold),
     expected: expected && {
       ...madeOf(expected.each),
@@ -191,6 +201,9 @@ export async function strategyBenchOf(
     ...leg,
     standing: benchLegState(leg.evidence, found.unread),
   }))
+  const log = await readBenchLog(bots.paper, found.listed, found.legs, {
+    ...{ state, series },
+  })
   const asked = all.filter(
     (leg) =>
       (state === null || leg.standing.state === state) &&
@@ -217,7 +230,8 @@ export async function strategyBenchOf(
       asked.map((leg) => ({ state: leg.standing.state, leg }))
     )
       .slice(0, most)
-      .map(({ leg }) => legTold(leg)),
+      .map(({ leg }) => legTold(leg, log)),
+    ...{ moves: log.moves, movesNote: log.movesNote },
   }
 }
 

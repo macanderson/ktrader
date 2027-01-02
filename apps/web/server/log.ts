@@ -8,6 +8,8 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks"
 
+import { errorWords } from "@ktrader/db/error-words"
+
 import { toJson, withoutSecrets } from "./secrets"
 
 /** The request that a line belongs to. */
@@ -101,22 +103,6 @@ interface Cause {
   code?: string | number
 }
 
-/** Postgres's codes for a value it cannot use. Its message then quotes the value. */
-const IS_ABOUT_A_VALUE = /^22/
-
-function messageOf({ message }: Error, code: unknown): string {
-  // Drizzle adds the values of a query to its message. They can be somebody's data.
-  const known = message.startsWith("Failed query:")
-    ? (message.split("\nparams:", 1)[0] ?? "")
-    : message
-  const own =
-    typeof code === "string" && IS_ABOUT_A_VALUE.test(code)
-      ? known.replace(/".*"/s, '"[value]"')
-      : known
-  // Hidden first: a secret that is cut in half would no longer be found.
-  return withoutSecrets(own).slice(0, LONGEST_MESSAGE)
-}
-
 /** The error and what caused it, outermost first. */
 function causesOf(error: unknown): Cause[] {
   const causes: Cause[] = []
@@ -125,7 +111,8 @@ function causesOf(error: unknown): Cause[] {
     const { code } = next as { code?: unknown }
     causes.push({
       name: next.name,
-      message: messageOf(next, code),
+      // Hidden first: a secret that is cut in half would no longer be found.
+      message: withoutSecrets(errorWords(next)).slice(0, LONGEST_MESSAGE),
       ...((typeof code === "string" || typeof code === "number") && { code }),
     })
     next = next.cause

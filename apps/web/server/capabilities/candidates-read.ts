@@ -95,11 +95,12 @@ export async function candidatesPage(
   { before, most }: InputOf<"candidates_list">,
   { tools, caller }: CandidatesContext
 ) {
-  const [{ list, tests, whyNoTest, sealed, ...judged }, door] =
-    await Promise.all([
-      readCandidatesStanding(tools.store, caller),
-      readCandidateDoor(tools.store),
-    ])
+  const [standing, door] = await Promise.all([
+    readCandidatesStanding(tools.store, caller),
+    readCandidateDoor(tools.store),
+  ])
+  const { list, tests, whyNoTest, sealed, ...rest } = standing
+  const { sealedOpens: _sealedOpens, ...judged } = rest
   const { entries, problem } = list
   const upTo = Math.min(before === null ? Infinity : before - 1, entries.length)
   // By where an entry stands and not by the place it holds: a list that was changed

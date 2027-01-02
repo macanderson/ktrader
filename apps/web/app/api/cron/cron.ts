@@ -85,7 +85,8 @@ export function cronJob<Did>(
     const close = async (
       status: number,
       failed: string | null,
-      body: object
+      body: object,
+      unread?: readonly string[]
     ): Promise<Response> => {
       cancel()
       // Vercel keeps the lines of a function. Without one, nobody can say afterwards why a run failed.
@@ -109,6 +110,7 @@ export function cronJob<Did>(
           ts,
           failed: failed === null ? null : withoutSecrets(failed),
           answers: kalshi,
+          unread,
         })
       )
       return answer(body, status)
@@ -141,7 +143,12 @@ export function cronJob<Did>(
       if (report === "cut_off")
         return await stopped("The job ran out of time.", 504)
       const failed = report.failed ?? null
-      return await close(failed === null ? 200 : 500, failed, report)
+      return await close(
+        failed === null ? 200 : 500,
+        failed,
+        report,
+        report.unread
+      )
     } catch (error) {
       return stopped(`The job stopped early. ${sentenceOf(error)}`, 500)
     }

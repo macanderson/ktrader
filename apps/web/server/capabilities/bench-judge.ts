@@ -2,6 +2,7 @@
 import type { Rule } from "@ktrader/core"
 import type { BenchCandidate } from "@ktrader/core/bench/leg-state"
 import type { BenchSource } from "@ktrader/core/bench/states"
+import type { BenchListed } from "@ktrader/live/bench-moves-sealed"
 import {
   type CandidateTestTold,
   readCandidatesStanding,
@@ -58,6 +59,8 @@ export async function readTrials({
   caller,
 }: Pick<BotTools, "store" | "caller">): Promise<{
   found: TrialOfLeg[]
+  /** What decides which moves an agent may hear of. Null when not all of it was read. */
+  listed: BenchListed | null
   unread: BenchSource[]
   problems: string[]
 }> {
@@ -68,30 +71,39 @@ export async function readTrials({
     }
   )
   if (read === null)
-    return { found: [], unread: ["judge"], problems: [JUDGE_PROBLEM] }
-  const { list, tests, whyNoTest, problem } = read
-  const problems = [list.problem, problem].filter((one) => one !== null)
-  const found = list.entries.flatMap(
-    ({ place, body, series }, at): TrialOfLeg[] => {
-      const rule = ruleOf(body)
-      const hash = rule && hashOf(rule)
-      if (hash === null) {
-        problems.push(
-          `The rule at place ${place.toString()} of the list of the judge cannot be read by this version of ktrader.`
-        )
-        return []
-      }
-      const candidate = candidateOf(
-        place,
-        tests?.[at] ?? null,
-        whyNoTest[at] ?? null,
-        series.length
-      )
-      return series.map((one) => ({ hash, series: one, rule, candidate }))
+    return {
+      ...{ found: [], listed: null },
+      ...{ unread: ["judge"], problems: [JUDGE_PROBLEM] },
     }
-  )
+  const { list, tests, whyNoTest, problem, sealedOpens } = read
+  const problems = [list.problem, problem].filter((one) => one !== null)
+  const entries: BenchListed["entries"][number][] = []
+  const found = list.entries.flatMap((entry, at): TrialOfLeg[] => {
+    const { place, body, series } = entry
+    const rule = ruleOf(body)
+    const hash = rule && hashOf(rule)
+    if (hash === null) {
+      problems.push(
+        `The rule at place ${place.toString()} of the list of the judge cannot be read by this version of ktrader.`
+      )
+      return []
+    }
+    entries.push({ hash, entry })
+    const candidate = candidateOf(
+      place,
+      tests?.[at] ?? null,
+      whyNoTest[at] ?? null,
+      series.length
+    )
+    return series.map((one) => ({ hash, series: one, rule, candidate }))
+  })
   // Each of these problems is about a candidate that is missing or whose trial is not told.
-  return { found, unread: problems.length > 0 ? ["judge"] : [], problems }
+  const isWhole = problems.length === 0
+  return {
+    found,
+    listed: isWhole ? { entries, sealedOpens } : null,
+    ...{ unread: isWhole ? [] : ["judge"], problems },
+  }
 }
 
 /** Of several trials of one leg, the one that is furthest, and of those the newest. */

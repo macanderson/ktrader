@@ -67,6 +67,8 @@ export class EventAges {
         )
         return
       case "gap":
+        // No age is counted of facts, so nothing of them can be lost here.
+        if (event.stream === "facts") return
         for (const ticker of event.tickers ?? [...this.series.keys()])
           counter.lose(
             this.seriesOf(ticker, seenTs),

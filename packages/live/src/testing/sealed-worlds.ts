@@ -23,7 +23,7 @@ import type { DocumentStore } from "@ktrader/db"
 import { BITCOIN_15M } from "@ktrader/kalshi/coins"
 
 import { entryCountsFrom, entryDropsAt } from "../candidate-door"
-import { readCandidateList } from "../candidate-store"
+import { candidateListDocument, readCandidateList } from "../candidate-store"
 import {
   CANDIDATES_ACCEPTED,
   candidateTestsDocument,
@@ -39,10 +39,13 @@ import {
 } from "../jobs/testing/candidates"
 import { ONE, OTHER, WINDOW } from "./candidate-days"
 
-const DAY = 86_400_000
+const HOUR = 3_600_000
+const DAY = 24 * HOUR
 /** Three weeks before the first sealed market counts (`seriesCountsFrom`). */
 const BEGIN = Date.UTC(2026, 11, 29)
 const MOMENTS = 60
+/** Even, so that it is at the end of a day also where two moments lie in one. */
+const LOOK_EVERY = 6
 
 const RULES = [ALWAYS, ALWAYS_NO, SKIPS_NEWS, BY_TRUST]
 const SEALED = [[BITCOIN_15M.series], [BITCOIN_15M.series, ONE.series]]
@@ -66,6 +69,13 @@ export interface SealedWorlds {
   seed: number
   /** The rules that the candidates are picked from, each another signal or a repeat. */
   rules?: readonly Rule[]
+  /**
+   * Called some ten times for each store, an hour after a day that the judge took, and then
+   * once more with all days taken. The store holds what it held at that moment, `now`: the
+   * entries of by then and how their tests stood. For what follows the judge and keeps what it
+   * saw, such as the log of moves of the bench.
+   */
+  look?: (store: DocumentStore, now: number) => Promise<void>
 }
 
 /**
@@ -75,7 +85,7 @@ export interface SealedWorlds {
  */
 export async function writeSealedWorlds(
   stores: readonly DocumentStore[],
-  { seed, rules = RULES }: SealedWorlds
+  { seed, rules = RULES, look }: SealedWorlds
 ): Promise<void> {
   const random = createRandom(seed)
   const pick = <One>(from: readonly One[]): One =>
@@ -153,15 +163,30 @@ export async function writeSealedWorlds(
     let judged = entries
       .filter((entry) => entry.ts < through)
       .map((entry) => startJudgedCandidate(entry, entryCountsFrom(entry)))
+    /** What the store held once the days before `end` were taken, with the entries of by then. Nothing was judged of a later one. */
+    const save = async (
+      end: number,
+      then: readonly CandidateEntry[]
+    ): Promise<void> => {
+      await candidateListDocument.save(store, { entries: [...then] })
+      await candidateTestsDocument.save(store, {
+        ...startCandidateTests(),
+        through: end,
+        judged: dropOverdue(judged, end, dropsAt).slice(0, then.length),
+      })
+      await look?.(store, Math.max(end, then.at(-1)?.ts ?? end) + HOUR)
+    }
     for (const [n, close] of moments.entries()) {
       // The days before this one are over.
       judged = dropOverdue(judged, Math.floor((close - 1) / DAY) * DAY, dropsAt)
       const rounds = [...(open[n] ?? []), ...(sealed[n] ?? [])]
       judged = judgeMoment(judged, rounds, close, CANDIDATES_ACCEPTED, isRepeat)
+      if (look && n % LOOK_EVERY === LOOK_EVERY - 1 && close + DAY < through)
+        await save(
+          close,
+          entries.filter((entry) => entry.ts < close)
+        )
     }
-    await candidateTestsDocument.save(store, {
-      ...startCandidateTests(),
-      ...{ through, judged: dropOverdue(judged, through, dropsAt) },
-    })
+    await save(through, entries)
   }
 }
