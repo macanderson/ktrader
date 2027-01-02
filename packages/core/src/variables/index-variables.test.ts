@@ -53,6 +53,29 @@ describe("the index, counted by hand", () => {
     expect(at61.index_place_in_range_60s).toBeCloseTo(9.9 / 11, 12)
   })
 
+  it("a span ends at the newest reading that is old enough, whatever fraction the age is", () => {
+    const rising = Array.from({ length: 121 }, (_, i) => reading(i, 100 + i))
+    // At second 101. With 2.005 s the newest is that of second 98, with 4.01 s that of 96.
+    for (const [index, newest] of [
+      [2.005, 198],
+      [3.018, 197],
+      [4.01, 196],
+    ] as const) {
+      const uneven = createRegistry({
+        ...MORE_SETTINGS,
+        ageSeconds: { ...MORE_SETTINGS.ageSeconds, index },
+      })
+      const values = valuesOf(uneven, rising, 101)
+      for (const span of [30, 60]) {
+        expect(values[`index_trend_${span}s`]).toBe(1)
+        expect(values[`index_range_${span}s`]).toBeCloseTo(span / newest, 12)
+        expect(values[`index_place_in_range_${span}s`]).toBe(1)
+      }
+      // The largest share is the first of the five moves, and no sixth is there.
+      expect(values.index_largest_move_5s).toBeCloseTo(1 / (newest - 5), 12)
+    }
+  })
+
   it("its largest move of one second keeps its sign", () => {
     expect(valuesAt(some, 31).index_largest_move_15s).toBeCloseTo(-0.1, 12)
     expect(valuesAt(some, 45).index_largest_move_5s).toBe(0)

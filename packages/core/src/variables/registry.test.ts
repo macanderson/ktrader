@@ -77,6 +77,18 @@ describe("no variable reads what a bot does not have yet", () => {
     expect(laterReads(registry, events, talliesOf, t)).toEqual([])
   })
 
+  // Ages that are no whole seconds: as fractions, some spans from them come out a hair too long.
+  it.each([2.005, 3.018, 4.01])("with an index %s seconds old", (index) => {
+    const uneven = createRegistry({
+      ...ALL_SETTINGS,
+      ageSeconds: { ...ALL_SETTINGS.ageSeconds, book: 0.307, index },
+    })
+    for (const at of [100, 101, 120, 150])
+      expect(laterReads(uneven, events, talliesOf, NOON + at * 1_000)).toEqual(
+        []
+      )
+  })
+
   it("a variable that asks for something fresher than it states fails", () => {
     const run = (variable: Variable) => () =>
       laterReads(
@@ -90,10 +102,19 @@ describe("no variable reads what a bot does not have yet", () => {
       'The variable index_now_v1 reads "index" as it stood 1 seconds before and states an age of 3.'
     )
     for (const raw of [
+      (view) => view.indexPath(9, 1, 1).length,
+      (view) => view.indexAge(1),
+      (view) => view.indexOf("TESTI", 1),
+    ] satisfies Variable["raw"][])
+      expect(run({ ...honest, raw })).toThrow(TooFreshError)
+    for (const raw of [
       (view) => view.top(5)?.bid?.qty ?? null,
       (view) => view.topFlow(9, 5)?.came.bid ?? null,
       (view) => view.orders(9, 5)?.buy.qty ?? null,
       (view) => view.lastTrades(100, 5, 60)?.seconds ?? null,
+      (view) => view.orderList(9, 5)?.length ?? null,
+      (view) => (view.ordersBack(5, 60).isWhole ? 1 : 0),
+      (view) => view.blockQty(9, 5),
       (view) => view.qtySince(NOON, 5),
       (view) => view.facts(5)?.openTs ?? null,
       (view) => view.now(),

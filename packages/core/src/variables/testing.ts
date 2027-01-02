@@ -325,6 +325,19 @@ function lies(t: number, inputs: Inputs): MarketEvent[] {
       seenTs,
     },
     {
+      type: "print",
+      print: {
+        id: "zz-lie-block",
+        ticker: TICKER,
+        ts: tooFresh("trades"),
+        price: 9_900,
+        qty: 7_777_700,
+        taker: "yes",
+        block: true,
+      },
+      seenTs,
+    },
+    {
       type: "index",
       index: "TESTI",
       ts: tooFresh("index"),
