@@ -57,6 +57,7 @@ import { GET as getHealth } from "./recorder/health/route"
 import { GET as getSession } from "./session/route"
 import { GET as getSettings, POST as postSettings } from "./settings/route"
 import { GET as getStart } from "./start/route"
+import { POST as postGapScan } from "./gap-scan/route"
 import { POST as postDeleteStrategy } from "./strategies/delete/route"
 import { POST as postRestoreStrategy } from "./strategies/restore/route"
 import { GET as getResults } from "./strategies/results/route"
@@ -203,6 +204,10 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
       postDeleteStrategy(
         post("/api/strategies/delete", { strategies: ["rule-1"] }, SAME_SITE)
       ),
+  ],
+  [
+    "POST /api/gap-scan",
+    () => postGapScan(post("/api/gap-scan", { isOn: true }, SAME_SITE)),
   ],
   [
     "POST /api/strategies/restore",

@@ -63,7 +63,8 @@ function rangeOf(word: string, at: number): Range {
 const agrees = (said: number, field: number | null, isOrMore: boolean) =>
   field !== null &&
   Math.abs(said - field) <=
-    (isOrMore ? 1 : 0.01) + 1e-9 * Math.max(1, Math.abs(said))
+    (isOrMore ? 1 : Math.min(0.01, Math.abs(said) / 1000)) +
+      1e-9 * Math.max(1, Math.abs(said))
 
 /** Null when the sentence has no strike, more than one, or another than Kalshi's fields. */
 export function readStrike(

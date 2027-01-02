@@ -80,16 +80,17 @@ export const FAMILIES: readonly Family[] = [
     doubtAcross: null,
   },
   {
-    // The same average, with terms of its own that leave out what happens without data.
+    // The same average in words and terms of its own.
     id: "doge-average",
     version: 1,
     series: ["KXDOGED", "KXDOGE"],
     terms: ["DOGE"],
-    says: CRYPTO_AVERAGE,
-    noData: "a_price",
+    says: /^If there is a 60 second average of CF Benchmarks' Dogecoin .+ before .+ is \{strike\} at .+, then/,
+    // "… then the market resolves based upon the nearest Underlying available prior to <time>".
+    noData: "another_number",
     step: "as_listed",
-    doubtInside: UNSAID,
-    doubtAcross: UNSAID,
+    doubtInside: null,
+    doubtAcross: null,
   },
   {
     id: "pump-price",
@@ -213,7 +214,7 @@ export const FAMILIES: readonly Family[] = [
     version: 1,
     series: ["KXEURUSD", "KXGBPUSD", "KXUSDJPY"],
     terms: ["EURUSD", "GBPUSD", "USDJPY"],
-    says: /^If .*(?:EUR|GBP|USD|JPY).*\{strike\}.*, then/,
+    says: /^If the open price of the .+ for .+ is \{strike\} at .+, then/,
     noData: "all_no",
     step: null,
     doubtInside: null,

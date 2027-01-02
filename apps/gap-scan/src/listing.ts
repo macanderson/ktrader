@@ -20,6 +20,7 @@ import {
 import { isShortMarket, saysOf } from "@ktrader/live/jobs/seal-series"
 
 import type { ListedEvent, ListedMarket } from "./rules/lines"
+import type { StrikeFields } from "./rules/strike"
 
 const PAGE = 200
 
@@ -149,11 +150,7 @@ export function marketFrom(
       ticker: readText(row, "ticker"),
       primary: readText(row, "rules_primary"),
       secondary: optional(readText, row, "rules_secondary") ?? "",
-      strike: {
-        type: optional(readText, row, "strike_type"),
-        floor: optional(readNumber, row, "floor_strike"),
-        cap: optional(readNumber, row, "cap_strike"),
-      },
+      strike: strikeFrom(row),
       openTs: readTime(row, "open_time"),
       closeTs,
       payTs: optional(readTime, row, "expected_expiration_time") ?? closeTs,
@@ -164,3 +161,30 @@ export function marketFrom(
     throw error
   }
 }
+
+/** Dogecoin has strikes finer than Kalshi's own fields, so it has them as texts in `custom_strike`. */
+function strikeFrom(row: Row): StrikeFields {
+  const own = row.custom_strike
+  if (row.strike_type === "custom" && own !== null && typeof own === "object") {
+    const fields = asRow(own, "custom_strike")
+    if (typeof fields.strike_type === "string")
+      return {
+        type: fields.strike_type,
+        floor: numberIn(fields.floor_strike),
+        cap: numberIn(fields.cap_strike),
+      }
+  }
+  return {
+    type: optional(readText, row, "strike_type"),
+    floor: optional(readNumber, row, "floor_strike"),
+    cap: optional(readNumber, row, "cap_strike"),
+  }
+}
+
+/** Null for the empty text that stands for "no such end". */
+const numberIn = (text: unknown): number | null =>
+  typeof text === "string" &&
+  text.trim() !== "" &&
+  Number.isFinite(Number(text))
+    ? Number(text)
+    : null

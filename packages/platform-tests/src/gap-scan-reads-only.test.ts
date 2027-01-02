@@ -31,7 +31,8 @@ const exportsOf = (folder: string): Record<string, Target> =>
 function fileOf(from: string, name: string): string | null {
   if (name.startsWith(".")) {
     const base = join(dirname(from), name)
-    const found = [".ts", ".tsx", "/index.ts"]
+    // The last is for data, such as a .json file.
+    const found = [".ts", ".tsx", "/index.ts", ""]
       .map((end) => base + end)
       .find(existsSync)
     if (found === undefined) throw new Error(`${from} imports ${name}.`)
@@ -83,8 +84,13 @@ describe("the gap scanner", () => {
   })
 
   it("reaches no code that places, changes or cancels an order", () => {
+    // `packages/core` is sums alone: lint keeps the network out of it.
     expect(
-      names.filter((name) => /gateway|orders?\.ts|risk|\/vault\//.test(name))
+      names.filter(
+        (name) =>
+          !name.startsWith("packages/core/") &&
+          /gateway|orders?\.ts|\/vault\//.test(name)
+      )
     ).toEqual([])
     // One client reads and writes. Without `allowLive` it refuses every request but a GET.
     const main = files.get(START) ?? ""

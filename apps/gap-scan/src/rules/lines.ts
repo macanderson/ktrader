@@ -135,6 +135,13 @@ class Drafts {
   }
 }
 
+/**
+ * What makes two contracts one number. A sentence without a year does not say when: each quarter's
+ * GDP has the same one. Such a number is that of its event alone.
+ */
+const numberOf = (sentence: string, event: ListedEvent): string =>
+  /\b20\d\d\b/.test(sentence) ? sentence : `${sentence} (${event.ticker})`
+
 function declared(
   family: Family,
   event: ListedEvent,
@@ -143,7 +150,7 @@ function declared(
   if (!family.terms.includes(event.terms) || !family.says.test(sentence))
     return null
   return {
-    id: `${family.id}: ${sentence}`,
+    id: `${family.id}: ${numberOf(sentence, event)}`,
     family: family.id,
     version: family.version,
     noData: family.noData,
@@ -266,13 +273,13 @@ export function stepOf(
 const isLevel = (type: string | null): boolean =>
   type !== null && /^(?:greater|less|between)/.test(type)
 
-const marginRules = (sentence: string, { terms }: ListedEvent): LineRules => {
-  const isRead = (MARGIN.terms as readonly string[]).includes(terms)
+const marginRules = (sentence: string, event: ListedEvent): LineRules => {
+  const isRead = (MARGIN.terms as readonly string[]).includes(event.terms)
   const doubt = isRead
     ? sureness(MARGIN.doubt)
     : ({ certainty: "unconfirmed", why: UNREAD_RULES } as const)
   return {
-    id: `${MARGIN.id}: ${sentence}`,
+    id: `${MARGIN.id}: ${numberOf(sentence, event)}`,
     family: MARGIN.id,
     version: MARGIN.version,
     noData: "a_price",

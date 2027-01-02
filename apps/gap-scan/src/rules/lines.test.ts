@@ -68,6 +68,22 @@ describe("contracts on one declared number", () => {
     expect(lines).toHaveLength(2)
   })
 
+  it("are two lines when the sentence does not say which quarter it is about", () => {
+    const quarter = (name: string) =>
+      event(`KXGDP-${name}`, "GDP", [
+        ...[1, 2].map((at) =>
+          market(
+            `KXGDP-${name}-T${at}`,
+            `If real GDP increases by more than ${at}.0, then the market resolves to Yes.`,
+            { type: "greater", floor: at }
+          )
+        ),
+      ])
+    const { lines } = linesFrom([quarter("27JAN28"), quarter("27APR29")])
+    expect(lines.map(({ line }) => line.contracts.length)).toEqual([2, 2])
+    expect(lines[0]?.line.rules.family).toBe("jobs-and-growth")
+  })
+
   it("are only a guess when Kalshi changed the contract terms", () => {
     const line = only([{ ...etherLevels([2_999.99, 3_099.99]), terms: "ETH2" }])
     expect(line.rules.inside.certainty).toBe("unconfirmed")
