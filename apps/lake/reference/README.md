@@ -47,6 +47,8 @@ stream that got lines. One line is `<receive time in ns>\t<JSON>`, as on the tap
 - A line of Kalshi's is `{"type":<kind>,"from":<path>,"sent_ms":<ms>,"msg":<object>}`.
   `msg` is one object of the answer, byte for byte. Only a line break between its tokens is
   taken out. `from` is the path that gave it, `sent_ms` the `Date` header of the answer.
+- A line of live data has `"event_tickers":[<event>, ...]` before `msg`: the events of its milestone, as the
+  milestone last had them. Kalshi names none in live data, and the lake has to know whose row it is ("Kept shut").
 - Lines with `"type":"tape"` are the recorder's own. `page` stands after the objects of each
   answer, with `list`, `path`, `query`, `rows` and `more`: it shows that a list was asked, also
   when nothing came. `failed` says why a list stopped, `refused` names what Kalshi turned
@@ -97,6 +99,7 @@ files as `LineAsString`. Empty lines are skipped, as the tape's files need it.
 - `via` is `from` of the line. `series` of `ref_markets` is the ticker up to its first `-`.
 - `body` is the object byte for byte. `extra` is a JSON object of the fields without a
   column, written anew by ClickHouse (`2.50` becomes `2.5`). `{}` when Kalshi sent nothing new.
+  In `ref_live` it has `event_tickers` of the line too, and nothing else when Kalshi sent nothing new.
 - `../sql/ref_notes.sql` makes rows of the lake's table `notes` out of every line that is left. The
   events that `ref_open_note` names (`../sql/ref_frames.sql`) are open, every other row goes to the
   sealed `notes`. So each non-empty line is one row of one of these tables. Never run
@@ -125,6 +128,10 @@ loader sends to `v1-sealed/`:
   row of a market that closed before that moment is shut too when Kalshi named it again later;
 - a row of any `ref_*` whose `body` names a sealed series in another place. A combo does, in
   `mve_selected_legs`, and `yes_settlement_value_dollars` of a leg is that market's result;
+- a row of `ref_milestones` with anything in `extra`, and a row of `ref_live` with anything there but the events
+  of its milestone: a field that nobody knows can name a market in a form that no search finds. Give the field a
+  column and the rows open. A row of `ref_live` without events is shut, so all that were recorded before the
+  recorder wrote them;
 - every row of `../sql/ref_notes.sql` that `ref_open_note` does not name, whatever it holds. What stood beside a list (`unlisted`)
   may be markets with their results, and no column says so. Only `loader` reads it.
 

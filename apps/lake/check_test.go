@@ -145,6 +145,72 @@ func TestCheckEndsWithOneWhenLinesAndRowsDiffer(t *testing.T) {
 	}
 }
 
+// What the sums of a day do not show: a part of a line that is there twice while another is missing, the same five
+// minutes from two nodes, and a file that an older program or another list has converted.
+func TestCheckSeesWhatTheSumsDoNotShow(t *testing.T) {
+	w := newWorld(t)
+	w.only = []string{"tape", "coins"}
+	w.first()
+	w.putTestdata("under_testdata")
+	w.load()
+	day := w.set.since
+	differ := func(when string, day time.Time, want string) {
+		t.Helper()
+		if said, err := w.checkDay(day); !errors.Is(err, differs) || !strings.Contains(said, want) {
+			t.Errorf("%s: the check was to say %q: %v\n%s", when, want, err, said)
+		}
+	}
+	same := func(when string, day time.Time) {
+		t.Helper()
+		if said, err := w.checkDay(day); err != nil {
+			t.Fatalf("%s: %v\n%s", when, err, said)
+		}
+	}
+	same("a day that is loaded whole", day)
+
+	version := w.ask("SELECT any(version) FROM lake.loaded_fast WHERE src_key LIKE '%stream=ticker%'")
+	change := func(version string) {
+		w.spoil("ALTER TABLE lake.loaded_fast UPDATE version = " + text(version) + " WHERE src_key LIKE '%stream=ticker%' SETTINGS mutations_sync = 2")
+	}
+	change("1.open")
+	differ("an older program converted a file", day, ` is of conversion "1", and today's is 4`)
+	change(version)
+	same("the version is right again", day)
+
+	// Both nodes have a file of the same five minutes, and somebody loaded the second one too.
+	both := w.put("b", "ticker", 0, madeUp(t, "ticker", 0, 0))
+	same("a file of the other node is not loaded", day)
+	w.spoil("INSERT INTO lake.loaded_fast SELECT " + text(both.key) + " AS src_key, " + text(both.etag) + ", lines, blank, rows, unknown_fields, ms, version FROM lake.loaded_fast WHERE src_key LIKE '%stream=ticker%' LIMIT 1")
+	differ("two nodes of the same five minutes", day, "the same five minutes are loaded from two nodes: ")
+	w.spoil("DELETE FROM lake.loaded_fast WHERE src_key = " + text(both.key))
+
+	// One level of a book in place of another: as many rows of as many lines as before.
+	where := strings.Split(w.ask("SELECT src_key, src_line FROM lake.under_book_fast GROUP BY src_key, src_line HAVING uniqExact(part, level, side) > 1 ORDER BY ALL LIMIT 1"), "\t")
+	coins := func(key string) string {
+		for _, s := range w.loader().sources {
+			if f, ok := s.parse(key); ok {
+				return lakeBucket + "/" + f.lakeKey(open.folder, "under_book")
+			}
+		}
+		return ""
+	}(where[0])
+	bookDay, err := time.Parse(time.DateOnly, where[0][strings.Index(where[0], "date=")+5:][:10])
+	if err != nil {
+		t.Fatal(err)
+	}
+	same("the day of the books", bookDay)
+	w.spoil("CREATE TABLE lake_load.spoilt ENGINE = MergeTree ORDER BY src_line AS SELECT * FROM lake.under_book_fast WHERE src_key = " + text(where[0]))
+	one := "SELECT (part, level, side) FROM lake_load.spoilt WHERE src_line = " + where[1] + " ORDER BY ALL LIMIT 1"
+	line := "src_line = " + where[1]
+	w.spoil("CREATE TABLE lake_load.again ENGINE = MergeTree ORDER BY src_line AS SELECT * FROM lake_load.spoilt WHERE " + line + " AND (part, level, side) = (" + one + ")")
+	w.spoil("DELETE FROM lake_load.spoilt WHERE " + line + " AND (part, level, side) = (" + strings.Replace(one, "LIMIT 1", "LIMIT 1 OFFSET 1", 1) + ")")
+	w.spoil("INSERT INTO lake_load.spoilt SELECT * FROM lake_load.again")
+	w.s3.remove(coins)
+	w.spoil("INSERT INTO FUNCTION s3(" + text(w.set.url(lakeBucket, strings.TrimPrefix(coins, lakeBucket+"/"))) + ", 'Parquet') SELECT * FROM lake_load.spoilt")
+	differ("a part twice and another missing", bookDay, "lake.under_book has 1 rows of "+where[0]+" twice in Parquet")
+	differ("a part twice and another missing", bookDay, "lake.under_book has other parts of the lines of "+where[0]+" in Parquet than in the fast table")
+}
+
 // The check sorts every row of the day by the list once more and counts what lies on the wrong
 // side: a lake that was loaded with another list, or by a loader with another rule.
 func TestCheckCountsRowsOnTheWrongSideOfTheList(t *testing.T) {
