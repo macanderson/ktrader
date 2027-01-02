@@ -133,6 +133,10 @@ const READERS: Readonly<
     uses: ["store.list"],
     seal: "open: the owner's own conversations. What an answer holds of a market came through a capability",
   },
+  "apps/web/server/artifacts/store.ts": {
+    uses: ["store.list"],
+    seal: "open: the versions of one report. What it holds of a market came through a capability, asked as an agent",
+  },
   "apps/web/server/capabilities/candidates-read.ts": {
     uses: ["readCandidatesStanding"],
     seal: "sealed",

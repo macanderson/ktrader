@@ -47,6 +47,7 @@ import {
   ANNA,
   BERT,
   DATASET,
+  fillLibrary,
   fillTenants,
   type Ids,
   idsOf,
@@ -611,6 +612,8 @@ describe("every route", () => {
     const forms = ["", "/paper", "/pdf", "/picture"]
     const list = (await load("artifacts")).GET
     if (!list) throw new Error("The library is gone.")
+    // The tests above let everybody delete their own.
+    for (const person of PEOPLE) await fillLibrary(watched.store, person)
     for (const person of PEOPLE) {
       await signIn(person)
       const shown = await textOf(await send(list, {}))
