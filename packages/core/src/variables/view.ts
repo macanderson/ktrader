@@ -98,7 +98,8 @@ export interface View {
   ): Record<"came" | "went", number | null>
   /**
    * The best level of the book that the newest sweep of this side took, and after how many seconds as many waited there
-   * again. Null without a sweep since `reach` seconds before `to`, or when that level is not known.
+   * again. Null without a sweep since `reach` seconds before `to`, when that level is not known, and while the book is
+   * crossed.
    */
   refill(
     taker: Side,

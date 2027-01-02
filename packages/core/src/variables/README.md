@@ -150,11 +150,12 @@ that they gave:
 `DEPTH_CENTS` in `book-variables.ts`, how far behind the best price depth is counted, is a choice and was not measured either.
 So are all numbers of `BOOK_CHOICES` in `settings.ts`: which deeper levels have a column, how near to the best price a level
 counts for the shape of the book, how many contracts are bought at once, and from which multiple of the usual size on a change
-of the book is large.
+of the book is large. Each is in the name of every column that reads it, which `book-choices.test.ts` proves.
 
 `*_refill_seconds` and `is_*_refilled` take a trade and its change of the book to carry the same millisecond of Kalshi's
 clock, and nobody has compared the two. Where the change is dated earlier, they see the book behind the emptied price. An order that empties
-a price counts for them from three prices on, which is what `SWEEP_LEVELS` of `../flow/parents.ts` calls a sweep.
+a price counts for them from three prices on, which is what `SWEEP_LEVELS` of `../flow/parents.ts` calls a sweep. When the book
+was crossed or locked in the millisecond before, nobody knows which price the order took first, so they are null.
 
 ## Traps
 

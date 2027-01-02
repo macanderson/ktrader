@@ -66,14 +66,15 @@ export const INDEX_SPANS_SECONDS = [
 
 /**
  * Numbers of the variables of the book that nobody measured and no source names: choices. Each one is a part of the name of
- * its column, so another number is another column and changes none that is there. Put new ones behind the others.
+ * every column that reads it, so another number is another column and changes none that is there
+ * (`book-choices.test.ts`). Put new ones behind the others.
  */
 export const BOOK_CHOICES = {
   /** Which levels behind the best price have a column of their own. The best is 1. */
   deeperLevels: [2, 3, 4, 5],
-  /** How far behind the best price a level still counts for the slope, the widest gap and the largest level, in cents. */
+  /** How far behind the best price the slope, the widest gap, the largest level and large changes are looked for, in cents. */
   nearCents: 10,
-  /** How many contracts are bought or sold at once: an order of the account as it is, and of one ten and a hundred times as big. */
+  /** How many contracts are bought or sold at once: a small order, and one ten and a hundred times as big. */
   orderContracts: [10, 100, 1_000],
   /** From how many times the usual size at the best price on a change of the book is large. */
   largeTimes: 5,

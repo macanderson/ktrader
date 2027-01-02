@@ -4,8 +4,8 @@
  * sizes that appear or vanish.
  *
  * They are worked out from the changes that the runner keeps anyway (`BookHistory`), and only when somebody asks. All of
- * them are null while the book is not known, and where they look back across a gap. Those of the best prices are null
- * while the book is crossed, too.
+ * them are null while the book is not known, and where they look back across a gap. Those of the best prices, the refills
+ * among them, are null while the book is crossed, too. The changes at any price and the large sizes are not.
  */
 import { CONTRACT, qtyFromContracts } from "../units"
 import { columnOf } from "./registry"
@@ -132,7 +132,7 @@ export function bookChangesOf({
         readsFrom: { book: reach, trades: reach },
       } as const
       const level = `the ${side} that was the best before the newest ${eats} order at three prices or more`
-      const without = `${reached}, and is null without such an order`
+      const without = `${reached}, and is null without such an order and when the book was crossed just before it`
       return [
         {
           ...refill,
@@ -163,7 +163,7 @@ export function bookChangesOf({
         ] as const
       ).map(([way, what]): Variable => ({
         ...ofBook,
-        name: `seconds_since_large_${side}_${way}_${largeTimes}x`,
+        name: `seconds_since_large_${side}_${way}_${nearCents}c_${largeTimes}x`,
         readsFrom: { book: { ago: age + barReachSeconds } },
         rawUnit: "seconds",
         meaning: `Time since a large size ${what} one ${side} at most ${nearCents} cents behind the best: in one change ${largeTimes} times the contracts that wait at the best ${side} on average at this hour. One large order and many small ones in one change look alike. ${reached}, and is null without one and without past days.`,

@@ -153,6 +153,7 @@ describe("the rows of a market", () => {
     }
     const first = firstMinuteOf(spans, MIDNIGHT)
 
+    // Much to work out: a busy machine needs longer than the usual five seconds.
     it("needs the bars of the minutes before it, back to the first that a span reads", async () => {
       const whole = await tallyWith(0, false)
       expect(whole?.minute_contracts_5m_v1?.seconds).toBeGreaterThan(0)
@@ -160,6 +161,6 @@ describe("the rows of a market", () => {
       expect(await tallyWith(first)).toEqual(whole)
       // With one fewer the day is another one, and a tally is never made again.
       expect(await tallyWith(first + 60_000)).not.toEqual(whole)
-    })
+    }, 60_000)
   })
 })

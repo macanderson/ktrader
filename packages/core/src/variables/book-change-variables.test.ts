@@ -21,10 +21,12 @@ import { change, complete, ms, trade, valuesOf, whole } from "./testing.by-hand"
 const DAY_SECONDS = 86_400
 const own = bookChangesOf(ALL_SETTINGS)
 const columns = own.map(columnOf)
-/** A large size is measured by the usual one at the best price, so the two columns of that one are there, too. */
+/** A large size is measured by the usual one at the best price, so the two columns of that one are there, too, and the flag of a crossed book. */
 const registry = registryOf(ALL_SETTINGS, [
   ...createRegistry(ALL_SETTINGS).variables.filter((one) =>
-    ["bid_volume_v1", "ask_volume_v1"].includes(columnOf(one))
+    ["bid_volume_v1", "ask_volume_v1", "is_book_crossed_v1"].includes(
+      columnOf(one)
+    )
   ),
   ...own,
 ])
@@ -209,14 +211,58 @@ describe("how long an emptied price takes to fill up again", () => {
     }
     expect(valuesAt([...swept, gap, whole(12)], 13).is_ask_refilled).toBeNull()
   })
+
+  it("is unknown while the book is crossed, and known again after that", () => {
+    const crossed = [...some, change(19, "bid", 4_800, 100)]
+    const unknown = { ask_refill_seconds: null, is_ask_refilled: null }
+    expect(valuesAt(crossed, 19).is_ask_refilled).toBe(1)
+    expect(valuesAt(crossed, 20)).toMatchObject({
+      ...{ is_book_crossed: 1, ...unknown },
+    })
+    const after = [...crossed, change(20, "bid", 4_800, -100)]
+    expect(valuesAt(after, 21)).toMatchObject({
+      ...{ is_book_crossed: 0, ask_refill_seconds: 6.25, is_ask_refilled: 1 },
+    })
+  })
+
+  it("is unknown when the book was locked just before the order, which took another price", () => {
+    /** The bid comes to the best ask, which is gone already: its change arrives with the order. */
+    const behind = (bidAt: number): MarketEvent[] => [
+      ...[complete, whole(0)],
+      ...[change(1, "ask", 4_900, 500), change(1, "ask", 5_000, 500)],
+      change(bidAt, "bid", 4_700, 100),
+      change(10, "ask", 4_700, -2_000),
+      ...[4_800, 4_900, 5_000].flatMap((price, i) => {
+        const qty = [700, 500, 500][i] ?? 0
+        return [trade(10, "yes", price, qty), change(10, "ask", price, -qty)]
+      }),
+      change(12, "ask", 4_800, 700),
+    ]
+    expect(valuesAt(behind(9.999), 14)).toMatchObject({
+      ...{
+        is_book_crossed: 0,
+        ask_refill_seconds: null,
+        is_ask_refilled: null,
+      },
+    })
+    // The stale price went in time, so the level that the order took is the one that is looked at.
+    const inTime = behind(9.998).map((event) =>
+      event.type === "change" && event.price === 4_700 && event.side === "ask"
+        ? change(9.999, "ask", 4_700, -2_000)
+        : event
+    )
+    expect(valuesAt(inTime, 14)).toMatchObject({
+      ...{ ask_refill_seconds: 2, is_ask_refilled: 1 },
+    })
+  })
 })
 
 describe("a large size", () => {
   const AGES = {
-    bid_came: "seconds_since_large_bid_came_5x",
-    bid_went: "seconds_since_large_bid_went_5x",
-    ask_came: "seconds_since_large_ask_came_5x",
-    ask_went: "seconds_since_large_ask_went_5x",
+    bid_came: "seconds_since_large_bid_came_10c_5x",
+    bid_went: "seconds_since_large_bid_went_10c_5x",
+    ask_came: "seconds_since_large_ask_came_10c_5x",
+    ask_went: "seconds_since_large_ask_went_10c_5x",
   } as const
   const agesAt = (some: readonly MarketEvent[], at: number) => {
     const row = valuesAt(some, at)

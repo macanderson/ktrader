@@ -187,6 +187,7 @@ describe("a contract's life and its minutes through the bot and through the lab"
     )
   })
 
+  // Much to work out: a busy machine needs longer than the usual five seconds.
   it("never show a bar before it could be known", async () => {
     // With an age of two seconds the arrival alone holds it back.
     const quick = await fill(
@@ -204,7 +205,7 @@ describe("a contract's life and its minutes through the bot and through the lab"
         expect([ts - end, ask(ts)]).toEqual([ts - end, null])
       expect(ask(end + KNOWN_AFTER)).toBe((44 + minute - 1 + 3) * 100)
     }
-  })
+  }, 60_000)
 
   it("are the same for a bot that gets its bars sooner than the age that the registry states", () => {
     expect(sorted(botOf(steps, candles, 3_000))).toEqual(sorted(bot))

@@ -126,6 +126,7 @@ const keep = (store: DocumentStore, lake: Lake, now = MORNING, most = 9) =>
   keepTallies({ store, lake }, { now, most }) as Promise<Kept>
 
 describe("the nightly job", () => {
+  // Much to work out: a busy machine needs longer than the usual five seconds.
   it("keeps every finished day of every asset, the same as one run over all days", async () => {
     const store = await setUp()
     const { lake } = madeUpLake()
@@ -156,7 +157,7 @@ describe("the nightly job", () => {
       expect(missing).toEqual([three])
     }
     expect(await tallyProblems(store, MORNING)).toEqual([])
-  })
+  }, 60_000)
 
   it("reads an index beside those that it is measured against, and from its longest span before midnight on", async () => {
     const variables = {

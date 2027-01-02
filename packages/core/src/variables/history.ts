@@ -264,15 +264,17 @@ export class BookHistory {
 
   /**
    * What became of the best level of a side that an order took at the moment `ts`: when as many contracts waited there
-   * again as before it, up to and including `to`. Null when the level is not known or did not get smaller.
+   * again as before it, up to and including `to`. Null when the level is not known or did not get smaller, and while the
+   * book is crossed. It is not known when the book was crossed just before the order: one of its best prices was gone
+   * already, and the order took another.
    */
   refill(
     side: BookSide,
     ts: number,
     to: number
   ): { fullAt: number | null } | null {
-    const before = this.find(ts - 1)?.[side]
-    if (!before) return null
+    const before = this.top(ts - 1)?.[side]
+    if (!before || !this.top(to)) return null
     let [qty, isLess] = [before.qty, false]
     const end = this.changesUntil(to)
     for (let i = this.changesUntil(ts - 1); i < end; i++) {
