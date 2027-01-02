@@ -134,8 +134,8 @@ token can be more or less than one share (`multiplier` in `kraken-instrument`).
 | `kraken-tokens-00`, `-01` and so on | All of Kraken's tokens, split by a hash of the pair | The same two channels for each pair of the connection                                                                                                              |
 | `kraken-instrument`                 | One                                                 | `instrument`: every asset and pair of Kraken with its steps of price and size, its status and its `multiplier`                                                     |
 | `bitstamp-BTC`, `bitstamp-EUR`      | One for each pair of `TAPE_BITSTAMP_PAIRS`          | `live_orders`, every single order when it is placed, changed or taken away. `diff_order_book`, every change of a price. `live_trades`, with the ids of both orders |
-| `coinbase-BTC` | One for each product of `TAPE_COINBASE_PAIRS` | `level2_batch`, the whole book and its changes 20 times a second. `matches`, every trade |
-| `coinbase-BIP-20DEC30-CDE` | One for each of `TAPE_COINBASE_FUTURES` | `level2` and `market_trades` of a future |
+| `coinbase-BTC`                      | One for each product of `TAPE_COINBASE_PAIRS`       | `level2_batch`, the whole book and its changes 20 times a second. `matches`, every trade                                                                           |
+| `coinbase-BIP-20DEC30-CDE`          | One for each of `TAPE_COINBASE_FUTURES`             | `level2` and `market_trades` of a future                                                                                                                           |
 
 - **The frame names the pair, not the stream.** `symbol` in Kraken's frames, the end of `channel` in Bitstamp's.
   A stream's name is the pair against the dollar without `USD` (`kraken-BTC`, `bitstamp-EUR`), as the first streams
@@ -179,10 +179,10 @@ every pair: `missing` names each one with its reason. Each has an alarm (`coins.
 | `TAPE_BUCKET`, `AWS_REGION`, `TAPE_DIR` | required | As above                                                                                               |
 | `TAPE_KRAKEN_PAIRS`                     | none     | Pairs as Kraken's socket spells them, separated by commas: `BTC/USD,USD/JPY`                           |
 | `TAPE_BITSTAMP_PAIRS`                   | none     | Pairs as Bitstamp spells them: `btcusd,eurusd`                                                         |
-| `TAPE_COINBASE_PAIRS`                   | none     | Products of Coinbase's Exchange: `BTC-USD,ETH-USD` |
-| `TAPE_COINBASE_FUTURES`                 | none     | Its futures: `BIP-20DEC30-CDE` |
-| `TAPE_NODE`                             | none     | This machine's name in the path, when two record the same |
-| `TAPE_HEALTH_PORT`                      | 8788     | Another one than that of a second recorder on the machine |
+| `TAPE_COINBASE_PAIRS`                   | none     | Products of Coinbase's Exchange: `BTC-USD,ETH-USD`                                                     |
+| `TAPE_COINBASE_FUTURES`                 | none     | Its futures: `BIP-20DEC30-CDE`                                                                         |
+| `TAPE_NODE`                             | none     | This machine's name in the path, when two record the same                                              |
+| `TAPE_HEALTH_PORT`                      | 8788     | Another one than that of a second recorder on the machine                                              |
 | `TAPE_KRAKEN_TOKEN_CONNECTIONS`         | 0        | Connections that share all of Kraken's tokens. 0 leaves them out. A change moves pairs between streams |
 
 A pair that is misspelt or named twice ends the process with code 78. Never add an exchange that
