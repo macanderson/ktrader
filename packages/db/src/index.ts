@@ -264,6 +264,10 @@ export {
   withdrawStrategyVersion,
 } from "./strategies"
 export {
+  type CatalogTaken,
+  takeStrategyCatalog,
+} from "./strategy-catalog"
+export {
   type AccountScope,
   type Operator,
   type OperatorScope,
