@@ -1,3 +1,6 @@
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
+
 import { expect } from "@playwright/test"
 
 import { accessibilityProblems, test } from "./support"
@@ -36,4 +39,35 @@ test.describe("The check of a page", () => {
     await expect(accessibilityProblems(page)).rejects.toThrow("toHaveTitle")
     await lost
   })
+})
+
+test("a request that ends with its page is no fault, and one that the page drops is", async ({
+  page,
+  problems,
+}) => {
+  // Answers everything but `/open`, which stays open until the browser ends it.
+  const server = createServer(({ url }, answer) => {
+    answer.writeHead(200, { "content-type": "text/html" })
+    if (url === "/open") answer.write("more follows")
+    else answer.end(PAGE)
+  })
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  try {
+    await page.goto(origin)
+    await page.evaluate(async () => void (await fetch("/open")))
+    await page.reload()
+    await page.evaluate(async () => {
+      const control = new AbortController()
+      await fetch("/open", { signal: control.signal })
+      control.abort()
+    })
+    await expect
+      .poll(() => problems)
+      .toEqual([`request failed: ${origin}/open net::ERR_ABORTED`])
+    problems.length = 0
+  } finally {
+    server.closeAllConnections()
+    server.close()
+  }
 })
