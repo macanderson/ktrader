@@ -124,6 +124,42 @@ describe("the minutes", () => {
     expect(minutes.at(-1)?.ts).toBe(utc(3, 22))
   })
 
+  it("never have the value of a second that was not over when its chart was drawn", async () => {
+    const turn = utc(3, 22, 1)
+    now = turn - 400
+    // Kalshi draws the running second with what it has so far.
+    const drawn = (ts: number) =>
+      ts === turn - SECOND && now < turn ? 7 : undefined
+    const { source } = sourceOf({ drawn })
+    await source.readings(PAIR, turn - HOUR)
+    now = turn + 5 * SECOND
+    const heard = await source.readings(PAIR, turn - HOUR)
+    expect(heard.map(({ tick }) => tick.value)).not.toContain(7)
+    const minutes = await source.minutes(PAIR, turn - MINUTE, now)
+    expect(minutes).toEqual([{ ts: turn, value: priceAt(turn - SECOND) }])
+  })
+
+  it("come from a chart that is asked for again when it has grown since, and never again once it was whole", async () => {
+    // Nobody ever gets this one. Only the chart of the event that closed at 17:00 reaches it.
+    const hole = utc(3, 21, 5)
+    const { source, asked } = sourceOf({
+      drawn: (ts) => (ts === hole - SECOND ? null : undefined),
+    })
+    const from = utc(3, 21)
+    const first = await source.minutes(PAIR, from, now)
+    expect(first).toHaveLength(59)
+    expect(asked).toEqual([
+      "KXEURUSD15M-27FEB031715",
+      "KXEURUSD15M-27FEB031700",
+    ])
+    now += 5 * MINUTE
+    const second = await source.minutes(PAIR, from, now)
+    expect(second.map(({ ts }) => ts)).toEqual(
+      ends(from, utc(3, 22, 5)).filter((ts) => ts !== hole)
+    )
+    expect(asked.slice(2)).toEqual(["KXEURUSD15M-27FEB031715"])
+  })
+
   it("fail when Kalshi does, and when nobody saves that price", async () => {
     const { source } = sourceOf({ instead: () => new Error("It is down.") })
     await expect(source.minutes(PAIR, NOW - HOUR, NOW)).rejects.toThrow("down")

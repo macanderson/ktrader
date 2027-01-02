@@ -541,7 +541,11 @@ export async function runBot(
       new UnderlyingSeconds({
         ...{ rest: underlyingCharts, clock, log },
         // No hub has these prices. Without them the desk opens nothing there, whatever the odds.
-        onIndex: (event) => desk.hear(event),
+        // `orderTimes` is left out: no order says which of them it went by, and it would go through a whole hour of them for each one.
+        onIndex: (event) => {
+          desk.hear(event)
+          packageOdds?.hear(event)
+        },
       })
     const desk = createDesk({
       openHub: (of) =>

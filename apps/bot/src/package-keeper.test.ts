@@ -110,7 +110,7 @@ const settle = async () => {
 }
 
 /** The thread that keeps memories, as it is after a start. */
-function keeper(type: ContractType) {
+function keeper(type: ContractType, isDown = () => false) {
   const sent: BringsMemory[] = []
   const lines: string[] = []
   const asked: number[] = []
@@ -127,6 +127,7 @@ function keeper(type: ContractType) {
       contracts: () => Promise.resolve([]),
       readings: (_id, from) => {
         asked.push(from)
+        if (isDown()) return Promise.reject(new Error("Kalshi is down"))
         return Promise.resolve(readingsAfter(from, clock.now()))
       },
     },
@@ -262,6 +263,34 @@ describe("when making it fails", () => {
     })
   })
 
+  it("it is tried again after a minute and not before", async () => {
+    let times = 0
+    const make = () => {
+      times++
+      return Promise.reject(new Error("Kalshi is down"))
+    }
+    const one = keeper(typeWith({ memory: { make } }))
+    await one.wants()
+    expect(times).toBe(1)
+    await one.wait(TRY_AGAIN_MS - 1)
+    expect(times).toBe(1)
+    await one.wait(1)
+    expect(times).toBe(2)
+  })
+
+  it("one whose readings fail is brought with them a minute later", async () => {
+    let isDown = true
+    const one = keeper(typeWith(), () => isDown)
+    clock.runUntil(START + 2 * MINUTE)
+    await one.wants()
+    isDown = false
+    await one.wait(TRY_AGAIN_MS - 1)
+    expect(one.asked).toHaveLength(1)
+    await one.wait(1)
+    expect(one.sent).toMatchObject([{ memory: { ts: START } }])
+    expect(one.sent[0]?.readings).toHaveLength(180)
+  })
+
   it("nothing is saved that could not be read again", async () => {
     const made: MadeMemory = {
       ...{ memory: 1, kept: null, sinceTs: NaN, nextTs: 0, problem: null },
@@ -304,6 +333,128 @@ describe("when making it fails", () => {
     expect(one.sent).toEqual([])
     expect(one.lines.join(" ")).toContain(problem)
   })
+})
+
+describe("when saving it fails", () => {
+  const isSaved = { no: false }
+  const saving = () => {
+    isSaved.no = true
+    const write = store.write.bind(store)
+    store.write = (...given) =>
+      isSaved.no ? Promise.reject(new Error("No room")) : write(...given)
+  }
+  /** Counts how often it makes one. */
+  const counted = () => {
+    const made = { times: 0 }
+    const make: MemoryMaker["make"] = (...given) => {
+      made.times++
+      return hourly.make(...given)
+    }
+    return { made, type: typeWith({ memory: { make } }) }
+  }
+  const savedBy = async () => {
+    const again = keeper(typeWith({ memory: { make: notNow } }))
+    await again.wants()
+    again.stop()
+    return again.sent[0]?.memory
+  }
+
+  it("the new one is brought, the log says that it is not saved, and only the saving is tried again", async () => {
+    await keeper(typeWith()).wants()
+    clock.runUntil(START + 2 * HOUR)
+    saving()
+    const { made, type } = counted()
+    const one = keeper(type)
+    await one.wants()
+    const newer = { memory: { ts: START + 2 * HOUR } }
+    expect(one.sent).toMatchObject([newer])
+    expect(one.lines.join(" ")).toContain("It was not saved. No room.")
+    await one.wait(TRY_AGAIN_MS)
+    isSaved.no = false
+    await one.wait(TRY_AGAIN_MS)
+    expect(await savedBy()).toEqual(one.sent[0]?.memory)
+    // It was made once, and the model that has it is not told again.
+    expect(made.times).toBe(1)
+    expect(one.sent).toHaveLength(1)
+  })
+
+  it("the next one is made from it", async () => {
+    const without = keeper(typeWith())
+    await without.wants()
+    await without.wait(HOUR)
+    const expected = without.sent[1]?.memory
+    without.stop()
+    store = memoryStore()
+    clock = new StepClock(START)
+    saving()
+    const before: unknown[] = []
+    const make: MemoryMaker["make"] = (last, ...given) => {
+      before.push(last?.memory ?? null)
+      return hourly.make(last, ...given)
+    }
+    const one = keeper(typeWith({ memory: { make } }))
+    await one.wants()
+    await one.wait(HOUR)
+    expect(before).toEqual([null, one.sent[0]?.memory])
+    expect(one.sent[1]?.memory).toEqual(expected)
+  })
+
+  it("one that another process saved later is taken in its place", async () => {
+    saving()
+    const { made, type } = counted()
+    const one = keeper(type)
+    await one.wants()
+    isSaved.no = false
+    clock.runUntil(START + SECOND)
+    await store.write(
+      memoryDocument(type),
+      gzipSync(
+        JSON.stringify({
+          ...{ contractTypeId: type.id, modelVersion: type.modelVersion },
+          savedTs: clock.now(),
+          made: {
+            ...{ memory: { sum: 1, ts: START }, kept: null, problem: null },
+            ...{ sinceTs: START, nextTs: START + HOUR },
+          },
+        })
+      )
+    )
+    await one.wait(TRY_AGAIN_MS)
+    expect(one.sent.at(-1)?.memory).toEqual({ sum: 1, ts: START })
+    expect(await savedBy()).toEqual({ sum: 1, ts: START })
+    expect(made.times).toBe(1)
+  })
+
+  it("what a model handed back is saved a minute later", async () => {
+    const type = typeWith({ memory: undefined })
+    const one = keeper(type)
+    saving()
+    await one.say({ kind: "state", ...one.about, memory: { sum: 7 } })
+    expect(one.lines.join(" ")).toContain("It was not saved. No room.")
+    isSaved.no = false
+    await one.wait(TRY_AGAIN_MS)
+    const again = keeper(type)
+    await again.wants()
+    expect(again.sent).toMatchObject([{ memory: { sum: 7 } }])
+    expect(one.sent).toEqual([])
+  })
+})
+
+it("is kept also when its package never wants to make another", async () => {
+  const once: MemoryMaker = {
+    async make(...given) {
+      return { ...(await hourly.make(...given)), nextTs: Infinity }
+    },
+  }
+  const one = keeper(typeWith({ memory: once }))
+  await one.wants()
+  expect(one.sent).toMatchObject([{ memory: { ts: START } }])
+  expect(one.lines.join(" ")).not.toContain("MadeMemory")
+  // JSON has no Infinity, so it is a week.
+  for (let hour = 1; hour < 7 * 24; hour++) await one.wait(HOUR)
+  expect(one.sent).toHaveLength(1)
+  await one.wait(HOUR)
+  expect(one.sent).toHaveLength(2)
 })
 
 it("saves what a model hands back, and brings that after a restart", async () => {

@@ -15,6 +15,7 @@ import type { PackageAsk } from "./package-odds"
 import { market, OPEN } from "./testing/bench"
 
 const NOW = OPEN + 300_000
+const HOUR = 3_600_000
 /** A real name, because a contract type knows its contracts by theirs. */
 const TICKER = "KXBTC15M-26DEC311215-15"
 const spec = market({ ticker: TICKER, seriesTicker: "KXBTC15M" })
@@ -31,10 +32,14 @@ const askAt = (now: number, changes: Partial<PackageAsk> = {}): PackageAsk => ({
 })
 
 /** The sample with a model that a test changes. */
-const withModel = (change: (model: SignalModel) => SignalModel): Registry => {
+const withModel = (
+  change: (model: SignalModel) => SignalModel,
+  underlyings?: string[]
+): Registry => {
   const types = contracts.contractTypes.map((type): ContractType => ({
     ...type,
     createModel: (...given) => change(type.createModel(...given)),
+    underlyings,
   }))
   return createRegistry([
     { ...contracts, contractTypes: types, strategies: [] },
@@ -146,7 +151,7 @@ describe("the models of the packages", () => {
   })
 
   /** A model that writes down what it is told. */
-  const listening = (fails = () => false) => {
+  const listening = (fails = () => false, underlyings?: string[]) => {
     const told: string[][] = []
     const saved: unknown[] = []
     const wanted: MemoryNews[] = []
@@ -168,7 +173,7 @@ describe("the models of the packages", () => {
             return model.read(now)
           },
         }
-      }),
+      }, underlyings),
       (news) => wanted.push(news)
     )
     return { ...models, told, saved, wanted }
@@ -222,6 +227,32 @@ describe("the models of the packages", () => {
     // A newer one goes to the model that runs.
     one.remember({ ...memory, memory: "new", readings: [] })
     expect(one.told[1]?.at(-1)).toBe("memory new")
+  })
+
+  it("ask for their memory once more after a gap, and hear what was said in it", () => {
+    const one = listening(undefined, ["BTC"])
+    const wants = { kind: "wants", ...about }
+    const memory = { kind: "memory", ...about, memory: "old" } as const
+    one.answer(askAt(NOW, { index: [readingAt(0)] }))
+    one.remember({ ...memory, readings: [] })
+    // A minute without a reading loses none at the end of a minute.
+    one.answer(askAt(NOW + HOUR, { index: [60, 120].map(readingAt) }))
+    expect(one.wanted).toEqual([wants])
+    one.answer(askAt(NOW + 2 * HOUR, { index: [7_200, 7_201].map(readingAt) }))
+    one.answer(askAt(NOW + 3 * HOUR, { index: [] }))
+    expect(one.wanted).toEqual([wants, wants])
+    one.remember({ ...memory, readings: [0, 60, 120, 180].map(readingAt) })
+    one.answer(askAt(NOW + 3 * HOUR, { index: [] }))
+    expect(one.told).toEqual([
+      ["0", "memory old", "60", "120", "7200", "7201"],
+      ["memory old", "0", "60", "120", "180", "7200", "7201"],
+    ])
+    // One of another underlying is nothing to them.
+    const other = listening(undefined, ["GOLD"])
+    other.answer(askAt(NOW, { index: [readingAt(0)] }))
+    other.remember({ ...memory, readings: [] })
+    other.answer(askAt(NOW + 2 * HOUR, { index: [readingAt(7_200)] }))
+    expect(other.wanted).toEqual([wants])
   })
 
   it("hand on what is to be saved, and begin anew with it", () => {

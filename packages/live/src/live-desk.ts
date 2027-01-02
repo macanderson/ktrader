@@ -81,7 +81,7 @@ export interface Desk {
   followed(): UpDownSeries[]
   /**
    * Takes a price that no hub brings, each newer than the one before. The engine of every series about `event.coin` goes by
-   * it, and `onIndex` hears it once, also when no such series is followed.
+   * it. `onIndex` does not hear it: whoever hands it over has it.
    */
   hear(event: LiveEventOf<"index">): void
   /** Calls the listener with every event from now on. Returns the way out. */
@@ -307,11 +307,10 @@ export function createDesk(options: DeskOptions): Desk {
     followed: () => Array.from(following.values(), ({ of }) => of),
     hear(event) {
       for (const one of following.values()) {
-        if (one.of.coin.id !== event.coin) continue
+        // Each of the two leaves out a reading of another coin.
         one.engine.push(event)
         note(one, event)
       }
-      options.onIndex?.(event)
     },
     on(listener) {
       listeners.add(listener)

@@ -159,6 +159,19 @@ describe("the requests", () => {
     expect(asked).toHaveLength(4)
   })
 
+  it("asks once more for a second that stays away, and then waits for its next turn", async () => {
+    const { asked } = await start(
+      NOW,
+      { againMs: 1_500 },
+      { lacks: () => HOUR }
+    )
+    await vi.advanceTimersByTimeAsync(10 * SECOND)
+    asked.length = 0
+    // Up to right before the turn at 17:01.
+    await vi.advanceTimersByTimeAsync(75 * SECOND)
+    expect(asked).toHaveLength(2)
+  })
+
   it("end with stop", async () => {
     const { rates, asked } = await start(NOW)
     rates.stop()

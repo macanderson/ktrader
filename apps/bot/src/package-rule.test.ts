@@ -11,8 +11,9 @@ import { CONTRACT } from "@ktrader/core"
 import { openOrders } from "@ktrader/core/risk/order-machine"
 import { readBotStatus } from "@ktrader/db"
 import { fakeCharts } from "@ktrader/live/testing/underlying-charts"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
+import { OrderTimes } from "./order-times"
 import { packageModels } from "./package-models"
 import type { PackageNews, PackageWire, SeenOdds } from "./package-odds"
 import { bench, market, OWNER, ruleWith } from "./testing/bench"
@@ -375,6 +376,7 @@ describe("the bot's whole process", () => {
   })
 
   it("hands a package every second of an underlying that is no coin, once and in order", async () => {
+    const noted = vi.spyOn(OrderTimes.prototype, "hear")
     const { bot, opened, heard } = processOf("works")
     await bot.arm({ plan: onEuro })
     await bot.run(3 * 60_000)
@@ -383,6 +385,13 @@ describe("the bot's whole process", () => {
     expect(heard).toEqual(heard.map((_, i) => first! + i * 1_000))
     // What the chart has of the time before at the start, and then once a minute, whoever asks how often.
     expect(opened.charts).toBeLessThanOrEqual(5)
+    // No order says which of them it went by, and a whole hour of them would hold up the thread that trades.
+    const names = noted.mock.calls.map(([event]) =>
+      event.type === "index" ? event.coin : undefined
+    )
+    noted.mockRestore()
+    expect(names.length).toBeGreaterThan(0)
+    expect(names).not.toContain("EURUSD")
   })
 
   it.each([

@@ -117,7 +117,8 @@ describe("a series whose odds only a package can give", () => {
     const tick = { ts: TUESDAY, value: 150.1, source: "official" } as const
     const price = { type: "index", coin: "USDJPY", tick } as const
     desk.hear(price)
-    expect(heard).toEqual([price])
+    // Whoever hands it over has it.
+    expect(heard).toEqual([])
     for (const [ms, isOpen] of [
       [0, true],
       [59_000, true],

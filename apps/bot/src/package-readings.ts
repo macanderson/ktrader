@@ -21,6 +21,9 @@ export const MINUTES_KEPT_MS = 72 * HOUR
 /** The second or minute that ends at a reading or next after it. A value dated on the whole minute is the last one of that minute. */
 const placeOf = (ts: number, size: number): number => Math.ceil(ts / size)
 
+/** With more than this between two readings the last one of a whole minute can be missing. */
+const GAP_MS = MINUTE
+
 interface Known {
   /** The last reading of each second, by its second. */
   seconds: Map<number, IndexEvent>
@@ -56,6 +59,12 @@ export class PackageReadings {
     own.newestTs = Math.max(own.newestTs, tick.ts)
     if (isNewMinute) thin(own)
     return true
+  }
+
+  /** Whether readings are missing between the newest one of its underlying and this one. Not before the first: what came before that is no gap. */
+  isAfterGap(event: IndexEvent): boolean {
+    const newestTs = this.known.get(underlyingOf(event))?.newestTs
+    return newestTs !== undefined && event.tick.ts - newestTs > GAP_MS
   }
 
   /** All of them, oldest first. */

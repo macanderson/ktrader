@@ -93,6 +93,8 @@ interface Kept {
   isWanted: boolean
   /** `savedTs` of the memory that was sent last. */
   sentTs: number | null
+  /** The newest memory while the store has not taken it. The models get it all the same, and the next one is made from it. */
+  unsaved: SavedMemory | null
   /** One step after the other: a memory is never made twice at once. */
   work: Promise<void>
   isQueued: boolean
@@ -126,43 +128,63 @@ export function keepMemories({
   const kept = new Map<string, Kept>()
   let isStopped = false
 
-  const save = async (
+  /** A memory as it will be read after a restart, so that the model is told the same now and then. */
+  const savedOf = (
     { id, modelVersion }: ContractType,
     made: MadeMemory
-  ): Promise<SavedMemory> => {
-    const text = JSON.stringify({
-      ...{ contractTypeId: id, modelVersion, savedTs: clock.now(), made },
-    })
-    // As it will be read after a restart, so that the model is told the same now and then.
-    const saved: unknown = JSON.parse(text)
+  ): SavedMemory => {
+    const saved: unknown = JSON.parse(
+      JSON.stringify({
+        ...{ contractTypeId: id, modelVersion, savedTs: clock.now(), made },
+      })
+    )
     if (!isSaved(saved))
       throw new Error(
         "The package made a memory that is not as `MadeMemory` says."
       )
-    await store.write(memoryDocument({ id, modelVersion }), gzipSync(text))
     return saved
   }
 
-  /** The newest memory, which another process may have made, and why there is no newer one. */
-  const newest = async (
-    type: ContractType
-  ): Promise<{ saved: SavedMemory | null; failed: string | null }> => {
-    const saved = await readMemory(store, type)
-    const now = clock.now()
-    if (!type.memory || (saved && saved.made.nextTs > now))
-      return { saved, failed: null }
+  /** Writes the memory that is not saved yet. Gives why that failed, as a sentence, and then it is tried again with the next look. */
+  const save = async (one: Kept): Promise<string | null> => {
+    if (!one.unsaved) return null
     try {
-      const made = await type.memory.make(saved?.made ?? null, source, now)
-      const whole = {
-        ...made,
-        ...{ memory: made.memory ?? null, kept: made.kept ?? null },
-        nextTs: Math.min(made.nextTs, now + LATEST_MS),
-      }
-      return { saved: await save(type, whole), failed: null }
+      const body = gzipSync(JSON.stringify(one.unsaved))
+      await store.write(memoryDocument(one.type), body)
+      one.unsaved = null
+      return null
     } catch (error) {
-      // The last one is better than none: its model knows how old it is.
-      return { saved, failed: sentence(reasonOf(error)) }
+      return `It was not saved. ${sentence(reasonOf(error))}`
     }
+  }
+
+  /** The newest memory, which another process may have made, and what went wrong on the way to it. */
+  const newest = async (
+    one: Kept
+  ): Promise<{ saved: SavedMemory | null; failed: string | null }> => {
+    const { type } = one
+    const stored = await readMemory(store, type)
+    if (stored && one.unsaved && stored.savedTs > one.unsaved.savedTs)
+      one.unsaved = null
+    let saved = one.unsaved ?? stored
+    const now = clock.now()
+    const problems: string[] = []
+    if (type.memory && (!saved || saved.made.nextTs <= now))
+      try {
+        const made = await type.memory.make(saved?.made ?? null, source, now)
+        saved = savedOf(type, {
+          ...made,
+          ...{ memory: made.memory ?? null, kept: made.kept ?? null },
+          nextTs: Math.min(made.nextTs, now + LATEST_MS),
+        })
+        one.unsaved = saved
+      } catch (error) {
+        // The last one is better than none: its model knows how old it is.
+        problems.push(sentence(reasonOf(error)))
+      }
+    const unsaved = await save(one)
+    if (unsaved !== null) problems.push(unsaved)
+    return { saved, failed: problems.length > 0 ? problems.join(" ") : null }
   }
 
   /** What a model missed while it did not run, of all its underlyings in order. */
@@ -180,7 +202,7 @@ export function keepMemories({
     const { type } = one
     let nextTs = Infinity
     try {
-      const { saved, failed } = await newest(type)
+      const { saved, failed } = await newest(one)
       if (failed !== null) nextTs = clock.now() + TRY_AGAIN_MS
       else if (saved && type.memory) nextTs = saved.made.nextTs
       const isNew = saved !== null && saved.savedTs !== one.sentTs
@@ -203,10 +225,14 @@ export function keepMemories({
       nextTs = clock.now() + TRY_AGAIN_MS
       one.tell(sentence(reasonOf(error)), clock.now())
     }
-    if (isStopped) return
-    const wait = Math.max(SECOND, nextTs - clock.now())
+    lookIn(one, nextTs - clock.now())
+  }
+
+  const lookIn = (one: Kept, ms: number): void => {
     one.cancel()
-    one.cancel = clock.after(Math.min(wait, LOOK_AGAIN_MS), () => queue(one))
+    if (isStopped) return
+    const wait = Math.min(Math.max(SECOND, ms), LOOK_AGAIN_MS)
+    one.cancel = clock.after(wait, () => queue(one))
   }
 
   const queue = (one: Kept): void => {
@@ -224,9 +250,9 @@ export function keepMemories({
   ): Promise<void> =>
     (one.work = one.work.then(async () => {
       try {
-        const before = await readMemory(store, one.type)
+        const before = one.unsaved ?? (await readMemory(store, one.type))
         const now = clock.now()
-        const saved = await save(one.type, {
+        one.unsaved = savedOf(one.type, {
           memory,
           kept: before?.made.kept ?? null,
           sinceTs: now - STATE_AGE_MS,
@@ -234,7 +260,11 @@ export function keepMemories({
           problem: null,
         })
         // The model that said so has it.
-        one.sentTs = saved.savedTs
+        one.sentTs = one.unsaved.savedTs
+        const failed = await save(one)
+        if (failed === null) return
+        one.tell(failed, now)
+        lookIn(one, TRY_AGAIN_MS)
       } catch (error) {
         one.tell(`It was not saved. ${sentence(reasonOf(error))}`, clock.now())
       }
@@ -246,7 +276,13 @@ export function keepMemories({
     const known = kept.get(type.id)
     if (known) return known
     const one: Kept = {
-      ...{ type, isWanted: false, sentTs: null, isQueued: false },
+      ...{
+        type,
+        isWanted: false,
+        isQueued: false,
+        sentTs: null,
+        unsaved: null,
+      },
       ...{ work: Promise.resolve(), cancel: () => undefined },
       tell: inputNews(log, `The memory of the package for ${type.name}`),
     }

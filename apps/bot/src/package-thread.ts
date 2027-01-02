@@ -18,8 +18,10 @@ export const PACKAGE_WIRE = "ktrader-package-odds"
 /** The channel for what a model cannot hear: see `package-memory.ts`. No thread that trades opens it. */
 export const MEMORY_WIRE = "ktrader-package-memory"
 /**
- * What the heap of that thread may take. A package that needs more ends that thread alone.
- * The one that keeps the memories may take as much: it goes through weeks of minutes.
+ * What the heap of that thread may take. It is no wall around the rest of the process: of a
+ * package that needs more, Node ends the thread alone at best. When the memory runs out while a
+ * `Map` grows, it ends the whole process with every bot in it ("FATAL ERROR ... heap out of
+ * memory", seen with Node 22.24). Only a process of its own would be a wall. The one that keeps the memories may take as much: it goes through weeks of minutes.
  * `apps/bot/deploy/aws/memory.test.mjs` checks that the container has room for both.
  */
 const HEAP_MB = 256
@@ -176,6 +178,10 @@ export function keepPackageThread(
 /**
  * Starts the thread that keeps the memories when a model first wants one, and again a minute
  * after it ended: a memory has to be made every day, also when nobody asks for it again.
+ *
+ * Nothing watches how long a `make` takes. One that never comes back keeps that thread and a
+ * processor busy until the bot is started again. No model then gets newer numbers, the log says
+ * nothing of it, and it shows in what the models say about the age of their memory.
  */
 export function keepMemoryThread(
   wire: PackageWire,
