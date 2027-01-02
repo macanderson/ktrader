@@ -14,6 +14,7 @@ import { hashOf } from "./hash"
 import { noProposalsFor } from "./no-proposal"
 import type { ProposalReading } from "./proposals"
 
+const REAL = { id: "real", name: "Real money", side: "real" } as const
 const NOW = Date.UTC(2026, 11, 29, 19)
 const ON_DUTY = findVersion("learned-odds@4")!
 const reading = (rule: Rule, ...series: string[]): ProposalReading => ({
@@ -43,7 +44,7 @@ const test = recentEdges(
 const SAME = { from: test, to: test, held: 30 }
 
 /** Those that may take the place of version 4 when it trades alone. */
-const others = noProposalsFor("real", reading(ON_DUTY.rule), () => SAME)
+const others = noProposalsFor(REAL, reading(ON_DUTY.rule), () => SAME)
 const count = Number(/\d+/.exec(others[0]?.words ?? "")?.[0])
 const [last, ...rest] = STRATEGY_VERSIONS.filter(
   ({ strategyId, hash }) =>
@@ -55,7 +56,7 @@ const wordsFor = (
   gone: string[] = []
 ) =>
   noProposalsFor(
-    "real",
+    REAL,
     reading(ON_DUTY.rule, ...series),
     evidence,
     new Set(gone)
@@ -127,7 +128,7 @@ describe("the words of a reason", () => {
 
   it("hand out the counts that tell the best there is from the best so far", () => {
     const versionsFor = (evidence: ProposalEvidence) =>
-      noProposalsFor("real", reading(ON_DUTY.rule), evidence).map(
+      noProposalsFor(REAL, reading(ON_DUTY.rule), evidence).map(
         ({ versions }) => versions
       )
     expect(versionsFor(() => SAME)).toEqual([
@@ -145,7 +146,7 @@ describe("the words of a reason", () => {
   it("tell a lost plan, which wants a strategy again, from storage that does not answer", () => {
     const told = (more: Partial<ProposalReading>) =>
       noProposalsFor(
-        "real",
+        REAL,
         { ...reading(ON_DUTY.rule), ...more },
         () => SAME
       ).map(({ reason }) => reason)
@@ -154,7 +155,7 @@ describe("the words of a reason", () => {
     ])
     expect(told({ lost: ["plan"] })).toEqual(["plan_lost"])
     expect(told({ controlProblem: "unreachable" })).toEqual(["unreadable"])
-    expect(noProposalsFor("real", null, () => SAME)).toMatchObject([
+    expect(noProposalsFor(REAL, null, () => SAME)).toMatchObject([
       { reason: "unreadable" },
     ])
   })
@@ -163,7 +164,7 @@ describe("the words of a reason", () => {
     const own = { ...ON_DUTY.rule, cooldown: 123 }
     expect(
       noProposalsFor(
-        "real",
+        REAL,
         reading(own),
         () => SAME,
         new Set(),
@@ -176,7 +177,7 @@ describe("the words of a reason", () => {
   it("say that a rule cannot be read", () => {
     const broken = { ...ON_DUTY.rule, cooldown: Number.NaN }
     expect(hashOf(broken)).toBeNull()
-    const found = noProposalsFor("real", reading(broken), () => SAME)
+    const found = noProposalsFor(REAL, reading(broken), () => SAME)
     expect(found).toMatchObject([{ reason: "unknown_rule", strategy: null }])
     expect(
       renderToStaticMarkup(<NoProposals noProposals={found} proposals={[]} />)

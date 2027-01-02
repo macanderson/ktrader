@@ -35,7 +35,7 @@ export const SPAN_WORDS: Record<PulseSpan, { label: string; these: string }> = {
 type Told = Omit<BotTrading, "pulse"> & Partial<Pick<BotTrading, "pulse">>
 
 /**
- * One account of the dashboard: what it is worth and what its bot does, the numbers to
+ * One account of the dashboard: what it is worth and what its bots do, the numbers to
  * watch for the chosen period with their lines, and the profit of that period as it added
  * up and day by day. Real money and paper each get one, and nothing adds the two.
  */
@@ -70,7 +70,7 @@ export function AccountPulse({
           </h2>
           <p className="mt-0.5 flex items-center gap-1.5 text-ui text-muted-foreground">
             <FeedDot state={bot.dot} />
-            {bot.word}
+            {wordOf(bot)}
           </p>
         </div>
         <dl className="flex flex-wrap gap-x-8 gap-y-2 [&_dt]:eyebrow [&_dt]:text-muted-foreground">
@@ -107,12 +107,16 @@ export function AccountPulse({
         <EmptyState
           size="small"
           title="No trades yet"
-          description="Once a trade of this bot has its result, its numbers and charts show up here."
+          description="Once a trade has its result, its numbers and charts show up here."
         />
       )}
     </section>
   )
 }
+
+/** What one bot does, or how many of several trade. */
+const wordOf = ({ word, bots = 1, trading = 0 }: Told): string =>
+  bots === 1 ? word : `${trading} of ${bots} bots trade`
 
 /** What the account is worth, as one number. An old one says from when it is. */
 function Worth({ bot: { account } }: { bot: Pick<BotTrading, "account"> }) {
