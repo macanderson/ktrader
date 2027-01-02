@@ -334,6 +334,22 @@ describe("the track job", () => {
     ])
   })
 
+  it("counts a line again that was written with another count of the same trades", async () => {
+    const desk = deskOf()
+    await desk.trade("p9", "paper", [
+      { ticker: "KXBTC15M-COUNTED-1", ts: NOW - HOUR, result: "yes" },
+    ])
+    await desk.look()
+    const right = await desk.lines()
+    const [name] = (await desk.store.list("strategies/owner/track/")).documents
+    const path = name?.name ?? ""
+    const saved = new TextDecoder().decode((await desk.store.read(path))?.body)
+    await desk.store.write(path, saved.replace('"qty":300', '"qty":600'))
+    expect(await desk.lines()).toMatchObject([{ live: { qty: 600 } }])
+    expect((await desk.look()).did.written).toEqual(["2026-12"])
+    expect(await desk.lines()).toEqual(right)
+  })
+
   it("mends a document that cannot be read", async () => {
     const desk = deskOf()
     await desk.trade("p9", "paper", [
