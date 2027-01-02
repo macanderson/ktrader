@@ -177,6 +177,7 @@ about the disk.
 2. Look at the live log. `books_not_copied` means the storage: it was away or too slow, and `books_copied`
    says since when it is back. `journal_disk_failed` means the disk. `look_failed` has the error of books
    that could not be saved, `signal_log_failed` that of the log, and `lease_lost` names another process.
+   `thread_paused` at the same moment means neither: the thread had too much to do (see the alarm above).
 3. The storage: look at the status page of AWS for S3 in the bot's region, and whether the server reaches
    it at all. The bots buy again by themselves once it answers.
 4. The disk: on the server, `df -h` and `iostat -x 5` show one that is full or busy, and `docker stats` what

@@ -989,7 +989,8 @@ and a request to it ends after 10 seconds. Where saves take that long or fail, t
 it counts as `lost_to_saves`:
 
 - an order that came too late, when the saves took more than half of its time (`too_late`). The time of the
-  decision itself, and of a thread that stood still before the save, does not count as saving;
+  decision itself, and of a thread that stood still before the save, does not count as saving. A thread that
+  stands still in the middle of a save looks like a slow one: `thread_paused` in the live log tells;
 - one that was given up because the signal log could not be written (`not_sent`);
 - one whose books could not be saved until its time was over. It is in no books, so it is counted at the
   first look whose books are saved again: as `bought`, `ordered` and `not_sent`. A process that ends before that
