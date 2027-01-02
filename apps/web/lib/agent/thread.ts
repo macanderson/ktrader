@@ -52,6 +52,11 @@ export interface Pending {
   problem?: string
 }
 
+/** An answer runs, or a message is on its way. */
+export const isAnswering = ({ running, pending }: Thread): boolean =>
+  running !== undefined ||
+  (pending !== undefined && pending.problem === undefined)
+
 export const START: Place = { turn: 0, parts: 0 }
 
 const add = (thread: Thread, ...items: Item[]): Thread => ({

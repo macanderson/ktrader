@@ -14,7 +14,7 @@ import {
 } from "./conversation"
 import { AgentProblem, post, wordsOf } from "./client"
 import type { Picked } from "./provider"
-import { arrive, historyOf, START, type Thread } from "./thread"
+import { arrive, historyOf, isAnswering, START, type Thread } from "./thread"
 
 /** The server says something every 15 seconds. After this long without a word it is gone. */
 const SILENT_MS = 40_000
@@ -218,10 +218,6 @@ export function openLink({
   }
   const deliverNext = (): Promise<void> => (sending = sending.then(deliver))
 
-  const isBusy = ({ running, pending }: Thread): boolean =>
-    running !== undefined ||
-    (pending !== undefined && pending.problem === undefined)
-
   return {
     /** Connects, until `close`. React does this twice when it looks for mistakes. */
     open(): void {
@@ -234,11 +230,10 @@ export function openLink({
       hearers.add(hear)
       return () => void hearers.delete(hear)
     },
-    isBusy: (): boolean => isBusy(seen.thread),
 
     async send(text: string): Promise<void> {
       const message = text.trim()
-      if (message === "" || isBusy(seen.thread)) return
+      if (message === "" || isAnswering(seen.thread)) return
       change({ pending: { id: newId(), text: message } })
       await deliverNext()
     },

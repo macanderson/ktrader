@@ -25,7 +25,12 @@ import { Composer } from "@/components/agent/composer"
 import { ask, readAgentSettings } from "@/lib/agent/client"
 import { type Link as ChatLink, openLink } from "@/lib/agent/link"
 import { type AgentSettingsShown, answering } from "@/lib/agent/provider"
-import { type Item, parseThread, type Thread } from "@/lib/agent/thread"
+import {
+  isAnswering,
+  type Item,
+  parseThread,
+  type Thread,
+} from "@/lib/agent/thread"
 import { settingsPath } from "@/lib/settings/registry"
 
 const STORED = "ktrader-agent"
@@ -117,7 +122,7 @@ function Conversation() {
     chat.get
   )
   const { pending } = thread
-  const isBusy = chat.isBusy()
+  const isBusy = isAnswering(thread)
   const [settings, setSettings] = React.useState<AgentSettingsShown | null>(
     null
   )

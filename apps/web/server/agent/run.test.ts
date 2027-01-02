@@ -10,7 +10,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest"
 import { parsePlace, type Place } from "../../lib/agent/conversation"
 import { AgentProblem } from "../../lib/agent/client"
 import { type Link, openLink } from "../../lib/agent/link"
-import type { Thread } from "../../lib/agent/thread"
+import { isAnswering, type Thread } from "../../lib/agent/thread"
 import { yes } from "../capabilities/handler"
 import { withWhy } from "../testing/invoke"
 import { botStatus, OWNER, type TestTools, testTools } from "../testing/tools"
@@ -241,7 +241,7 @@ it("works an answer out to its end when the page is closed in the middle, and sh
   for (const { link } of [again, other])
     await vi.waitFor(() => expect(words(link)).toBe("Note it|It is noted."))
   expect(again.items()).toEqual(other.items())
-  expect(again.link.isBusy()).toBe(false)
+  expect(isAnswering(again.link.get().thread)).toBe(false)
 })
 
 it("goes on in the middle with no gaps and no doubles, and two tabs show the same", async () => {
@@ -340,9 +340,13 @@ it("stops from a page that came back or another device, and keeps what was there
   await vi.waitFor(() => expect(words(first.link)).toContain("I look."))
   first.link.close()
   const other = page(web.ask)
-  await vi.waitFor(() => expect(other.link.isBusy()).toBe(true))
+  await vi.waitFor(() =>
+    expect(isAnswering(other.link.get().thread)).toBe(true)
+  )
   await other.link.stop()
-  await vi.waitFor(() => expect(other.link.isBusy()).toBe(false))
+  await vi.waitFor(() =>
+    expect(isAnswering(other.link.get().thread)).toBe(false)
+  )
   expect(words(other.link)).toBe("Go|I look.")
   const { id } = other.link.get().thread
   const turn = (await chats().loadChat(id))?.turns[0]?.id ?? ""
@@ -572,7 +576,7 @@ it("says plainly that an answer failed, and keeps what was there", async () => {
   })
   const { link, items } = page(api(runner).ask)
   await link.send("Hello")
-  await vi.waitFor(() => expect(link.isBusy()).toBe(false))
+  await vi.waitFor(() => expect(isAnswering(link.get().thread)).toBe(false))
   expect(items()).toMatchObject([
     { kind: "user", text: "Hello" },
     { kind: "problem" },
