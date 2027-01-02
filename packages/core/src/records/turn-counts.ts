@@ -303,6 +303,8 @@ export interface TallySums {
   /** Turns that went by while it was not. */
   off: number
   buys: number
+  /** Looks that found what the rule buys, at a price it may pay: the buys, and those where your money, a limit or the smallest order stood in the way. */
+  cheap: number
   /** Orders that left the bot. */
   sent: number
   /** Orders that bought something, all of what they asked for or a part. */
@@ -326,6 +328,8 @@ export function sumsOf(tally: Tally): TallySums {
     looks,
     off: of("off"),
     buys: of("bought"),
+    // `exchange` is left out: most of those looks were over before the rule was asked.
+    cheap: of("bought") + of("size") + of("limit"),
     sent: Math.max(0, of("ordered") - of("not_sent")),
     filled: of("filled") + of("partly"),
     empty: of("unfilled") + of("too_late") + of("rejected"),

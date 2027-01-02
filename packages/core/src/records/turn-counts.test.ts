@@ -142,6 +142,7 @@ describe("the counts of turns", () => {
       looks: 25,
       off: 4,
       buys: 3,
+      cheap: 3,
       sent: 2,
       filled: 1,
       empty: 1,
