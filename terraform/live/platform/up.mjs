@@ -72,23 +72,26 @@ const terraform = (args, isShown = false) =>
     ],
   })
 
-/** The id of the machine that runs under this name, or undefined. */
+/** The machine of this name as `{ id, state }`, or undefined. One that is stopped may have files that it never sent. */
 function machineOf(node) {
   const { Reservations: found } = aws(
     "ec2",
     "describe-instances",
     "--filters",
     `Name=tag:Name,Values=ktrader-tape-${node}`,
-    "Name=instance-state-name,Values=running"
+    "Name=instance-state-name,Values=pending,running,stopping,stopped"
   )
-  const ids = found.flatMap(({ Instances }) =>
-    Instances.map(({ InstanceId }) => InstanceId)
+  const all = found.flatMap(({ Instances }) =>
+    Instances.map(({ InstanceId, State }) => ({
+      id: InstanceId,
+      state: State.Name,
+    }))
   )
-  if (ids.length > 1)
+  if (all.length > 1)
     throw new Problem(
-      `Two machines are called ktrader-tape-${node}: ${ids.join(", ")}`
+      `Two machines are called ktrader-tape-${node}: ${all.map(({ id }) => id).join(", ")}`
     )
-  return ids[0]
+  return all[0]
 }
 
 /** What a script prints on a machine. Undefined while the machine does not answer. */
@@ -137,22 +140,33 @@ for one in ktrader-tape:8788 ktrader-coins:8789; do
 done`
 
 /**
- * How a machine is. `isWhole`: each recorder is well and holds every book. A version from before the page
- * /health/whole answers 404, and then three hours without a restart have to do.
+ * How a machine is. `isWhole`: each recorder is well and holds every book. Another version than that of tape.tf can be
+ * from before the page /health/whole. It answers 404, and then three hours without a restart have to do.
  */
-async function look(node) {
-  const machine = machineOf(node)
+async function look(node, commit) {
+  const { id: machine, state } = machineOf(node) ?? {}
   if (!machine)
-    return { isWhole: false, text: "no machine of this name runs", lines: 0 }
+    return {
+      isWhole: false,
+      text: "no machine of this name is there",
+      lines: 0,
+    }
+  if (state !== "running")
+    return { machine, state, isWhole: false, text: `it is ${state}`, lines: 0 }
   const said = await onMachine(machine, LOOK, `Recorder ${node}: how it is`)
   if (said === undefined)
-    return { machine, isWhole: false, text: "it does not answer", lines: 0 }
+    return {
+      ...{ machine, state, isWhole: false, lines: 0 },
+      text: "it does not answer",
+    }
   const [first = "", ...recorders] = said.trim().split("\n")
+  const runs = first.replace("commit ", "")
   const parts = recorders.map((line) => {
     const [name, health, whole, seconds] = line.split(" ")
     const isWhole =
       health === "200" &&
-      (whole === "200" || (whole === "404" && Number(seconds) > 10_800))
+      (whole === "200" ||
+        (whole === "404" && runs !== commit && Number(seconds) > 10_800))
     const text = isWhole
       ? "well, with every book"
       : health === "200"
@@ -162,7 +176,8 @@ async function look(node) {
   })
   return {
     machine,
-    commit: first.replace("commit ", ""),
+    state,
+    commit: runs,
     lines: parts.length,
     isWhole: parts.length > 0 && parts.every((part) => part.isWhole),
     text:
@@ -213,13 +228,22 @@ if systemctl cat ktrader-coins >/dev/null 2>&1; then systemctl start ktrader-coi
 async function renew(node, commit, folder) {
   const other = NODES.find((name) => name !== node)
   const plan = join(folder, `plan-${node}`)
-  const changes = planned(plan, addressOf(node))
+  const changes = planned(
+    plan,
+    addressOf(node),
+    `aws_cloudwatch_metric_alarm.coins_silent["${node}"]`,
+    `aws_cloudwatch_metric_alarm.coins_incomplete["${node}"]`
+  )
   refuse(changes, node)
-  const before = await look(node)
+  const before = await look(node, commit)
   if (!changes.some(isMachine)) {
     say(`${node}: runs this version already.`)
   } else {
-    const spare = await look(other)
+    if (before.machine && before.state !== "running")
+      throw new Problem(
+        `Recorder ${node} was not replaced: it is ${before.state}, and its disk may hold files that are not in the bucket. Start it first: aws ec2 start-instances --instance-ids ${before.machine}`
+      )
+    const spare = await look(other, commit)
     if (!spare.isWhole)
       throw new Problem(
         `Recorder ${node} was not touched, because ${other} cannot stand in for it: ${spare.text}.`
@@ -241,11 +265,21 @@ async function renew(node, commit, folder) {
     say(
       `${node}: everything is sent. Making it anew while ${other} records: ${told(changes).join(", ")}`
     )
-    terraform(["apply", "-input=false", plan], true)
+    try {
+      terraform(["apply", "-input=false", plan], true)
+    } catch (error) {
+      const now = machineOf(node)
+      if (!now || now.id !== before.machine || now.state !== "running")
+        throw error
+      await onMachine(now.id, START, `Recorder ${node}: start again`)
+      throw new Problem(
+        `Terraform did not replace recorder ${node}: see above. It was started again. Put it right and run this again.`
+      )
+    }
   }
   let last = ""
   for (let waited = 0; waited <= PATIENCE; waited += 5) {
-    const now = await look(node)
+    const now = await look(node, commit)
     // A first boot installs one recorder after the other, and both have to be there.
     if (now.isWhole && now.lines === 2 && now.commit === commit) {
       say(`${node}: ${now.text}.`)
@@ -278,7 +312,7 @@ async function main() {
   try {
     if (mode === "") {
       for (const node of NODES) {
-        const { text, commit: runs } = await look(node)
+        const { text, commit: runs } = await look(node, commit)
         say(`${node}: ${text}. It runs ${runs || "an unknown version"}.`)
       }
       const changes = planned(join(folder, "plan"))

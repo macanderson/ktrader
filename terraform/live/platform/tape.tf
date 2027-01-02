@@ -6,7 +6,7 @@ locals {
     b = { zone = "b", type = "c8g.2xlarge" }
   }
   # The version of apps/tape that the machines build, a commit on GitHub.
-  commit = "6a1253ddb5db099cb464bca5a5ba0a72ffbc2dae"
+  commit = "e2c9cc5d18bb8fd3be87cfe2d61580861d5ad5c8"
 }
 
 variable "alarm_topic" {

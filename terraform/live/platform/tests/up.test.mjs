@@ -53,8 +53,14 @@ program(
   if (state.loses) plan.push(change("aws_s3_bucket.tape", "delete"))
   writeFileSync(args.find((arg) => arg.startsWith("-out=")).slice(5), JSON.stringify({ resource_changes: plan }))
 }
-if (args[0] === "show") console.log(readFileSync(args[2], "utf8"))
-if (args[0] === "apply") {
+if (args[0] === "show") {
+  const text = readFileSync(args[2], "utf8")
+  // As Terraform says it to a person, which run.sh reads.
+  if (args[1] === "-no-color") for (const { address } of JSON.parse(text).resource_changes) console.log("  # " + address + " must be replaced")
+  else console.log(text)
+}
+if (args[0] === "apply" && state.applyFails) { console.error("made up: the state is locked"); process.exit(1) }
+if (args[0] === "apply" && !args[2]?.startsWith("-")) {
   for (const { address } of JSON.parse(readFileSync(args[2], "utf8")).resource_changes) {
     const node = /^aws_instance.*"(.)"/.exec(address)?.[1]
     if (node) Object.assign(state[node], { commit: "${NEW}", looks: 0, left: 0, isStopped: false })
@@ -71,7 +77,7 @@ if (call === "sts get-caller-identity") console.log("123456789012")
 else if (call === "ssm get-parameters") console.log("arn:aws:sns:us-east-2:123456789012:alarms")
 else if (call === "ec2 describe-instances") {
   const node = args.join(" ").match(/ktrader-tape-(.)/)[1]
-  say({ Reservations: state[node].isGone ? [] : [{ Instances: [{ InstanceId: "i-" + node }] }] })
+  say({ Reservations: state[node].isGone ? [] : [{ Instances: [{ InstanceId: "i-" + node, State: { Name: state[node].power ?? "running" } }] }] })
 } else if (call === "ssm send-command") {
   const node = option("--instance-ids").slice(2)
   const me = state[node]
@@ -89,7 +95,7 @@ else if (call === "ec2 describe-instances") {
     // After a start it answers at once and holds every book on the third look.
     const health = me.isStopped || me.isIll ? 503 : 200
     const isNew = me.commit === "${NEW}"
-    const whole = isNew ? (health === 200 && me.looks > 2 && !me.isNeverWhole ? 200 : 503) : 404
+    const whole = isNew ? (me.hasNoPage ? 404 : health === 200 && me.looks > 2 && !me.isNeverWhole ? 200 : 503) : 404
     const line = (name) => name + " " + health + " " + whole + " " + (me.seconds ?? 90000)
     state.said = ["commit " + me.commit, line("ktrader-tape"), ...(isNew ? [line("ktrader-coins")] : [])].join("\\n")
   }
@@ -144,6 +150,26 @@ test("one after the other, and the second only when the first holds every book",
   assert.match(said, /a: .*does not hold every book yet/)
 })
 
+test("a page that the new version lacks is not taken for an old one", () => {
+  const { status, calls } = up(["go"], { a: { hasNoPage: true } })
+  assert.equal(status, 1)
+  assert.deepEqual(calls, ["stop a", A])
+})
+
+test("a machine that is stopped may have files: it is not replaced", () => {
+  const { status, said, calls } = up(["go"], { a: { power: "stopped" } })
+  assert.equal(status, 1)
+  assert.deepEqual(calls, [])
+  assert.match(said, /Start it first: aws ec2 start-instances/)
+})
+
+test("when Terraform fails before it replaced the machine, that one records again", () => {
+  const { status, said, calls } = up(["go"], { applyFails: true })
+  assert.equal(status, 1)
+  assert.deepEqual(calls, ["stop a", "start a"])
+  assert.match(said, /It was started again/)
+})
+
 test("without `go` it says how both are and what would change, and changes nothing", () => {
   const { status, said, calls } = up([])
   assert.equal(status, 0, said)
@@ -194,11 +220,19 @@ for (const [name, state] of [
     assert.match(said, /The plan changes more than it may/)
   })
 
-test("run.sh refuses an apply of everything, and takes a part or a plan that was read", () => {
+test("run.sh refuses an apply that can take both machines, in words or in a plan", () => {
   const file = join(world, "state.json")
+  const planOf = (...nodes) => {
+    const changes = nodes.map((node) => ({
+      address: `aws_instance.tape["${node}"]`,
+    }))
+    writeFileSync(
+      join(world, "plan"),
+      JSON.stringify({ resource_changes: changes })
+    )
+    return join(world, "plan")
+  }
   const apply = (...args) => {
-    const plan = { resource_changes: [] }
-    writeFileSync(join(world, "plan"), JSON.stringify(plan))
     writeFileSync(file, JSON.stringify({ calls: [], a: {}, b: {} }))
     return spawnSync(
       "bash",
@@ -214,15 +248,17 @@ test("run.sh refuses an apply of everything, and takes a part or a plan that was
       }
     )
   }
-  const all = apply("-auto-approve")
-  assert.equal(all.status, 1)
-  assert.match(all.stderr, /One after the other/)
-  assert.equal(apply("-input=false", join(world, "plan")).status, 0)
-  // The made-up terraform reads its third word as a plan. Here it only has to be reached.
-  assert.doesNotMatch(
-    apply("-target=aws_vpc.main").stderr,
-    /One after the other/
-  )
+  for (const words of [
+    ["-auto-approve"],
+    ["-target=aws_instance.tape", "-auto-approve"],
+    [planOf("a", "b")],
+  ]) {
+    const { status, stderr } = apply(...words)
+    assert.equal(status, 1, words.join(" "))
+    assert.match(stderr, /one after the other/i, words.join(" "))
+  }
+  for (const plan of [planOf("a"), planOf()])
+    assert.equal(apply("-input=false", plan).status, 0)
 })
 
 test("run again after it was interrupted, it goes on with the second", () => {

@@ -24,8 +24,13 @@ try() { # <file with `commit = `> <file with the unit> <the unit> <a setting tha
       exit 1
     }
   done
+  # The upgrade of the other machine waits for this page (terraform/live/platform/up.mjs).
+  [[ $1 != */platform/* ]] || git -C "$own" grep -q '/health/whole"' "$commit" -- "apps/tape/$7" || {
+    echo "The recorder at $commit has no page /health/whole in $7. Name a newer commit in $1." >&2
+    exit 1
+  }
 }
 live=terraform/live
 try $live/market/coins.tf $live/market/coins.sh.tpl ktrader-coins TAPE_KRAKEN_PAIRS "${1:-}" coins.go
-try $live/platform/tape.tf $live/platform/coins.sh.tpl ktrader-coins TAPE_COINBASE_PAIRS "${1:-}" coins.go
-try $live/platform/tape.tf $live/platform/tape.sh.tpl ktrader-tape TAPE_INDEX_IDS "${1:-}" main.go
+try $live/platform/tape.tf $live/platform/coins.sh.tpl ktrader-coins TAPE_COINBASE_PAIRS "${1:-}" coins.go coins.go
+try $live/platform/tape.tf $live/platform/tape.sh.tpl ktrader-tape TAPE_INDEX_IDS "${1:-}" main.go report.go

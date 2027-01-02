@@ -1,6 +1,7 @@
 # AWS as code
 
-`terraform/run.sh plan`, then `terraform/run.sh apply`. It needs Terraform 1.17 and the AWS
+`terraform/run.sh <folder> plan`, then the same with `apply`. The recorders of `live/platform` are changed with
+`up.mjs` there, below. It needs Terraform 1.17 and the AWS
 profile `ktrader`, or keys in the environment. Each folder of `live/` has a state of its own:
 
 - `live/platform`: the recorders of every market. The rest of this page is about it.
@@ -49,11 +50,12 @@ there is none: then there are no alarms either.
 **First apply:** create one node, watch it for an hour, then create the rest.
 
 ```bash
-terraform/run.sh apply -target='aws_instance.tape["a"]' -target=aws_vpc_endpoint.s3 \
+terraform/run.sh plan -out=/tmp/first -target='aws_instance.tape["a"]' -target=aws_vpc_endpoint.s3 \
   -target='aws_cloudwatch_metric_alarm.tape_silent["a"]' \
   -target='aws_cloudwatch_metric_alarm.tape_incomplete["a"]' \
   -target=aws_s3_bucket_public_access_block.tape -target=aws_s3_bucket_versioning.tape \
   -target=aws_s3_bucket_lifecycle_configuration.tape
+terraform/run.sh apply /tmp/first
 aws --profile ktrader --region us-east-2 ssm start-session --target <instance id>
 # there: curl -s 127.0.0.1:8788/health
 node terraform/live/platform/up.mjs go
@@ -70,8 +72,8 @@ node terraform/live/platform/up.mjs go   # about three hours
 It stops a recorder only while the other one holds every book, sends its last files, replaces it, and waits
 until it holds every book too. Then it does the other. The lake fills what each missed from the other
 (`apps/lake/fill.go`), and `lake holes <day>` on the lake's server lists what neither has. The lake has to run a
-version that knows a new kind of file before the recorders write it. `run.sh apply` without a `-target` is
-refused for this root, because it could replace both at once.
+version that knows a new kind of file before the recorders write it. For this root
+`run.sh apply` takes a saved plan and nothing else, and refuses one that touches both recorders.
 
 ## When a recorder is silent
 
@@ -87,7 +89,8 @@ there is time, but no third one.
 3. No session either: make the machine anew. What it had not sent yet is lost.
 
    ```bash
-   terraform/run.sh apply -replace='aws_instance.tape["a"]' -target='aws_instance.tape["a"]'
+   terraform/run.sh plan -out=/tmp/anew -replace='aws_instance.tape["a"]' -target='aws_instance.tape["a"]'
+   terraform/run.sh apply /tmp/anew
    node terraform/live/platform/up.mjs   # until it says "well, with every book"
    ```
 
