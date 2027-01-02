@@ -34,17 +34,21 @@ import {
 
 const MINUTE = 60_000
 const HOUR = 3_600
+const DOWN = { from: NOON + 40 * MINUTE, to: NOON + 40 * MINUTE + 3_000 }
 const HOLES: Holes = {
   askedAt: NOON + 10 * MINUTE,
   lost: [
     { channel: "orderbook_delta", at: NOON + 20 * MINUTE },
     { channel: "trade", at: NOON + 30 * MINUTE },
   ],
-  down: [NOON + 40 * MINUTE, NOON + 40 * MINUTE + 3_000],
+  down: [DOWN.from, DOWN.to],
 }
 
-/** The runner has heard the index for long enough for every column, and for `MOVING_MODEL`. */
-const WARM = { every: NOON + 130_000, moving: NOON + 10_000 }
+/** How long the runner has to hear the index for every column, and for `MOVING_MODEL`. */
+const WARM = { every: 130_000, moving: 10_000 }
+/** Whether it has by `t`: since the start, and again since the connection was down. */
+const isWarm = (t: number, ms: number): boolean =>
+  t > (t > DOWN.from ? DOWN.to + 2_000 : NOON) + ms
 
 /** What one look at `ticker` gave, by the second that had just ended. */
 interface Look {
@@ -140,7 +144,7 @@ describe("a made-up hour through LiveVariables and into the table", () => {
     expect(after).toHaveLength(2 * (HOUR + 1))
     const differing = after.find(
       ({ t, ticker, inputs }) =>
-        (inputs.length > 0 || t > WARM.every) &&
+        (inputs.length > 0 || isWarm(t, WARM.every)) &&
         JSON.stringify(inputs) !== JSON.stringify(inTable(ticker, t))
     )
     expect(
@@ -165,7 +169,8 @@ describe("a made-up hour through LiveVariables and into the table", () => {
       score(MOVING_MODEL, 0.5, rows(ticker, t)).odds
     const differing = after.filter(
       ({ t, ticker, moving }) =>
-        (moving !== null || t > WARM.moving) && moving !== expected(ticker, t)
+        (moving !== null || isWarm(t, WARM.moving)) &&
+        moving !== expected(ticker, t)
     )
     expect(differing.slice(0, 3)).toEqual([])
     expect(new Set(after.map(({ moving }) => moving)).size).toBeGreaterThan(500)
@@ -176,12 +181,12 @@ describe("a made-up hour through LiveVariables and into the table", () => {
   it("reads the row of the second before at the very end of a second, as a study does", () => {
     const differing = exact.find(
       ({ t, ticker, inputs }) =>
-        (inputs.length > 0 || t > WARM.every) &&
+        (inputs.length > 0 || isWarm(t, WARM.every)) &&
         t > NOON &&
         JSON.stringify(inputs) !== JSON.stringify(inTable(ticker, t - 1_000))
     )
     expect(differing?.t).toBeUndefined()
-    const at = WARM.every
+    const at = NOON + WARM.every
     expect(exact.find(({ t }) => t === at)?.second).toBe(at - 1_000)
     expect(after.find(({ t }) => t === at)?.second).toBe(at)
   })
@@ -223,7 +228,7 @@ describe("a made-up hour through LiveVariables and into the table", () => {
   it("makes an edge rule buy the same from both paths, and nothing on a second without odds", () => {
     const mine = after.filter(({ ticker }) => ticker === TICKER)
     const theirs = mine.map(({ t, moving }) =>
-      moving !== null || t > WARM.moving
+      moving !== null || isWarm(t, WARM.moving)
         ? score(MOVING_MODEL, 0.5, rows(TICKER, t)).odds
         : null
     )

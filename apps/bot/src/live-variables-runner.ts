@@ -16,7 +16,8 @@ import type { DocumentStore } from "@ktrader/db"
 import { DAY_MS, dayOf } from "@ktrader/core/variables/past"
 import type { DayTally } from "@ktrader/core/variables/past"
 import type { MarketEvent, MarketFacts } from "@ktrader/core/variables/events"
-import type { Registry } from "@ktrader/core/variables/registry"
+import { columnOf } from "@ktrader/core/variables/registry"
+import type { Registry, Variable } from "@ktrader/core/variables/registry"
 import type {
   createSeconds,
   SecondRow,
@@ -73,13 +74,20 @@ interface Read {
 export class VariablesRunner {
   private series = new Set<string>()
   private indexes = new Set<string>()
-  /** Those whose events go in, each since when: the tallies that today needs were all there. */
+  /**
+   * Those whose events go in, each since when: the tallies that today needs were all there. An index
+   * starts again after readings that a broken connection lost.
+   */
   private readonly live = new Map<string, number>()
   private seconds: Seconds | null = null
   /** Markets that the runner has heard of and not forgotten, each with its newest facts. */
   private readonly markets = new Map<string, MarketFacts | null>()
   /** Since when it was told that the trades of all markets are complete. */
   private allSince = Infinity
+  /** The newest reading of each index, by its own time, and when it came. */
+  private readonly readings = new Map<string, { ts: number; seenTs: number }>()
+  /** When a connection last told that it lost something. It tells that before the next reading. */
+  private brokenTs = -Infinity
   /** Why it failed. The next market that no failed runner had starts a new one. */
   private failed: string | null = null
   /** The markets of failed runners, over all their failures. */
@@ -98,7 +106,13 @@ export class VariablesRunner {
   private second = -Infinity
   private day = -Infinity
 
-  constructor(private readonly options: RunnerOptions) {}
+  private readonly variables: ReadonlyMap<string, Variable>
+
+  constructor(private readonly options: RunnerOptions) {
+    this.variables = new Map(
+      options.registry.variables.map((one) => [columnOf(one), one])
+    )
+  }
 
   /** The day whose past the second that ends at `t` is read against, as `seconds.ts` works it out. */
   private dayOfSecond(t: number): number {
@@ -137,6 +151,7 @@ export class VariablesRunner {
     }
     if (this.indexes.has(asset) || this.leading.includes(asset)) end(asset)
     this.live.delete(asset)
+    this.readings.delete(asset)
   }
 
   hear(event: MarketEvent): void {
@@ -147,10 +162,13 @@ export class VariablesRunner {
       const { seconds } = this
       if (!seconds) return
       if (event.type === "index") {
-        if (this.live.has(event.index)) seconds.hear(event)
+        if (!this.live.has(event.index)) return
+        this.noteReading(event)
+        seconds.hear(event)
         return
       }
-      // A gap of the facts will come here as every other gap does, once `gap` takes that stream.
+      if (event.type === "gap" && event.stream !== "facts")
+        this.brokenTs = event.seenTs
       const ours = tickers?.filter(
         (one) => this.live.has(seriesOfTicker(one)) && !this.bad.has(one)
       )
@@ -176,10 +194,28 @@ export class VariablesRunner {
     if (ours === null) {
       if (event.type === "complete")
         this.allSince = Math.min(this.allSince, event.seenTs)
-      if (event.type === "gap" && event.stream !== "book")
+      if (event.type === "gap" && event.stream === "trades")
         this.allSince = Infinity
     } else if (event.type === "end") this.markets.delete(event.ticker)
     else if (event.type === "facts") this.markets.set(event.ticker, event.facts)
+  }
+
+  /**
+   * No event tells that readings of an index were lost. Where some are missing after a gap of the
+   * markets, which come over the same connection, the index counts as heard only from here on. Where
+   * some are missing and no gap was told, the source lacks them, and the table does too. A break of
+   * the index channel alone passes for that.
+   */
+  private noteReading({
+    index,
+    ts,
+    seenTs,
+  }: Extract<MarketEvent, { type: "index" }>): void {
+    const last = this.readings.get(index)
+    if (last && ts <= last.ts) return
+    if (last && ts - last.ts > SECOND && this.brokenTs >= last.seenTs)
+      this.live.set(index, seenTs)
+    this.readings.set(index, { ts, seenTs })
   }
 
   private add(ticker: string, now: number): void {
@@ -327,7 +363,8 @@ export class VariablesRunner {
     rows: Heard["rows"]
   ): string | null {
     return unheardProblem(columns, {
-      registry: this.options.registry,
+      settings: this.options.registry.settings,
+      variables: this.variables,
       since: (id) => this.live.get(id),
       facts: this.markets.get(ticker) ?? null,
       index,
@@ -349,6 +386,7 @@ export class VariablesRunner {
     this.seconds = null
     this.live.clear()
     this.markets.clear()
+    this.readings.clear()
     this.allSince = Infinity
   }
 

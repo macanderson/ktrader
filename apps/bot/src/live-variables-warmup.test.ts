@@ -1,5 +1,6 @@
 /** A runner that began late answers only what it heard all of: every number is the table's. Made-up markets only. */
 import type { VariableModel } from "@ktrader/core/models/model"
+import type { MarketEvent } from "@ktrader/core/variables/events"
 import { createRegistry } from "@ktrader/core/variables/registry"
 import {
   ALL_SETTINGS,
@@ -94,6 +95,40 @@ describe("an index that has not been heard for long enough", () => {
     expect(inputsOf(one, long, next).problem).toMatch(/has not been heard/)
   })
 
+  /** One reading is not there, few enough for the variables to answer all the same. */
+  const holed = events().filter(
+    (one) => one.type !== "index" || one.ts !== NOON + 150 * SECOND
+  )
+  const drop = (stream: "book" | "trades" | "facts"): MarketEvent => ({
+    ...{ type: "gap", stream, tickers: [TICKER] },
+    seenTs: NOON + 150 * SECOND + 100,
+  })
+
+  it("waits again after readings that a broken connection lost", async () => {
+    const one = await lateAt([LONG], inOrder([...holed, drop("trades")]))
+    const [long = ""] = one.hashes
+    one.feed(NOON + 149 * SECOND)
+    expect(inputsOf(one, long).odds).toBeGreaterThan(0)
+    one.feed(NOON + 170 * SECOND)
+    expect(inputsOf(one, long).problem).toMatch(/has not been heard for the 30/)
+    one.feed(NOON + 195 * SECOND)
+    expect(inputsOf(one, long).odds).toBeGreaterThan(0)
+  })
+
+  it.each([
+    ["nothing was told of", []],
+    ["only facts were lost beside", [drop("facts")]],
+  ])("goes on after a hole that %s: the table has it too", async (_, more) => {
+    const all = inOrder([...holed, ...more])
+    const one = await lateAt([LONG], all)
+    const [long = ""] = one.hashes
+    one.feed(NOON + 170 * SECOND)
+    expect(inputsOf(one, long).reading?.inputs[0]).toBe(
+      tableHas(all, one.clock.now(), "index_swing_30s_v1", "index", "TESTI")
+    )
+    expect(inputsOf(one, long).problem).toBeNull()
+  })
+
   /** A market that a runner meets when its average, here of 60 readings, has begun. */
   it("gives no average of which readings went by before it began", async () => {
     const all = createRegistry(ALL_SETTINGS)
@@ -140,7 +175,19 @@ describe("an index that has not been heard for long enough", () => {
 })
 
 describe("a series that is let in after the runner began", () => {
-  it("counts no trades of the time before", async () => {
+  const seenTs = NOON + 50 * SECOND
+  const whole: MarketEvent = { type: "complete", tickers: null, seenTs }
+  const lost = (stream: "trades" | "facts"): MarketEvent => ({
+    ...whole,
+    type: "gap",
+    stream,
+  })
+
+  it.each([
+    ["before", null],
+    ["before, after a gap of the facts of all markets too", "facts"],
+    ["before, after one of the trades too", "trades"],
+  ] as const)("counts no trades of the time %s", async (_, stream) => {
     const store = await keptStore(emptyTallies(PAST, ALL_ASSETS), {
       assets: ALL_ASSETS,
     })
@@ -152,6 +199,8 @@ describe("a series that is let in after the runner began", () => {
     const all = inOrder([
       // All trades of the connection are complete from here.
       { type: "complete", tickers: null, seenTs: NOON },
+      ...(stream === null ? [] : [lost(stream)]),
+      ...(stream === "trades" ? [whole] : []),
       ...madeUpMarket({ seed: 3, seconds: 600 }),
       ...madeUpMarket({ seed: 4, seconds: 600, ticker: ASIDE, index: null }),
     ])
@@ -171,5 +220,42 @@ describe("a series that is let in after the runner began", () => {
       tableHas(all, one.clock.now(), "buy_orders_per_s_60s_v1", "market", ASIDE)
     )
     expect(got).toBeGreaterThan(0)
+  })
+  it("counts the trades of a new market only from the end of a gap of all markets", async () => {
+    const store = await keptStore(emptyTallies(PAST, ALL_ASSETS), {
+      assets: ALL_ASSETS,
+    })
+    const first = await save(store, STREAMS_MODEL)
+    const model = modelWith([input("buy_orders_per_s_60s_v1")], {
+      asset: "KXASIDE15M",
+    })
+    const other = await save(store, model)
+    const at = (second: number) => ({ seenTs: NOON + second * SECOND })
+    const all = inOrder([
+      { ...whole, ...at(0) },
+      { ...lost("trades"), ...at(105) },
+      { ...whole, ...at(115) },
+      ...madeUpMarket({ seed: 3, seconds: 600 }),
+      // Heard of for the first time after the gap.
+      ...madeUpMarket({
+        ...{ seed: 4, seconds: 300, ticker: ASIDE, index: null },
+        from: NOON + 120 * SECOND,
+      }),
+    ])
+    const one = rig(store, NOON - SECOND)
+    one.variables.want(first, SERIES, "TESTI")
+    await one.settle(1)
+    const feed = feeder(one, all)
+    feed(NOON + 100 * SECOND)
+    one.variables.want(other, "KXASIDE15M", "TESTI")
+    await one.settle(1)
+    const got = () => inputsOf(one, other, ASIDE).reading?.inputs[0]
+    const had = () =>
+      tableHas(all, one.clock.now(), "buy_orders_per_s_60s_v1", "market", ASIDE)
+    feed(NOON + 170 * SECOND)
+    expect([got(), had()]).toEqual([null, null])
+    feed(NOON + 190 * SECOND)
+    expect(got()).toBe(had())
+    expect(got()).toBeGreaterThan(0)
   })
 })

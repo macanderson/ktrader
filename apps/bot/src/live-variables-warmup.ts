@@ -3,12 +3,12 @@
  * the index answers once 19 in 20 of the span's readings are there (`LEAST_KNOWN` in
  * `index-variables.ts`), and the averages of a contract once any one is. The table heard all of
  * them, a runner only those since it began: so it answers only when it heard all that is read.
+ * "Since it began" is also since readings were lost with a connection: `noteReading` of the runner.
  *
  * `Variable` does not say how far back it reads, so that is told by its name here. A name that is
  * not known here waits for the longest span of the registry.
  */
 import type { MarketFacts } from "@ktrader/core/variables/events"
-import { columnOf } from "@ktrader/core/variables/registry"
 import type { Registry, Variable } from "@ktrader/core/variables/registry"
 
 const SECOND = 1_000
@@ -52,7 +52,9 @@ export function lookBackOf(
 }
 
 export interface Heard {
-  registry: Registry
+  settings: Registry["settings"]
+  /** By column: `columnOf`. */
+  variables: ReadonlyMap<string, Variable>
   /** Since when every reading of this index has gone into the runner. Undefined: none does. */
   since: (index: string) => number | undefined
   /** The newest facts of the market that the runner heard. */
@@ -68,11 +70,11 @@ export interface Heard {
  */
 export function unheardProblem(
   columns: readonly { column: string; of: Variable["of"] }[],
-  { registry, since, facts, index, rows }: Heard
+  { settings, variables, since, facts, index, rows }: Heard
 ): string | null {
-  const age = registry.settings.ageSeconds.index
+  const age = settings.ageSeconds.index
   for (const { column, of } of columns) {
-    const variable = registry.variables.find((one) => columnOf(one) === column)
+    const variable = variables.get(column)
     // A row of a second is `ts`, the end of it. Without a row there is no number to be wrong.
     const ts = rows[of]?.ts
     if (variable?.inputs.index === undefined || ts === undefined) continue
@@ -81,7 +83,7 @@ export function unheardProblem(
     if (id === null) continue
     const heard = since(id)
     if (heard === undefined) return `The index ${id} is not heard.`
-    const { seconds, isAverage } = lookBackOf(variable, registry.settings)
+    const { seconds, isAverage } = lookBackOf(variable, settings)
     // One second more: a reading counts for a second.
     if (ts < heard + (seconds + age + 1) * SECOND)
       return `The index ${id} has not been heard for the ${seconds} s that ${column} reads.`
