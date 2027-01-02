@@ -7,6 +7,8 @@
  * another asset. A variable is no strategy: nothing trades on one until a new strategy version
  * reads it and somebody chooses that version.
  */
+import { clockOf } from "./clock-variables"
+import { contractOf } from "./contract-variables"
 import { spreadOf } from "./history"
 import { moreIndexOf } from "./index-variables"
 import { moreTradesOf } from "./trade-variables"
@@ -31,7 +33,8 @@ export interface Variable {
   /**
    * What the value is counted in, so that it means the same on every asset. `usual`: a multiple of
    * the raw number's average size at the same hour of the past days. `itself`: the same as the raw number, which
-   * means the same everywhere: a share, the price of a contract that pays $1, or a time by the clock.
+   * means the same everywhere: a share, the price of a contract that pays $1, or a time by the clock. One in dollars of
+   * the underlying, such as a strike, says so in `rawUnit`: it compares within one underlying alone.
    */
   unit: "usual" | "itself"
   meaning: string
@@ -314,6 +317,8 @@ export const createRegistry = (
       // New ones come after these, never between them: the order is a part of the id.
       ...moreTradesOf(settings),
       ...moreIndexOf(settings),
+      ...contractOf(settings),
+      ...clockOf(settings),
     ].filter((one) => only === undefined || only.includes(columnOf(one)))
   )
 
@@ -360,6 +365,10 @@ function idOf(settings: VariableSettings, columns: string[]): string {
       : []),
     ...(settings.leadingIndexes?.length
       ? [`leading ${settings.leadingIndexes.join(",")}`]
+      : []),
+    ...(age.facts === undefined ? [] : [`facts ${age.facts}`]),
+    ...(settings.stockHours
+      ? [`stock hours ${checksum([JSON.stringify(settings.stockHours)])}`]
       : []),
   ]
   return [...parts, `variables ${columns.length} ${checksum(columns)}`].join(

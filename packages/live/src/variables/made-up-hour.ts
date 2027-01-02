@@ -183,6 +183,8 @@ export function linesOf(
           data: JSON.stringify({ time: event.ts, value: String(event.value) }),
         })
         break
+      // No line carries a market's own facts in this form.
+      case "facts":
       case "gap":
       case "complete":
       case "end":

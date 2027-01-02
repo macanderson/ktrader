@@ -1,5 +1,7 @@
 /** The numbers behind the variables. None is a rule of the code, so none has a default where its source names none. */
 import type { Stream } from "./events"
+import { tradingHoursProblem } from "../trading-hours"
+import type { Timetable } from "../trading-hours"
 
 export interface VariableSettings {
   /**
@@ -8,7 +10,11 @@ export interface VariableSettings {
    * this is missing from the second, in the bot and in the table alike, and is counted
    * (`Seconds.arrivals`): that count says whether the age is honest.
    */
-  ageSeconds: Readonly<Record<Stream, number>>
+  ageSeconds: Readonly<
+    Record<"book" | "trades" | "index", number> &
+      // Left out, no variable of it is made.
+      Partial<Record<Exclude<Stream, "book" | "trades" | "index">, number>>
+  >
   /** The spans over which speed is measured. */
   spansSeconds: readonly number[]
   /** An order is big above this share of the series' own orders of the past days, small below the other. */
@@ -34,6 +40,8 @@ export interface VariableSettings {
   indexSpansSeconds?: readonly number[]
   /** The ids of indexes that every other index is read against, such as the one of Bitcoin. Left out: none. */
   leadingIndexes?: readonly string[]
+  /** When US stocks trade, with the holidays and the short days of the years in question. Left out: no variable of them. */
+  stockHours?: Timetable
 }
 
 /** The numbers that have a source. */
@@ -81,7 +89,7 @@ const isRising = (list: readonly number[]): boolean =>
 /** Throws unless the numbers make sense. They come from a file. */
 export function checkSettings(settings: VariableSettings): VariableSettings {
   const { ageSeconds, spansSeconds, bigAbove, smallBelow, bars } = settings
-  const { indexSpansSeconds, leadingIndexes = [] } = settings
+  const { indexSpansSeconds, leadingIndexes = [], stockHours } = settings
   const whole = [
     ...spansSeconds,
     ...bars,
@@ -90,9 +98,12 @@ export function checkSettings(settings: VariableSettings): VariableSettings {
     settings.barSeconds,
     settings.barReachSeconds,
   ]
-  const problem = [ageSeconds.book, ageSeconds.trades, ageSeconds.index].some(
-    (age) => !(age >= 0 && Number.isInteger(age * 1_000))
-  )
+  const isAge = (age: number): boolean =>
+    age >= 0 && Number.isInteger(age * 1_000)
+  const hoursProblem = stockHours ? tradingHoursProblem(stockHours) : null
+  const problem = ![
+    ...[ageSeconds.book, ageSeconds.trades, ageSeconds.index],
+  ].every(isAge)
     ? "ageSeconds needs book, trades and index, each from 0 up and in whole milliseconds"
     : !isRising(spansSeconds) || !isRising(bars)
       ? "spansSeconds and bars have to rise from above 0"
@@ -110,7 +121,9 @@ export function checkSettings(settings: VariableSettings): VariableSettings {
                   leadingIndexes.length ||
                 leadingIndexes.some((id) => !/[a-z0-9]$/i.test(id))
               ? "leadingIndexes are ids of indexes, each named once"
-              : null
+              : !Object.values(ageSeconds).every(isAge)
+                ? "every age in ageSeconds is from 0 up and in whole milliseconds"
+                : hoursProblem && `stockHours: ${hoursProblem}`
   if (problem !== null)
     throw new Error(`Settings of the variables: ${problem}.`)
   return settings

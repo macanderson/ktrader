@@ -7,13 +7,41 @@
  * time that Kalshi gave it.
  */
 import type { Levels } from "../flow/orderbook"
-import type { Print } from "../market"
+import type { MarketSpec, Print, Side } from "../market"
 import type { BookSide } from "../orders"
 import type { Price, Qty } from "../units"
 
 /** A line of data that arrives by itself, and is late or broken by itself. */
-export type Stream = "book" | "trades" | "index"
-export const STREAMS: readonly Stream[] = ["book", "trades", "index"]
+export type Stream = "book" | "trades" | "index" | "facts"
+export const STREAMS: readonly Stream[] = ["book", "trades", "index", "facts"]
+
+/** What a contract says of itself, and where it stands in its event and its series. `marketFacts` in `@ktrader/kalshi` makes it. */
+export interface MarketFacts extends Pick<
+  MarketSpec,
+  | "kind"
+  | "openTs"
+  | "closeTs"
+  | "floorStrike"
+  | "capStrike"
+  | "floorInclusive"
+  | "bands"
+  | "fees"
+> {
+  /** How many decimals the number has that it settles on. */
+  decimals: number
+  /** The id of the official index that it settles on, "BRTI". Null: another price, or nobody here knows. */
+  index: string | null
+  /** Over how many seconds before the close that index is averaged, one reading a second. 1: the reading at the close alone. */
+  averageSeconds: number
+  /** When Kalshi listed it. Null when nobody said. */
+  listedTs: number | null
+  /** When the first contract of its series was listed. Null when nobody said. */
+  seriesSinceTs: number | null
+  /** The strikes of its event, its own among them: the floor of each, or the cap of one without a floor. Null when they are not known. */
+  eventStrikes: readonly number[] | null
+  /** How the contract of its series ended that closed when this one opened. Null until Kalshi has said it. */
+  before: Side | null
+}
 
 interface Seen {
   seenTs: number
@@ -38,6 +66,11 @@ export type MarketEvent = Seen &
         delta: Qty
       }
     | { type: "print"; print: Print }
+    /**
+     * All that is known of a market's own facts, again with every change of one. `ts` is when Kalshi said it, or when it
+     * was read: nobody knew it before. Saying the same again is no news.
+     */
+    | { type: "facts"; ticker: string; ts: number; facts: MarketFacts }
     /** `index` is the id of the index: "BRTI". */
     | { type: "index"; index: string; ts: number; value: number }
     /**

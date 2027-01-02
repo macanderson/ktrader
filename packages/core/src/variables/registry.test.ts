@@ -17,7 +17,8 @@ import {
   columnsOf,
   laterReads,
   madeUpMarket,
-  MORE_SETTINGS,
+  ALL_SETTINGS,
+  madeUpFacts,
   neverCloses,
   NOON,
   pastDay,
@@ -27,8 +28,11 @@ import {
 import { TooFreshError } from "./view"
 
 const DAY = 86_400_000
-const registry = createRegistry(MORE_SETTINGS)
-const events = madeUpMarket({ seed: 1, seconds: 200 })
+const registry = createRegistry(ALL_SETTINGS)
+const events = [
+  madeUpFacts(),
+  ...madeUpMarket({ seed: 1, seconds: 200 }),
+].toSorted((a, b) => a.seenTs - b.seenTs)
 /** The two days before, at the same hour. A bar has a size from the first and a usual speed from the second. */
 const [twoAgo, yesterday] = [3, 2].map((seed) =>
   madeUpMarket({ seed, seconds: 200, from: NOON - (seed - 1) * DAY })
@@ -90,6 +94,11 @@ describe("no variable reads what a bot does not have yet", () => {
       (view) => view.topFlow(9, 5)?.came.bid ?? null,
       (view) => view.orders(9, 5)?.buy.qty ?? null,
       (view) => view.lastTrades(100, 5, 60)?.seconds ?? null,
+      (view) => view.qtySince(NOON, 5),
+      (view) => view.facts(5)?.openTs ?? null,
+      (view) => view.now(),
+      // The facts name the index of a market, so they are read, too.
+      (view) => view.index(5),
     ] satisfies Variable["raw"][])
       expect(run({ ...honest, of: "market", raw })).toThrow(TooFreshError)
   })
@@ -135,7 +144,7 @@ describe("no variable reads what a bot does not have yet", () => {
  */
 it("makes a registry again from the columns that it had, whatever was added since", () => {
   const columns = registry.variables.map(columnOf)
-  expect(createRegistry(MORE_SETTINGS, columns).id).toBe(registry.id)
+  expect(createRegistry(ALL_SETTINGS, columns).id).toBe(registry.id)
   // The 116 of the first registry. Whatever was added since stands behind them.
   const first = columns.slice(0, 116)
   expect(createRegistry(TEST_SETTINGS, first).id).toMatchInlineSnapshot(
@@ -315,22 +324,30 @@ describe("the registry", () => {
   it("has an id that changes with every setting, every name and every version", () => {
     const ids = [
       registry,
-      createRegistry({ ...MORE_SETTINGS, bigAbove: 0.9 }),
+      createRegistry({ ...ALL_SETTINGS, bigAbove: 0.9 }),
       createRegistry({
-        ...MORE_SETTINGS,
-        ageSeconds: { ...MORE_SETTINGS.ageSeconds, index: 2 },
+        ...ALL_SETTINGS,
+        ageSeconds: { ...ALL_SETTINGS.ageSeconds, index: 2 },
       }),
-      createRegistry({ ...MORE_SETTINGS, indexSpansSeconds: [30, 90] }),
-      createRegistry({ ...MORE_SETTINGS, leadingIndexes: ["OTHERI"] }),
-      registryOf(MORE_SETTINGS, registry.variables.slice(1)),
-      registryOf(MORE_SETTINGS, [
+      createRegistry({ ...ALL_SETTINGS, indexSpansSeconds: [30, 90] }),
+      createRegistry({ ...ALL_SETTINGS, leadingIndexes: ["OTHERI"] }),
+      createRegistry({
+        ...ALL_SETTINGS,
+        ageSeconds: { ...ALL_SETTINGS.ageSeconds, facts: 2 },
+      }),
+      createRegistry({
+        ...ALL_SETTINGS,
+        stockHours: { week: ALL_SETTINGS.stockHours?.week ?? [], days: {} },
+      }),
+      registryOf(ALL_SETTINGS, registry.variables.slice(1)),
+      registryOf(ALL_SETTINGS, [
         ...registry.variables.slice(1),
         { ...honest, version: 2 },
       ]),
-      registryOf(MORE_SETTINGS, [...registry.variables.slice(1), honest]),
+      registryOf(ALL_SETTINGS, [...registry.variables.slice(1), honest]),
     ].map(({ id }) => id)
     expect(new Set(ids).size).toBe(ids.length)
-    expect(createRegistry(MORE_SETTINGS).id).toBe(registry.id)
+    expect(createRegistry(ALL_SETTINGS).id).toBe(registry.id)
   })
 
   it("refuses two of one name and version, and one that does not say what it reads", () => {

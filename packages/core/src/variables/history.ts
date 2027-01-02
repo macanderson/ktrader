@@ -5,7 +5,7 @@
  * Volumes that came and went are kept as running totals. They are whole numbers, so the
  * difference of two of them is the same for a reader that began earlier.
  */
-import type { MarketEvent } from "./events"
+import type { MarketEvent, MarketFacts } from "./events"
 import { LiveBook } from "../flow/orderbook"
 import { createOrderGrouper } from "../flow/parents"
 import type { OrderChange } from "../flow/parents"
@@ -175,6 +175,8 @@ export class TradeHistory {
   private orders: ParentOrder[] = []
   /** Trades that were agreed off the book. They are no orders and are kept apart. */
   private blocks: Pick<Print, "id" | "ts" | "qty">[] = []
+  /** The contracts of every order there ever was, also of those that are forgotten. */
+  private allQty: Qty = 0
   private readonly grouper: ReturnType<typeof createOrderGrouper>
 
   constructor(
@@ -190,6 +192,7 @@ export class TradeHistory {
     const [change] = this.grouper.add([print], COLD_START)
     if (!change) return null
     const { now, before } = change
+    this.allQty += now.qty - (before?.qty ?? 0)
     const known = before ? this.orders.lastIndexOf(before) : -1
     if (known >= 0) this.orders[known] = now
     // One that grows after it was forgotten is too old to look at.
@@ -205,6 +208,14 @@ export class TradeHistory {
     if (first > 1_000 && first > this.orders.length / 2)
       this.orders = this.orders.slice(first)
     return change
+  }
+
+  /** The contracts of every order up to and including `to`. */
+  qtyUntil(to: number): Qty {
+    return this.between(to, Infinity).reduce(
+      (left, { qty }) => left - qty,
+      this.allQty
+    )
   }
 
   /** A block trade. False for one that is known: two nodes record the same one. */
@@ -242,6 +253,30 @@ export class TradeHistory {
   }
 }
 
+/** What was known of a market's own facts, and when. */
+export class FactsHistory {
+  /** Oldest first. */
+  private readonly known: { ts: number; facts: MarketFacts }[] = []
+
+  /** False when it says what is known already. */
+  add(event: Extract<MarketEvent, { type: "facts" }>): boolean {
+    // Nothing is dated after it arrived.
+    const ts = Math.min(event.ts, event.seenTs)
+    const at = lastWhere(this.known, (one) => one.ts <= ts)
+    const before = this.known[at]
+    if (before && JSON.stringify(before.facts) === JSON.stringify(event.facts))
+      return false
+    this.known.splice(at + 1, 0, { ts, facts: event.facts })
+    return true
+  }
+
+  at(ts: number): MarketFacts | null {
+    return (
+      this.known[lastWhere(this.known, (one) => one.ts <= ts)]?.facts ?? null
+    )
+  }
+}
+
 /** Kalshi relays a reading a second. An older one does not stand in for one that is missing. */
 const INDEX_EVERY = 1_000
 
@@ -249,6 +284,8 @@ export class IndexHistory {
   /** Two lists and not one of pairs: a day of readings is walked through every second, and this is many times as fast. */
   private times: number[] = []
   private values: number[] = []
+  /** The paths that were asked for since the last reading: every market on this index asks for the same ones. */
+  private readonly paths = new Map<string, readonly (number | null)[]>()
 
   constructor(private readonly keepMs: number) {}
 
@@ -256,6 +293,7 @@ export class IndexHistory {
   add(ts: number, value: number, seenTs: number): boolean {
     const at = lastWhere(this.times, (one) => one <= ts)
     if (this.times[at] === ts) return false
+    this.paths.clear()
     this.times.splice(at + 1, 0, ts)
     this.values.splice(at + 1, 0, value)
     const from = seenTs - this.keepMs
@@ -275,7 +313,22 @@ export class IndexHistory {
   }
 
   /** What `at` gives for `count` moments, each `stepMs` after the one before. Costs little more than one search. */
-  path(from: number, stepMs: number, count: number): (number | null)[] {
+  path(
+    from: number,
+    stepMs: number,
+    count: number
+  ): readonly (number | null)[] {
+    const key = `${from} ${stepMs} ${count}`
+    let path = this.paths.get(key)
+    if (!path) {
+      // A second without a reading asks for other moments.
+      if (this.paths.size > 100) this.paths.clear()
+      this.paths.set(key, (path = this.walk(from, stepMs, count)))
+    }
+    return path
+  }
+
+  private walk(from: number, stepMs: number, count: number) {
     const { times, values: known } = this
     let i = lastWhere(times, (one) => one <= from)
     const places = Math.round(stepMs / INDEX_EVERY)

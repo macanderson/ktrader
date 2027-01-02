@@ -2,8 +2,9 @@
 import { LiveBook } from "../flow/orderbook"
 import { createRandom } from "../testing/random"
 import type { BookSide } from "../orders"
+import { WHOLE_CENTS } from "../ticks"
 import type { Price } from "../units"
-import type { MarketEvent, Stream } from "./events"
+import type { MarketEvent, MarketFacts, Stream } from "./events"
 import type { DayTally } from "./past"
 import { columnOf, registryOf } from "./registry"
 import type { Registry, Variable } from "./registry"
@@ -25,6 +26,16 @@ export const MORE_SETTINGS: VariableSettings = {
   ...TEST_SETTINGS,
   indexSpansSeconds: [30, 60],
   leadingIndexes: ["TESTI"],
+}
+
+/** The same with what a contract says of itself and the clock. */
+export const ALL_SETTINGS: VariableSettings = {
+  ...MORE_SETTINGS,
+  ageSeconds: { ...MORE_SETTINGS.ageSeconds, facts: 1 },
+  stockHours: {
+    week: [[], ...Array.from({ length: 5 }, () => [[570, 960]] as const), []],
+    days: { "2030-01-01": [], "2030-01-03": [[570, 780]] },
+  },
 }
 
 export const NOON = Date.UTC(2030, 0, 2, 12)
@@ -140,6 +151,39 @@ export function madeUpMarket({
   return inOrder(events)
 }
 
+/**
+ * What a made-up contract says of itself. It opens a minute and a half after `from` and closes as long after that, so
+ * three minutes of a made-up market hold the time before, all of it and the average that it settles on.
+ */
+export const madeUpFacts = (
+  from = NOON,
+  own: Partial<MarketFacts> = {},
+  ticker = TICKER
+): MarketEvent => ({
+  type: "facts",
+  ticker,
+  ts: from,
+  facts: {
+    kind: "updown",
+    openTs: from + 90_000,
+    closeTs: from + 180_000,
+    floorStrike: 50_000,
+    capStrike: 50_100,
+    floorInclusive: true,
+    bands: WHOLE_CENTS,
+    fees: { kind: "quadratic", multiplier: 1 },
+    decimals: 2,
+    index: "TESTI",
+    averageSeconds: 60,
+    listedTs: from - 3_600_000,
+    seriesSinceTs: from - 86_400_000,
+    eventStrikes: [49_900, 50_000, 50_100],
+    before: "no",
+    ...own,
+  },
+  seenTs: from + 100,
+})
+
 /** By arrival. Those that arrive at once stay in the order they were in. */
 export const inOrder = (events: readonly MarketEvent[]): MarketEvent[] =>
   [...events].sort((a, b) => a.seenTs - b.seenTs)
@@ -171,6 +215,8 @@ function timeOf(event: MarketEvent): [keyof Inputs, number] | null {
       return ["trades", event.print.ts]
     case "index":
       return ["index", event.ts]
+    case "facts":
+      return ["facts", event.ts]
     case "gap":
     case "complete":
     case "end":
@@ -240,6 +286,22 @@ function lies(t: number, inputs: Inputs): MarketEvent[] {
     Math.min(t, t - (inputs[stream] ?? 0) * 1_000 + 1)
   const seenTs = t
   return [
+    {
+      ...madeUpFacts(NOON, {
+        kind: "range",
+        closeTs: NOON + 7_777_000,
+        floorStrike: 7,
+        floorInclusive: false,
+        decimals: 7,
+        index: "LIEI",
+        averageSeconds: 7,
+        listedTs: NOON - 7_000,
+        seriesSinceTs: NOON - 7_000,
+        eventStrikes: [7],
+        before: "yes",
+      }),
+      ...{ ts: tooFresh("facts"), seenTs },
+    },
     {
       type: "change",
       ticker: TICKER,
