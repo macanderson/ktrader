@@ -6,8 +6,9 @@
  *   primary key, so one person's rows can never collide with another's.
  * - Every row that belongs to a customer also says which account it is in, and
  *   the database keeps accounts apart (`schema-base.ts`). The tables that came
- *   with accounts are in `schema-platform.ts`, the Lab's in `schema-lab.ts`, and
- *   the ledger of the factory in `schema-factory.ts`.
+ *   with accounts are in `schema-platform.ts`, the Lab's in `schema-lab.ts`, the
+ *   ledger of the factory in `schema-factory.ts`, and the log of moves of the bench
+ *   in `schema-bench.ts`.
  *
  * Primary keys are natural keys: writing the same thing twice finds the row that
  * is already there. Prices, quantities and cash are the integers of `units.ts`.
@@ -72,6 +73,7 @@ import {
 import { bots } from "./schema-platform"
 
 export * from "./schema-base"
+export * from "./schema-bench"
 export * from "./schema-factory"
 export * from "./schema-lab"
 export * from "./schema-platform"

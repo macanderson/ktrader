@@ -17,6 +17,8 @@ export interface NamedRule {
   version: string | null
   name: string
   rule: Rule | null
+  /** The experiment that its strategy came from, as the Lab's store has it. */
+  experiment: string | null
   givenUp: BenchGivenUp | null
 }
 
@@ -56,6 +58,7 @@ export const unversioned = (
   version: null,
   name: row?.title ?? "A rule of your own",
   rule: row?.rule ?? rule,
+  experiment: null,
   givenUp: row?.isDeleted ? DELETED : null,
 })
 
@@ -76,7 +79,8 @@ export function versionsOf(
         version: row.ref.slice(VERSION.length),
       })
   const inCode = new Map([...found].map(([hash, one]) => [one.version, hash]))
-  for (const { name: strategy, retiredTs, retiredWhy, versions } of stored)
+  for (const { name: strategy, versions, ...about } of stored) {
+    const { retiredTs, retiredWhy, originExperimentId: experiment } = about
     for (const { id, n, name, contentHash, withdrawnTs } of versions) {
       const hash = inCode.get(id) ?? contentHash
       const known = found.get(hash) ?? {
@@ -87,6 +91,8 @@ export function versionsOf(
       }
       found.set(hash, {
         ...known,
+        // Two strategies can hold one rule, and one of them can name no experiment.
+        experiment: experiment ?? known.experiment,
         givenUp:
           withdrawnTs !== null
             ? { how: "withdrawn", why: null }
@@ -95,5 +101,6 @@ export function versionsOf(
               : known.givenUp,
       })
     }
+  }
   return found
 }

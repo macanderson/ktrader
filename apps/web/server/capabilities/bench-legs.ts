@@ -14,6 +14,7 @@
 import type { BacktestStats } from "@ktrader/core"
 import type { BenchEvidence } from "@ktrader/core/bench/leg-state"
 import { BENCH_SOURCES, type BenchSource } from "@ktrader/core/bench/states"
+import type { BenchListed } from "@ktrader/live/bench-moves-sealed"
 
 import type { BotTools } from "../../app/api/bot/service"
 import type { BotSide } from "../../app/bot/side"
@@ -36,6 +37,8 @@ export interface BenchExpected {
 }
 
 export interface FoundLeg extends Omit<NamedRule, "givenUp"> {
+  /** `bodyHash` of the rule. With the series it is the leg, in the log of moves too. */
+  hash: string
   /** Null for a version without a leg. */
   series: string | null
   evidence: BenchEvidence
@@ -71,6 +74,8 @@ export interface BenchRead {
   unread: BenchSource[]
   /** The same in words, and what else is missing. */
   problems: string[]
+  /** `readTrials`: what of the list decides which moves an agent may hear of. */
+  listed: BenchListed | null
 }
 
 /**
@@ -118,6 +123,7 @@ export async function benchLegsOf(
         : [
             {
               ...about,
+              hash,
               series: null,
               evidence: { bots: [], candidate: null, givenUp },
               expected: null,
@@ -129,6 +135,7 @@ export async function benchLegsOf(
       const traded = row?.coins.find(on)?.traded
       return {
         ...about,
+        hash,
         rule: about.rule ?? rule,
         series,
         evidence: {
@@ -150,7 +157,7 @@ export async function benchLegsOf(
     ...(lacks.deleted ? (["versions"] as const) : []),
   ])
   return {
-    legs,
+    ...{ legs, listed: trials.listed },
     unread: BENCH_SOURCES.filter((source) => unread.has(source)),
     // The same store that does not answer is asked more than once, and says it once.
     problems: [

@@ -5,6 +5,7 @@
  * {"ts":"2026-12-28T15:00:00.000Z","level":"warn","event":"prices","botId":"owner","runId":null,"message":"..."}
  */
 import type { LiveEvent } from "@ktrader/core"
+import { errorWords } from "@ktrader/db/error-words"
 
 import { CLOCK_GAP_MS } from "./clock"
 import type { OrderMoments } from "./order-times"
@@ -134,9 +135,11 @@ export function calmly(log: Log, now: () => number): Log {
   }
 }
 
-/** What went wrong, as one sentence without a key in it. An error without words gives its name. */
+/** What went wrong, as one sentence without a key or a row of the database in it. An error without words gives its name. */
 export const reasonOf = (error: unknown): string =>
-  redact(error instanceof Error ? error.message || error.name : String(error))
+  redact(
+    error instanceof Error ? errorWords(error) || error.name : String(error)
+  )
 
 /** The same words, ending like a sentence. */
 export const sentence = (text: string): string =>

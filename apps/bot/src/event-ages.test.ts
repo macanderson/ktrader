@@ -125,6 +125,16 @@ describe("the ages of the events that the bot hears", () => {
     ])
   })
 
+  it("passes over a gap of facts, of which it counts no age", () => {
+    const quiet = [change(10, 0), change(30, 0)]
+    const gap: MarketEvent = {
+      ...{ type: "gap", stream: "facts", tickers: null, seenTs: T + 20 },
+    }
+    expect(heard([...quiet.slice(0, 1), gap, ...quiet.slice(1)], HOUR)).toEqual(
+      heard(quiet, HOUR)
+    )
+  })
+
   const end = (seenMs: number): MarketEvent => ({
     type: "end",
     ticker: TICKER,

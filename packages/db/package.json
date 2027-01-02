@@ -11,6 +11,7 @@
       "default": "./src/index.ts"
     },
     "./bars": "./src/bars.ts",
+    "./error-words": "./src/error-words.ts",
     "./*": {
       "browser": null,
       "default": "./src/*.ts"
