@@ -85,9 +85,10 @@ owner, no ADR number: cloud session.
    aws ssm get-parameter --region us-east-2 --with-decryption --name /ktrader/stella/STELLA_TOKEN --query Parameter.Value --output text
    ```
 
-**A name of its own**, like `stella.ktrader.ai`: put it into `domain` in
-`terraform/live/stella/main.tf`, apply, and enter what `terraform/run.sh stella output domain_records`
-says at the DNS provider. When the certificate is issued, set `is_domain_ready` and apply again.
+**Its name** is `host` in `terraform/live/stella/main.tf`. The same apply makes the certificate and
+the DNS records at Vercel, so it needs `VERCEL_TOKEN` of the team `ktrader`. CloudFront's own name
+(`terraform/run.sh stella output -raw cloudfront`) leads to the same door, for a day on which the
+domain's DNS does not answer.
 
 **A new password:** raise `value_wo_version` of `aws_ssm_parameter.token` and apply. Then
 `sudo systemctl restart stella-engine` on the machine, and set `STELLA_TOKEN` in the web app.
