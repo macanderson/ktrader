@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest"
 
 import { sampleLedger } from "../../e2e/reports-samples"
 
-import { safe, statementPdf } from "./pdf"
+import { statementPdf, statementReport } from "./pdf"
 
 const NOW = Date.UTC(2027, 0, 2, 20)
 const LEDGER = sampleLedger("reports-account", NOW)
@@ -41,9 +41,26 @@ describe("the statement as a PDF", () => {
     expect(await pages(full)).toBeGreaterThan(await pages(plain))
   })
 
-  it("swaps the signs that the fonts lack", () => {
-    expect(safe("\u2212$4.12 at 3:45\u202fPM \u2192 \u20bf")).toBe(
-      "-$4.12 at 3:45 PM to ?"
+  it("is laid out by the template of every report, from the numbers of the statement", () => {
+    const statement = statementOf(LEDGER, {
+      ...{ from: "2026-12-01", to: "2027-01-02", manual: true, balances: true },
+    })
+    const report = statementReport(statement, NOW)
+    expect(
+      report.blocks.flatMap((one) => (one.type === "heading" ? one.text : []))
+    ).toEqual([
+      ...["Summary", "Cash", "Profit by day", "Profit by kind of contract"],
+      ...["Trades", "Trade confirmations", "Cash activity"],
+    ])
+    const rows = report.blocks.flatMap((one) =>
+      one.type === "table" ? [one.rows.length] : []
+    )
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        statement.days.length,
+        statement.trades.length,
+        statement.confirms.length,
+      ])
     )
   })
 })
