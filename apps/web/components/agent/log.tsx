@@ -72,7 +72,7 @@ export function Log({
           variant="outline"
           size="icon"
           aria-label="Go to the newest"
-          className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full shadow-sm touch-target"
+          className="paper absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full bg-card text-foreground shadow-sm touch-target"
           onClick={goToEnd}
         >
           <ArrowDownIcon aria-hidden="true" />
