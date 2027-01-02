@@ -15,13 +15,19 @@ settlement sources and results are in no frame: they are here.
 | ------------ | ---------------- | --------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | `series`     | `series`         | `GET /series`, with `product_metadata` and volume                                                                     | `min_updated_ts`                                                                                                |
 | `events`     | `event`          | `GET /events`, `GET /events/multivariate` (combos)                                                                    | `min_updated_ts`. Combo events have no such parameter: the next whole pass finds a new one                      |
-| `markets`    | `market`         | `GET /markets` twice, `mve_filter=exclude` and `only` (combos), and once `GET /historical/markets` (Kalshi's archive) | `min_updated_ts` (combos included), `min_created_ts`, `min_settled_ts`                                          |
+| `markets`    | `market`         | `GET /markets` twice, `mve_filter=exclude` and `only` (combos), and once `GET /historical/markets` (Kalshi's archive) | `min_updated_ts`, `min_created_ts`, `min_settled_ts`. Of combos the last two, in rounds of their own            |
 | `milestones` | `milestone`      | `GET /milestones`                                                                                                     | `min_updated_ts`                                                                                                |
 | `live`       | `live_data`      |                                                                                                                       | `GET /live_data/batch` for each milestone in play, 100 at once. Written only when it differs from the last time |
 
 `lists.go` holds this table as code, with the page size of each list. A whole list is asked
 once, and again every `REFERENCE_WHOLE_DAYS`: it catches what a list of changes did not
 name. The archive is asked once, a market in it does not change.
+
+Combos have rounds of their own (`comboLists`), because Kalshi makes up to 1.4 million an
+hour, and 4,000 other markets. In one round with the others they held up every result and
+strike for more than seven hours.
+Another change of a combo, such as a new closing time, comes with the next whole list. The
+tape has it at once.
 
 A milestone is in play from 5 minutes before its `start_date`. It is asked for every
 `REFERENCE_LIVE_SECONDS` during its first 6 hours and for as long as its data changed in
@@ -77,7 +83,7 @@ files as `LineAsString`. Empty lines are skipped, as the tape's files need it.
 - A row is one line: the object as one answer gave it at `recv_ns`. It is not one version.
   The same version comes in several rows: about three times from the lists of changes, which
   reach 2 minutes back and run every minute, from several lists (`markets-changed`,
-  `markets-new`, `markets-settled`), and again with every whole pass. `ref_live` repeats
+  `markets-new`, `markets-settled`, `combos-new`, `combos-settled`), and again with every whole pass. `ref_live` repeats
   only after a start. So never count rows: versions of a market are `uniqExact(ticker, body)`, and
   the newest one is `argMax(<column>, recv_ns)` by `ticker`. Repeats are kept because every
   way to drop them can lose a change: an object that goes back to an earlier state has the
@@ -137,7 +143,7 @@ This program logs counts and names of fields, and never an object.
 | `REFERENCE_HEALTH_PORT`          | 8789     | `GET 127.0.0.1:<port>/health`, and where `reference cover` hands over                                        |
 
 Wrong settings end the process with code 78. `/health` answers 503 with the reason in
-`problems` when for 30 minutes no round of changes has ended, a file has waited for the
+`problems` when for 30 minutes no round of changes has ended (6 hours for the combos), a file has waited for the
 bucket, a whole list or the list of games in play (`milestones-near`, asked once after each
 start) has failed every try, or Kalshi has given one request no answer of 200. It answers 503
 at once while a file with lines in it cannot be renamed for the bucket.

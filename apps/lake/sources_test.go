@@ -50,11 +50,13 @@ func quoteOf(minute, second int, m made) string {
 	return at(minute, second, fmt.Sprintf(`{"event_type":"best_bid_ask","market":%q,"asset_id":%q,"best_bid":"0.48","best_ask":"0.52","spread":"0.04","timestamp":"%d"}`, m.condition, m.up, atMs(minute, second)))
 }
 
+// putMarket puts a raw file where its recorder writes it: `reference` beside the tape, the others
+// into the market's bucket.
 func (w *world) putMarket(key string, lines []string) rawFile {
 	w.t.Helper()
-	w.s3.put(marketBucket+"/"+key, compressed(w.t, []byte(strings.Join(lines, "\n")+"\n")))
 	for _, s := range sources(w.set) {
-		if f, ok := s.parse(key); ok && s.bucket == marketBucket {
+		if f, ok := s.parse(key); ok && s.name != "tape" {
+			w.s3.put(s.bucket+"/"+key, compressed(w.t, []byte(strings.Join(lines, "\n")+"\n")))
 			return f
 		}
 	}
