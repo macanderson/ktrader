@@ -1,0 +1,26 @@
+name: Hand on turbo's results
+description: Gives what turbo worked out in this job to the job "keep" of ci.yml, which puts it together for the next runs. Only for a run of main.
+
+inputs:
+  name:
+    description: A name that no other job of the run uses.
+    required: true
+  path:
+    description: The folder with the results.
+    default: .turbo/cache
+
+runs:
+  using: composite
+  steps:
+    # A result that is lost is worked out again by the next run. It is no reason to call this one red.
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      continue-on-error: true
+      with:
+        name: turbo-${{ inputs.name }}
+        path: ${{ inputs.path }}
+        include-hidden-files: true
+        retention-days: 1
+        compression-level: 0
+        if-no-files-found: ignore
+        # A job that is run again has the same name.
+        overwrite: true

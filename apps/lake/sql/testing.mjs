@@ -166,7 +166,7 @@ export function convert(folder) {
   } catch (error) {
     throw new Error(
       `ClickHouse ${wantedVersion} is needed and "${clickhouse}" did not start (${error.code ?? error.message}). ` +
-        `Install it as the job "lake" of .github/workflows/ci.yml does, or name the program in CLICKHOUSE.`
+        `Run "bash .github/checks/lake.sh sql", which fetches it, or name the program in CLICKHOUSE.`
     )
   }
   assert.ok(

@@ -99,7 +99,8 @@ describe("the images of the servers", () => {
 })
 
 describe("the migrations on a real Postgres", () => {
-  const ci = readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")
+  const MIGRATIONS = ".github/checks/migrations.sh"
+  const check = readFileSync(join(ROOT, MIGRATIONS), "utf8")
 
   it("run on the version of production, in an image that is pinned by its hash", () => {
     const [, version] =
@@ -111,9 +112,9 @@ describe("the migrations on a real Postgres", () => {
       ) ?? []
     assert.ok(version, "terraform/live/data/server/install.sh names no version")
     assert.match(
-      ci,
-      new RegExp(`image: postgres:${version}@sha256:[0-9a-f]{64}\\n`),
-      `The job "migrations" of ci.yml has to use postgres:${version}, as production does, with its hash.`
+      check,
+      new RegExp(`^image=postgres:${version}@sha256:[0-9a-f]{64}$`, "m"),
+      `${MIGRATIONS} has to use postgres:${version}, as production does, with its hash.`
     )
   })
 })

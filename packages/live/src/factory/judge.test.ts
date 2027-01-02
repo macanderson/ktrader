@@ -231,7 +231,8 @@ beforeAll(async () => {
     line,
     ...(await readFirst({ ...base, lines: [...base.lines, line] }, line.at)),
   ]
-}, 60_000)
+  // Programs in Python start here. On a busy machine in CI that took more than a minute.
+}, 300_000)
 
 const readingIn = (lines: readonly JudgeLine[]): ReadingLine => {
   const line = lines.find((one) => one.kind === "reading")
