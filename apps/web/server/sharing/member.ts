@@ -126,7 +126,7 @@ export async function readShared({
       now()
     ),
     whyNotNow: whyNotNow(bot, now()),
-    realMoneyNeeds: REAL_MONEY_NEEDS,
+    realMoneyNeeds: [...REAL_MONEY_NEEDS],
     start: {
       ...{ account: SHARED_ACCOUNT, careful: CAREFUL_LOSS, least: LEAST_LOSS },
     },

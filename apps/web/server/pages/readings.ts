@@ -59,7 +59,7 @@ import { contractWith } from "@/app/trading/contracts"
 import { readContract, readTrading } from "@/app/trading/load"
 import { readSetup } from "@/lib/backtest/server/service"
 import { lockedFields } from "@/lib/settings/access"
-import { fieldsOf, findPage } from "@/lib/settings/registry"
+import { fieldsOf, findPage, SHARING_PAGE } from "@/lib/settings/registry"
 import { readLabStrategies, readLabStrategy } from "@/lib/lab/strategies/load"
 import { missingSettings, type SettingId } from "@/lib/setup"
 
@@ -67,6 +67,7 @@ import type { MissingSetting } from "@ktrader/ui/kit/setup-notice"
 
 import { logError } from "../log"
 import { profileOf } from "../profile"
+import { readShared } from "../sharing/member"
 import { storageOf } from "../storage"
 
 import type { Plain } from "./plain"
@@ -155,10 +156,22 @@ export const READINGS = {
     const viewer = await requireUserPage()
     const page = findPage(slug)
     if (!page) return null
+    // For everybody else it is as if the page were not there.
+    if (page.slug === SHARING_PAGE && !can(viewer, "system")) return null
     return {
       locked: lockedFields(viewer, fieldsOf(page)),
       profile: await profileOf(viewer),
     }
+  }),
+
+  /** What is shared with a user, and how their bot does. Null for the super user, who has bots of their own. */
+  shared: reading(isNothing, async () => {
+    const viewer = await requireViewerPage("shared_strategies")
+    if (!viewer) return null
+    const shown = await readShared({
+      ...{ viewer, store: storageOf(viewer).store, now: () => Date.now() },
+    })
+    return shown.ok ? shown.value : null
   }),
 
   /** What both bots trade, for the dashboard, the markets and the Bot page. */

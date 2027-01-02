@@ -13,6 +13,7 @@ import { BellIcon, LockIcon, Volume2Icon } from "lucide-react"
 import * as React from "react"
 
 import { AgentKeys } from "@/components/settings/agent-keys"
+import { SharingSettings } from "@/components/sharing/sharing-settings"
 import { UserAvatar } from "@/components/shell/user-avatar"
 import { ThemeChoice } from "@/components/theme-switch"
 import {
@@ -188,6 +189,7 @@ function InfoValue({
 function CustomControl({ field, isLocked }: RendererProps<CustomField>) {
   // A form of its own, with a label and a hint for each of its fields.
   if (field.control === "agent_keys") return <AgentKeys />
+  if (field.control === "sharing") return <SharingSettings />
   return (
     <Row field={field}>
       {field.control === "theme" ? (

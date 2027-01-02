@@ -17,6 +17,7 @@ import {
   BellIcon,
   CircleUserIcon,
   MessageSquareTextIcon,
+  Share2Icon,
   SunMoonIcon,
 } from "lucide-react"
 
@@ -175,6 +176,28 @@ const LISTED = [
           },
         ],
       },
+      {
+        slug: "sharing",
+        title: "Sharing",
+        description:
+          "Which strategies other users can trade. Nothing is shared until you say so, and a new version of a shared strategy is not shared either.",
+        icon: Share2Icon,
+        sections: [
+          {
+            title: "Your strategies",
+            fields: [
+              {
+                type: "custom",
+                key: "sharing",
+                label: "Shared strategies",
+                help: "Who can trade each of your strategies.",
+                control: "sharing",
+                needs: "system",
+              },
+            ],
+          },
+        ],
+      },
     ],
   },
   {
@@ -311,6 +334,9 @@ export const findPage = (
   slug: string
 ): SettingsPage<SettingsField> | undefined =>
   SETTINGS_PAGES.find((page) => page.slug === slug)
+
+/** Only the super user has this page: for everybody else it is neither in the list nor at its address. */
+export const SHARING_PAGE = "sharing"
 
 export const SETTINGS_PATH = "/settings"
 export const settingsPath = (slug: string) =>

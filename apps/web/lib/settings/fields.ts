@@ -59,7 +59,7 @@ export interface InfoField extends Shared {
 export interface CustomField extends Shared {
   readonly type: "custom"
   readonly key: string
-  readonly control: "theme" | "alert_test" | "agent_keys"
+  readonly control: "theme" | "alert_test" | "agent_keys" | "sharing"
 }
 
 /** The kinds that hold a value in the settings. */

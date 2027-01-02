@@ -31,11 +31,14 @@ import {
 } from "../../app/strategies/load"
 import type {
   SharingAsked,
+  SharingOffer,
   SharingRow,
   SharingShown,
   SharingUser,
   StrategyUse,
 } from "../../lib/sharing/api"
+import { isShared, losingWith } from "../../lib/sharing/rows"
+import { LONGEST_EXPLANATION, LONGEST_NAME } from "../../lib/sharing/sizes"
 import type { Answer } from "../http"
 import { logError } from "../log"
 import { asSuperUser, documentsOfMember } from "../storage"
@@ -54,8 +57,6 @@ export interface SharingTools {
   bots: () => Promise<Record<BotSide, BotTools>>
 }
 
-export const LONGEST_NAME = 60
-export const LONGEST_EXPLANATION = 400
 const MOST_USERS = 100
 
 export const isSharingAsked = shape<SharingAsked>({
@@ -153,6 +154,12 @@ const usesOf = (
       : []
   )
 
+const offerShown = (one: StrategyOffer): SharingOffer => ({
+  ...{ name: one.name, explanation: one.explanation },
+  isForAll: one.isForAll,
+  users: one.users.map(({ userId }) => userId),
+})
+
 /** The rows of the Strategies page that can be shared, each by the id that it is shared with. */
 const shareable = (
   page: Pick<StrategiesRead, "strategies" | "own">
@@ -191,13 +198,7 @@ export async function readSharing(
   const offered = new Map(offers.map((one) => [one.versionId, one]))
   const offerOf = (strategy: string): SharingRow["offer"] => {
     const one = offered.get(strategy)
-    return one
-      ? {
-          ...{ name: one.name, explanation: one.explanation },
-          isForAll: one.isForAll,
-          users: one.users.map(({ userId }) => userId),
-        }
-      : null
+    return one ? offerShown(one) : null
   }
   const rows = new Map<string, SharingRow>()
   for (const { strategy, group, row } of shareable(page))
@@ -211,7 +212,7 @@ export async function readSharing(
       })
   // Deleted or changed since, and still somebody's until the super user ends it.
   for (const one of offers)
-    if (!rows.has(one.versionId) && (one.isForAll || one.users.length > 0))
+    if (!rows.has(one.versionId) && isShared({ offer: offerShown(one) }))
       rows.set(one.versionId, {
         ...{ strategy: one.versionId, title: one.name },
         group: "Not in your list any more",
@@ -307,15 +308,20 @@ export async function planSharing(
       "One of these users does not exist. Load the page again to see who there is."
     )
   const bots = await readBots(viewer, members)
-  const losing = asked.isForAll
-    ? []
-    : usesOf(bodyHash(rule), bots).filter(({ userId }) => !wanted.has(userId))
-  // Nobody can tell then who trades it, and the answer has to say so before it ends.
-  const isEnding = offer !== undefined && !asked.isForAll
-  if (
-    isEnding &&
-    bots.some(({ member, bot }) => bot === null && !wanted.has(member.userId))
+  const losing = losingWith(
+    {
+      usedBy: usesOf(bodyHash(rule), bots),
+      offer: offer ? offerShown(offer) : null,
+    },
+    asked
   )
+  // Nobody can say then who trades it, and that has to be said before sharing ends.
+  const losesIt = ({ userId }: Member): boolean =>
+    offer !== undefined &&
+    !asked.isForAll &&
+    !wanted.has(userId) &&
+    (offer.isForAll || offer.users.some((one) => one.userId === userId))
+  if (bots.some(({ member, bot }) => bot === null && losesIt(member)))
     return no(
       503,
       "unreachable",
@@ -405,7 +411,7 @@ export async function refreshSharedResults(tools: SharingTools): Promise<void> {
     "What the shared strategies made since, for those who may use them.",
     listStrategyOffers
   )
-  const shared = offers.filter((one) => one.isForAll || one.users.length > 0)
+  const shared = offers.filter((one) => isShared({ offer: offerShown(one) }))
   if (shared.length === 0) return
   const all = await currentResults(tools)
   const fresh = new Map(

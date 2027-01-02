@@ -16,13 +16,19 @@ import {
   SidebarProvider,
   useSidebar,
 } from "@ktrader/ui/components/sidebar"
+import { useMounted } from "@ktrader/ui/hooks/use-mounted"
 import { cn } from "@ktrader/ui/lib/utils"
 import { ArrowLeftIcon, MenuIcon } from "lucide-react"
 import Link from "next/link"
 import { usePathname } from "next/navigation"
 
 import { AccountSync } from "@/components/settings/account-sync"
-import { SETTINGS_DOMAINS, settingsPath } from "@/lib/settings/registry"
+import {
+  SETTINGS_DOMAINS,
+  settingsPath,
+  SHARING_PAGE,
+} from "@/lib/settings/registry"
+import { accountHere, FIRST_ACCOUNT } from "@/lib/settings/who"
 
 const LINK = "h-9 text-ui pointer-coarse:h-11"
 
@@ -107,6 +113,8 @@ function SettingsNav({ account }: { account: React.ReactNode }) {
   const pathname = usePathname()
   const { setOpenMobile } = useSidebar()
   const close = (): void => setOpenMobile(false)
+  // Known in the browser only. The page itself asks the server who it is.
+  const isSuperUser = useMounted() && accountHere() === FIRST_ACCOUNT
   return (
     <nav aria-label="Settings" className="flex min-h-0 flex-1 flex-col">
       <SidebarHeader>
@@ -129,6 +137,7 @@ function SettingsNav({ account }: { account: React.ReactNode }) {
             <SidebarGroupContent>
               <SidebarMenu>
                 {pages.map(({ slug, title: name, icon: Icon }) => {
+                  if (slug === SHARING_PAGE && !isSuperUser) return null
                   const href = settingsPath(slug)
                   const isCurrent = pathname === href
                   return (

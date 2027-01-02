@@ -3,6 +3,7 @@
  * everybody else. The pages do the same through `server/sharing`, so every way in has one check.
  */
 import type { SharingAsked, SharedStartAsked } from "../../lib/sharing/api"
+import { isShared } from "../../lib/sharing/rows"
 import {
   changeSharing,
   planSharing,
@@ -44,8 +45,6 @@ const readSharingFor: Reader<"strategy_sharing_read"> = async (
   const read = await readSharing(sharingTools(context))
   if (!read.ok) return read
   const { rows, users, problems } = read.value
-  const isShared = ({ offer }: (typeof rows)[number]): boolean =>
-    offer !== null && (offer.isForAll || offer.users.length > 0)
   return yes({
     users,
     // No score and no result: an agent reads those where sealed days are held back.

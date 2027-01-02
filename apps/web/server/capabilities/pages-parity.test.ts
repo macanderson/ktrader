@@ -71,6 +71,7 @@ const PAGES: Record<
     "It is a notice for whoever sets up the server. system_health says what does not run.",
   settings:
     "It says which fields are locked. settings_read has the values, and a page reads those at /api/settings.",
+  shared: { names: ["shared_strategies_list"], reader: "readShared" },
   trading: { names: ["trading_overview"], reader: "readTrading" },
   contract: { names: ["trading_overview"], reader: "readContract" },
   strategies: { names: ["strategies_list"], reader: "readStrategiesPage" },
