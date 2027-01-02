@@ -299,6 +299,51 @@ describe("the models of the packages", () => {
     expect(one.wanted).toHaveLength(2)
   })
 
+  it("ask for it too when they began after another model of the process had heard the gap, and only for their own underlying", () => {
+    const wanted: string[] = []
+    const typeOf = (id: string, underlying: string): ContractType => {
+      const type = contracts.contractTypes[0]!
+      return {
+        ...{ ...type, id, series: [id], underlyings: [underlying] },
+        readTicker: (ticker) =>
+          ticker.startsWith(`${id}-`) ? type.readTicker(TICKER) : null,
+        createModel: (...given) => ({
+          ...type.createModel(...given),
+          remember: () => undefined,
+        }),
+      }
+    }
+    const types = [
+      typeOf("FIRST", "ETH"),
+      typeOf("SECOND", "BTC"),
+      typeOf("THIRD", "ETH"),
+    ]
+    const { answer, remember } = packageModels(
+      createRegistry([{ ...contracts, contractTypes: types, strategies: [] }]),
+      (news) => wanted.push(news.contractTypeId)
+    )
+    const ask = (id: string, now: number, index: PackageAsk["index"] = []) =>
+      answer(
+        askAt(now, {
+          spec: market({ ticker: `${id}-1`, seriesTicker: id }),
+          ...{ quote: null, index },
+        })
+      )
+    // The readings of every underlying come with the first question.
+    ask("FIRST", NOW, [-90, 0].map(readingAt))
+    ask("SECOND", NOW + 5)
+    ask("THIRD", NOW + 5)
+    expect(wanted).toEqual(["FIRST", "SECOND", "THIRD"])
+    for (const { id, modelVersion } of types)
+      remember({
+        ...{ kind: "memory", contractTypeId: id, modelVersion },
+        ...{ memory: "old", readings: [] },
+      })
+    for (const wait of [1, 2, 10])
+      for (const { id } of types) ask(id, NOW + 5 + wait * WANTS_AGAIN_MS)
+    expect(wanted.slice(3)).toEqual(["SECOND"])
+  })
+
   it("hand on what is to be saved, and begin anew with it", () => {
     let isBroken = false
     const one = listening(() => isBroken)
@@ -306,7 +351,7 @@ describe("the models of the packages", () => {
     one.saved.push("learned")
     one.answer(askAt(NOW + 1_000, { index: [] }))
     expect(one.wanted.at(-1)).toEqual({
-      ...{ kind: "state", ...about, memory: "learned" },
+      ...{ kind: "state", ...about, memory: "learned", saidTs: NOW + 1_000 },
     })
     isBroken = true
     one.answer(askAt(NOW + 2_000, { index: [] }))
@@ -336,5 +381,58 @@ describe("the models of the packages", () => {
     one.answer(askAt(NOW + 3_000 + NEW_MODEL_MS, { index: [] }))
     one.remember({ ...memory, memory: "newer", readings: [] })
     expect(one.told[1]?.at(-1)).toBe("memory newer")
+  })
+
+  describe("when nobody ever answered their ask for a memory, and they said states of their own since", () => {
+    const waiting = () => {
+      const one = listening()
+      one.answer(askAt(NOW))
+      one.saved.push("learned", "learned more")
+      // Two threads ask at the same moment.
+      for (const from of ["one", "two"])
+        one.answer(askAt(NOW + 1_000, { from, index: [] }))
+      const [first = NaN, second = NaN] = one.wanted.flatMap((news) =>
+        news.kind === "state" ? [news.saidTs] : []
+      )
+      const bring = (memory: string, stateTs?: number) => {
+        one.remember({
+          ...{ kind: "memory", ...about, memory, readings: [] },
+          ...(stateTs !== undefined && { stateTs }),
+        })
+        return one.told[0]?.at(-1)
+      }
+      return { ...one, first, second, bring }
+    }
+
+    it("take the first memory that was made from the newest of those states", () => {
+      const { second, bring } = waiting()
+      expect(bring("made from it", second)).toBe("memory made from it")
+    })
+
+    it("keep that state when the memory was made without it, and take the one after that, whatever it was made from", () => {
+      const made = [() => undefined, ({ first }: { first: number }) => first]
+      for (const from of made) {
+        const one = waiting()
+        expect(one.bring("older", from(one))).toBe("memory learned more")
+        // The state can have been lost on its way, and then nothing is ever made from it.
+        expect(one.bring("next", from(one))).toBe("memory next")
+      }
+    })
+
+    it("never say a state again, whatever they are brought: it would be saved over the memory that was just made", () => {
+      const made = [() => undefined, ({ first }: { first: number }) => first]
+      for (const from of [...made, (one: { second: number }) => one.second]) {
+        const one = waiting()
+        const said = [...one.wanted]
+        expect(said.map(({ kind }) => kind)).toEqual([
+          ...["wants", "state", "state"],
+        ])
+        for (const memory of ["older", "next"]) {
+          one.bring(memory, from(one))
+          one.answer(askAt(NOW + 2_000, { index: [] }))
+          expect(one.wanted).toEqual(said)
+        }
+      }
+    })
   })
 })
