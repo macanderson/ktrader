@@ -42,7 +42,7 @@ import type { Everything, StrategyRow } from "../strategies/load"
 import type { StrategyRef } from "../strategies/names"
 import { scoreBook, type ScoreBook } from "../strategies/picked"
 import { byClass } from "./contracts"
-import { type Pulses, pulsesOf } from "./pulses"
+import { noonOf, type Pulses, pulsesOf } from "./pulses"
 
 /** Real money first, as on every page. */
 export const BOTH: readonly BotSide[] = ["real", "paper"]
@@ -278,9 +278,6 @@ export const loudest = (
   comparisons: readonly Pick<Comparison, "kind">[]
 ): Comparison["kind"] | null =>
   LOUDEST.find((one) => comparisons.some(({ kind }) => kind === one)) ?? null
-
-/** Noon in New York, give or take an hour: a moment that every clock puts on that day. */
-const noonOf = (day: string): number => Date.parse(`${day}T17:00:00Z`)
 
 /** The fills of each series by themselves. */
 function bySeries(fills: readonly LegTally[]): Map<string, LegTally[]> {

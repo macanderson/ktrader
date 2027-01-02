@@ -31,6 +31,9 @@ export interface SpanPulse extends Pulse {
 
 export type Pulses = Record<PulseSpan, SpanPulse>
 
+/** Noon in New York, give or take an hour: a moment that every clock puts on that day. */
+export const noonOf = (day: string): number => Date.parse(`${day}T17:00:00Z`)
+
 /** Every day of a period, the first first. */
 const everyDay = (period: PulsePeriod): string[] => {
   const count = daysIn(period)
