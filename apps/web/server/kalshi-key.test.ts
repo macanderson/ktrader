@@ -15,6 +15,7 @@ import {
   openTestDatabase,
   type TestDatabase,
 } from "@ktrader/db/testing/database"
+import type * as Store from "@ktrader/vault/store"
 import { type SQL, sql } from "drizzle-orm"
 import {
   afterAll,
@@ -35,6 +36,14 @@ import {
   saveKalshiKey,
   testKalshiKey,
 } from "./kalshi-key"
+
+// Watched, and otherwise as it is.
+const lockKey = vi.hoisted(() => vi.fn<typeof Store.lockKey>())
+vi.mock("@ktrader/vault/store", async (original) => {
+  const real = await original<typeof Store>()
+  lockKey.mockImplementation(real.lockKey)
+  return { ...real, lockKey }
+})
 
 const NOW = Date.UTC(2027, 0, 2, 12)
 const owner: Viewer = { userId: "owner", role: "owner" }
@@ -125,7 +134,8 @@ const everything = (query: SQL) =>
   withOperator(
     { operatorId: "tester" },
     "test",
-    async (scope) => (await scope.db.execute(query)).rows,
+    async (scope) =>
+      ((await scope.db.execute(query)) as { rows: unknown[] }).rows,
     db
   )
 const sealedOf = (accountId: string) =>
@@ -310,21 +320,21 @@ describe("two tenants", () => {
     expect((await readKalshiKey(toolsOf(anna))).key?.hint).toBe("1a2b…5c6d")
   })
 
-  it("have keys that do not open in each other's rows", async () => {
-    // The bot's half of the vault, which no file of the web app may import. A test of the two halves together needs it.
-    const { openKey } = (await vi.importActual(
-      "../../../packages/vault/src/open.ts"
-    )) as typeof import("../../../packages/vault/src/open")
-    await saveKalshiKey(toolsOf(anna), given)
-    const sealed = (await sealedOf("tenant-anna")) ?? ""
-    const place = { id: `connection-${count}`, exchange: "kalshi" } as const
-    const open = (accountId: string) =>
-      openKey(lock.privateKey, { accountId, ...place }, sealed)
-    expect(open("tenant-anna")).toEqual({
-      ...{ keyId: ID, privateKey: pem(ed.privateKey) },
-    })
-    expect(open("tenant-bert")).toBeNull()
-    expect(open("owner")).toBeNull()
+  // That it opens nowhere else is in `packages/vault/src/rows.test.ts`: nothing here may open one.
+  it("have keys that are locked for their own row", async () => {
+    for (const viewer of [anna, bert]) {
+      lockKey.mockClear()
+      await saveKalshiKey(toolsOf(viewer), given)
+      expect(lockKey.mock.calls.map(([, place]) => place)).toEqual([
+        {
+          accountId: viewer.accountId,
+          ...{ id: `connection-${count}`, exchange: "kalshi" },
+        },
+      ])
+      expect(await sealedOf(viewer.accountId ?? "")).toBe(
+        lockKey.mock.results[0]?.value
+      )
+    }
   })
 
   it("keep nothing in the whole database that holds a key or its ID", async () => {
@@ -360,7 +370,7 @@ it("is not taken from a bot that trades with it", async () => {
   const { accountId = "", userId } = anna
   const inAccount = (state: "active" | "archived") =>
     withAccount(
-      { accountId, userId },
+      { accountId, userId, role: "member" },
       (scope) =>
         saveBot(
           scope,

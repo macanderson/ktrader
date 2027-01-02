@@ -7,8 +7,9 @@
  *
  * The steps follow https://docs.kalshi.com/getting_started/api_keys and
  * https://docs.kalshi.com/getting_started/quick_start_authenticated_requests (read on
- * 2 January 2027). Kalshi does not say there whether its page asks what a key may do. Its API
- * does, so step 3 says "if".
+ * 2 January 2027). The help center has one article on the API, and it sends the reader there.
+ * Kalshi's documents name the button in two ways and do not say whether the page asks what a key
+ * may do. Its API does, so step 3 says "if".
  */
 import { Button } from "@ktrader/ui/components/button"
 import { Input } from "@ktrader/ui/components/input"
@@ -128,18 +129,22 @@ const Steps = () => (
         >
           your account page
         </a>
-        . Look for API keys.
+        . Look for “API Keys”. It can also be under “Account &amp; security”.
       </li>
-      <li>Create a new API key and name it ktrader.</li>
+      <li>
+        Choose the button to create a key and name it ktrader. If Kalshi asks
+        for a type, Ed25519 and RSA both work here.
+      </li>
       <li>
         If Kalshi asks what the key may do and you only want to look, choose
         read only.
       </li>
       <li>
-        Keep the file that Kalshi gives you. It holds the private key, and
-        Kalshi gives it to you only once.
+        Before you close that page, copy the key ID and keep the file that
+        Kalshi downloads. It holds the private key, and Kalshi gives it to you
+        only once.
       </li>
-      <li>Copy the key ID into the first field and choose the file below.</li>
+      <li>Put the key ID into the first field and choose the file below.</li>
     </ol>
     <p className="text-ui text-soft">
       Treat the file like a password. Never send it to anybody, and never paste

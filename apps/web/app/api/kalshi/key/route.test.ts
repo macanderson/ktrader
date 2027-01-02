@@ -63,13 +63,13 @@ const send = (
   {
     from = "same-origin",
     address = "https://ktrader.test",
-  }: { from?: string; address?: string } = {}
+  }: { from?: string | null; address?: string } = {}
 ): Promise<Response> =>
   Promise.resolve(
     POST(
       new Request(`${address}/api/kalshi/key`, {
         method: "POST",
-        headers: { "sec-fetch-site": from },
+        headers: from === null ? {} : { "sec-fetch-site": from },
         body: typeof body === "string" ? body : JSON.stringify(body),
       })
     )
@@ -87,8 +87,10 @@ async function refused(
 }
 
 it("takes a key from ktrader's own page alone, and not from an agent or another site", async () => {
-  await refused(send({ kind: "check", ...GIVEN }, { from: "none" }), 403)
-  await refused(send({ kind: "save", ...GIVEN }, { from: "cross-site" }), 403)
+  // No browser sent the first: a script, a terminal or an agent did.
+  for (const from of [null, "cross-site", "same-site"])
+    for (const kind of ["check", "save", "remove"])
+      await refused(send({ kind, ...GIVEN }, { from }), 403)
   expect(kalshi).not.toHaveBeenCalled()
 })
 
