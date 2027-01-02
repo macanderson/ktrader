@@ -47,12 +47,14 @@ function sourceOf(
   return `"${title}"${asked.length > 0 ? ` (${asked.join(", ")})` : ""}`
 }
 
-/** What a tool says that it could not read. A report that is silent about it would look whole. */
+/**
+ * What a tool says that it could not read, or that the seal keeps from an agent
+ * (`sealedNote` of `@ktrader/live/jobs/seal`). A report that is silent about it would look whole.
+ */
 function lacksOf(answer: unknown): { lacks?: string[] } {
-  const problems = valueAt(answer, "problems")
-  const said = Array.isArray(problems)
-    ? problems.filter((one): one is string => typeof one === "string")
-    : []
+  const said = ["sealed", "problem", "problems"]
+    .flatMap((field) => valueAt(answer, field))
+    .filter((one): one is string => typeof one === "string" && one !== "")
   return said.length > 0 ? { lacks: said } : {}
 }
 

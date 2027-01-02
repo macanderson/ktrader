@@ -1,6 +1,7 @@
 /**
  * The headers that every answer carries, pages and data alike. `next.config.ts`
- * sends them, and nothing else sets any of the four.
+ * sends them. Nothing else sets any of the four, but for the picture of a report, which adds a
+ * stricter policy of its own (`reportPicture` in `artifacts/answers.ts`).
  */
 
 /** The address that takes a browser's reports about the policy. */
