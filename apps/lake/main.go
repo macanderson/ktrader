@@ -74,7 +74,8 @@ func (w wrongSetting) Error() string { return w.said }
 
 type settings struct {
 	clickhouseURL, user, password string
-	// marketBucket: where `tape coins`, `tape poly` and the recorders over REST write (sources.go).
+	// tapeBucket: where the tape and `reference` write. marketBucket: where `tape coins`, `tape poly`
+	// and `past` write (sources.go).
 	lakeBucket, tapeBucket, marketBucket string
 	region                               string
 	// Another S3 than Amazon's: `<address>/<bucket>/<key>`. The tests have one.
