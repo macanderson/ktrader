@@ -219,6 +219,7 @@ describe("the orders that a strategy sees on an hour", () => {
 })
 
 describe("what lies on an hour already", () => {
+  const SHARED = { oneStake: true } as const
   const [low, high] = [strikeAt(49_900), strikeAt(50_200)]
   const later = strikeAt(49_900, CLOSE + HOUR)
   const key = (leg: string) => orderPrefix(RUN.id, leg)
@@ -231,7 +232,7 @@ describe("what lies on an hour already", () => {
 
   it("is nothing on an hour without a trade, whatever lies on the next one", () => {
     const books = { ...empty, account: accountWith(held(later, 10, 9.9)) }
-    const lying = lyingOnHour(books, RUN, "hour", true, isOfHour)
+    const lying = lyingOnHour(books, RUN, "hour", SHARED, isOfHour)
     expect(lying).toEqual({ held: NOTHING, own: NOTHING })
   })
 
@@ -251,7 +252,7 @@ describe("what lies on an hour already", () => {
         [high]: { [key("hour")]: held(high, -10, 9.9) },
       },
     }
-    const { own } = lyingOnHour(books, RUN, "hour", true, isOfHour)
+    const { own } = lyingOnHour(books, RUN, "hour", SHARED, isOfHour)
     expect(own).toEqual({ yes: 14.85 * DOLLAR, no: 9.9 * DOLLAR })
   })
 
@@ -262,12 +263,12 @@ describe("what lies on an hour already", () => {
       parts: { [low]: { [key("other")]: held(low, 10, 9.9) } },
       ledger: ledgerOf(orderOf("other", high, { qty: 5 * CONTRACT })),
     }
-    const { held: all, own } = lyingOnHour(books, RUN, "hour", true, isOfHour)
+    const { held: all, own } = lyingOnHour(books, RUN, "hour", SHARED, isOfHour)
     expect(own).toEqual(NOTHING)
     expect(all).toEqual({ yes: 14.85 * DOLLAR, no: null })
     // The order it sends takes the place of its own that is still open.
     const itsOwn = { ...books, ledger: ledgerOf(orderOf("hour", high)) }
-    expect(lyingOnHour(itsOwn, RUN, "hour", true, isOfHour).held).toEqual({
+    expect(lyingOnHour(itsOwn, RUN, "hour", SHARED, isOfHour).held).toEqual({
       yes: 9.9 * DOLLAR,
       no: null,
     })
@@ -284,15 +285,37 @@ describe("what lies on an hour already", () => {
         },
       },
     }
-    expect(lyingOnHour(books, RUN, "hour", true, isOfHour)).toEqual({
+    expect(lyingOnHour(books, RUN, "hour", SHARED, isOfHour)).toEqual({
       held: NOTHING,
       own: { yes: 9.9 * DOLLAR, no: null },
     })
   })
 
-  it("counts what a person bought by hand as bought for a run of one rule", () => {
+  it("counts nothing that a person did by hand, for a set and for one rule", () => {
+    const sizes = { ...SHARED, ownOnly: true } as const
+    const bought = held(low, 10, 9.9)
+    const mine = { yes: 9.9 * DOLLAR, no: null }
+    for (const [run, leg, name] of [
+      [RUN, "hour", key("hour")],
+      [{ id: "run" }, null, "run"],
+    ] as const) {
+      const own = { [low]: { [name]: bought } }
+      const books = { ...empty, shares: own, parts: leg === null ? {} : own }
+      for (const account of [
+        // More of the same strike and another one, the other side of it, and a sale of all that the bot bought.
+        accountWith(held(low, 30, 27), held(high, 10, 9.9)),
+        accountWith(held(low, -5, 0.5)),
+        accountWith(),
+      ])
+        expect(
+          lyingOnHour({ ...books, account }, run, leg, sizes, isOfHour)
+        ).toEqual(leg === null ? { own: mine } : { held: mine, own: mine })
+    }
+  })
+
+  it("counts what a person bought by hand as bought for a run of one rule from before `ownOnly`", () => {
     const books = { ...empty, account: accountWith(held(high, 10, 9.9)) }
-    const lying = lyingOnHour(books, { id: "run" }, null, false, isOfHour)
+    const lying = lyingOnHour(books, { id: "run" }, null, {}, isOfHour)
     expect(lying).toEqual({ own: { yes: 9.9 * DOLLAR, no: null } })
   })
 
@@ -306,7 +329,7 @@ describe("what lies on an hour already", () => {
         account: accountWith(held(high, qty, 6)),
         shares: { [high]: { run: held(high, qty, 3) } },
       }
-      const lying = lyingOnHour(books, { id: "run" }, null, false, isOfHour)
+      const lying = lyingOnHour(books, { id: "run" }, null, {}, isOfHour)
       expect(lying).toEqual({ own: { ...NOTHING, [side]: 3 * DOLLAR } })
     }
   })

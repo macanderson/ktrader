@@ -1,5 +1,4 @@
 /** Everything the Shepherd page shows: what `shepherd_read` answers, with the times as moments and each report in its parts. */
-import { getDocuments } from "@ktrader/db"
 
 import {
   newestWakes,
@@ -11,6 +10,7 @@ import {
   type ReportPart,
   reportParts,
 } from "../../server/shepherd/instructions"
+import { storageOf } from "../../server/storage"
 import { requireViewerPage } from "../owner"
 
 export interface WakeChange {
@@ -59,11 +59,15 @@ const moment = (text: string | null): number | null =>
 
 /** The owner's wakes, for the request at hand. Null when the account does not include what `shepherd_read` asks for. */
 export async function requestWakes(): Promise<WakesContext | null> {
-  const viewer = await requireViewerPage("practice_bot")
+  const viewer = await requireViewerPage("system")
   return (
     viewer && {
       viewer,
-      tools: { store: getDocuments(), now: () => Date.now(), env: process.env },
+      tools: {
+        store: storageOf(viewer).store,
+        now: () => Date.now(),
+        env: process.env,
+      },
     }
   )
 }

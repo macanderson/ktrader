@@ -81,6 +81,8 @@ export interface DeskState {
 export interface Sent {
   ok: boolean
   text: string
+  /** `Refusal.botNow`: the bot as it stands, when its plan is why nothing was done. */
+  botNow?: BotReading
 }
 
 export interface Desk {
@@ -121,6 +123,12 @@ const OFFLINE = "The server did not answer. Check your connection."
 /** Why the server said no, for the page that asked. */
 export const refusalWords = (refusal: Refusal | "offline"): string =>
   refusal === "offline" ? OFFLINE : refusal.error
+
+/** The bot as it stands, when the server refused a change because its page knew of another plan. */
+export const botNowOf = (refusal: Refusal | "offline"): Pick<Sent, "botNow"> =>
+  refusal === "offline" || refusal.botNow === undefined
+    ? {}
+    : { botNow: refusal.botNow }
 
 /** What a command did, for the page that gave it. */
 export const doneWords = (
@@ -452,7 +460,15 @@ export function createDesk({
     },
     async send(command) {
       const reply = await api.command(command)
-      if (!reply.ok) return { ok: false, text: refusalWords(reply.refusal) }
+      if (!reply.ok) {
+        const told = botNowOf(reply.refusal)
+        // The next press is made for this plan, so what the page says about it follows at once.
+        if (told.botNow !== undefined) {
+          changes += 1
+          set({ reading: told.botNow, heardAt: now(), readingProblem: null })
+        }
+        return { ok: false, text: refusalWords(reply.refusal), ...told }
+      }
       const { value } = reply
       changes += 1
       set({

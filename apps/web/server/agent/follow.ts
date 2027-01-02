@@ -57,20 +57,30 @@ export function followChat({
 
       const follow = async (): Promise<void> => {
         let chat = opened
-        let { turn, parts } = from ?? { turn: 0, parts: 0 }
+        // A place behind the end is from a conversation that was deleted and began anew.
+        const isKnown =
+          from !== null && from.turn < Math.max(chat.turns.length, 1)
+        let { turn, parts } = isKnown ? from : { turn: 0, parts: 0 }
         let isCaughtUp = false
         const rest = async (ms: number): Promise<void> => {
           if (!isCaughtUp) send({ type: "here" })
           isCaughtUp = true
           await ear.wait(ms, signal)
         }
-        if (from === null)
-          send({ type: "chat", id: chat.id, before: chat.before })
+        if (!isKnown)
+          send({
+            ...{ type: "chat", id: chat.id, before: chat.before },
+            ...(chat.from && { from: chat.from }),
+          })
         while (!signal.aborted) {
           const asked = chat.turns[turn]
           if (!asked) {
             await rest(LOOK_IDLE_MS)
-            if (!signal.aborted) chat = (await chats.loadChat(chat.id)) ?? chat
+            if (signal.aborted) return
+            const found = await chats.loadChat(chat.id)
+            // It was deleted. The page connects again and hears that.
+            if (found === null) return
+            chat = found
             continue
           }
           if (parts === 0) {

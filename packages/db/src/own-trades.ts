@@ -8,6 +8,7 @@ import {
 import type { DocumentStore } from "./blob"
 import { isId, isMoment, isPrice, listOf, oneOf, shape } from "./check"
 import { type JsonDocument, jsonDocument, updateDocument } from "./documents"
+import { tenantFolder } from "./tenant-documents"
 import type { Viewer } from "./viewer"
 
 interface OwnTradeFile {
@@ -26,8 +27,8 @@ const isFile = shape<OwnTradeFile>({
   ),
 })
 
-const documentOf = ({ userId }: Viewer): JsonDocument<OwnTradeFile> =>
-  jsonDocument(`bot/${userId}/own-trades.json`, (saved) =>
+const documentOf = (viewer: Viewer): JsonDocument<OwnTradeFile> =>
+  jsonDocument(`${tenantFolder("bot", viewer)}own-trades.json`, (saved) =>
     isFile(saved) ? saved : null
   )
 

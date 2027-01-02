@@ -207,6 +207,8 @@ export interface ConnectionOptions {
   timing?: Partial<Timing>
   /** Kalshi answered a `ping`, so `asOfTs` has moved on. */
   onPong?: () => void
+  /** Runs the handling of each message, which has just arrived and was not read yet. It has to call `handle` at once. */
+  onArrival?: (handle: () => void) => void
 }
 
 type Action =
@@ -639,7 +641,13 @@ export class Connection {
       },
       onMessage: (text) => {
         // Several messages arrive in one piece, and handling one of them may have stopped us.
-        if (this.line === line) this.receive(text)
+        if (this.line !== line) return
+        const { onArrival } = this.options
+        if (onArrival)
+          onArrival(() => {
+            this.receive(text)
+          })
+        else this.receive(text)
       },
       onClose: (refusal, theirTs = null) => {
         if (this.line !== line) return

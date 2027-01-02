@@ -9,9 +9,10 @@ import { onAskedBot } from "../tools"
  * How the signs of the watch stand for one bot, as `watch_read` tells it: the gap signs,
  * which read the markets and no bot, and of the signs on results and odds those of the bot.
  * Left out are a sign that its strategy cannot have, and one whose strategy has given no
- * signal for a month: `watch_read` names both.
+ * signal for a month: `watch_read` names both. The watch is about the owner's bots, so this is
+ * the super user's alone.
  */
-export const GET = route({ feature: "journal" }, ({ viewer, query }) =>
+export const GET = route({ feature: "system" }, ({ viewer, query }) =>
   onAskedBot(query, viewer, async ({ store, viewer: asked, now }) => {
     const { resultSigns, ...standing } = await readWatchStanding(
       store,

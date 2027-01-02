@@ -492,9 +492,10 @@ export interface StakeShares {
    */
   share?: number
   /**
-   * What the account holds on each side of the market, at cost, whoever bought it.
-   * Null for a side where it holds nothing. For a strategy of several, because one
-   * result pays or takes all of it. Left out, what the rule sees is all there is.
+   * What all strategies of the bot hold on each side of the market, at cost. Null for
+   * a side where they hold nothing. For a strategy of several, because one result pays
+   * or takes all of it. In a run without `ownOnly` it is what the account holds,
+   * whoever bought it. Left out, what the rule sees is all there is.
    */
   held?: Readonly<Record<Side, Micros | null>>
   /**
@@ -546,7 +547,7 @@ export function stakeOn(
 
 /** What is held on one strike of an hour and what is on its way there. */
 export interface StrikeStakes {
-  /** What the account holds there, whoever bought it. */
+  /** What all strategies of the bot hold there, or the account where the run has no `ownOnly`. */
   held: Position
   /** The `orders` of `atStake`: the open ones there that the asking strategy did not send. */
   others: readonly BuyingOrder[]
@@ -606,6 +607,8 @@ export interface SizeChoices {
   withinBook?: true
   /** The strategies of a set share one Kelly stake on a market: `held` of `StakeShares`. Absent: each has a stake of its own there. A run of one strategy sizes the same either way. */
   oneStake?: true
+  /** A stake counts what the bot's own orders bought and nothing else: no trade that a person made by hand, on either side (the owner's decision of 2 January 2027). Absent: it counts what the account holds, whoever bought it. */
+  ownOnly?: true
 }
 
 /** The choices of a run that starts now. */
@@ -615,18 +618,26 @@ export const NEW_RUN_SIZES: Required<SizeChoices> = {
   boundAtLimit: true,
   withinBook: true,
   oneStake: true,
+  ownOnly: true,
 }
 
 /**
  * Whether a run with these choices sizes in another way than one that starts now.
  *
- * @param isSet Whether the run trades a set of strategies. Without one, `oneStake` changes nothing and does not count.
+ * A choice that changes nothing for the run does not count.
+ *
+ * @param isSet Whether the run trades a set of strategies. Without one there is nobody to share with: `oneStake`.
+ * @param isReal Whether it trades real money. Nobody trades by hand on a paper account: `ownOnly`.
  */
-export const hasOldSizes = (sizes: SizeChoices, isSet: boolean): boolean =>
+export const hasOldSizes = (
+  sizes: SizeChoices,
+  { isSet, isReal }: { isSet: boolean; isReal: boolean }
+): boolean =>
   Object.keys(NEW_RUN_SIZES).some(
     (choice) =>
       sizes[choice as keyof SizeChoices] !== true &&
-      (isSet || choice !== "oneStake")
+      (isSet || choice !== "oneStake") &&
+      (isReal || choice !== "ownOnly")
   )
 
 /** The smallest part of an order that these choices know. */
@@ -789,7 +800,7 @@ export const askedTrade = (
 /**
  * `stakeQty` of such a trade beside what lies on the market already.
  *
- * @param held What the account holds on that side, at cost, whoever bought it. Null for nothing.
+ * @param held What counts as bought on that side already, at cost: `held` of `StakeShares`. Null for nothing.
  * @param own What the strategy that asks holds of it.
  */
 export const stakeBeside = (

@@ -67,7 +67,11 @@ const ORIGIN = "https://ktrader.test"
 const HOUR = 3_600_000
 
 const owner: Viewer = { userId: "owner", role: "owner" }
-const member: Viewer = { userId: "someone", role: "member" }
+const member: Viewer = {
+  userId: "someone",
+  role: "member",
+  accountId: "someones",
+}
 
 const signalOf = (
   ticker: string,

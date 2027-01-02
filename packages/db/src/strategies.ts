@@ -31,7 +31,6 @@ import { omit } from "./rows"
 import {
   experiments,
   experimentStrategies,
-  OWNER_ACCOUNT,
   strategies,
   strategyVersions,
 } from "./schema"
@@ -48,7 +47,7 @@ const STRATEGY = omit(getTableColumns(strategies), "accountId")
 const VERSION = omit(getTableColumns(strategyVersions), "accountId")
 const LINK = omit(getTableColumns(experimentStrategies), "userId", "accountId")
 
-const account = (viewer: Viewer): string => accountOf(viewer) ?? OWNER_ACCOUNT
+const account = (viewer: Viewer): string => accountOf(viewer)
 
 const strategyIs = (viewer: Viewer, ...more: (SQL | undefined)[]) =>
   and(eq(strategies.accountId, account(viewer)), ...more)

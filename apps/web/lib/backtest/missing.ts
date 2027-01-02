@@ -4,7 +4,7 @@
  * so that both count the same.
  */
 import type { DayView, EmptyDayView, MissingEvents } from "./api"
-import { dayWords } from "./draft"
+import { dayWords, daysWords } from "./draft"
 
 /** Longer lists of days are cut here. The count covers all of them. */
 const DAYS_NAMED = 5
@@ -35,6 +35,25 @@ export function missingEventsOf(
       ({ missingEvents }) => missingEvents === undefined
     ).length,
   }
+}
+
+/**
+ * How many days a run had to read and which, and the days among them that have no data at
+ * all: `days`, `firstDay`, `lastDay` and `daysWithoutData` of `backtest_run`. Null without a day.
+ */
+export function daysReadWords(
+  days: readonly string[],
+  missing: MissingEvents | undefined
+): string | null {
+  const [first, last] = [days[0], days.at(-1)]
+  if (first === undefined || last === undefined) return null
+  const read = `It had ${counted(days.length, "day", "days")} of data, ${daysWords(first, last)}.`
+  const empty = (missing?.days ?? []).filter(({ isEmpty }) => isEmpty)
+  if (empty.length === 0) return read
+  const named = empty.slice(0, DAYS_NAMED).map(({ day }) => dayWords(day))
+  const others = empty.length - named.length
+  if (others > 0) named.push(counted(others, "other day", "other days"))
+  return `${read} ${counted(empty.length, "more day has", "more days have")} no data: ${named.join("; ")}.`
 }
 
 const counted = (count: number, one: string, many: string): string =>

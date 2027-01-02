@@ -46,14 +46,15 @@ export function Composer({
         send()
       }}
     >
-      <div className="rounded-xl border border-input transition-colors has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:ring-3 has-[textarea:focus-visible]:ring-ring/50 dark:bg-input/30">
+      {/* While an answer runs the lists are off, and what they say must still be readable. */}
+      <div className="paper rounded-xl border border-input bg-card text-foreground transition-colors has-[textarea:focus-visible]:border-ring has-[textarea:focus-visible]:ring-3 has-[textarea:focus-visible]:ring-ring/50 [&_select:disabled]:text-muted-foreground [&_select:disabled]:opacity-100">
         <Textarea
-          aria-label="Message to the agent"
-          placeholder="Ask or tell it something"
+          aria-label="Message to K Agent"
+          placeholder="Ask or tell K Agent something"
           value={draft}
           maxLength={LONGEST_MESSAGE}
           rows={1}
-          className="max-h-40 min-h-11 resize-none border-0 bg-transparent px-3 pt-2.5 shadow-none focus-visible:border-0 focus-visible:ring-0 dark:bg-transparent"
+          className="max-h-40 min-h-11 resize-none border-0 bg-transparent px-3 pt-2.5 shadow-none focus-visible:border-0 focus-visible:ring-0"
           onChange={({ target }) => setDraft(target.value)}
           onKeyDown={(event) => {
             // Enter also ends a word in an input method for other scripts.
@@ -94,7 +95,7 @@ export function Composer({
               type="submit"
               size="icon"
               aria-label="Send"
-              className="touch-target"
+              className="touch-target disabled:bg-muted disabled:text-muted-foreground disabled:opacity-100"
               disabled={draft.trim() === ""}
             >
               <ArrowUpIcon aria-hidden="true" />

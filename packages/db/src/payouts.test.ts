@@ -16,7 +16,7 @@ import { openTestDatabase, type TestDatabase } from "./testing/database"
 import { fill, NOW, prediction, run } from "./testing/samples"
 import type { Viewer } from "./viewer"
 
-const viewer: Viewer = { userId: "first", role: "owner" }
+const viewer: Viewer = { userId: "owner", role: "owner" }
 const HOUR = 60 * 60_000
 const paid = (changes: Partial<MarketPayout> = {}): MarketPayout => ({
   ticker: "ODD",

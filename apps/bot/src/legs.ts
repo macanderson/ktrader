@@ -151,7 +151,8 @@ export const ownChange = (
 /**
  * What the account holds on a market that no leg bought: a trade that a person
  * made by hand, or what a run of one rule left there. It is in no leg's record,
- * and it counts as already bought for every leg that sizes an order there.
+ * and in a run without `ownOnly` it counts as already bought for every leg that
+ * sizes an order there.
  *
  * While all of it is on one side, its cost is what the account paid less what
  * the legs paid. Where the legs hold the other side, the exchange has netted them

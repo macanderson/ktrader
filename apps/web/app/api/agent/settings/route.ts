@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto"
 
-import { getDocuments } from "@ktrader/db"
 import type { Viewer } from "@ktrader/db"
 
 import { isAgentSettingsAsked } from "../../../../lib/agent/provider"
@@ -20,6 +19,7 @@ import { no, yes } from "../../../../server/capabilities/handler"
 import { type Answer, route } from "../../../../server/http"
 import { sharedLimiter } from "../../../../server/limits"
 import { recorded } from "../../../../server/record/account"
+import { storageOf, systemDocuments } from "../../../../server/storage"
 
 export const maxDuration = 60
 
@@ -28,12 +28,12 @@ const often = sharedLimiter({
   most: 20,
   withinMs: 60_000,
   now: () => Date.now(),
-  store: getDocuments,
+  store: systemDocuments,
 })
 
 const toolsFor = (viewer: Viewer): ProviderTools => ({
   viewer,
-  store: getDocuments(),
+  store: storageOf(viewer).store,
   env: process.env,
   now: () => Date.now(),
 })

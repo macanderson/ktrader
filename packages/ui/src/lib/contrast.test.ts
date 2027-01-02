@@ -79,8 +79,6 @@ const MARKS: [string, string[]][] = ["background", "card"].flatMap(
     ["line-4", [surface]],
   ]
 )
-// The bolt of kAI, in the header of the agent's panel. Its button has the page behind it, above.
-MARKS.push(["up-mark", ["popover"]])
 
 describe.each(["light", "dark"] as const)("%s theme", (mode) => {
   const theme = readTheme(css, mode)
@@ -101,6 +99,14 @@ describe.each(["light", "dark"] as const)("%s theme", (mode) => {
     )
     expect(steps).toEqual([...steps].sort((a, b) => a - b))
   })
+})
+
+it("keeps paper white with the colours of the light theme, whatever the page has", () => {
+  // `readTheme` reads the light colours from the block that paper shares with the page.
+  expect(stack(readTheme(css, "light"), ["card"])).toEqual([255, 255, 255])
+  expect(css).toContain(
+    "@custom-variant dark (&:is(.dark *):not(:where(.paper, .paper *)));"
+  )
 })
 
 describe("the ruler itself", () => {
