@@ -11,7 +11,8 @@ nothing trades on one until a new strategy version reads it and somebody chooses
 | `contract-variables.ts`, `clock-variables.ts` | And: of the contract's own facts and its strike against the index, of the clock  |
 | `settings.ts`                                 | The numbers behind them: ages, spans, bars, what is big. A file gives them       |
 | `view.ts`                                     | All that an entry may look at. Throws `TooFreshError` for what it did not state  |
-| `history.ts`, `past.ts`                       | One market's last minutes, and the tallies of the asset's past days              |
+| `history.ts`, `contract-history.ts`           | One market's and one index's last minutes, and what a contract says of itself    |
+| `past.ts`                                     | The tallies of the asset's past days                                             |
 | `seconds.ts`                                  | The runner: events in, one row out for each second in which a number changed     |
 | `events.ts`                                   | What it hears                                                                    |
 | `packages/kalshi/src/socket.ts`               | `onMarketEvent`: the bot's messages as these events. `openHub` passes it on      |

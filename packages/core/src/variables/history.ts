@@ -4,8 +4,10 @@
  *
  * Volumes that came and went are kept as running totals. They are whole numbers, so the
  * difference of two of them is the same for a reader that began earlier.
+ *
+ * What a contract says of itself is in `contract-history.ts`.
  */
-import type { MarketEvent, MarketFacts } from "./events"
+import type { MarketEvent } from "./events"
 import { LiveBook } from "../flow/orderbook"
 import { createOrderGrouper } from "../flow/parents"
 import type { OrderChange } from "../flow/parents"
@@ -16,7 +18,7 @@ import type { BookSide } from "../orders"
 import type { Price, Qty } from "../units"
 
 /** The last one that `isBefore`, in a list where those come first. -1 when there is none. */
-function lastWhere<T>(
+export function lastWhere<T>(
   list: readonly T[],
   isBefore: (one: T) => boolean
 ): number {
@@ -250,30 +252,6 @@ export class TradeHistory {
       if (!one || one.ts <= from) return
       yield one
     }
-  }
-}
-
-/** What was known of a market's own facts, and when. */
-export class FactsHistory {
-  /** Oldest first. */
-  private readonly known: { ts: number; facts: MarketFacts }[] = []
-
-  /** False when it says what is known already. */
-  add(event: Extract<MarketEvent, { type: "facts" }>): boolean {
-    // Nothing is dated after it arrived.
-    const ts = Math.min(event.ts, event.seenTs)
-    const at = lastWhere(this.known, (one) => one.ts <= ts)
-    const before = this.known[at]
-    if (before && JSON.stringify(before.facts) === JSON.stringify(event.facts))
-      return false
-    this.known.splice(at + 1, 0, { ts, facts: event.facts })
-    return true
-  }
-
-  at(ts: number): MarketFacts | null {
-    return (
-      this.known[lastWhere(this.known, (one) => one.ts <= ts)]?.facts ?? null
-    )
   }
 }
 

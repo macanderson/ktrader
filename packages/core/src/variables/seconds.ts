@@ -15,12 +15,8 @@
  *   - `freshOf`, `finish`, `advance`: the row of a second, and every second that has ended
  *   - `arrived`, `markets`, `take`: one event in
  */
-import {
-  BookHistory,
-  FactsHistory,
-  IndexHistory,
-  TradeHistory,
-} from "./history"
+import { FactsHistory } from "./contract-history"
+import { BookHistory, IndexHistory, TradeHistory } from "./history"
 import {
   addValues,
   countSize,

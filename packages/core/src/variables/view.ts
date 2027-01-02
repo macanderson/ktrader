@@ -3,10 +3,10 @@
  * view refuses whatever is fresher than the age that the variable states for that input. So a
  * variable cannot read what a bot would not have had yet: it fails.
  */
+import type { FactsHistory } from "./contract-history"
 import type { MarketFacts, Stream } from "./events"
 import type {
   BookHistory,
-  FactsHistory,
   IndexHistory,
   Top,
   TopFlow,
