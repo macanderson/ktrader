@@ -225,6 +225,27 @@ describe("the board", () => {
     }
   })
 
+  it("asks more of each look when several sources of odds are put beside the price on the same days", () => {
+    const days = madeUp(40, (truth) => truth)
+    const [alone, ofThree] = [1, 3].map((rivals) => skillBoard(days, rivals))
+    const barOf = (board: typeof alone, id: string) =>
+      board?.find((line) => line.id === id)
+    const error = (barOf(alone, EVERYTHING)?.margin ?? 0) / errorsFor95(40)
+    expect((barOf(ofThree, EVERYTHING)?.bar ?? 0) / error).toBeCloseTo(
+      Math.max(errorsForTries(3), neededT(3, 40)),
+      8
+    )
+    expect((barOf(ofThree, "coin_BTC")?.bar ?? 0) / error).toBeCloseTo(
+      Math.max(errorsForTries(63), neededT(63, 40)),
+      8
+    )
+    // Only the bars and what follows from them.
+    expect(barOf(ofThree, EVERYTHING)).toMatchObject({
+      ...{ skill: barOf(alone, EVERYTHING)?.skill, verdict: "better" },
+      margin: barOf(alone, EVERYTHING)?.margin,
+    })
+  })
+
   it("says nothing of a slice with too few days, also when one day has nearly all of its events", () => {
     const few = madeUp(FEWEST_DAYS - 1, (truth) => truth)
     expect(lineOf(few, "coin_BTC")).toMatchObject({

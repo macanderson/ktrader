@@ -16,6 +16,9 @@ import (
 // disk holds about a day of them.
 const bucketWithin = 10 * time.Minute
 
+// A connection to the perpetual futures that is down for longer is taken for closed by Kalshi, and not for a break.
+const perpsClosed = 10 * time.Minute
+
 type lineReport struct {
 	Name      string `json:"name"`
 	Connected bool   `json:"connected"`
@@ -98,7 +101,11 @@ func look(set settings, started time.Time, lines []*line, bucket *store) health 
 		}
 		// Kalshi closes the perpetual futures for hours and lets members in one by one (watch.go), and no upgrade waits for
 		// that. While it lets this node in, its books count as all others do.
-		closed := onPerps(l.name) && (!r.Connected || r.ChannelRefused)
+		away := started
+		if at := s.left.Load(); at > 0 {
+			away = time.Unix(0, at)
+		}
+		closed := onPerps(l.name) && (r.ChannelRefused || !r.Connected && time.Since(away) > perpsClosed)
 		if !closed && (!r.Connected || r.ChannelRefused || !l.isWhole()) {
 			h.Lacking = append(h.Lacking, l.name)
 		}

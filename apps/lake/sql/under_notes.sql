@@ -1,4 +1,4 @@
--- under_notes: the rows that the streams of Kraken and Bitstamp add to the table `notes`: every line that under_book,
+-- under_notes: the rows that the streams of Kraken, Bitstamp and Coinbase add to the table `notes`: every line that under_book,
 -- under_orders and under_trades do not take. Columns and their order are those of `notes`.
 -- under_frames.sql has what all files share.
 --
@@ -6,7 +6,8 @@
 --   the recorder's own line (`"type":"tape"`): its event, `connected`, `disconnected`, `no book`, `stopped`. A book
 --     counts only from its next whole book after `connected`;
 --   what an exchange says beside prices: Kraken's `heartbeat` and `status` (its channel), its answer to `subscribe` and
---     `unsubscribe` (its method, with `success` in the body), and Bitstamp's events that start with `bts:`;
+--     `unsubscribe` (its method, with `success` in the body), Bitstamp's events that start with `bts:`, and Coinbase's
+--     `heartbeat`, `heartbeats` (its futures), `subscriptions` and `error`;
 --   `instrument`: Kraken's list of every asset and pair, with the steps of price and size, the status and how much
 --     of a share one token is (the stream `kraken-instrument`: whole at `snapshot`, what changed at `update`). No
 --     table of the contract takes it, and `body` has all of it: read it with the JSON functions;
@@ -32,6 +33,8 @@ SELECT
         under_key(body, 'type') = 'tape' AND event_name NOT IN ('', 'book'), event_name,
         startsWith(event_name, 'bts:'), event_name,
         channel IN ('heartbeat', 'status'), channel,
+        startsWith(stream, 'coinbase-') AND under_key(body, 'type') IN ('heartbeat', 'subscriptions', 'error'), under_key(body, 'type'),
+        startsWith(stream, 'coinbase-') AND channel IN ('heartbeats', 'subscriptions'), channel,
         channel = 'instrument' AND under_key(body, 'type') IN ('snapshot', 'update') AND JSONType(body, 'data') = 'Object', channel,
         under_key(body, 'method') IN ('subscribe', 'unsubscribe') AND JSONHas(body, 'success'), under_key(body, 'method'),
         'lake: unknown type') AS event,
