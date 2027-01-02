@@ -24,6 +24,8 @@ import type { KeptTurn } from "./turn-counts"
 
 /** What closes in the same quarter of an hour closes together. No series here is shorter. */
 const TOGETHER_MS = 15 * 60_000
+/** When the windows of a moment close. */
+const closeOf = (moment: number): number => (moment + 1) * TOGETHER_MS
 
 export interface PacedBot {
   runs: readonly LookedRun[]
@@ -183,7 +185,10 @@ function differenceOf(
   }
 }
 
-/** @param span The windows that close in it. */
+/**
+ * @param span The windows that close in it. One that closes later is left out, whatever was seen
+ * of it: its trades are not in the span, so it would count as a window in which nobody traded.
+ */
 export function pairedOf(
   fast: PacedBot,
   slow: PacedBot,
@@ -206,6 +211,7 @@ export function pairedOf(
         },
       ]
     })
+    .filter(({ moment }) => closeOf(moment) < span.toTs)
     .sort((a, b) => a.moment - b.moment)
   const over = shared.filter(
     (one) => one.fast.net !== null && one.slow.net !== null

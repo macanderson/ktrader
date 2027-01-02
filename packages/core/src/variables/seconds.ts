@@ -6,7 +6,15 @@
  * A row comes only when a number changed. A second without one is the same as the row before it.
  */
 import { BookHistory, IndexHistory, TradeHistory } from "./history"
-import { countSize, countValue, dayOf, hourOf, newTally, pastOf } from "./past"
+import {
+  addValues,
+  countSize,
+  countValue,
+  dayOf,
+  hourOf,
+  newTally,
+  pastOf,
+} from "./past"
 import type { DayTally, Past } from "./past"
 import { columnOf } from "./registry"
 import type { Registry, Variable } from "./registry"
@@ -74,6 +82,8 @@ interface Subject {
   since: number
   /** When it was last heard of. */
   heardTs: number
+  /** A market's seconds since its last change or trade. They count with the next one (`COUNTING`). Null before the first. */
+  waiting: DayTally | null
   /** The hour and the past of the last second that was worked out. With another one the numbers change. */
   hour: number
   past: Past | null
@@ -165,12 +175,31 @@ export function createSeconds({
       index: new IndexHistory(reachMs),
       since: allSince,
       heardTs: -Infinity,
+      waiting: null,
       hour: -1,
       past: null,
       row: { kind, of, ts: 0, raw: none, value: none },
     }
     subjects.set(of, added)
     return added
+  }
+
+  /** Where the seconds of this day are counted for now. Null: they do not count. */
+  function counterOf(subject: Subject, day: number): DayTally | null {
+    const { asset, kind, waiting } = subject
+    if (kind === "index") return tallyFor(asset, day)
+    // What waited at midnight is dropped: the day before is finished and may be saved already.
+    if (waiting && waiting.day !== day)
+      subject.waiting = newTally(asset, day, registry.id)
+    return subject.waiting
+  }
+
+  /** The market had a change or a trade: what waited for it counts. */
+  function countWaiting(subject: Subject, seenTs: number): void {
+    const { asset, waiting } = subject
+    const day = dayOf(seenTs - 1)
+    if (waiting?.day === day) addValues(tallyFor(asset, day), waiting)
+    subject.waiting = newTally(asset, day, registry.id)
   }
 
   /** The row of second `t`. Null when nothing changed. */
@@ -193,7 +222,7 @@ export function createSeconds({
       tradesSince,
       index,
     })
-    const tally = isQuiet ? null : tallyFor(asset, day)
+    const counter = isQuiet ? null : counterOf(subject, day)
     const row: SecondRow = {
       kind,
       of: subject.of,
@@ -209,7 +238,7 @@ export function createSeconds({
         row.value.push(raw)
         return
       }
-      if (tally) countValue(tally, hour, column, raw)
+      if (counter) countValue(counter, hour, column, raw)
       const usual = past.usual(column, hour)
       row.value.push(usual === null ? null : raw / usual)
     })
@@ -303,7 +332,11 @@ export function createSeconds({
     columns,
     hear(event) {
       const rows = advance(event.seenTs)
-      for (const subject of take(event)) subject.heardTs = event.seenTs
+      const { type, seenTs } = event
+      for (const subject of take(event)) {
+        subject.heardTs = seenTs
+        if (type === "change" || type === "print") countWaiting(subject, seenTs)
+      }
       return rows
     },
     advance,

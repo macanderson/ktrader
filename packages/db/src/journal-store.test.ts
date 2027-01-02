@@ -44,7 +44,10 @@ beforeEach(async () => {
   now = 1_800_000_000_000
   remote = slowStore()
 })
-afterEach(() => rm(folder, { recursive: true, force: true }))
+// A save that still runs can put a file into the folder while it goes: ENOTEMPTY. Node then tries again.
+afterEach(() =>
+  rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 })
+)
 
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text)
 const text = (body: Uint8Array): string => new TextDecoder().decode(body)
