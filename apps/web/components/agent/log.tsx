@@ -23,35 +23,46 @@ export function Log({
 }) {
   const box = React.useRef<HTMLDivElement>(null)
   const follows = React.useRef(true)
+  /** Where the column stood when it was last looked at or moved from here. */
+  const stood = React.useRef(0)
   const [isAtEnd, setAtEnd] = React.useState(true)
 
-  const look = (): void => {
+  const look = React.useCallback((): void => {
     if (!box.current) return
     const { scrollHeight, scrollTop, clientHeight } = box.current
     follows.current = scrollHeight - scrollTop - clientHeight < NEAR
+    stood.current = scrollTop
     setAtEnd(follows.current)
-  }
-  const goToEnd = (): void => {
-    if (box.current) box.current.scrollTop = box.current.scrollHeight
-  }
+  }, [])
+  const goToEnd = React.useCallback((): void => {
+    if (!box.current) return
+    box.current.scrollTop = box.current.scrollHeight
+    stood.current = box.current.scrollTop
+  }, [])
+  // The browser tells of a scroll a frame late, or later on a slow phone. Who scrolled up in that time reads
+  // already, so the place itself is asked, and not only what `onScroll` saw.
+  const goAlong = React.useCallback((): void => {
+    if (!box.current) return
+    if (box.current.scrollTop < stood.current) look()
+    if (follows.current) goToEnd()
+  }, [look, goToEnd])
 
   React.useLayoutEffect(() => {
     follows.current = true
-  }, [asked])
+    goToEnd()
+  }, [asked, goToEnd])
   React.useLayoutEffect(() => {
-    if (follows.current) goToEnd()
+    if (follows.current) goAlong()
     else look()
-  }, [asked, grown])
+  }, [asked, grown, goAlong, look])
 
   // A note, more lines in the message box and the keyboard of a phone take room from the column.
   React.useEffect(() => {
     if (!box.current) return
-    const observer = new ResizeObserver(() => {
-      if (follows.current) goToEnd()
-    })
+    const observer = new ResizeObserver(goAlong)
     observer.observe(box.current)
     return () => observer.disconnect()
-  }, [])
+  }, [goAlong])
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">

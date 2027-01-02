@@ -413,6 +413,45 @@ test("stays where somebody reads while an answer comes in, and leads to the newe
   await expect(toTheNewest).toHaveCount(0)
 })
 
+test("stays where somebody reads when more comes before the browser tells of the scroll", async ({
+  page,
+}) => {
+  let answer = (): void => undefined
+  const looked = new Promise<void>((resolve) => (answer = resolve))
+  await page.route("**/api/agent/turn", async (route) => {
+    await looked
+    await route.fulfill({
+      contentType: "text/event-stream",
+      body: `data: ${JSON.stringify(end("The newest words."))}\n\n`,
+    })
+  })
+  await openPractice(page, "/")
+  await openAgent(page)
+  const log = page.getByRole("log")
+  await say(page, "A line of a long question. ".repeat(300))
+  await expect
+    .poll(() =>
+      log.evaluate(
+        (box) =>
+          box.scrollTop > 200 &&
+          box.scrollHeight - box.scrollTop - box.clientHeight < 2
+      )
+    )
+    .toBe(true)
+  // A scroll event comes a frame late at best, and later on a slow phone. Here it never comes.
+  await log.evaluate((box) => {
+    window.addEventListener(
+      "scroll",
+      (event) => event.stopImmediatePropagation(),
+      true
+    )
+    box.scrollTop = 0
+  })
+  answer()
+  await expect(page.getByText("The newest words.")).toBeAttached()
+  expect(await log.evaluate((box) => box.scrollTop)).toBe(0)
+})
+
 test("opens a conversation that was saved before steps had an output", async ({
   page,
 }) => {
