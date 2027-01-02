@@ -149,7 +149,7 @@ async function creationOf(
   const { subaccount } = input
   const old = ownerOfBot(tools.viewer, { id: side, side })
   const status = await readBotStatus(tools.store, old)
-  const wanted = await planOfWanted(strategies, null, status, tools)
+  const wanted = await planOfWanted(strategies, null, side, status, tools)
   if (!wanted.ok) return wanted
   const { legs } = wanted.value
   return yes({

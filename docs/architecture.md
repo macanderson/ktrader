@@ -140,7 +140,9 @@ or a series of another length is a row and no code. A series' row also says whet
 a rule was tested on that series' own history (`tested`, read through
 `TESTED_SERIES`): those are the series to offer where a strategy is given a series
 to trade. Every series is heard, kept, and learned from either way, and a bot trades
-whatever series its owner's plan names. A row says nothing about what a rule earns
+whatever series its owner's plan names. A program can give a paper bot a few more pairs
+of a version and a series (`ON_PAPER` in `apps/web/server/capabilities/bot-sets.ts`),
+and a bot with real money is refused them. A row says nothing about what a rule earns
 on a coin.
 
 **Kinds of contract.** The same file says for every series what it is about: its asset, the
