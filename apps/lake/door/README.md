@@ -14,8 +14,14 @@ program in front of it. No ADR number: cloud session.
 | `loader` | Everything, sealed rows too. It fills the lake, and no study or person reads with it | yes    |
 
 - **Held** is every table that the list at the top of `door.sql` does not name. A table that nobody thought of is shut.
-- **Whole days in UTC**, by `recv_ns`. With 28, a day opens at 0:00 UTC of the 29th day after it.
-- **Sealed rows** lie in the database `lake_sealed`. `author` and `judge` have no right there at all.
+- **Whole days in UTC**, by `recv_ns`. With 28, a day opens at 0:00 UTC of the 29th day after it. A line whose
+  time nobody could read has `recv_ns` 0 and no day: in a held table it stays shut for `author`.
+- **Files that are to be sorted again**: neither `author` nor `judge` reads a row of a file that
+  `lake_load.unsorted` names. The loader keeps that table (`../hidden.go`). On a new disk it has one row, the empty
+  name, and nobody reads anything until a loader has looked. So a table made by hand from other tables of the lake
+  has to keep the column `src_key`: without it nobody can tell which of its rows wait.
+- **Sealed rows** lie in the database `lake_sealed`. `author` and `judge` have no right there at all. Outside `lake` they
+  have one right, to read the names in `lake_load.unsorted`, because the policies ask it.
 - **A purpose with every read**: the setting `log_comment`, 20 characters or more, an issue, plan or run and why.
   Without it a read ends with a message.
 - **Every read is logged**: `lake_log.reads` has the time, login, purpose, question, tables, rows and error,
@@ -42,7 +48,7 @@ The head of `door.sh` has what it needs. It is safe at any time, and reads that 
 What was logged since the last copy is lost with the server's disk.
 
 ```bash
-CLICKHOUSE=<path of the program> node --test apps/lake/door/door.test.mjs   # 10 seconds, made-up rows only
+CLICKHOUSE=<path of the program> node --test apps/lake/door/door.test.mjs   # 20 seconds, made-up rows only
 ```
 
 `DOOR=<path>` tries another `door.sh` with the same test. When you change `door.sql`, break it on purpose once and see the

@@ -27,15 +27,32 @@ import (
 	"time"
 )
 
-// The ids that the rows of each loaded file name, for a source with `table.ids`.
-const marketsTable = `CREATE TABLE IF NOT EXISTS lake_load.markets (src_key String, id String) ENGINE = MergeTree PARTITION BY ` + dayOfKey + ` ORDER BY (src_key, id)`
+// The ids that the rows of each loaded file name, for a source with `table.ids`, and the moment from which `match`
+// shut each of them when the file was sorted: `noTwin` for one that it did not know, -2 for a note without that.
+const marketsTable = `CREATE TABLE IF NOT EXISTS lake_load.markets (src_key String, id String, shut_from Int64 DEFAULT -2) ENGINE = MergeTree PARTITION BY ` + dayOfKey + ` ORDER BY (src_key, id)`
+
+// For a disk that has the table without it.
+const marketsShutFrom = `ALTER TABLE lake_load.markets ADD COLUMN IF NOT EXISTS shut_from Int64 DEFAULT -2`
 
 // never is the moment from which an id is shut whose twins are all open.
 const never = int64(math.MaxInt64)
 
-// idsOf is SQL over a table's columns: the ids that a row names, as `match` has them here.
-func idsOf(t table) string {
-	return fmt.Sprintf("arrayDistinct(arrayMap(id -> lower(id), arrayFilter(id -> id != '', %s)))", t.ids)
+// noTwin stands for that moment of an id that `match` does not know.
+const noTwin = int64(-1)
+
+// idsOf is SQL over a table's columns: the ids that say whose a row is, as `match` has them here.
+func idsOf(t table) string { return lowered(t.ids) }
+
+// allIDsOf gives every id that a row names as well.
+func allIDsOf(t table) string {
+	if t.moreIDs == "" {
+		return idsOf(t)
+	}
+	return lowered("arrayConcat(" + t.ids + ", " + t.moreIDs + ")")
+}
+
+func lowered(ids string) string {
+	return fmt.Sprintf("arrayDistinct(arrayMap(id -> lower(id), arrayFilter(id -> id != '', %s)))", ids)
 }
 
 // twins is a SELECT of `id` and `shut_from`, in milliseconds: each id that has a twin, and the
@@ -71,7 +88,7 @@ func twinShut(lines []sealLine, t table, s *source) []string {
 	var any []string
 	for from := range moments {
 		any = append(any, fmt.Sprintf("(%s >= %d AND arrayExists(id -> id IN (SELECT id FROM (%s) WHERE shut_from = %d), %s))",
-			toldOf(s.live), from, twins(lines), from, ids))
+			toldOf(s.live), from, twins(lines), from, allIDsOf(t)))
 	}
 	sort.Strings(any)
 	if t.everyID == "" {
@@ -83,27 +100,29 @@ func twinShut(lines []sealLine, t table, s *source) []string {
 // twinState is a SELECT of `src_key` and `twins`, for the files of `lake_load.markets` that `where`
 // names: what `match` says of the ids in each file. Two texts are equal when it says the same.
 func twinState(lines []sealLine, where string) string {
-	return fmt.Sprintf(`SELECT src_key, lower(hex(sum(sipHash64(named.id, if(known.id = '', toInt64(-1), known.shut_from))))) AS twins
-FROM (SELECT DISTINCT src_key, id FROM lake_load.markets WHERE %s) AS named
-LEFT JOIN (%s) AS known ON known.id = named.id
-GROUP BY src_key`, where, twins(lines))
+	return fmt.Sprintf(`SELECT src_key, lower(hex(sum(sipHash64(named.id, if(known.id = '', toInt64(%[3]d), known.shut_from))))) AS twins
+FROM (SELECT DISTINCT src_key, id FROM lake_load.markets WHERE %[1]s) AS named
+LEFT JOIN (%[2]s) AS known ON known.id = named.id
+GROUP BY src_key`, where, twins(lines), noTwin)
 }
 
 // The state of a file that names no id.
 const noTwins = "0"
 
-// noteMarkets writes down which ids the rows of a file name. They lie in the worker's tables.
+// noteMarkets writes down which ids the rows of a file name, and what `match` says of each. The rows lie in the
+// worker's tables, and were sorted by the same word: `match` is loaded before any other stream, and not beside one.
 func (l *loader) noteMarkets(ctx context.Context, work string, f rawFile) error {
 	var named []string
 	for _, table := range f.source.feeds(f.stream) {
 		if t := f.source.table(table); t.ids != "" {
-			named = append(named, fmt.Sprintf("SELECT arrayJoin(%s) AS id FROM %s", idsOf(t), name("rows_"+table)))
+			named = append(named, fmt.Sprintf("SELECT arrayJoin(%s) AS id FROM %s", allIDsOf(t), name("rows_"+table)))
 		}
 	}
 	if len(named) == 0 {
 		return nil
 	}
-	return l.db.runIn(ctx, work, fmt.Sprintf("INSERT INTO lake_load.markets SELECT DISTINCT %s, id FROM (%s)", text(f.key), strings.Join(named, " UNION ALL ")))
+	return l.db.runIn(ctx, work, fmt.Sprintf("INSERT INTO lake_load.markets SELECT %s, named.id, if(known.id = '', toInt64(%d), known.shut_from) FROM (SELECT DISTINCT id FROM (%s)) AS named LEFT JOIN (%s) AS known ON known.id = named.id",
+		text(f.key), noTwin, strings.Join(named, " UNION ALL "), twins(l.seal)))
 }
 
 // twinsOf gives what `match` says now of the ids in each file that `where` names, by the file's key.

@@ -9,6 +9,7 @@
  */
 import { spreadOf } from "./history"
 import type { Stream } from "./events"
+import { COUNTING } from "./past"
 import { checkSettings } from "./settings"
 import type { VariableSettings } from "./settings"
 import type { Inputs, LastTrades, OrderSum, View } from "./view"
@@ -37,7 +38,7 @@ export interface Variable {
 }
 
 export interface Registry {
-  /** Which variables, versions and settings made a number. Two with the same id make the same numbers. */
+  /** Which variables, versions, settings and way of counting made a number. Two with the same id make the same numbers. */
   id: string
   settings: VariableSettings
   variables: readonly Variable[]
@@ -336,6 +337,7 @@ function idOf(settings: VariableSettings, columns: string[]): string {
     `big ${settings.bigAbove}`,
     `small ${settings.smallBelow}`,
     `past ${settings.pastDays} days ${settings.pastAgeSeconds} s late`,
+    `counts ${COUNTING}`,
     `bars ${settings.barSeconds}x${settings.bars.join(",")}`,
     `reach ${settings.barReachSeconds}`,
   ]
