@@ -212,6 +212,11 @@ export function benchMovesSince(
   return [...moves, ...gone]
 }
 
+/** The rows of one leg that somebody may not hear of yet: those from this moment on. */
+export interface BenchMovesKept extends Pick<BenchLegName, "hash" | "series"> {
+  from: number
+}
+
 /** Since when a leg stands where it does. */
 export interface BenchSince {
   at: number

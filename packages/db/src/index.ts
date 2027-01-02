@@ -248,6 +248,14 @@ export {
   type StepWish,
 } from "./experiment-steps"
 export { type LabRecord, listLabRecords } from "./lab-records"
+export {
+  addBenchMoves,
+  type BenchMovesAsked,
+  listBenchMoves,
+  newestBenchMoves,
+  NO_BENCH_LOG,
+  type NoBenchLog,
+} from "./bench-moves"
 export { isSameTenant, isSuperUser, NoTenantError, tenantOf } from "./tenant"
 export {
   NotYoursError,

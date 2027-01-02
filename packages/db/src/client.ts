@@ -253,6 +253,8 @@ const hashOf = ({ sql: text }: Migration): string =>
  * nothing of the owner's asks for it but the page that shares.
  * 0024 makes the ledger of the factory. Until it is there its loop does nothing and says so
  * (`factory-ledger.ts`).
+ * 0025 makes the log of moves of the bench. Until it is there the job that fills it says that the
+ * database has none yet, and the bench tells no moves and no "since" (`bench-moves.ts`).
  */
 const CAN_WAIT: ReadonlySet<string> = new Set([
   "0001_allowed_values",
@@ -274,6 +276,7 @@ const CAN_WAIT: ReadonlySet<string> = new Set([
   "0022_kalshi_key_facts",
   "0023_strategy_offers",
   "0024_factory_ledger",
+  "0025_bench_moves",
 ])
 
 /** Rejects unless the database has what this code needs. One query, and it only reads. */

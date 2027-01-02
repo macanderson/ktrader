@@ -128,6 +128,11 @@ const REFUSED: Record<string, [table: Table | PlatformTable, change: Row]> = {
   factory_ledger_spent: ["factory_ledger", { ...ROW_TWO, cost: "-1" }],
   factory_link_how: ["factory_link", { how: "'is_like'" }],
   trading_connections_key_type: ["trading_connections", { key_type: "'dsa'" }],
+  bench_moves_from: ["bench_moves", { n: "2", from_state: "'gone'" }],
+  bench_moves_to: ["bench_moves", { to_state: "'gone'" }],
+  // A first row that comes from somewhere.
+  bench_moves_first: ["bench_moves", { from_state: "'paper'" }],
+  bench_moves_moves: ["bench_moves", { n: "2", from_state: "'live'" }],
   experiments_id: ["experiments", { id: "'Sample exit'" }],
   experiments_subject: ["experiments", { subject: "'sample-'" }],
   experiments_status: ["experiments", { status: "'finished'" }],
