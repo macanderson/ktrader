@@ -245,8 +245,8 @@ function Conversation() {
           {thread.items.map((item, index) => {
             const answer = answers.get(index)
             return (
-              // Nothing in a conversation changes places.
-              <React.Fragment key={index}>
+              // Nothing in a conversation changes places, and another one begins anew.
+              <React.Fragment key={`${thread.id} ${index}`}>
                 <Entry item={item} />
                 {answer && !(isBusy && index > lastAsked) && (
                   <AnswerActions
