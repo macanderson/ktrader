@@ -151,13 +151,30 @@ describe("the minutes", () => {
     expect(asked).toEqual([
       "KXEURUSD15M-27FEB031715",
       "KXEURUSD15M-27FEB031700",
+      "KXEURUSDAW-27FEB05",
     ])
     now += 5 * MINUTE
     const second = await source.minutes(PAIR, from, now)
     expect(second.map(({ ts }) => ts)).toEqual(
       ends(from, utc(3, 22, 5)).filter((ts) => ts !== hole)
     )
-    expect(asked.slice(2)).toEqual(["KXEURUSD15M-27FEB031715"])
+    expect(asked.slice(3)).toEqual([
+      "KXEURUSD15M-27FEB031715",
+      "KXEURUSDAW-27FEB05",
+    ])
+  })
+
+  it("come from the chart of a week that still runs when the charts of seconds lack them", async () => {
+    const hole = utc(3, 21, 5)
+    const { source, asked } = sourceOf({
+      drawn: (ts, everyMs) =>
+        ts === hole - SECOND && everyMs === SECOND ? null : undefined,
+    })
+    const from = utc(3, 21)
+    const minutes = await source.minutes(PAIR, from, now)
+    expect(minutes.map(({ ts }) => ts)).toEqual(ends(from, utc(3, 22)))
+    expect(minutes[4]).toEqual({ ts: hole, value: priceAt(hole - SECOND) })
+    expect(asked.at(-1)).toBe("KXEURUSDAW-27FEB05")
   })
 
   it("fail when Kalshi does, and when nobody saves that price", async () => {

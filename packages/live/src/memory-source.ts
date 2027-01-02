@@ -126,8 +126,11 @@ export function memorySource({
     const quarter = 15 * MINUTE
     const closes = (Math.floor(now / quarter) + 1) * quarter
     const past = chartEventsOf(row, start).filter(
-      ({ ticker, closeTs, goneTs }) =>
-        closeTs <= now &&
+      ({ ticker, draws, fromTs, closeTs, goneTs }) =>
+        (closeTs <= now ||
+          // The chart of a week has its minutes up to now while it runs. Without it a minute that
+          // the charts of seconds lack would stay away for days, where other rows get it tonight.
+          (draws === "minutes" && row.minutes.isWeekly && fromTs < now)) &&
         goneTs > now &&
         // What the job has read, or asked for twice in vain, has nothing more.
         !known.events.includes(ticker) &&

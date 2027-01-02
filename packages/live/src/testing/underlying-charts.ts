@@ -38,8 +38,8 @@ export interface FakeChartsRequest {
   lacks?: (ticker: string) => number
   /** Whether it draws another price for an event, as it did for some weeks in the daily charts of metals. */
   isAnother?: (ticker: string) => boolean
-  /** What every chart draws at a moment in place of the price. Null: nothing. Undefined: the price. */
-  drawn?: (ts: number) => number | null | undefined
+  /** What a chart with a value every `everyMs` draws at a moment in place of the price. Null: nothing. Undefined: the price. */
+  drawn?: (ts: number, everyMs: number) => number | null | undefined
 }
 
 const eventOf = (
@@ -133,7 +133,7 @@ export function fakeCharts({
           .filter((t) => !lacks || t < event.closeTs - lacks(ticker))
           .map((t) => {
             const last = t + everyMs - SECOND
-            const other = drawn?.(last)
+            const other = drawn?.(last, everyMs)
             return { t, v: other === undefined ? priceAt(last) + apart : other }
           })
           .filter(({ v }) => v !== null)
