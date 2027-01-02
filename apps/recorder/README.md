@@ -117,6 +117,7 @@ The kinds of lines (`t`):
 | `index`    | One reading of the official index, as Kalshi sent it, with the coin                           |
 | `spot`     | Best bid, best ask and last trade on one exchange for one coin                                |
 | `halt`     | An exchange stopped matching orders, or started again                                         |
+| `clock`    | How far this machine's clock was off: see "The clock"                                         |
 | `gap`      | Data is missing from `fromTs` on. It has a cause and sometimes a scope                        |
 | `resume`   | The gap with the same `id` ended at `toTs`                                                    |
 | `stop`     | The recorder was told to stop                                                                 |
@@ -128,6 +129,79 @@ is `0.6000` on the `no` side.
 Each day has a manifest: every file with its size, its SHA-256, its line
 counts, its gaps, the markets in it, when its seal ends and which copies are
 confirmed. A manifest holds counts, never a price.
+
+### The clock
+
+Every `seenTs` comes from the clock of the machine that recorded. A `clock` line says how
+far that clock was off. It stands in every stream's file: at the top, after each start of
+the recorder, once a minute, and within a second after somebody set the clock.
+
+```json
+{
+  "t": "clock",
+  "ts": null,
+  "seenTs": 1799168400012,
+  "wallUs": 1799168400011874,
+  "monoUs": 84000123456,
+  "offsetUs": -1.311,
+  "errorUs": 91.788,
+  "rootDelayUs": 129.766,
+  "rootDispersionUs": 26.905,
+  "source": "169.254.169.123",
+  "stratum": 2,
+  "synchronised": true,
+  "refTs": 1799168397257,
+  "stepUs": 0
+}
+```
+
+| Field                             | What it is. `Us` is microseconds, and null is unknown, never zero                                                                         |
+| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `wallUs`, `monoUs`                | When it was measured: our clock since 1970, and the monotonic clock since the machine started, which nobody can set                       |
+| `offsetUs`                        | Our clock minus the true time. Above zero: ours is ahead. **True time of a line = `seenTs` - `offsetUs` / 1000**                          |
+| `errorUs`                         | The true offset is at most this far from `offsetUs`: root dispersion plus half the root delay. It trusts the time source itself           |
+| `rootDelayUs`, `rootDispersionUs` | The way to the reference clock and back, and the error that has added up on it                                                            |
+| `source`, `stratum`               | The time server that is followed, and how many steps this machine is from a reference clock                                               |
+| `synchronised`                    | Whether the clock follows a source. False: it runs free. Null: nobody answered                                                            |
+| `refTs`                           | When the source was last compared with, epoch ms                                                                                          |
+| `stepUs`                          | By how much somebody set the clock since the `clock` line before, above zero when forward. 0: nobody did. Null on the first line of a run |
+| `why`                             | Only when `offsetUs` is null: the reason                                                                                                  |
+
+- **Who measures.** chronyd keeps the server's time by Amazon's time source, slowly and
+  without jumps. `src/clock/chrony.ts` asks it. The times of the lines are never corrected.
+- **The line at the top of an hour** repeats the newest measurement. Its `wallUs` is older
+  than its `seenTs`, by a minute at most.
+- **A step** is found with both clocks (`src/clock/wall.ts`): they run at the same speed, so
+  what lies between them changes only when somebody sets the wall clock. Right after one
+  `offsetUs` is null until chronyd has looked at its source again, because its old answer no
+  longer holds. Times on both sides of a step do not compare. `seenTs` itself never goes
+  back: after a step back it stands still until the clock has caught up.
+- **No `clock` line in a file** means that nobody asked: files from before 2 January 2027 and
+  those that were joined from shifts on Vercel. Their error is unknown, and no number may be
+  filled in. The same for `seenUs`, `tsUs` and `tradeTs`.
+- **Programs on the same server** use the same clock. So the lines hold for the times of the
+  trading process too when it runs there: take the line with the nearest `wallUs` of any stream.
+- The manifest has the worst of each hour: `stats.clock`.
+
+### The times of a line
+
+`seenTs` is when the message reached this program, before it was read, and `seenUs` the
+microseconds after it. `ts` is the sender's own time. Where the sender has none it says so:
+
+| Line                                                      | `ts`                                                                                              |
+| --------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `delta`, `trade`, `market`                                | Kalshi's `ts_ms`, when it happened. Without one, `sentTs`                                         |
+| `snapshot` with `src` `kalshi`                            | No time of its own: when Kalshi sent it, the same as `sentTs`                                     |
+| `snapshot` with `src` `checkpoint` or `handover`          | The newest change that is in it. It did not arrive, so it has no `seenUs`                         |
+| `index`                                                   | `time` in the message. Without one, `sentTs`                                                      |
+| `spot`                                                    | The exchange's time of these best prices, with `tsUs`. A repeated line keeps it, so it can be old |
+| `spot` that a trade on Bitstamp brought                   | As above. The trade's own time is `tradeTs` and `tradeUs`. Kraken says no time for its last trade |
+| `halt`                                                    | Null: neither exchange says when                                                                  |
+| `header`, `clock`, `follow`, `gap` and all others of ours | Null: nobody sent them                                                                            |
+
+`sentTs` is when Kalshi sent the message. **`seenTs` minus `ts` or `sentTs` is not the error
+of our clock.** It is our error, minus that of the sender's clock, plus the way of the
+message and its wait on both sides. Only a `clock` line says our part of it.
 
 ### Nothing is lost quietly
 
@@ -419,7 +493,8 @@ journalctl -u ktrader-recorder -f
 The endpoint listens on 127.0.0.1 only. Nothing is offered to the network. The
 answer and the file hold the same thing: whether it is recording, what is wrong
 in plain sentences, when Kalshi, each index and each exchange were last heard,
-free disk space, how many files wait for each copy, and the last nightly line.
+free disk space, how many files wait for each copy, how far the clock is off and
+when that was measured, and the last nightly line.
 Times and counts only. No price, no ticker and no key.
 
 The same report also goes to a store once a minute, as
@@ -430,6 +505,15 @@ counts as a server that is down.
 
 A problem that lasts is also written to the log, once, and so is the moment
 everything is fine again.
+
+The clock is a problem in three cases. It does not stop the recording.
+
+- It follows no time source.
+- Nobody could say for three minutes how far it is off: three measurements in a row.
+- Offset and error together are above 10 ms. Usual is below 1 ms. Kalshi's messages take
+  0 to 3 ms to get here and those of the exchanges 20 to 60, so from about 10 ms on the
+  tape can show the wrong one first. Time servers on the internet, which chronyd falls back
+  to, are good to about 5 ms and do not ring.
 
 When the disk is nearly full (`RECORDER_MIN_FREE_MB`), the recorder stops
 recording and says so in the log and in health. It does not write half a line.
@@ -690,6 +774,7 @@ that could not be checked. Look at each one on the first day.
 | `src/book-clock.ts`                           | Which of two messages about a book is newer                                 |
 | `src/following.ts`                            | Which markets to record right now                                           |
 | `src/index-feed.ts`, `src/spot-feed.ts`       | The official index, and prices from Kraken and Bitstamp                     |
+| `src/clock/`                                  | How far the clock is off, whether somebody set it, and its microseconds     |
 | `src/sources.ts`                              | The guard against exchanges the project may not use                         |
 | `src/format.ts`                               | The lines, the names of files and the seal                                  |
 | `src/journal.ts`                              | The write-ahead files                                                       |

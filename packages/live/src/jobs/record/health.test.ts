@@ -105,6 +105,7 @@ describe("the recorder's health", () => {
       streams: FACTS.streams,
       nightly: FACTS.nightly,
       server: null,
+      clock: null,
     })
   })
 
@@ -127,6 +128,27 @@ describe("the recorder's health", () => {
       nightly: SERVER.nightly,
       server: SERVER,
     })
+  })
+
+  it("says how far the clock of the server was off and how long ago that was measured", () => {
+    const clock = {
+      measuredTs: NOW - 50_000,
+      offsetUs: -1.311,
+      errorUs: 91.788,
+      source: "169.254.169.123",
+      stratum: 2,
+      synchronised: true,
+      unknown: null,
+      lastStep: null,
+    }
+    const of = (server: ServerFacts) =>
+      recorderHealth(input({ facts: { ...FACTS, shifts: [], server } })).clock
+    expect(of({ ...SERVER, clock })).toEqual({ ...clock, ageMs: 50_000 })
+    // Never measured is not the same as measured just now.
+    const never = { ...clock, measuredTs: null, offsetUs: null, errorUs: null }
+    expect(of({ ...SERVER, clock: never })?.ageMs).toBeNull()
+    // A recorder from before this does not say.
+    expect(of(SERVER)).toBeNull()
   })
 
   it("does not believe a server that has gone silent", () => {

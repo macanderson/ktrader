@@ -110,6 +110,14 @@ export type Line =
       bid: number
       ask: number
       last: number | null
+      /** The exchange's microseconds after `ts`, which is when these best prices were current. */
+      tsUs?: number
+      /**
+       * Only when a trade on Bitstamp brought this line: when that trade was, by the exchange.
+       * `ts` is older then, because a trade says nothing of the best prices.
+       */
+      tradeTs?: number
+      tradeUs?: number
     })
   /** An exchange stopped matching orders, or with null started again. */
   | (Stamped & {

@@ -148,6 +148,7 @@ describe("recording the best prices on Kraken and Bitstamp", () => {
       {
         t: "spot",
         ts: START - 20,
+        tsUs: 0,
         seenTs: START,
         venue: "kraken",
         coin: "BTC",
@@ -158,6 +159,7 @@ describe("recording the best prices on Kraken and Bitstamp", () => {
       {
         t: "spot",
         ts: START + 70,
+        tsUs: 0,
         seenTs: START + 100,
         venue: "bitstamp",
         coin: "ETH",
@@ -190,6 +192,29 @@ describe("recording the best prices on Kraken and Bitstamp", () => {
       [64_000.2, null],
       [64_000.2, 64_000.9],
     ])
+  })
+
+  it("keeps the exchange's time of a trade beside that of the best prices, to the microsecond", () => {
+    const test = run()
+    const socket = test.socket(BITSTAMP, "btcusd")
+    test.lines.length = 0
+    const micros = (ts: number, us: number) => `${ts * 1_000 + us}`
+    const book = bitstampBook("btcusd", "64000.10", "64000.90")
+    book.data.microtimestamp = micros(START - 30, 456)
+    socket.say(book)
+    const trade = bitstampTrade("btcusd", 64_000.9)
+    trade.data.microtimestamp = micros(START - 9, 7)
+    socket.say(trade)
+    const [first, second] = only(test.lines, "spot")
+    expect(first).toMatchObject({ ts: START - 30, tsUs: 456 })
+    expect(first).not.toHaveProperty("tradeTs")
+    expect(second).toMatchObject({
+      ts: START - 30,
+      tsUs: 456,
+      tradeTs: START - 9,
+      tradeUs: 7,
+      last: 64_000.9,
+    })
   })
 
   it("takes a heartbeat as a sign that the last prices still stand", () => {

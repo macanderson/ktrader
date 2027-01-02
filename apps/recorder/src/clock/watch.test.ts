@@ -14,6 +14,7 @@ function watch() {
   /** What chronyd says. Null: nobody answers. */
   const chronyd: { says: Partial<Tracking> | null } = { says: {} }
   const lines: Record<string, unknown>[] = []
+  const file = { isFull: false }
   const made = new ClockWatch(
     {
       ask: () =>
@@ -41,12 +42,17 @@ function watch() {
       },
       after: () => 0,
     },
-    (line) => lines.push(line)
+    (line) => {
+      if (file.isFull) return false
+      lines.push(line)
+      return true
+    }
   )
   return {
     watch: made,
     chronyd,
     lines,
+    file,
     now,
     set: (ms: number): void => void (setMs += ms),
     /** Goes on by `ms` with four looks a second. */
@@ -65,7 +71,10 @@ describe("the clock on the tape", () => {
     const test = watch()
     await test.watch.start()
     // Nobody watched before the first line, so it does not say that nobody set the clock.
-    expect(test.watch.repeated()).toMatchObject({ offsetUs: -1.311 })
+    expect(test.watch.repeated()).toMatchObject({
+      offsetUs: -1.311,
+      stepUs: null,
+    })
     await test.pass(3 * MINUTE)
     expect(test.lines).toHaveLength(3)
     expect(test.lines[0]).toEqual({
@@ -180,6 +189,20 @@ describe("the clock on the tape", () => {
       expect(test.watch.status().problems).toHaveLength(1)
     }
   )
+
+  it("tells a step that came while nothing could be written in the next line", async () => {
+    const test = watch()
+    await test.watch.start()
+    test.file.isFull = true
+    test.set(50)
+    await test.pass(SECOND)
+    test.set(20)
+    await test.pass(MINUTE)
+    expect(test.lines).toEqual([])
+    test.file.isFull = false
+    await test.pass(2 * MINUTE)
+    expect(test.lines).toMatchObject([{ stepUs: 70_000 }, { stepUs: 0 }])
+  })
 
   it("tells a step once, and not again at the top of the next file", async () => {
     const test = watch()

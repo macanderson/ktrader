@@ -74,7 +74,7 @@ export class ClockWatch {
   private latest: Reading | null = null
   private known: Reading | null = null
   private lastStep: ClockHealth["lastStep"] = null
-  /** Steps that no line has told yet. */
+  /** Steps that no line has told yet, added up. */
   private stepUs = 0
   private readonly startUs: number
   /** When to ask next, by the monotonic clock: the other one may be set. */
@@ -83,8 +83,8 @@ export class ClockWatch {
 
   constructor(
     private readonly source: ClockSource,
-    /** Puts a line into every file. */
-    private readonly write: (reading: Reading) => void
+    /** Puts a line into every file. False when it could not, such as while the disk is full. */
+    private readonly write: (reading: Reading) => boolean
   ) {
     this.startUs = this.look().monoUs
   }
@@ -101,13 +101,15 @@ export class ClockWatch {
     if (stepUs !== 0) this.nextUs = monoUs
     if (this.asking || monoUs < this.nextUs) return
     void this.measure().then(() => {
-      if (this.latest) this.write(this.latest)
+      if (this.latest && this.write(this.latest))
+        this.stepUs -= this.latest.stepUs ?? 0
     })
   }
 
   /** For the top of a file: the newest measurement once more. `wallUs` says when it was made. */
   repeated(): Reading | null {
-    return this.latest && { ...this.latest, stepUs: 0 }
+    const { latest } = this
+    return latest && { ...latest, stepUs: latest.stepUs === null ? null : 0 }
   }
 
   status(): { health: ClockHealth; problems: string[] } {
@@ -203,10 +205,10 @@ export class ClockWatch {
       synchronised: tracking?.synchronised ?? null,
       refTs: tracking?.refTs ?? null,
       // Before the first line nobody watched, so nobody knows.
-      stepUs: isFirst && this.stepUs === 0 ? null : this.stepUs,
+      stepUs: isFirst ? null : this.stepUs,
       ...(why !== null && { why }),
     }
-    this.stepUs = 0
+    if (isFirst) this.stepUs = 0
     this.latest = reading
     if (reading.offsetUs !== null) this.known = reading
   }

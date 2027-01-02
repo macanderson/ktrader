@@ -180,10 +180,12 @@ export class Recorder {
         ? null
         : new ClockWatch(options.clockSource, (reading) => {
             // Nothing is written while recording has stopped, and a file says so by its gap.
-            if (this.paused !== null || this.stopping.signal.aborted) return
+            if (this.paused !== null || this.stopping.signal.aborted)
+              return false
             const stamp = { ts: null, seenTs: this.now() }
             for (const stream of this.streams)
               this.write(stream, { t: "clock", ...stamp, ...reading })
+            return true
           })
   }
 
