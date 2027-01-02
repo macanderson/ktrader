@@ -426,7 +426,7 @@ export class KalshiSocket {
     this.onMarketEvent?.({ type: "complete", tickers, seenTs: this.now() })
   }
 
-  private onBook({ type, msg, sentTs }: Frame): void {
+  private onBook({ type, msg, sentTs, seq }: Frame): void {
     this.booksTs = this.booksHeardTs = this.now()
     const row = asRow(msg, type)
     const ticker = readText(row, "market_ticker")
@@ -434,7 +434,9 @@ export class KalshiSocket {
     if (type === "orderbook_snapshot") {
       const bids = readLevels(row, "yes_dollars_fp")
       const asks = readLevels(row, "no_dollars_fp")
-      this.books.set(ticker, new LiveBook(ticker, bids, asks, this.asOf()))
+      const book = new LiveBook(ticker, bids, asks, this.asOf())
+      book.seq = seq
+      this.books.set(ticker, book)
       this.onMarketEvent?.({
         type: "book",
         ticker,
@@ -466,6 +468,7 @@ export class KalshiSocket {
         this.askForBooks()
         return
       }
+      book.seq = seq
     }
     this.changedBooks.add(ticker)
     this.requote(ticker)
