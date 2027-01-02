@@ -3906,10 +3906,11 @@ export class Trader {
 
   /**
    * What a strategy may buy on a market: the owner's stake, times the share that it
-   * gets there. One result pays or takes everything that the account holds on a
-   * market. So the stake also counts what other strategies hold and have on order
-   * there, and what a person bought by hand. In a set that an older bot started
-   * without `oneStake`, it counts of these only what a person bought.
+   * gets there. One result pays or takes everything that the strategies hold on a
+   * market. So the stake also counts what the others hold and have on order there.
+   * What a person trades there by hand changes no stake. A run that an older bot
+   * started goes on as it did: without `ownOnly` the trades by hand count, and without
+   * `oneStake` the other strategies do not.
    *
    * A ladder rule has one stake for the hour, so all of that counts on every strike.
    *
@@ -3945,7 +3946,7 @@ export class Trader {
         draft,
         run,
         leg.id,
-        leg.id !== null && sizes.oneStake === true,
+        sizes,
         this.ofSameHour(draft, view.spec)
       )
       return moneySizer(money, worth, { edge, share, ...lying }, sizes)
@@ -3957,11 +3958,19 @@ export class Trader {
       return moneySizer(
         money,
         worth,
-        { edge, share, held: atStake(held, others) },
+        {
+          edge,
+          share,
+          held: atStake(
+            sizes.ownOnly ? heldByBot(draft.shares, ticker) : held,
+            others
+          ),
+        },
         sizes
       )
     }
     const stake = moneySizer(money, worth, { edge, share }, sizes)
+    if (sizes.ownOnly) return stake
     const byHand = unowned(
       held,
       leg.id === null ? draft.shares : draft.parts,
@@ -5635,7 +5644,10 @@ export class Trader {
       // A run that counts trades the size in its rule. A number of contracts there is the same in every version, as far as the cash covers it.
       ...(isActive &&
         !(run.counted && run.rule.size.kind === "contracts") &&
-        hasOldSizes(sizesOf(run), run.legs !== undefined) && {
+        hasOldSizes(sizesOf(run), {
+          isSet: run.legs !== undefined,
+          isReal: run.mode === "live",
+        }) && {
           oldSizes: true,
         }),
       ...(nights && { nights }),

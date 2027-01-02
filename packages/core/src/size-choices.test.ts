@@ -172,15 +172,22 @@ describe("the size choices of a run", () => {
   )
 
   it("are all written down for a new run, and one that is missing makes it an old one", () => {
-    for (const isSet of [true, false]) {
-      expect(hasOldSizes(NEW_RUN_SIZES, isSet)).toBe(false)
-      expect(hasOldSizes(AS_BEFORE, isSet)).toBe(true)
+    const both = { isSet: true, isReal: true }
+    for (const run of [both, { isSet: false, isReal: false }]) {
+      expect(hasOldSizes(NEW_RUN_SIZES, run)).toBe(false)
+      expect(hasOldSizes(AS_BEFORE, run)).toBe(true)
     }
     for (const choice of Object.keys(NEW_RUN_SIZES)) {
       const without = { ...NEW_RUN_SIZES, [choice]: undefined }
-      expect(hasOldSizes(without, true)).toBe(true)
+      expect(hasOldSizes(without, both)).toBe(true)
       // A run of one strategy shares its stake with nobody.
-      expect(hasOldSizes(without, false)).toBe(choice !== "oneStake")
+      expect(hasOldSizes(without, { ...both, isSet: false })).toBe(
+        choice !== "oneStake"
+      )
+      // Nobody trades by hand on a paper account.
+      expect(hasOldSizes(without, { ...both, isReal: false })).toBe(
+        choice !== "ownOnly"
+      )
     }
   })
 })
