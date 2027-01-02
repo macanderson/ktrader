@@ -180,8 +180,8 @@ function convert() {
   )
 }
 
-const parquet = (kind, name) =>
-  `'${s3.address}/lake/${kind}/${name}/date=2026-01-01/hour=00/a.parquet', 'k', 's', 'Parquet'`
+const parquet = (kind, name, object = "date=2026-01-01/hour=00/a.parquet") =>
+  `'${s3.address}/lake/${kind}/${name}/${object}', 'k', 's', 'Parquet'`
 
 async function makeTable(name) {
   const frames = `file('${name}.native', 'Native')`
@@ -220,9 +220,10 @@ async function makeTable(name) {
        SELECT * FROM stage.${name} WHERE ${where} AND recv_ns < ${FAST_FROM_NS}`
     )
     await boss(
-      `CREATE TABLE ${to}_older AS ${to}_fast ENGINE = S3(${parquet(kind, name)})`
+      `CREATE TABLE ${to}_older AS ${to}_fast ENGINE = S3(${parquet(kind, name, "**.parquet")})`
     )
-    const both = `SELECT * FROM ${to}_fast UNION ALL SELECT * FROM ${to}_older`
+    // The bucket has the days of the fast disk too.
+    const both = `SELECT * FROM ${to}_fast UNION ALL SELECT * FROM ${to}_older WHERE extract(_path, 'date=([0-9-]+)') < '2029-01-01'`
     if (name !== "trades") {
       await boss(`CREATE VIEW ${to} SQL SECURITY INVOKER AS ${both}`)
       continue
@@ -304,6 +305,11 @@ before(async () => {
        ${CASES.map(({ ticker, moment }) => `('${ticker}', ${moment})`)})`
   )
   await Promise.all(TABLES.map(makeTable))
+  await boss(
+    `CREATE TABLE lake.loaded_fast ENGINE = MergeTree ORDER BY src_key AS
+     SELECT DISTINCT src_key FROM (${TABLES.map((name) => `SELECT toString(src_key) AS src_key FROM stage.${name}`).join(" UNION ALL ")})
+     WHERE startsWith(src_key, 'tape/')`
+  )
   // The loader's scaffolding is no part of the lake: what stays is what a reader could reach.
   await boss("DROP DATABASE stage")
   for (const name of TABLES) rmSync(join(folder, "files", `${name}.native`))
@@ -1317,4 +1323,86 @@ test("the eleven questions of ../README.md run as author on the made-up rows, an
       )
     })
   )
+})
+
+test("the questions of the variables run as judge, who gets the held rows, and say which login asks", async () => {
+  const folderOf = join(lake, "../../packages/live/src/variables/lake")
+  const question = (name, parameters) =>
+    ask(
+      "judge",
+      [
+        ...["-", "--format", "JSONEachRow"],
+        ...Object.entries(parameters).map(
+          ([key, value]) => `--param_${key}=${value}`
+        ),
+      ],
+      { input: readFileSync(join(folderOf, `${name}.sql`), "utf8") }
+    )
+  const hour = {
+    from_ns: `${Date.UTC(2030, 0, 1)}000000`,
+    until_ns: `${Date.UTC(2030, 0, 1, 1)}000000`,
+  }
+  // As the loader writes them: an object for each file and table. Without a row there is none.
+  const files = (
+    await boss("SELECT src_key FROM lake.loaded_fast ORDER BY src_key")
+  ).split("\n")
+  for (const key of files) {
+    const [, node, folder, stream, ns] =
+      /node=([^/]+)\/(.+)\/stream=([^/]+)\/(\d+)/.exec(key)
+    for (const table of stream.startsWith("books-")
+      ? ["book_changes", "book_full", "notes"]
+      : stream === "trades"
+        ? ["trades", "notes"]
+        : stream === "index"
+          ? ["index_1s"]
+          : []) {
+      const rows = `FROM lake.${table}_fast WHERE src_key = '${key}'`
+      if ((await boss(`SELECT count() ${rows}`)) !== "0")
+        await boss(
+          `INSERT INTO FUNCTION s3(${parquet("v1", table, `${folder}/${stream}.${node}.${ns}.parquet`)}) SELECT * ${rows}`
+        )
+    }
+  }
+  for (const [name, asset, tables] of [
+    [
+      "market-rows",
+      "KXMADEUP",
+      ["book_changes", "book_full", "notes", "trades"],
+    ],
+    ["index-rows", "MADEUP_RTI", ["index_1s"]],
+  ]) {
+    const got = await question(name, { asset, ...hour })
+    assert.equal(got.code, 0, `${name}\n${got.err}`)
+    const rows = got.text
+      .trimEnd()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+    assert.deepEqual(
+      [...new Set(rows.map(({ table }) => table))].toSorted(),
+      tables
+    )
+    // Numbers of 64 bits come as numbers: `parseLakeRow` is there for that.
+    assert.equal(typeof rows[0].recv_ns, "number")
+  }
+  const check = async () => {
+    const got = await question("day-check", {
+      day: "2030-01-01",
+      day_before: "2029-12-31",
+    })
+    assert.equal(got.code, 0, got.err)
+    return JSON.parse(got.text)
+  }
+  assert.deepEqual(await check(), { login: "judge", hidden: 0 })
+  const hide = (day) =>
+    boss(
+      `INSERT INTO lake_load.unsorted VALUES ('tape/v1/node=a/date=${day}/hour=00/stream=trades/1.tsv.zst')`
+    )
+  try {
+    await hide("2030-01-02")
+    assert.equal((await check()).hidden, 0)
+    await hide("2029-12-31")
+    assert.equal((await check()).hidden, 1)
+  } finally {
+    await boss("TRUNCATE TABLE lake_load.unsorted")
+  }
 })

@@ -6,6 +6,8 @@
  *   the lab:  messages -> rows of the lake -> fillSecondTable
  */
 import { generateKeyPairSync } from "node:crypto"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 
 import type { MarketEvent } from "@ktrader/core/variables/events"
 import { DAY_MS } from "@ktrader/core/variables/past"
@@ -19,13 +21,16 @@ import {
   TEST_SETTINGS,
   TICKER,
 } from "@ktrader/core/variables/testing"
+import { closeOf } from "@ktrader/kalshi/tickers"
 import { KalshiSocket } from "@ktrader/kalshi/socket"
 import type { SocketEvent } from "@ktrader/kalshi/socket"
 import { ScriptLine } from "@ktrader/kalshi/testing/script-line"
 import { StepClock } from "@ktrader/kalshi/testing/step-clock"
 import { beforeAll, describe, expect, it } from "vitest"
 
-import { linesOf, rowsOf } from "./made-up-hour"
+import { parseLakeRow } from "./lake-events"
+import type { LakeRow } from "./lake-events"
+import { linesOf, rowsOf, tapeOf } from "./made-up-hour"
 import type { Holes, Step } from "./made-up-hour"
 import { fillSecondTable, rawColumn, toTableRow } from "./second-table"
 import type { TableRow } from "./second-table"
@@ -59,8 +64,11 @@ const HOLES: Holes = {
 }
 
 /** Plays the messages to the socket that a bot has, at the moments they came. */
-function playToBot(steps: readonly Step[], isHeard = true) {
-  const clock = new StepClock(NOON - 1_000)
+function playToBot(
+  steps: readonly Step[],
+  { isHeard = true, follow = [TICKER, OTHER] } = {}
+) {
+  const clock = new StepClock((steps[0]?.at ?? NOON) - 1_000)
   const line = new ScriptLine()
   const heard: MarketEvent[] = []
   const events: SocketEvent[] = []
@@ -81,7 +89,7 @@ function playToBot(steps: readonly Step[], isHeard = true) {
     onEvent: (event) => events.push(event),
     ...(isHeard && { onMarketEvent: (event) => heard.push(event) }),
   })
-  socket.follow({ books: [TICKER, OTHER], trades: [TICKER, OTHER] })
+  socket.follow({ books: follow, trades: follow })
   socket.start()
   const sids = new Map<string, number>()
   let answered = 0
@@ -118,6 +126,27 @@ function playToBot(steps: readonly Step[], isHeard = true) {
   return told
 }
 
+/** The table that a bot would write, with what it heard. */
+function tableOfBot(
+  heard: readonly MarketEvent[],
+  tallies: readonly DayTally[],
+  until: number
+) {
+  const seconds = createSeconds({
+    registry,
+    closeOf,
+    tallies: (asset) => tallies.filter((one) => one.asset === asset),
+  })
+  const rows = [
+    ...heard.flatMap((event) => seconds.hear(event)),
+    ...seconds.advance(until + 1),
+  ].map((row) => toTableRow(row, seconds.columns, registry.id))
+  return {
+    rows,
+    columns: [...seconds.columns.market, ...seconds.columns.index],
+  }
+}
+
 const sorted = (rows: readonly TableRow[]): string[] =>
   rows.map((row) => JSON.stringify([row.recv_ns, row.ticker, row])).sort()
 
@@ -151,16 +180,8 @@ describe("one hour through the bot and through the lab", () => {
     })
     // The bot reads the tallies back from where they were saved.
     const stored = JSON.parse(JSON.stringify(saved)) as DayTally[]
-    const seconds = createSeconds({
-      registry,
-      tallies: (asset) => stored.filter((one) => one.asset === asset),
-    })
     const { heard } = playToBot(steps)
-    bot = [
-      ...heard.flatMap((event) => seconds.hear(event)),
-      ...seconds.advance(MIDNIGHT + DAY_MS + 1),
-    ].map((row) => toTableRow(row, seconds.columns, registry.id))
-    columns = [...seconds.columns.market, ...seconds.columns.index]
+    ;({ rows: bot, columns } = tableOfBot(heard, stored, MIDNIGHT + DAY_MS))
   }, 120_000)
 
   it("gives the same numbers to the digit", () => {
@@ -207,11 +228,77 @@ describe("one hour through the bot and through the lab", () => {
 
   it("is what a bot without variables never notices: its events are the same", () => {
     // Nobody in apps/bot listens, so a running bot is the second of the two.
-    const [listening, running] = [playToBot(steps), playToBot(steps, false)]
+    const [listening, running] = [
+      playToBot(steps),
+      playToBot(steps, { isHeard: false }),
+    ]
     expect(running.heard).toEqual([])
     expect(running.events.length).toBeGreaterThan(10_000)
     expect(
       JSON.stringify(running.events) === JSON.stringify(listening.events)
     ).toBe(true)
+  })
+})
+
+/**
+ * Rows that the lake's own SQL wrote, and not ours: `lake/made-up/tape` holds the raw lines of some made-up seconds around
+ * the close of a market, and `apps/lake/sql/variables.test.mjs` turns them into `lake/made-up/rows.txt` with the
+ * loader's SQL and with the two questions of `lake/`. Both are made again when something here changes:
+ *
+ *   (cd packages/live && npx vitest run src/variables/parity.test.ts -u)
+ *   WRITE=yes CLICKHOUSE=<path of the program> node --test apps/lake/sql/variables.test.mjs
+ */
+describe("the rows as the lake writes them", () => {
+  const made = join(import.meta.dirname, "lake", "made-up")
+  const close = closeOf(TICKER) ?? 0
+  const from = close - 30_000
+  const steps = linesOf(madeUpMarket({ seed: 41, from, seconds: 35 }), from, {
+    // After the close every book is asked for once more.
+    askedAt: close + 2_000,
+    lost: [
+      { channel: "orderbook_delta", at: from + 8_000 },
+      { channel: "trade", at: from + 14_000 },
+    ],
+    down: [from + 20_000, from + 21_000],
+  })
+  const rows = readFileSync(join(made, "rows.txt"), "utf8")
+    .split("\n")
+    .filter((line) => line !== "")
+  const fill = async (some: readonly LakeRow[]) => {
+    const table: TableRow[] = []
+    await fillSecondTable(some, {
+      registry,
+      from: MIDNIGHT,
+      until: MIDNIGHT + DAY_MS,
+      tallies: [],
+      write: (row) => void table.push(row),
+    })
+    return sorted(table)
+  }
+
+  it("come from these raw lines", async () => {
+    for (const [name, text] of tapeOf(steps))
+      await expect(text).toMatchFileSnapshot(join(made, name))
+  })
+
+  it("have their numbers as numbers, and none loses a digit", () => {
+    expect(rows[0]).toMatch(/"recv_ns":\d{19},/)
+    expect(rows.map((line) => parseLakeRow(line).recv_ns)).toEqual(
+      rows.map((line) => /"recv_ns":(\d+)/.exec(line)?.[1])
+    )
+    const change = rows.find((line) => line.includes('"book_changes"')) ?? ""
+    expect(change).toMatch(/"price":0\.\d+,/)
+    expect(parseLakeRow(change).price).toMatch(/^0\.\d+$/)
+  })
+
+  it("give the same seconds as the bot hears, up to the close and no further", async () => {
+    const table = await fill(rows.map(parseLakeRow))
+    const { heard } = playToBot(steps, { follow: [TICKER] })
+    expect(table).toEqual(sorted(tableOfBot(heard, [], MIDNIGHT + DAY_MS).rows))
+    const market = table.filter((row) => row.includes(TICKER))
+    expect(market.length).toBeGreaterThan(20)
+    expect(market.at(-1)).toContain(`"${close}000000"`)
+    // What the big test makes by itself is what the lake makes.
+    expect(table).toEqual(await fill(rowsOf(steps)))
   })
 })

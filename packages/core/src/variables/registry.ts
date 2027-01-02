@@ -294,14 +294,23 @@ function barsOf({
   })
 }
 
-/** The first variables, for these settings. */
-export const createRegistry = (settings: VariableSettings): Registry =>
-  registryOf(settings, [
-    ...ordersOf(settings),
-    ...bookOf(settings),
-    ...indexOf(settings),
-    ...barsOf(settings),
-  ])
+/**
+ * The variables for these settings. `only` names columns: a registry from before a variable was added is made again with
+ * the columns that it had, and has the same id as long as `COUNTING` and the order of the entries stay.
+ */
+export const createRegistry = (
+  settings: VariableSettings,
+  only?: readonly string[]
+): Registry =>
+  registryOf(
+    settings,
+    [
+      ...ordersOf(settings),
+      ...bookOf(settings),
+      ...indexOf(settings),
+      ...barsOf(settings),
+    ].filter((one) => only === undefined || only.includes(columnOf(one)))
+  )
 
 const NAME = /^[a-z][a-z0-9_]*$/
 

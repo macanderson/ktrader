@@ -80,6 +80,7 @@
   "TestTheSourceWithAMatchListComesFirst": 0.1,
   "TestTheSourcesFitTogether": 0.1,
   "TestTheTextsOfPolymarketAndOfTheMatchListAreRead": 3.6,
+  "TestTheVariablesOpenTheFilesOfTheirMinutesAlone": 17,
   "TestTwoSourcesOfOneTableGiveTheSameColumns": 1.2,
   "TestWhatAHalfLoadedFileLeftIsHiddenByANewLine": 2.5,
   "TestWhatIsKeptShutOfTheRecordersOverREST": 11.3,
