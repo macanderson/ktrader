@@ -1337,6 +1337,23 @@ describe("a command", () => {
     )
   })
 
+  it("shows no plan with a refusal when it cannot read the one of now", async () => {
+    const store = blobStore()
+    valueOf(await sendCommand(bench(owner, store), ASSIGN))
+    // It answers for the check before the change and for the change, and then no more.
+    let asked = 0
+    const tools = bench(
+      owner,
+      breaking(store, (name) => name.endsWith("/control.json") && ++asked > 2)
+    )
+    const other = { kind: "assign", strategy: "version:learned-odds@2" }
+    const refused = await sendCommand(tools, { ...other, onPlan: "none-such" })
+    if (refused.ok) throw new Error("It took the change.")
+    expect(asked).toBeGreaterThan(2)
+    expect(refused.refusal.reason).toBe("plan_changed")
+    expect(refused.refusal).not.toHaveProperty("botNow")
+  })
+
   it.each([
     ["one strategy", { kind: "assign", strategy: "version:learned-odds@2" }],
     ["several", { kind: "assign_set", legs: TWO }],

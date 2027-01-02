@@ -1057,16 +1057,17 @@ export class Refused extends Error {
 }
 
 /** Whether a change was made for another plan than the one that it would replace. */
-const isForAnother = (
+export const isForAnother = (
   onPlan: string | undefined,
   { plan }: Pick<BotControl, "plan">
 ): boolean => onPlan !== undefined && planKey(plan) !== onPlan
 
-const planChanged = (): Refused =>
-  new Refused(
-    "plan_changed",
-    "The strategies of this bot have changed since this was prepared, so nothing was changed. Look at what the bot trades now, then decide again."
-  )
+export const PLAN_CHANGED =
+  "The strategies of this bot have changed since this was prepared, so nothing was changed. Look at what the bot trades now, then decide again."
+const planChanged = (): Refused => new Refused("plan_changed", PLAN_CHANGED)
+
+const isReadable = ({ controlProblem }: BotReading): boolean =>
+  controlProblem !== "damaged" && controlProblem !== "unreachable"
 
 /** Thrown inside a change that the bot has already, so that its commands stay as they are. */
 class AlreadyDone extends Error {}
@@ -1609,7 +1610,8 @@ export async function sendCommand(
   if (refusal) {
     if (refusal.ok || refusal.refusal.reason !== "plan_changed") return refusal
     const read = await readBot(tools)
-    return read.ok
+    // Commands that could not be read say "no plan", and no page may show that as what the bot trades.
+    return read.ok && isReadable(read.value)
       ? { ...refusal, refusal: { ...refusal.refusal, botNow: read.value } }
       : refusal
   }
