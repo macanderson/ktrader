@@ -156,3 +156,20 @@ export const wrap = (
   wrapRuns([{ text, strong }], size, room).map((line) =>
     line.map((run) => run.text).join("")
   )
+
+/** As few lines as `wrap` takes, and all about as long: a title does not leave one word alone. */
+export function evenly(
+  text: string,
+  size: number,
+  room: number,
+  strong = false
+): string[] {
+  let lines = wrap(text, size, room, strong)
+  const { length } = lines
+  for (let less = room - size; less > room / 2; less -= size / 2) {
+    const next = wrap(text, size, less, strong)
+    if (next.length > length) break
+    lines = next
+  }
+  return lines
+}

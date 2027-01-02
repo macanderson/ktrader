@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { safe, widthOf, wrap, wrapRuns } from "./measure"
+import { evenly, safe, widthOf, wrap, wrapRuns } from "./measure"
 
 describe("words on paper", () => {
   it("says what the font has no sign for with others, and never leaves a hole", () => {
@@ -25,6 +25,17 @@ describe("words on paper", () => {
         expect(widthOf(line, 12)).toBeLessThanOrEqual(120)
       expect(lines.join("").replaceAll(" ", "")).toBe(text.replaceAll(" ", ""))
     }
+  })
+
+  it("breaks a title so that no word is left alone", () => {
+    const title = "ktrader statement, Dec 1, 2026 to Jan 2, 2027"
+    const room = widthOf("ktrader statement, Dec 1, 2026 to Jan", 24, true)
+    expect(wrap(title, 24, room, true)[1]).toBe("2, 2027")
+    const lines = evenly(title, 24, room, true)
+    expect(lines).toHaveLength(2)
+    expect(widthOf(lines[1] ?? "", 24, true)).toBeGreaterThan(room / 3)
+    expect(lines.join(" ")).toBe(title)
+    expect(evenly("Short", 24, room, true)).toEqual(["Short"])
   })
 
   it("keeps bold words bold over the end of a line", () => {

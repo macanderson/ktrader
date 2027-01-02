@@ -12,7 +12,7 @@ import type { Mark } from "@ktrader/charts/scene"
 import { logomark, MARK_HEIGHT, MARK_WIDTH, PAPER } from "../brand"
 import { aboutWords, madeWords, readWords } from "../words"
 import { bodyPieces } from "./blocks"
-import { fitted, widthOf, wrap } from "./measure"
+import { evenly, fitted, widthOf, wrap } from "./measure"
 import { marksOf, paginate } from "./paginate"
 import { baseline, type Piece, rule, words } from "./piece"
 import { leastWidth } from "./table"
@@ -95,7 +95,7 @@ function letterhead(report: Artifact, width: number): Piece {
   let y = 30
   marks.push(rule(0, y, width, PAPER.strongRule, 1))
   y += 14
-  for (const line of wrap(report.title, 24, width, true)) {
+  for (const line of evenly(report.title, 24, width, true)) {
     marks.push(words(line, 0, y + baseline(24, 31), 24, { strong: true }))
     y += 31
   }
@@ -120,7 +120,7 @@ function coverPage(report: Artifact, width: number, height: number): Page {
     color: string
   ): void => {
     const line = Math.round(size * 1.3)
-    for (const one of wrap(text, size, inner, strong)) {
+    for (const one of evenly(text, size, inner, strong)) {
       marks.push(
         words(one, SIDE, y + baseline(size, line), size, { strong, color })
       )
