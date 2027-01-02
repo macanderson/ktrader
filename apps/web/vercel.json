@@ -31,6 +31,7 @@
       "supportsCancellation": true
     },
     "app/api/agent/message/route.ts": { "maxDuration": 800 },
+    "app/api/agent/queue/route.ts": { "maxDuration": 800 },
     "app/api/agent/stop/route.ts": { "maxDuration": 60 },
     "app/api/cron/minute/route.ts": { "maxDuration": 300 },
     "app/api/cron/news/route.ts": { "maxDuration": 60 },
