@@ -362,11 +362,16 @@ test("has one model and nothing to pick with another provider", async ({
 
 test("leads to its settings while it has no key", async ({ page }) => {
   // This server has none, so nothing is made up here.
+  const conversation = page.waitForResponse(
+    (answer) => new URL(answer.url()).pathname === "/api/agent/chat"
+  )
   await openPractice(page, "/")
   await openAgent(page)
   await expect(
     page.getByText("needs the key of a model provider")
   ).toBeVisible()
+  // Leaving before it is there cancels it, which counts as a failed request.
+  await (await conversation).finished()
   await page.getByRole("link", { name: "Open its settings" }).click()
   await page.waitForURL("**/settings/agent")
   await expect(page.getByLabel("API key", { exact: true })).toBeVisible()

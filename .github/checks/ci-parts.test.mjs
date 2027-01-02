@@ -21,7 +21,7 @@ import { dirname, join } from "node:path"
 import { describe, it } from "node:test"
 import { promisify } from "node:util"
 
-import { loaderTests } from "../../apps/lake/part.mjs"
+import { loaderTests } from "./loader-part.mjs"
 import { testsFound } from "../../apps/web/e2e/part.mjs"
 import { browserSeconds, readLogs } from "../ci/measure.mjs"
 import { everything, keptHashes, planned, planOf, TASKS } from "../ci/plan.mjs"
@@ -236,7 +236,7 @@ describe("the parts of the long tests", () => {
   }
   /** @param {string[][]} parts @param {string[]} all */
   const holdAll = (parts, all) => {
-    assert.ok(parts.length > 1)
+    assert.ok(parts.length > 0, "No machine runs them.")
     for (const part of parts) assert.ok(part.length > 0, "A part is empty.")
     assert.deepEqual(parts.flat().toSorted(), all.toSorted())
   }
@@ -260,7 +260,7 @@ describe("the parts of the long tests", () => {
     assert.ok(all.length > 50)
     holdAll(
       await listed("//#lake-loader", (part) =>
-        lines("apps/lake", "part.mjs", part, "--list")
+        lines(".github/checks", "loader-part.mjs", part, "--list")
       ),
       all
     )

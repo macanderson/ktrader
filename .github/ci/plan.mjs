@@ -39,7 +39,7 @@ const ELSEWHERE = {
   "macos-26": ["//#widgets"],
 }
 /**
- * A task in parts, each on a machine of its own, and what the program of a part gets to hear.
+ * A task in parts, or whole in one, each on a machine of its own, and what the program of a part gets to hear.
  * @typedef {{ task: string, name: string, parts: number, argument: (part: string) => string }} Split
  */
 /** @type {readonly Split[]} */
@@ -47,14 +47,14 @@ const SPLIT = [
   {
     task: "bot#test",
     name: "Tests of the bot",
-    parts: 2,
+    parts: 1,
     argument: (part) => `--shard=${part}`,
   },
   {
     // Whole, it takes twenty minutes, longer than everything else.
     task: "//#lake-loader",
     name: "Tests of the lake's loader",
-    parts: 2,
+    parts: 3,
     argument: (part) => part,
   },
 ]
@@ -112,7 +112,8 @@ const inParts = ({ task, name, parts, argument }, ask) =>
     Array.from({ length: parts }, async (_, i) => {
       const run = `${task} -- ${argument(`${i + 1}/${parts}`)}`
       const tasks = await ask(run)
-      return { task, name: `${name}, ${i + 1} of ${parts}`, run, tasks }
+      const which = parts === 1 ? "" : `, ${i + 1} of ${parts}`
+      return { task, name: `${name}${which}`, run, tasks }
     })
   )
 

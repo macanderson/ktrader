@@ -669,8 +669,20 @@ func TestCheckSeesWhatIsWrongInEverySource(t *testing.T) {
 
 // Killed before any statement and started again: the same lake. The sources beside the tape, with
 // rows on both sides, several rows a line, and a second run that finds a changed match list.
-func TestKilledBeforeEveryStatementOfTheOtherSources(t *testing.T) {
-	first := func(w *world) {
+// Two tests, because it takes ten minutes and a machine of CI gets whole tests
+// (.github/checks/loader-part.mjs): one dies before every odd statement, one before every even one.
+func TestKilledBeforeEveryOddStatementOfTheOtherSources(t *testing.T) {
+	killedInTheOtherSources(t, 1)
+}
+
+func TestKilledBeforeEveryEvenStatementOfTheOtherSources(t *testing.T) {
+	killedInTheOtherSources(t, 2)
+}
+
+// killedInTheOtherSources dies before statement `first` and every second one after it.
+func killedInTheOtherSources(t *testing.T, first int) {
+	t.Helper()
+	one := func(w *world) {
 		w.only = []string{"coins", "poly", "past"}
 		// Of every table that these files do not feed, one statement less to die before.
 		w.putIn("live", "kraken-BTC", 0, []string{at(0, 0, `{"channel":"book","type":"snapshot","data":[{"symbol":"BTC/USD","bids":[{"price":50000.0,"qty":0.5},{"price":49999.9,"qty":1.5}],"asks":[{"price":50000.1,"qty":2.5}],"checksum":1}]}`)})
@@ -678,12 +690,12 @@ func TestKilledBeforeEveryStatementOfTheOtherSources(t *testing.T) {
 		w.putIn("poly", "poly-00", 10, []string{quoteOf(10, 0, ofOpen), quoteOf(10, 1, ofNobody)})
 		w.putIn("rest", "past-trades", 0, []string{pastTrade("KXSHUT-30JAN01-T1", "1", 10, 0), pastTrade("KXMADEUP-30JAN01-T1", "2", 10, 0)})
 	}
-	second := func(w *world) {
+	two := func(w *world) {
 		w.putIn("poly", matchStream, 11, slices.Concat(twinned(11, ofNobody, "KXMADEUP-30JAN01-T3", "same"), twinned(11, ofOpen, "KXSHUT-30JAN01-T9", "same")))
 		w.putIn("rest", "past-trades", 0, []string{pastTrade("KXSHUT-30JAN01-T1", "1", 10, 0), pastTrade("KXMADEUP-30JAN01-T1", "3", 10, 0)})
 	}
-	made := worlds(t, servers, first)
-	second(made[0])
+	made := worlds(t, servers, one)
+	two(made[0])
 	made[0].load()
 	want := made[0].picture()
 	if strings.Contains(want, "\nlake.poly_quotes_fast\t0\t") || strings.Contains(want, "\nlake_sealed.poly_quotes_fast\t0\t") || strings.Contains(want, "\nlake_sealed.trades_fast\t0\t") {
@@ -694,9 +706,9 @@ func TestKilledBeforeEveryStatementOfTheOtherSources(t *testing.T) {
 		for _, object := range w.s3.names(marketBucket + "/") {
 			w.s3.remove(object)
 		}
-		first(w)
+		one(w)
 		w.load()
-		second(w)
+		two(w)
 	}
 	before(made[0])
 	start := made[0].loader()
@@ -713,16 +725,18 @@ func TestKilledBeforeEveryStatementOfTheOtherSources(t *testing.T) {
 	}
 	sameLake(t, "an undisturbed second run", made[0].picture(), want)
 	// The start's statements are those of the tests above, over more tables.
-	several(t, made, whole-begin, func(w *world, at int) {
+	count := (whole - begin - first + 2) / 2
+	several(t, made, count, func(w *world, nth int) {
+		at := begin + first + 2*(nth-1)
 		before(w)
-		if _, died := w.killedAt(begin + at); !died {
-			t.Errorf("the loader was to die before statement %d of %d", begin+at, whole)
+		if _, died := w.killedAt(at); !died {
+			t.Errorf("the loader was to die before statement %d of %d", at, whole)
 			return
 		}
 		w.load()
-		sameLake(t, "killed before statement "+itoa(begin+at)+" of "+itoa(whole), w.picture(), want)
+		sameLake(t, "killed before statement "+itoa(at)+" of "+itoa(whole), w.picture(), want)
 	})
-	t.Logf("a loader died before each of %d statements", whole-begin)
+	t.Logf("a loader died before %d of %d statements, from number %d on", count, whole-begin, first)
 }
 
 // The server comes up again with a wider window: the days that it did not hold are filled for every source.

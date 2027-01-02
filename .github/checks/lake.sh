@@ -5,7 +5,7 @@
 #   lake.sh sql         every recorded line becomes a row and back, the door, the questions, and the
 #                       one command that switches the lake on, with a made-up aws and terraform
 #   lake.sh loader [1/2]   the loader ends with the same rows wherever it is killed. With "1/2"
-#                       the first half of its tests: apps/lake/part.mjs
+#                       the first half of its tests: loader-part.mjs
 #   lake.sh past        the walk through Kalshi's past trades and candles
 #   lake.sh reference   the recorder of Kalshi's reference data
 # CLICKHOUSE may name the program when it is there already. Else this fetches it.
@@ -35,7 +35,7 @@ sql)
   node --test "terraform/live/lake/tests/*.test.mjs"
   ;;
 loader)
-  run=$(node apps/lake/part.mjs "${2:-1/1}")
+  run=$(node .github/checks/loader-part.mjs "${2:-1/1}")
   # With the time of each test, by which they are shared out.
   bash .github/checks/go.sh apps/lake . -timeout 40m -v -run "$run" | grep -v '^=== '
   ;;
