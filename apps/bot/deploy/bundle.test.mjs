@@ -98,7 +98,7 @@ async function imageWithPackages() {
   // As ktrader's own package is: plain JavaScript with all that it uses inside.
   await install("sample", "")
   await build({
-    ...{ bundle: true, format: "esm", platform: "node", target: "node22" },
+    ...{ bundle: true, format: "esm", platform: "node", target: BUNDLE.target },
     absWorkingDir: BUNDLE.absWorkingDir,
     entryPoints: ["../../packages/contracts/src/sample/index.ts"],
     outfile: join(packages, "sample/index.js"),

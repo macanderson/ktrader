@@ -70,7 +70,7 @@ if (!["makes", "deaf"].includes(role)) tellsAsKeeper()
 if (role !== "makes" && role !== "deaf")
   ask({
     tells: () => answer(JSON.stringify(process.env)),
-    // Both ways in which a heap fills up. Node 22 ends a thread alone in the first only.
+    // Both ways in which a heap fills up. With the second a thread would take its whole process along.
     lists: () => {
       const kept: number[][] = []
       for (;;) kept.push(Array.from({ length: 100_000 }, Math.random))
