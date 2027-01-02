@@ -23,7 +23,9 @@ import {
   MOVES_TELL_OF_SEALED,
   SINCE_TELLS_OF_SEALED,
 } from "@ktrader/live/bench-moves-sealed"
+import { entryCountsFrom } from "@ktrader/live/candidate-door"
 import { readCandidateList } from "@ktrader/live/candidate-store"
+import { saveFirstDays } from "@ktrader/live/testing/candidate-days"
 import { writeSealedWorlds } from "@ktrader/live/testing/sealed-worlds"
 import { afterAll, beforeAll, expect, it, vi } from "vitest"
 
@@ -99,6 +101,47 @@ async function asked(
   if (!answer.ok) throw new Error(answer.refusal.error)
   return answer.value.value
 }
+
+it("leaves out nothing of a rule on open markets before markets count for the one on sealed markets", async () => {
+  const world = await newWorld(databases[0] as TestDatabase)
+  const { clock, store } = world.tools
+  await saveFirstDays(store)
+  const [open, sealed] = VERSIONS
+  for (const [version, series] of [
+    [open, ETHER],
+    [sealed, SEALED_SERIES],
+  ] as const)
+    await asked(world, "candidate_write", {
+      ...{ rule: version?.rule, series: [series] },
+      claim: "It makes more than nothing a contract.",
+    })
+  const ofOpen = async () => {
+    const read = (await asked(world, "bench_read", {
+      most: 500,
+    })) as StrategyBench
+    expect(read.movesNote).toBe(MOVES_TELL_OF_SEALED)
+    return read.legs.find(
+      ({ version, series }) => version === open?.id && series === ETHER
+    )
+  }
+  const countsFrom = entryCountsFrom({ ts: clock.now, series: [SEALED_SERIES] })
+  clock.now += HOUR
+  await lookAtBench(world.tools)
+  const at = new Date(clock.now).toISOString()
+  // To the last moment before.
+  for (const now of [clock.now, countsFrom - 1]) {
+    clock.now = now
+    expect(await ofOpen()).toMatchObject({
+      ...{ state: "candidate", since: { at, isFirstSeen: true } },
+      whyNoSince: null,
+    })
+  }
+  clock.now = countsFrom
+  expect(await ofOpen()).toMatchObject({
+    ...{ state: "candidate", since: null },
+    whyNoSince: SINCE_TELLS_OF_SEALED,
+  })
+})
 
 /** Every leg, and what the filters give: they could tell of a row that the whole answer leaves out. */
 const QUESTIONS = [
