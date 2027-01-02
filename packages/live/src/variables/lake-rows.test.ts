@@ -10,7 +10,7 @@ import { describe, expect, it } from "vitest"
 
 import { arrivedNs } from "./lake-events"
 import type { LakeRow } from "./lake-events"
-import { rowsFor } from "./lake-rows"
+import { firstMinuteOf, rowsFor } from "./lake-rows"
 import type { Asked, Lake } from "./lake-rows"
 import { linesOf, rowsOf } from "./made-up-hour"
 import { candleRowsOf, candlesOf, listed, strikeSaid } from "./made-up-news"
@@ -114,5 +114,52 @@ describe("the rows of a market", () => {
       Object.keys(one)
     )
     expect(sizes).toContain("minute_contracts_1m_v1")
+  })
+
+  describe("of a contract that is open over midnight", () => {
+    const LONG = "KXETHD-30JAN0217-T3000"
+    const spans = createRegistry({ ...ALL_SETTINGS, minuteSpans: [1, 5] })
+    const since = MIDNIGHT - 60_000
+    const books = rowsOf(
+      linesOf(
+        madeUpMarket({
+          ...{ seed: 9, from: since, seconds: 600, ticker: LONG, index: INDEX },
+        }),
+        since
+      )
+    ).filter(({ table }) => table !== "index_1s")
+    const bars = candleRowsOf(candlesOf(LONG, MIDNIGHT - 30 * 60_000, 45))
+    /** The tally of the day when the lake has the bars of the minutes from `first` on. */
+    const tallyWith = async (first: number, forTallies = true) => {
+      const lake: Lake = {
+        check: () => Promise.reject(new Error("Nobody asks this here.")),
+        async *rows({ of }, from, until) {
+          await Promise.resolve()
+          if (of === "market") yield* books
+          if (of === "minute")
+            yield* bars.filter((row) => {
+              const end = Number(row.end_ts) * 1_000
+              return end >= from && end < until && end - 60_000 >= first
+            })
+        },
+      }
+      const asset = { asset: "KXETHD", of: "market" } as const
+      const rows = rowsFor(lake, spans, asset, since, until, { forTallies })
+      const { tallies } = await fillSecondTable(rows, {
+        ...{ registry: spans, from: MIDNIGHT, until, startTs: since },
+        tallies: [],
+      })
+      return tallies[0]?.hours["0"]
+    }
+    const first = firstMinuteOf(spans, MIDNIGHT)
+
+    it("needs the bars of the minutes before it, back to the first that a span reads", async () => {
+      const whole = await tallyWith(0, false)
+      expect(whole?.minute_contracts_5m_v1?.seconds).toBeGreaterThan(0)
+      expect(await tallyWith(0)).toEqual(whole)
+      expect(await tallyWith(first)).toEqual(whole)
+      // With one fewer the day is another one, and a tally is never made again.
+      expect(await tallyWith(first + 60_000)).not.toEqual(whole)
+    })
   })
 })

@@ -6,7 +6,7 @@
 --   still_ns            only markets with a bar that ended then or later. What a contract did since its open needs its
 --                       bars from before the day that is filled, and of a contract that had closed by then nobody needs any
 --
--- The walk through the past fetched them days later, so `recv_ns` says nothing of when they were known.
+-- A walk through the past fetched them, long after their day, so `recv_ns` says nothing of when they were known.
 WITH {from_ns:UInt64} AS from_ns, {until_ns:UInt64} AS until_ns, {still_ns:UInt64} AS still_ns
 SELECT 'candles_1m' AS table, recv_ns, node, src_key, src_line, ticker, end_ts,
     bid_open, bid_high, bid_low, bid_close, ask_open, ask_high, ask_low, ask_close,

@@ -17,8 +17,8 @@ import type { Row } from "@ktrader/kalshi/wire"
 /**
  * How long after the end of its minute a bar counts as known. This is the one place that says it.
  *
- * Nothing in the table does: its rows were fetched days later, so `recv_ns` is the time of that walk and `sent_ms` that of
- * its answer. Ten seconds are an assumption and were not measured. They are the time that a bot waits before it asks for a
+ * Nothing in the table does: a walk through the past fetched its rows, so `recv_ns` is the time of that walk and `sent_ms`
+ * that of its answer. Ten seconds are an assumption and were not measured. They are the time that a bot waits before it asks for a
  * minute, because Kalshi's charts have the newest one only some seconds after its end (`GAP_SETTLES_MS` in
  * `apps/bot/src/package-models.ts`). Measure it on the live line before anybody trusts a column of minutes, and give
  * `ageSeconds.minutes` of the registry at least as much: with less, a bar is missing from the first seconds of its minute.

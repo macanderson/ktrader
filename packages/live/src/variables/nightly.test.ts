@@ -66,18 +66,21 @@ function madeUpLake(
   changes: {
     login?: string
     hidden?: (asked: number) => number
-    minuteHours?: number
+    /** From which hour on the lake has every minute bar. Never, when left out. */
+    minutesSince?: number
   } = {}
 ) {
   const asked: string[] = []
   let checks = 0
   const lake: Lake = {
-    check() {
+    check(day, minutesFrom) {
       checks += 1
+      const since = Math.max(minutesFrom, changes.minutesSince ?? Infinity)
+      const until = (day + 1) * DAY_MS
       return Promise.resolve({
         login: changes.login ?? "judge",
         hidden: changes.hidden?.(checks) ?? 0,
-        minuteHours: changes.minuteHours ?? 0,
+        minuteHours: Math.max(0, (until - since) / 3_600_000),
       })
     },
     async *rows({ asset, of }, from, until) {
@@ -195,26 +198,58 @@ describe("the nightly job", () => {
     expect(columns).toContain("index_swing_60s_v1")
   })
 
-  it("waits for the minute bars of a day when a variable with a usual size reads them", async () => {
+  describe("with a variable of minute bars that has a usual size", () => {
     const variables = {
       ...TEST_SETTINGS,
       ageSeconds: { ...TEST_SETTINGS.ageSeconds, facts: 1, minutes: 10 },
-      minuteSpans: [1],
+      minuteSpans: [1, 5],
     }
-    const few = await setUp({ variables, assets: [market] })
-    const { made, problems } = await keep(
-      few,
-      madeUpLake({ minuteHours: 23 }).lake
-    )
-    expect(made).toEqual([])
-    expect(problems).toEqual([expect.stringContaining("23 of its 24 hours")])
-    const store = await setUp({ variables, assets: [market, index] })
-    const { lake, asked } = madeUpLake({ minuteHours: 24 })
-    expect((await keep(store, lake, MORNING, 1)).made).toHaveLength(2)
-    // The facts are not among them: no size of a tally comes from them.
-    expect(asked).toEqual([
-      ...["KXETH15M market", "KXETH15M minute", "TESTI index"],
-    ])
+    const evening = FIRST * DAY_MS - 3_600_000
+
+    it.each([
+      ["has none", undefined, "0 of the 25 hours"],
+      // The first minutes of the day look back over midnight.
+      ["lacks the evening before", FIRST * DAY_MS, "24 of the 25 hours"],
+    ])("makes nothing while the lake %s", async (_, minutesSince, why) => {
+      const store = await setUp({ variables, assets: [market] })
+      const { lake, asked } = madeUpLake({ minutesSince })
+      const { made, problems } = await keep(store, lake)
+      expect(made).toEqual([])
+      expect(problems).toEqual([expect.stringContaining(why)])
+      expect(problems[0]).toContain(`from ${nameOfDay(FIRST - 1)}T23:00Z on`)
+      expect(asked).toEqual([])
+    })
+
+    it("asks the same of a day after one that is left out", async () => {
+      const assets = [{ ...market, skip: [one ?? ""] }]
+      const store = await setUp({ variables, assets })
+      const minutesSince = (FIRST + 1) * DAY_MS
+      const { made, problems } = await keep(
+        store,
+        madeUpLake({ minutesSince }).lake
+      )
+      expect(made).toEqual([])
+      expect(problems).toEqual([expect.stringContaining("24 of the 25 hours")])
+    })
+
+    it("asks for more than one hour of the evening when a span is longer", async () => {
+      const long = { ...variables, minuteSpans: [1, 60] }
+      const store = await setUp({ variables: long, assets: [market] })
+      const { lake } = madeUpLake({ minutesSince: evening })
+      expect((await keep(store, lake)).problems).toEqual([
+        expect.stringContaining("25 of the 26 hours"),
+      ])
+    })
+
+    it("makes the day once all are there", async () => {
+      const store = await setUp({ variables, assets: [market, index] })
+      const { lake, asked } = madeUpLake({ minutesSince: evening })
+      expect((await keep(store, lake, MORNING, 1)).made).toHaveLength(2)
+      // The facts are not among them: no size of a tally comes from them.
+      expect(asked).toEqual([
+        ...["KXETH15M market", "KXETH15M minute", "TESTI index"],
+      ])
+    })
   })
 
   it("reads nothing again that it has, and goes on where the last run stopped", async () => {
@@ -492,11 +527,12 @@ describe("the lake as the job asks it", () => {
     const { lake, asked } = command(
       `echo '{"login":"judge","hidden":4,"minute_hours":24}'`
     )
-    expect(await lake.check(FIRST)).toEqual({
+    const from = FIRST * DAY_MS - 3_600_000
+    expect(await lake.check(FIRST, from)).toEqual({
       ...{ login: "judge", hidden: 4, minuteHours: 24 },
     })
     expect(asked()[0]).toContain(
-      `--param_day=${one} --param_day_before=${nameOfDay(FIRST - 1)}`
+      `--param_day=${one} --param_day_before=${nameOfDay(FIRST - 1)} --param_minutes_from=${nameOfDay(FIRST - 1)}/hour=23`
     )
   })
 })

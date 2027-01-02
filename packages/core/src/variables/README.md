@@ -124,8 +124,12 @@ that they gave:
 - `ageSeconds.minutes`: how long after its end a minute bar can be read. With it come the variables of minute bars, and more
   of them with `ageSeconds.facts`. `minuteBar` in `packages/kalshi/src/market-facts.ts` makes the bar of the event `minute`. The
   reader of the lake sends it, **and the bot does not yet**. Give at least `MINUTE_KNOWN_AFTER_MS` of `lake-minutes.ts`, ten
-  seconds, which is an assumption too: nothing in the lake says when a bar could be read. The table has the bars of a day
-  only days later, when the walk through the past has come to it, and the nightly job waits for them.
+  seconds, which is an assumption too: nothing in the lake says when a bar could be read.
+  **The lake has no bars of the days that have books, and none will come by itself.** `candles_1m` is filled by a walk through
+  the past (`apps/lake/past`) alone, every walk in `terraform/live/past/main.tf` ends on 5 December 2026, and the tape begins on
+  30 December. Until somebody plans a walk for candles of those days (macanderson/ktrader-data#506), the minute columns are null in the table there. The
+  nightly job makes no tally without the bars that it reads, those of the evening before too: a registry with this setting
+  gets **no tally of a market at all**, not for its books and trades either. So leave it out of the settings of that job until then.
   A minute without a bar is unknown and not silent: who knows that nobody traded in it sends a bar that says so.
 - `minuteSpans`: their lookbacks, in whole minutes.
 - `stockHours`: when US stocks trade, with the holidays and short days of every year that is filled.

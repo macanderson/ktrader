@@ -114,7 +114,7 @@ func TestTheVariablesFindALifeAndItsMinutes(t *testing.T) {
 		ns := func(at uint64) string { return fmt.Sprintf("toUInt64(%d)", at) }
 		question := strings.NewReplacer("{asset:String}", text("KXMADEUP"), "{from_ns:UInt64}", ns(testdataStart),
 			"{still_ns:UInt64}", ns(testdataStart), "{until_ns:UInt64}", ns(testdataStart+uint64(48*time.Hour)),
-			"{day:String}", text("2030-01-01"), "{day_before:String}", text("2029-12-31")).Replace(string(said))
+			"{day:String}", text("2030-01-01"), "{day_before:String}", text("2029-12-31"), "{minutes_from:String}", text("2029-12-31/hour=23")).Replace(string(said))
 		return w.reads("judge", "SELECT "+of+" FROM (\n"+question+"\n)")
 	}
 	// Both machines heard each hour. One of them is in the table, so nothing is said twice.

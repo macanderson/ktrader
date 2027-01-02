@@ -3,7 +3,8 @@
  * workflow of ktrader-data: the lake answers the judge's login there, and the app's server cannot reach the lake.
  *
  * A tally never changes once it is saved, so a day is only taken when the lake has it whole: it is over, its rows were
- * counted against the raw files, none of its files is hidden, and it has rows at all. Each asset goes by itself and from
+ * counted against the raw files, none of its files is hidden, the minute bars that it reads are there, those of the evening
+ * before too, and it has rows at all. Each asset goes by itself and from
  * its oldest day on, because volume bars are measured against the days before. The first day that cannot be made ends
  * the asset for this run. When it never will be there, name it in `skip` (`variables/settings.json`).
  *
@@ -17,7 +18,7 @@ import type { DocumentStore } from "@ktrader/db"
 
 import { mayBeSealed } from "../jobs/seal"
 import { readLakeState } from "../lake-state"
-import { isAskedFor, rowsFor, warmUpOf } from "./lake-rows"
+import { firstMinuteOf, isAskedFor, rowsFor, warmUpOf } from "./lake-rows"
 import type { Lake } from "./lake-rows"
 import { fillSecondTable } from "./second-table"
 import {
@@ -53,19 +54,25 @@ async function* counting<T>(
   }
 }
 
+const HOUR_MS = 60 * 60_000
+const firstHourOf = (ts: number): number => ts - (ts % HOUR_MS)
+
 /** Why the lake cannot give this day whole. */
 async function notWhole(
   lake: Lake,
   day: number,
-  needsMinutes: boolean
+  /** The first minute whose bar is needed. Null when none is. */
+  firstMinute: number | null
 ): Promise<string | null> {
-  const { login, hidden, minuteHours } = await lake.check(day)
+  const minutesFrom = firstHourOf(firstMinute ?? day * DAY_MS)
+  const hours = ((day + 1) * DAY_MS - minutesFrom) / HOUR_MS
+  const { login, hidden, minuteHours } = await lake.check(day, minutesFrom)
   return login !== "judge"
     ? `the lake was asked as ${login}, which does not get every row: use the role of the judge`
     : hidden > 0
       ? `${hidden} of its files are hidden until the lake has sorted them`
-      : needsMinutes && minuteHours < 24
-        ? `the lake has the minute bars of ${minuteHours} of its 24 hours so far`
+      : firstMinute !== null && minuteHours < hours
+        ? `the lake has the minute bars of ${minuteHours} of the ${hours} hours that it needs, from ${new Date(minutesFrom).toISOString().slice(0, 13)}:00Z on. "ageSeconds.minutes" in packages/core/src/variables/README.md says where they come from`
         : null
 }
 
@@ -80,9 +87,11 @@ async function tallyOf(
   const until = from + DAY_MS
   if (asset.of === "market" && mayBeSealed(asset.asset, until, "agent"))
     return "its markets are sealed, or its name does not say whether they are"
-  const needsMinutes =
+  const firstMinute =
     asset.of === "market" && isAskedFor(registry, "minutes", true)
-  const before = await notWhole(lake, day, needsMinutes)
+      ? firstMinuteOf(registry, from)
+      : null
+  const before = await notWhole(lake, day, firstMinute)
   if (before !== null) return before
   let heard = 0
   const startTs = from - warmUpOf(registry, asset)
@@ -108,7 +117,7 @@ async function tallyOf(
     }
   )
   // A file can have been hidden while the day was read.
-  const after = await notWhole(lake, day, needsMinutes)
+  const after = await notWhole(lake, day, firstMinute)
   if (after !== null) return after
   const tally = tallies.find((one) => one.asset === asset.asset)
   return tally === undefined || heard === 0

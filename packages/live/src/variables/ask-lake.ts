@@ -94,11 +94,15 @@ export function lakeAt(command = LAKE): Lake {
   }
 
   return {
-    async check(day) {
+    async check(day, minutesFrom) {
       const row = parseLakeRow(
         await ask("day-check", {
           day: nameOfDay(day),
           day_before: nameOfDay(day - 1),
+          minutes_from: new Date(minutesFrom)
+            .toISOString()
+            .slice(0, 13)
+            .replace("T", "/hour="),
         })
       )
       return {

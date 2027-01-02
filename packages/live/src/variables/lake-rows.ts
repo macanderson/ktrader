@@ -20,17 +20,22 @@ export interface Asked {
 }
 
 export interface Lake {
-  check(day: number): Promise<{
+  /** `minutesFrom`: the start of the first hour whose minute bars are needed, in ms. */
+  check(
+    day: number,
+    minutesFrom: number
+  ): Promise<{
     /** Who asks. `author` gets no row of the last weeks, and is not told so. */
     login: string
-    /** Files of the day and of the evening before whose rows nobody gets yet. */
+    /** Files of the day and of what it needs before it whose rows nobody gets yet. */
     hidden: number
-    /** How many of its 24 hours have their minute bars. */
+    /** How many hours have their minute bars, from `minutesFrom` to the end of the day. */
     minuteHours: number
   }>
   rows(asked: Asked, from: number, until: number): AsyncIterable<LakeRow>
 }
 
+const MINUTE_MS = 60_000
 /** The tape asks for every book once an hour, so after an hour each one is known. */
 const WARM_UP_MS = 60 * 60_000
 /** An index is known from its next reading on, but its longest span has to be whole by midnight. */
@@ -41,6 +46,19 @@ export const warmUpOf = (
   of === "market"
     ? WARM_UP_MS
     : Math.max(WARM_UP_MS, (indexSpansSeconds?.at(-1) ?? 0) * 1_000)
+
+/**
+ * The start of the first minute whose bar a tally reads at `from`. Its variables of minutes, those with the unit "usual",
+ * look back over `minuteSpans` and no further. A bar that is missing changes the tally, so `nightly.ts` waits for all of them.
+ */
+export function firstMinuteOf(
+  { settings: { ageSeconds, minuteSpans = [] } }: Registry,
+  from: number
+): number {
+  const known = from - (ageSeconds.minutes ?? 0) * 1_000
+  const newestEnd = known - (known % MINUTE_MS)
+  return newestEnd - ((minuteSpans.at(-1) ?? 0) + 1) * MINUTE_MS
+}
 
 /** Several lists that are sorted by `arrivedNs`, as one. */
 export async function* inOneLine(
@@ -79,7 +97,7 @@ export const isAskedFor = (
 /**
  * The rows of an asset from `from` on, and for an index those of the indexes that it is read against. For a market also
  * what was said of it and its minute bars, when a variable reads them, and both from long before `from`: give `from` as
- * `startTs` to `fillSecondTable`. With `forTallies` only what a tally needs.
+ * `startTs` to `fillSecondTable`. With `forTallies` only what a tally needs: no facts, and no bar from before its spans.
  */
 export function rowsFor(
   lake: Lake,
@@ -102,7 +120,7 @@ export function rowsFor(
       lists.push(
         lake.rows(
           { asset, of: "minute", stillTs: from },
-          from - LONGEST_OPEN_MS,
+          forTallies ? firstMinuteOf(registry, from) : from - LONGEST_OPEN_MS,
           until
         )
       )
