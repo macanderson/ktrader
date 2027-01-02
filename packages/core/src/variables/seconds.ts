@@ -13,7 +13,7 @@
  *   - `pastFor`: the asset's past days. What today adds to them is counted in `day-tallies.ts`
  *   - `subjectOf`: makes a market or an index when it is first heard of
  *   - `freshOf`, `finish`, `advance`: the row of a second, and every second that has ended
- *   - `arrived`, `markets`, `take`: one event in
+ *   - `arrived`, `markets`, `take`: one event in, and `recallIndex`: many readings from before
  */
 import { FactsHistory, MinuteHistory } from "./contract-history"
 import { DayTallies, SubjectCounter } from "./day-tallies"
@@ -22,8 +22,8 @@ import { countValue, dayOf, hourOf, pastOf } from "./past"
 import type { DayTally, Past } from "./past"
 import { columnOf } from "./registry"
 import type { Registry, Variable } from "./registry"
-import { STREAMS } from "./events"
 import type { MarketEvent, Stream } from "./events"
+import { reachOf } from "./settings"
 import { viewsOf } from "./view"
 
 const SECOND = 1_000
@@ -48,6 +48,8 @@ export interface Arrivals {
   late: number
 }
 
+export type IndexReading = Extract<MarketEvent, { type: "index" }>
+
 export interface Seconds {
   /** The columns of a row, by what it is of. */
   columns: Readonly<Record<Variable["of"], readonly string[]>>
@@ -61,6 +63,14 @@ export interface Seconds {
    * them all along. Left out, `asset` is every one.
    */
   renewPast(now: number, asset?: string): SecondRow[]
+  /**
+   * Takes readings of indexes from before this reader began, or from a time in which it missed some, the oldest first. The
+   * seconds that ended before `now` are finished without them and returned. From `now` on the numbers of every index and
+   * of the markets that settle on one are those of a reader that had heard these readings when they arrived: give each
+   * with its own `seenTs`. So a span of a day is known at once after a restart. They are no sign of how late readings are,
+   * and `arrivals` leaves them out. Throws for one that had not arrived by `now`.
+   */
+  recallIndex(now: number, readings: readonly IndexReading[]): SecondRow[]
   /** The numbers of one market or index as they stand now. Null when it is not known. */
   latest(of: string): SecondRow | null
   arrivals(): Record<Stream, Arrivals>
@@ -160,13 +170,7 @@ export function createSeconds({
     )
   const { settings } = registry
   const variables = variablesOf(registry, only)
-  const {
-    ageSeconds,
-    spansSeconds,
-    barReachSeconds,
-    pastDays,
-    pastAgeSeconds,
-  } = settings
+  const { ageSeconds, pastDays, pastAgeSeconds } = settings
   const kinds = {
     market: variables.filter(({ of }) => of === "market"),
     index: variables.filter(({ of }) => of === "index"),
@@ -175,23 +179,7 @@ export function createSeconds({
     market: kinds.market.map(columnOf),
     index: kinds.index.map(columnOf),
   }
-  /** Nothing older is looked at: two spans, or the reach of the bars. */
-  const reachMs =
-    Math.ceil(
-      Math.max(
-        2 * (spansSeconds.at(-1) ?? 0),
-        barReachSeconds,
-        // The newest minute is the newest for as long.
-        ageSeconds.minutes === undefined ? 0 : 60
-      ) +
-        Math.max(...STREAMS.map((stream) => ageSeconds[stream] ?? 0)) +
-        // A reading of the index counts for a second.
-        1
-    ) * SECOND
-  /** The index is looked at over longer spans. */
-  const indexReachMs =
-    reachMs + (settings.indexSpansSeconds?.at(-1) ?? 0) * SECOND
-  const reachOf = { market: reachMs, index: indexReachMs }
+  const reachMs = reachOf(settings)
   const { leadingIndexes = [] } = settings
 
   const subjects = new Map<string, Subject>()
@@ -251,9 +239,9 @@ export function createSeconds({
       closeTs,
       kind,
       asset,
-      book: new BookHistory(reachMs),
-      trades: new TradeHistory(of, reachMs),
-      index: new IndexHistory(indexReachMs),
+      book: new BookHistory(reachMs.market),
+      trades: new TradeHistory(of, reachMs.market),
+      index: new IndexHistory(reachMs.index),
       facts: kind === "market" ? new FactsHistory() : null,
       minutes: kind === "market" ? new MinuteHistory() : null,
       since: allSince,
@@ -277,7 +265,7 @@ export function createSeconds({
     t: number
   ): number {
     const own = facts?.at(t)
-    if (own && t >= own.openTs && t <= own.closeTs + reachMs) return t
+    if (own && t >= own.openTs && t <= own.closeTs + reachMs.market) return t
     const others = kind === "index" ? leadingIndexes : []
     return Math.max(
       ...[freshTs, heardTs],
@@ -288,7 +276,7 @@ export function createSeconds({
   /** The row of second `t`. Null when nothing changed. */
   function finish(subject: Subject, t: number): SecondRow | null {
     // All that is looked at lies before this, so nothing can change any more.
-    const reach = reachOf[subject.kind]
+    const reach = reachMs[subject.kind]
     const isQuiet = t - freshOf(subject, t) > reach
     // The last millisecond of the second says which hour and day it is of.
     const [day, hour] = [dayOf(t - 1), hourOf(t - 1)]
@@ -307,7 +295,7 @@ export function createSeconds({
       index,
       facts: subject.facts,
       minutes: subject.minutes,
-      indexReachMs,
+      indexReachMs: reachMs.index,
       indexOf: (id) => {
         const other = subjects.get(id)
         return other?.kind === "index" ? other.index : null
@@ -473,6 +461,20 @@ export function createSeconds({
       const rows = advance(now)
       if (asset === undefined) pasts.clear()
       else pasts.delete(asset)
+      return rows
+    },
+    recallIndex(now, readings) {
+      const early = readings.find(({ seenTs }) => !(seenTs <= now))
+      if (early)
+        throw new Error(
+          `The reading of ${early.index} at ${early.ts} arrived at ${early.seenTs}, after ${now}: nobody has it yet. Hand over what had arrived, and let the reader hear the rest.`
+        )
+      const rows = advance(now)
+      for (const { index, ts, value, seenTs } of readings) {
+        const subject = subjectOf(index, "index", seenTs)
+        if (subject?.index.add(ts, value, seenTs))
+          subject.heardTs = Math.max(subject.heardTs, seenTs)
+      }
       return rows
     },
     latest: (of) => subjects.get(of)?.row ?? null,
