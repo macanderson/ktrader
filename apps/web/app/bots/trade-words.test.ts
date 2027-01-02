@@ -1,7 +1,7 @@
 import type { LedgerSide, LedgerTrade } from "@ktrader/core/records/run-ledger"
 import { describe, expect, it } from "vitest"
 
-import { endOf, sideWords } from "./trade-words"
+import { buySpot, endOf, sideWords } from "./trade-words"
 
 const CLOSE = Date.UTC(2026, 11, 28, 20)
 const lot = (qty: number, price: number): LedgerSide => ({
@@ -75,5 +75,47 @@ describe("a trade in words", () => {
       rest: "Held to the close, won",
       ts: null,
     })
+  })
+})
+
+describe("where the coin stood at the buy", () => {
+  it("says the price and how far it was from the price to beat", () => {
+    const strike = { floor: 94_000, cap: null }
+    const gap = { level: 94_000, dollars: 470.12, share: 0.005001 }
+    expect(
+      buySpot(trade({ spot: 94_470.12, strike, gap: { ...gap, side: "yes" } }))
+    ).toEqual({
+      spot: "$94,470.12",
+      gap: "+$470.12, +0.50% from $94,000.00",
+    })
+  })
+
+  it("names the level of an hourly contract as its ladder does", () => {
+    const strike = { floor: 93_999.99, cap: null, floorInclusive: false }
+    const gap = { level: 93_999.99, dollars: -99.99, share: -0.001064 }
+    expect(
+      buySpot(
+        trade({
+          ticker: "KXBTCD-26DEC2815-T93999.99",
+          ...{ spot: 93_900, strike, gap: { ...gap, side: "no" } },
+        })
+      )?.gap
+    ).toBe("−$99.99, −0.11% from $94,000")
+  })
+
+  it("prices a cheap coin to four decimals", () => {
+    const strike = { floor: 0.1, cap: null }
+    const gap = { level: 0.1, dollars: 0.0012, share: 0.012 }
+    expect(
+      buySpot(trade({ spot: 0.1012, strike, gap: { ...gap, side: "yes" } }))
+    ).toEqual({ spot: "$0.1012", gap: "+$0.0012, +1.20% from $0.1000" })
+  })
+
+  it("says the price alone without a strike, and nothing without a price", () => {
+    expect(buySpot(trade({ spot: 94_470.12 }))).toEqual({
+      spot: "$94,470.12",
+      gap: null,
+    })
+    expect(buySpot(trade({}))).toBeNull()
   })
 })
