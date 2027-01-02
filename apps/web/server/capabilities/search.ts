@@ -2,11 +2,10 @@
  * The search for strategies: `search_read` answers what the Search page of the Lab shows, and
  * `search_set` changes what the loop is told. The loop itself is the scheduled job `search`.
  *
- * Nothing here starts a bot, and nothing here opens a day: `@ktrader/live/search/days` does
+ * `docs/search.md` has the whole. Nothing here starts a bot, and nothing here opens a day: `@ktrader/live/search/days` does
  * that for the loop alone.
  */
 import type { InputOf } from "@ktrader/capabilities/registry"
-import type { SearchPlan } from "@ktrader/core/search/plan"
 import { planName } from "@ktrader/live/search/loop"
 import {
   changeSettings,
@@ -33,7 +32,18 @@ export const searchReaders: Pick<Readers, "search_read"> = {
       ...read,
       changed: changedTs === 0 ? null : at(changedTs),
       next: when(nextTs),
-      survivors: survivors.map(({ ts, ...one }) => ({ ...one, found: at(ts) })),
+      survivors: survivors.map(({ ts, rule, ...one }) => ({
+        ...one,
+        found: at(ts),
+        // Not before it is a candidate: then only markets that open later count for both.
+        toCarryOut:
+          rule && one.candidate !== null
+            ? {
+                capability: "rule_commit" as const,
+                input: { name: `Search ${one.hash}`, rule },
+              }
+            : null,
+      })),
       rounds: rounds.map(({ startedTs, endedTs, ...one }) => ({
         ...one,
         started: at(startedTs),
@@ -55,11 +65,8 @@ function wishOf(
   }: InputOf<"search_set">,
   by: string
 ): Answer<SettingsWish> {
-  let read: SearchPlan | string | undefined
-  if (text !== undefined) {
-    read = readPlan(text)
-    if (typeof read === "string") return no(400, "bad_plan", read)
-  }
+  const read = text === undefined ? undefined : readPlan(text)
+  if (typeof read === "string") return no(400, "bad_plan", read)
   return yes({
     ...(isOn !== undefined && { isOn }),
     ...(minutesADay !== undefined && { minutesADay }),

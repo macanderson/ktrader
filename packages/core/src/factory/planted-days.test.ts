@@ -5,7 +5,12 @@ import type { Rule } from "../rule"
 import { BOT_REACTION } from "../rule"
 import { replayRun } from "../sim/backtest"
 import { fairMarkets, ruleWith } from "../sim/testing"
-import { daysWithEdge, plantProblem, worthlessDays } from "./planted-days"
+import {
+  costFreeMarkets,
+  daysWithEdge,
+  plantProblem,
+  worthlessDays,
+} from "./planted-days"
 import type { PlantInput } from "./planted-days"
 
 /** Made-up days of 15-minute markets, one price a minute. */
@@ -105,6 +110,31 @@ describe("worthless days", () => {
     expect(worthlessDays(run(favourite), 1)).toEqual(one)
     expect(worthlessDays(run(favourite), 2)).not.toEqual(one)
     expect(JSON.stringify(fair[0])).toBe(before)
+  })
+})
+
+describe("days without an edge and without costs", () => {
+  it("sell at the fair price, and offer nothing that is certain", () => {
+    const copy = costFreeMarkets(generous, 4)
+    expect(copy).toEqual(costFreeMarkets(generous, 4))
+    let buys = 0
+    let profit = 0
+    const byMarket = copy.map(({ bid, ask, result }) => {
+      bid.forEach((one, bar) => {
+        const offer = ask[bar] ?? 0
+        expect(offer === 0 || offer === one + 1).toBe(true)
+        expect(offer).toBeLessThan(10_000)
+      })
+      const price = ask[10] ?? 0
+      if (price === 0) return 0
+      buys++
+      const made = (result === "yes" ? 10_000 : 0) - price
+      profit += made
+      return made
+    })
+    const spread = Math.sqrt(byMarket.reduce((sum, one) => sum + one ** 2, 0))
+    expect(buys).toBeGreaterThan(1_000)
+    expect(Math.abs(profit)).toBeLessThan(3 * spread)
   })
 })
 

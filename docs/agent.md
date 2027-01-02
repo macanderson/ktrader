@@ -357,9 +357,10 @@ the sealed weeks:
 | `/lab`                  | `lab_overview`     | `overviewOf`      |
 | `/lab/experiments`      | `experiments_list` | `experimentsPage` |
 | `/lab/experiments/<id>` | `experiment_read`  | `experimentWith`  |
+| `/lab/search`           | `search_read`      | `readSearch`      |
 | `/lab/changes`          | `changes_list`     | `readChangeLog`   |
 
-`lib/lab/experiments/load.ts` calls them for the pages. `?practice` shows made-up data
+`lib/lab/experiments/load.ts` and `lib/lab/search/load.ts` call them for the pages. `?practice` shows made-up data
 (`lib/lab/experiments/practice.ts`). The addresses below `/research` lead here for good (`next.config.ts`).
 
 **Why, and what was expected.** An agent gives `reason` and `expected` with every change to a bot, a

@@ -361,7 +361,8 @@ How a new rule earns its place:
    alarm is (`wayToItsPlace`). A bot trades only what is in the catalog. So when a candidate has earned its
    place, the shepherd says so in its report, and a coding agent adds it to the catalog and to `BEST_SETUPS` in
    a pull request, with its numbers and the notice of CFTC Rule 4.41 beside them. Then any bot can
-   trade it.
+   trade it. A candidate of the search gets a paper bot before that, by a command of an agent, from its committed
+   rule (`docs/search.md`, "From a survivor to a paper bot").
 
 Data that is held back for a test stays held back for research as well. Bitcoin's 15-minute days from 6 December
 2026 on are sealed for every agent until the result of the January test is recorded, and the code holds to it
@@ -380,7 +381,7 @@ A wake has three parts:
 1. **The brief** (`brief.ts`). Before a model is asked, the server reads how everything stands (`PARTS`): the
    money, every bot with what its newest run made, the status of the first two, the strategies with what the tests
    propose, the watch, the candidates, the health of every job, the newest changes by agents, the coding
-   sessions and its own last reports.
+   sessions, the search for strategies and its own last reports.
 2. **The work** (`turn.ts`). The model gets its instructions, why it woke, the brief, and every capability as a
    tool but `chart_draw`, because nobody looks on, and `web_search` and `web_read`, which stay with the chat. It decides by itself and changes at once what has to change:
    another strategy, a setting, a start, a stop, one more bot, the shares of the capital. It makes the paper bot

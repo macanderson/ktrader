@@ -54,7 +54,7 @@ export const practiceSearch: SearchSummary = {
       words:
         "What the side costs now: at least 88 cents; Minutes to the close: at most 5 minutes | buys at the offer | once | holds to the result",
       ...{ round: 2, ts: NOW - 2 * DAY, cents: 0.9, error: 0.4, trades: 312 },
-      ...{ candidate: 2, waitsFor: null },
+      ...{ candidate: 2, waitsFor: null, rule: null },
       pairs: [
         {
           ...{ name: "Sample rule A", overlap: 0.12 },

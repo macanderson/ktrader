@@ -2,7 +2,7 @@
  * What the search keeps, each part with one writer:
  *
  * - `search/settings.json`: whether it runs, how much, and its plan. A person or an agent
- *   changes it (`search_change`). The plan lies here and not in this repository, because
+ *   changes it (`search_set`). The plan lies here and not in this repository, because
  *   its numbers are ktrader's own.
  * - `search/state.json`: where the loop is. Only the loop writes it (`loop.ts`).
  * - `search/scored/<part>.json`: every rule ever scored, by its hash, in parts that are

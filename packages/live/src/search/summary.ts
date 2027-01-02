@@ -1,8 +1,11 @@
 /** How the search stands, for the Lab and for agents. It reads and changes nothing. */
 import { coverageTotals } from "@ktrader/core/search/coverage"
 import { barOfTries } from "@ktrader/core/search/luck"
+import type { SearchRule } from "@ktrader/core/search/rule"
 import { MOST_CANDIDATES, MOST_CHECKS_EVER } from "@ktrader/core/search/tiers"
 import type { Ranged } from "@ktrader/core/search/together"
+import { toRule } from "@ktrader/core/search/translate"
+import type { Rule } from "@ktrader/core/rule"
 import type { DocumentStore } from "@ktrader/db"
 
 import { loopProblem, planName } from "./loop"
@@ -64,6 +67,8 @@ export interface SurvivorLine {
   trades: number
   candidate: number | null
   waitsFor: string | null
+  /** The rule as a bot trades it. Null when no bot can. */
+  rule: Rule | null
   /** With the strategies that the bots trade and with those checked in the same round. */
   pairs: {
     name: string
@@ -78,6 +83,11 @@ export interface SurvivorLine {
 
 const WEEK = 7 * 86_400_000
 const SHOWN = 20
+
+const tradable = (rule: SearchRule): Rule | null => {
+  const read = toRule(rule)
+  return typeof read === "string" ? null : read
+}
 
 export async function readSearch(
   store: DocumentStore,
@@ -133,6 +143,7 @@ export async function readSearch(
       .slice(0, SHOWN),
     edges: state.edges,
     survivors: state.survivors.toReversed().map((one) => ({
+      rule: tradable(one.rule),
       ...{ hash: one.hash, words: one.words, round: one.round, ts: one.ts },
       cents: one.check.plain.net / 100,
       error:
