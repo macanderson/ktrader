@@ -37,7 +37,7 @@ const BEFORE = MIGRATIONS.slice(
   0,
   MIGRATIONS.findIndex(({ tag }) => tag.endsWith("_tenants"))
 )
-const MADE = ["strategy_shares", "user_profiles"]
+const MADE = ["strategy_offers", "strategy_shares", "user_profiles"]
 
 let test: TestDatabase
 let owner: Viewer
@@ -73,7 +73,7 @@ const writes = (n: number): Promise<void> =>
     equity: [{ ts: NOW + n, pnl: n }],
   })
 
-it("leaves every row as it was, adds two empty tables, and can run again", async () => {
+it("leaves every row as it was, adds empty tables only, and can run again", async () => {
   await writes(1)
   await saveRule(test.db, owner, { id: "rule", name: "Mine", rule: RULE }, NOW)
   await saveSetting(test.db, owner, "theme", "dark", NOW)

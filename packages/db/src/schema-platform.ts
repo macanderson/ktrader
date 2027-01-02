@@ -152,6 +152,43 @@ export const strategyShares = ktrader.table(
   ]
 )
 
+/**
+ * What the super user wrote about a strategy to share it with users, and whether all of them
+ * may use it. A tenant sees the rows that it may use now, without the rule, and nobody but an
+ * operator writes one. This has nothing to do with a version that is published in the catalog.
+ */
+export const strategyOffers = ktrader.table(
+  "strategy_offers",
+  {
+    /** `name@1`, as in `strategy_shares`. A rule that the owner saved has `own-<hash>@1`, so a changed one is another. */
+    versionId: text("version_id").primaryKey(),
+    /** What users read. */
+    name: text("name").notNull(),
+    explanation: text("explanation").notNull(),
+    /** As it was when it was shared. No tenant may read it. */
+    rule: jsonb("rule").$type<unknown>().notNull(),
+    /** `bodyHash` of the rule. The bots compare what they trade with it. */
+    ruleHash: text("rule_hash").notNull(),
+    /** Since when every user may use it. Null while only those in `strategy_shares` may. */
+    forAllTs: moment("for_all_ts"),
+    updatedTs: moment("updated_ts").notNull(),
+  },
+  (t) => [
+    check(
+      "strategy_offers_version",
+      sql`${t.versionId} ~ '^[^@]+@[1-9][0-9]*$'`
+    ),
+    check("strategy_offers_hash", sql`${t.ruleHash} ~ '^[0-9a-f]{64}$'`),
+    check(
+      "strategy_offers_words",
+      sql`btrim(${t.name}) <> '' and btrim(${t.explanation}) <> ''`
+    ),
+    ...shownWhen(
+      sql`${currentAccount} is not null and (${t.forAllTs} is not null or exists (select 1 from ${strategyShares} where ${strategyShares.versionId} = ${t.versionId} and ${strategyShares.accountId} = ${currentAccount} and ${strategyShares.endedTs} is null))`
+    ),
+  ]
+)
+
 /** Who agreed to which version of which document. Only added to. */
 export const consents = ktrader.table(
   "consents",
