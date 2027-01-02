@@ -85,6 +85,7 @@
       "env": ["SIM_SEEDS"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/cli/bin/ktrader.mjs",
         "$TURBO_ROOT$/apps/lake/ask/lake",
         "$TURBO_ROOT$/scripts/tests-stay-here.mjs"
       ]

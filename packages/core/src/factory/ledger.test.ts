@@ -2,10 +2,10 @@
 import { describe, expect, it } from "vitest"
 
 import { chainProblem, nextRows } from "./ledger-chain"
-import { draftProblem } from "./ledger-check"
+import { draftProblem, lineAsKept } from "./ledger-check"
 import { ADDRESS, linesIn, rowOfLine } from "./ledger"
 import type { Draft, WrittenLine } from "./ledger"
-import { idea, ticket } from "./testing/rows"
+import { freezeLine, idea, readingLines, ticket } from "./testing/rows"
 
 const NOW = Date.UTC(2026, 10, 2)
 
@@ -114,11 +114,28 @@ describe("a row", () => {
     expect(draftProblem({ ...drafts[2], state: "in doubt" })).toBeNull()
   })
 
+  it("keeps of a line of the judge what it knows, and a line with a wrong field stays wrong", () => {
+    const lines = [freezeLine("c", "k"), ...readingLines("c", "passed", NOW)]
+    for (const line of lines) {
+      const sent = { ...line, run: "1", by: "a session", token: "t" }
+      expect(draftProblem(rowOfLine(sent, "judge"))).not.toBeNull()
+      expect(lineAsKept(sent)).toEqual(line)
+    }
+    const wrong = lineAsKept({ ...lines[0], warmDays: "many", run: "1" })
+    expect(draftProblem(rowOfLine(wrong as never, "judge"))).toContain(
+      "warmDays"
+    )
+    expect(lineAsKept({ kind: "start", at: 1 })).toEqual({
+      ...{ kind: "start", at: 1 },
+    })
+  })
+
   it("names what lies outside by address", () => {
     for (const address of [
       "run:abc:order-1",
       "capture:2026-11-02:SERIES:1793577600000",
       "tape:kalshi:MARKET-1:1793577600000000000:12",
+      "experiment:late-buyers",
     ])
       expect(address).toMatch(ADDRESS)
     for (const address of ["run:abc", "capture:today:S:1", "trade:1:2", "a"])

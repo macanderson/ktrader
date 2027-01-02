@@ -19,11 +19,12 @@ import {
   TextField,
 } from "@ktrader/ui/kit/field"
 import { Segmented } from "@ktrader/ui/kit/segmented"
-import { delay } from "@ktrader/ui/lib/format"
+import { delay, timeOfDay } from "@ktrader/ui/lib/format"
 import {
   ChevronDownIcon,
   CircleAlertIcon,
   PlayIcon,
+  ServerIcon,
   SquareIcon,
 } from "lucide-react"
 import * as React from "react"
@@ -164,6 +165,7 @@ export function Controls({
   saved,
   runRow,
   onRun,
+  onServer,
   onRecount,
   onStop,
   onSaveAgain,
@@ -184,6 +186,8 @@ export function Controls({
   /** The part with the button, the progress and what became of the run, for a run that is started elsewhere on the page. */
   runRow?: React.Ref<HTMLDivElement>
   onRun: () => void
+  /** Hands the same test to the server. */
+  onServer: () => void
   /** Works the last result out again with the money in the form. Null when that would change nothing. */
   onRecount: (() => void) | null
   onStop: () => void
@@ -338,6 +342,7 @@ export function Controls({
           problem={problem}
           progress={progress}
           onRun={onRun}
+          onServer={onServer}
           onRecount={onRecount}
           onStop={onStop}
         />
@@ -356,6 +361,7 @@ function RunRow({
   problem,
   progress,
   onRun,
+  onServer,
   onRecount,
   onStop,
 }: {
@@ -364,6 +370,7 @@ function RunRow({
   problem: RunProblem | null
   progress: RunProgress
   onRun: () => void
+  onServer: () => void
   onRecount: (() => void) | null
   onStop: () => void
 }) {
@@ -389,6 +396,22 @@ function RunRow({
           <PlayIcon data-icon="inline-start" />
           Run the test
         </Button>
+        <div className="flex items-center gap-1.5">
+          <Button
+            size="lg"
+            variant="outline"
+            onClick={onServer}
+            disabled={problem !== null}
+            className="touch-target"
+          >
+            <ServerIcon data-icon="inline-start" />
+            Run on the server
+          </Button>
+          <Explain about="a test on the server">
+            For a long test. It goes on when you close this page, and its result
+            is under Rules tried, behind Open.
+          </Explain>
+        </div>
         {onRecount && (
           <div className="flex items-center gap-1.5">
             <Button
@@ -427,6 +450,7 @@ function RunRow({
       </div>
     )
   }
+  const isOnServer = progress.phase === "on_server"
   const stop = (
     <Button
       size="lg"
@@ -435,7 +459,7 @@ function RunRow({
       className="touch-target"
     >
       <SquareIcon data-icon="inline-start" />
-      Stop
+      {isOnServer ? "Stop waiting" : "Stop"}
     </Button>
   )
   const bar =
@@ -460,6 +484,26 @@ function RunRow({
       </div>
     )
   }
+  if (progress.phase === "on_server" || progress.phase === "opening")
+    return (
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
+        {stop}
+        <Progress value={null} className={bar}>
+          <ProgressLabel>
+            {progress.phase === "opening"
+              ? "Asking the server for the result"
+              : `Running on the server since ${timeOfDay(progress.startedTs)}`}
+          </ProgressLabel>
+          <ProgressValue>
+            {() =>
+              progress.phase === "opening"
+                ? ""
+                : `Done by ${timeOfDay(progress.endsBy)} at the latest. You can close this page`
+            }
+          </ProgressValue>
+        </Progress>
+      </div>
+    )
   const contracts =
     progress.phase === "running"
       ? progress.ticket.days.reduce((sum, day) => sum + day.markets, 0)
@@ -472,7 +516,9 @@ function RunRow({
           {contracts === null
             ? progress.phase === "starting" && progress.locked
               ? "Asking the server for the locked weeks"
-              : "Asking the server for the data"
+              : progress.phase === "starting" && progress.isOnServer
+                ? "Handing the test to the server"
+                : "Asking the server for the data"
             : `Replaying the rule on ${counted(contracts, "contract", "contracts")}`}
         </ProgressLabel>
         <ProgressValue>
@@ -489,13 +535,15 @@ const NOTE_TITLES: Record<Note["kind"], string> = {
   refused: "The run did not start",
   failed: "The run did not finish",
   stopped: "The run was stopped",
+  left: "The test goes on without this page",
+  unopened: "The result could not be opened",
 }
 
 function RunNote({ note }: { note: Note }) {
   const { kind } = note
   return (
     <div
-      role={kind === "stopped" ? "status" : "alert"}
+      role={kind === "stopped" || kind === "left" ? "status" : "alert"}
       className="flex gap-3 rounded-xl border bg-background p-4 text-ui"
     >
       <CircleAlertIcon

@@ -7,6 +7,9 @@
  *
  * After its result a worker stays on for the checks of that result, and is ended
  * when they arrive. The run itself is over by then, so the next one may start.
+ *
+ * A long test can go to the server instead (`startOnServer`). It goes on there when the
+ * page is closed, and `open` shows what it came to. The page only asks how it stands.
  */
 import type { AccountSettings, BacktestResult } from "@ktrader/core"
 import type { Checks } from "@ktrader/core/sim/robust"
@@ -20,6 +23,9 @@ import type {
   EndReport,
   FinishAnswer,
   FinishRequest,
+  JobRequest,
+  JobView,
+  PageResult,
   Refusal,
   RunTicket,
   StartRequest,
@@ -39,16 +45,19 @@ export type Reply<T> =
 
 /** The server, as the page reaches it. None of these rejects. */
 export interface BacktestApi {
+  setup(): Promise<Reply<BacktestSetup>>
   start(request: StartRequest): Promise<Reply<RunTicket>>
   finish(runId: string, request: FinishRequest): Promise<Reply<FinishAnswer>>
   commit(request: CommitRequest): Promise<Reply<CommitAnswer>>
+  startJob(request: JobRequest): Promise<Reply<JobView>>
+  readJob(runId: string): Promise<Reply<JobView>>
 }
 
 export type Progress =
   /** Nothing is running. */
   | { phase: "idle" }
   /** The server is being asked. */
-  | { phase: "starting"; locked: boolean }
+  | { phase: "starting"; locked: boolean; isOnServer?: true }
   | {
       phase: "loading"
       ticket: RunTicket
@@ -60,6 +69,10 @@ export type Progress =
       isRecount: boolean
     }
   | { phase: "running"; ticket: RunTicket; isRecount: boolean }
+  /** The server is asked for the result of a run of its own. */
+  | { phase: "opening" }
+  /** The server is at it, and the page waits for the result. */
+  | { phase: "on_server"; run: string; startedTs: number; endsBy: number }
 
 export interface Outcome {
   ticket: RunTicket
@@ -81,8 +94,10 @@ export interface Outcome {
 
 /** Why the last run has no result, in words for the owner. */
 export interface Note {
-  kind: "refused" | "failed" | "stopped"
+  kind: "refused" | "failed" | "stopped" | "left" | "unopened"
   text: string
+  /** The text is all there is to say: what it costs is in it, or nothing was spent. */
+  isWhole?: true
   /** It was a look at the locked weeks, and that look is used up. */
   lookUsed: boolean
   /** Whether the run counts as a try. Null while the server has not answered. True when it did not confirm the end. */
@@ -111,7 +126,17 @@ export interface Bench {
    * server hands out their days once.
    */
   recount(account: AccountSettings): void
-  /** Ends the run that is under way. It showed no result, so it is no try. A look at the locked weeks is used up all the same. */
+  /** Hands a run to the server and waits for its result. Does nothing while one is under way. */
+  startOnServer(
+    request: JobRequest["start"],
+    account: AccountSettings
+  ): Promise<void>
+  /** Shows what a run on the server came to, or waits for it while it is at work. */
+  open(runId: string): Promise<void>
+  /**
+   * Ends the run that is under way. It showed no result, so it is no try. A look at the locked
+   * weeks is used up all the same. A run on the server goes on, and only the waiting ends.
+   */
   stop(): void
   /** Sends the last result again after the server did not take it. */
   saveAgain(): Promise<void>
@@ -125,13 +150,21 @@ export interface BenchOptions {
   createWorker(): WorkerLike
   /** Address of the server, for the worker. */
   origin(): string
+  /** Between two questions about a run on the server. A test brings its own. */
+  wait?: (ms: number) => Promise<unknown>
 }
+
+/** How often the page asks for the result of a run on the server. */
+const ASK_EVERY_MS = 3_000
 
 const OFFLINE = "The server did not answer. Check the connection and try again."
 const NO_WORKER =
   "This browser cannot run a test in the background, so the run did not start."
 const BROKE_OFF = "The run broke off inside the browser. Start it again."
 export const STOPPED = "Stopped before it finished."
+const LEFT =
+  "The server goes on with it. Its result will be under Rules tried, behind Open."
+const NOT_WRITTEN = "The server could not write the result down."
 
 /** What the page says about a run without a result: what happened, whether it counts, and whether a look is gone. */
 export function noteWords({
@@ -140,7 +173,9 @@ export function noteWords({
   lookUsed,
   isTry,
   isRecount,
+  isWhole,
 }: Note): string {
+  if (isWhole) return text
   const words: string[] = kind === "stopped" ? [] : [text]
   if (isRecount)
     return [...words, "The result below is the one from before."].join(" ")
@@ -176,11 +211,30 @@ function startWords(refusal: Refusal | "offline", locked: boolean): string {
   return `${words} The run may have been written down. If so, ${cost}.`
 }
 
+/** Why there is no result of a run on the server to show. */
+function noteOn(refusal: Refusal | "offline"): Note {
+  const text = wordsOf(refusal)
+  const reason = refusal === "offline" ? null : refusal.reason
+  const note = { text, lookUsed: false } as const
+  if (reason === "no_result") return { ...note, kind: "failed", isTry: false }
+  const kind = reason === "broke_off" ? "failed" : "unopened"
+  return { ...note, kind, isTry: null, isWhole: true }
+}
+
+const LEFT_NOTE: Note = {
+  kind: "left",
+  text: LEFT,
+  lookUsed: false,
+  isTry: true,
+  isWhole: true,
+}
+
 export function createBench({
   setup,
   api,
   createWorker,
   origin,
+  wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }: BenchOptions): Bench {
   const listeners = new Set<() => void>()
   let state: BenchState = {
@@ -214,6 +268,12 @@ export function createBench({
         ),
       },
     })
+  }
+
+  /** Asks again for what there is to test on, with the runs so far. What the page has stays when that fails. */
+  async function refresh(): Promise<void> {
+    const reply = await api.setup()
+    if (reply.ok && reply.value.datasets.length > 0) set({ setup: reply.value })
   }
 
   function endWorker(): void {
@@ -405,6 +465,45 @@ export function createBench({
     started.postMessage(message)
   }
 
+  /** The result of a run on the server, in the place of the last one. */
+  function show({ isSaved, ...page }: PageResult): void {
+    checker?.terminate()
+    checker = null
+    set({
+      progress: { phase: "idle" },
+      outcome: {
+        ...page,
+        saved: isSaved ? "saved" : { problem: NOT_WRITTEN },
+      },
+      note: null,
+    })
+  }
+
+  /**
+   * Waits for a run on the server, from its first answer on. It ends with the result, with
+   * the reason why there is none, or when the page no longer waits for it: `mine` is the
+   * number of this question among all that were asked.
+   */
+  async function follow(first: JobView, mine: number): Promise<void> {
+    let view = first
+    while (view.state === "running") {
+      const { run, startedTs, endsBy } = view
+      set({ progress: { phase: "on_server", run, startedTs, endsBy } })
+      await wait(ASK_EVERY_MS)
+      if (mine !== asked) return
+      const reply = await api.readJob(run)
+      if (mine !== asked) return
+      if (reply.ok) view = reply.value
+      else if (isNo(reply.refusal)) {
+        set({ progress: { phase: "idle" }, note: noteOn(reply.refusal) })
+        return refresh()
+      }
+      // A question that got no answer is asked again: the run does not depend on it.
+    }
+    show(view.page)
+    return refresh()
+  }
+
   return {
     get: () => state,
     subscribe(listener) {
@@ -456,6 +555,40 @@ export function createBench({
       launch(ticket, account, false)
     },
 
+    async startOnServer(request, account) {
+      if (phase() !== "idle") return
+      const mine = ++asked
+      set({
+        progress: { phase: "starting", locked: false, isOnServer: true },
+        note: null,
+      })
+      const reply = await api.startJob({ start: request, account })
+      if (reply.ok) {
+        void refresh()
+        if (mine === asked) await follow(reply.value, mine)
+        return
+      }
+      const note: Note = {
+        kind: "refused",
+        text: startWords(reply.refusal, false),
+        lookUsed: false,
+        isTry: null,
+      }
+      if (mine === asked) set({ progress: { phase: "idle" }, note })
+      // The page left the run before the server had said no to it.
+      else if (state.note === LEFT_NOTE) set({ note })
+    },
+
+    async open(runId) {
+      if (phase() !== "idle") return
+      const mine = ++asked
+      set({ progress: { phase: "opening" }, note: null })
+      const reply = await api.readJob(runId)
+      if (mine !== asked) return
+      if (reply.ok) return follow(reply.value, mine)
+      set({ progress: { phase: "idle" }, note: noteOn(reply.refusal) })
+    },
+
     recount(account) {
       const { outcome } = state
       if (phase() !== "idle" || !outcome || outcome.ticket.run.locked) return
@@ -466,6 +599,15 @@ export function createBench({
     stop() {
       const { progress } = state
       if (progress.phase === "idle") return
+      if (progress.phase === "opening" || progress.phase === "on_server") {
+        asked += 1
+        const note = progress.phase === "on_server" ? LEFT_NOTE : null
+        return set({ progress: { phase: "idle" }, note })
+      }
+      if (progress.phase === "starting" && progress.isOnServer) {
+        asked += 1
+        return set({ progress: { phase: "idle" }, note: LEFT_NOTE })
+      }
       if (progress.phase === "starting") {
         // The answer is on its way. `start` deals with it when it comes.
         const note: Note | null = progress.locked

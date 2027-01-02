@@ -23,7 +23,7 @@ import type { Asker } from "../capabilities/invoke"
 import { logError } from "../log"
 
 import { askCapability } from "./ask"
-import { INSTRUCTIONS, isReport, RESEARCH } from "./instructions"
+import { INSTRUCTIONS, isReport, RESEARCH, TICKET } from "./instructions"
 import type { AskedTool, ShepherdWake } from "./store"
 import type { WakeProblem } from "./wake"
 
@@ -125,7 +125,12 @@ const WRITE_NOW = "Write your report now."
 
 /** The message that wakes it: why, how long it has, and how everything stands. */
 export function wakingMessage(
-  { why: { day, alarms, research }, tries, startedTs, brief }: ShepherdWake,
+  {
+    why: { day, alarms, research, ticket },
+    tries,
+    startedTs,
+    brief,
+  }: ShepherdWake,
   { limitUsd, reportFromTs }: Pick<Limits, "limitUsd" | "reportFromTs">,
   now: number
 ): string {
@@ -137,6 +142,7 @@ export function wakingMessage(
           `for ${alarms.length === 1 ? "an alarm" : `${alarms.length} alarms`} of the watch`,
         ]),
     ...(research === undefined ? [] : ["for research"]),
+    ...(ticket === undefined ? [] : ["for a ticket of the factory"]),
   ]
   const minutes = Math.max(1, Math.floor((reportFromTs - now) / MINUTE))
   return [
@@ -152,7 +158,8 @@ export function wakingMessage(
         `\nAlarm, ${NEW_YORK.format(ts)}: ${title}. ${text}`
     ),
     ...(research === undefined ? [] : [`\n${RESEARCH}`]),
-    "\nThe brief, read a moment ago:",
+    ...(ticket === undefined ? [] : [`\n${TICKET}`]),
+    ...(brief.length === 0 ? [] : ["\nThe brief, read a moment ago:"]),
     ...brief.map(
       ({ capability, input, ok, text }) =>
         `\n## ${capability} ${JSON.stringify(input)}\n${ok ? text : `It could not be read. ${text}`}`

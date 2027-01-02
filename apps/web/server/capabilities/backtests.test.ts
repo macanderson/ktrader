@@ -141,14 +141,14 @@ it("says that a rule with nightly numbers has no day to be tested on yet", async
 const ASKED = {
   checks: false,
   asJob: false,
-  account: {
+  account: accountOf({
     startDollars: 100,
     sizing: { kind: "contracts", contracts: 1 },
     minTradeDollars: 0,
     maxTradeDollars: null,
     mostContracts: null,
     followsEdge: {},
-  },
+  }),
 } as const
 
 /**

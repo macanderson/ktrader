@@ -111,6 +111,32 @@ describe("what the feed has brought of a market", () => {
     expect(live.triggerOf(TICKER)).toEqual({ type: "gap", seenTs: 9 })
   })
 
+  it("takes a market's facts and its minute bars for no news of it", () => {
+    const { live, hear } = setUp()
+    hear(complete(1), traded(3))
+    const before = live.marketOf(TICKER, 100)
+    hear({
+      ...{ type: "minute", ticker: TICKER, seenTs: 7 },
+      bar: {
+        ...{ endTs: 6, bid: 4_000, ask: 5_000 },
+        ...{ price: null, qty: 0, openInterest: null },
+      },
+    })
+    hear({
+      ...{ type: "facts", ticker: TICKER, ts: 8, seenTs: 8 },
+      facts: {
+        ...{ kind: "updown", openTs: 0, closeTs: 900_000 },
+        ...{ floorStrike: 3_000, capStrike: null, floorInclusive: true },
+        ...{ bands: [], fees: { kind: "quadratic", multiplier: 1 } },
+        ...{ decimals: 2, index: "ETHUSD_RTI", averageSeconds: 60 },
+        ...{ listedTs: null, seriesSinceTs: null },
+        ...{ eventStrikes: null, before: null },
+      },
+    })
+    expect(live.marketOf(TICKER, 100)).toEqual(before)
+    expect(live.triggerOf(TICKER)).toEqual({ type: "print", seenTs: 3 })
+  })
+
   it("forgets a market that nobody follows any more", () => {
     const { live, hear } = setUp()
     hear(complete(1), traded(2), { type: "end", ticker: TICKER, seenTs: 3 })

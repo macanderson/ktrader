@@ -61,6 +61,7 @@ export async function deploy(
     )
   if (missing.length === 0) {
     say("The database is up to date.")
+    await lookAtRoles(db, say)
     return 0
   }
   const names = missing.map(({ tag }) => tag).join(", ")
@@ -68,7 +69,27 @@ export async function deploy(
   if (onlyLook) return missing.length
   await ensureSchema(db, migrations)
   say("Done.")
+  await lookAtRoles(db, say)
   return 0
+}
+
+/**
+ * Says when the app's login cannot take a role of the tenants. Then the pages and jobs about users
+ * fail, and the owner's own go on, so this stops no update.
+ */
+async function lookAtRoles(db: Db, say: (line: string) => void): Promise<void> {
+  const { rows } = (await db.execute(sql`
+    select taken.rolname as name
+    from pg_catalog.pg_roles taken, pg_catalog.pg_roles login
+    where login.rolname = 'ktrader_runtime' and login.rolcanlogin
+      and taken.rolname in ('ktrader_app', 'ktrader_operator')
+      and not pg_catalog.pg_has_role(login.oid, taken.oid, 'SET')
+    order by 1`)) as { rows: { name: string }[] }
+  if (rows.length > 0)
+    say(
+      `WARNING: ktrader_runtime cannot take the role ${rows.map(({ name }) => name).join(" or ")}, so users cannot be ` +
+        'listed, signed in or served. packages/db/scripts/README.md, "moved with pg_dump", has the line that mends it.'
+    )
 }
 
 /** Signs in with `url` and does the deploy step there. */

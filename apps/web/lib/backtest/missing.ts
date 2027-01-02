@@ -37,6 +37,10 @@ export function missingEventsOf(
   }
 }
 
+/** The days of a run that have no data at all, oldest first. */
+export const emptyDaysOf = ({ days }: MissingEvents): MissingEvents["days"] =>
+  days.filter(({ isEmpty }) => isEmpty)
+
 /**
  * How many days a run had to read and which, and the days among them that have no data at
  * all: `days`, `firstDay`, `lastDay` and `daysWithoutData` of `backtest_run`. Null without a day.
@@ -48,7 +52,7 @@ export function daysReadWords(
   const [first, last] = [days[0], days.at(-1)]
   if (first === undefined || last === undefined) return null
   const read = `It had ${counted(days.length, "day", "days")} of data, ${daysWords(first, last)}.`
-  const empty = (missing?.days ?? []).filter(({ isEmpty }) => isEmpty)
+  const empty = missing ? emptyDaysOf(missing) : []
   if (empty.length === 0) return read
   const named = empty.slice(0, DAYS_NAMED).map(({ day }) => dayWords(day))
   const others = empty.length - named.length
