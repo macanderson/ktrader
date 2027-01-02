@@ -22,6 +22,7 @@ import {
   mcpOften,
   programsOften,
 } from "../../../server/capabilities/often"
+import { MOST_CAPABILITY_BYTES } from "../../../server/http"
 import type { Limiter } from "../../../server/limits"
 import { botStatus } from "../../../server/testing/tools"
 import { readCommands } from "../bot/audit"
@@ -215,7 +216,7 @@ describe("who asks too often", () => {
 
 it("writes down what is stopped for its size or its form, at both doors", async () => {
   const logged = logOfCalls()
-  const large = { cursor: "x".repeat(20_000) }
+  const large = { cursor: "x".repeat(MOST_CAPABILITY_BYTES) }
   const fromCli = { ...BEARER, "x-ktrader-client": "cli" }
   const answers = [
     await use(post(large, fromCli), named("approvals_list")),
@@ -248,6 +249,20 @@ it("writes down what is stopped for its size or its form, at both doors", async 
     line(null, "mcp", "bad_request"),
     line("approvals_list", "mcp", "bad_request"),
   ])
+})
+
+it("takes at both doors what the longest input of a capability may hold", async () => {
+  // The plan of `search_set` may have 200,000 letters, and a quote takes two in JSON.
+  const input = { plan: '"'.repeat(200_000), reason: "r", expected: "e" }
+  const answers = [
+    await use(post(input, BEARER), named("search_set")),
+    await call("tools/call", { name: "search_set", arguments: input }),
+  ]
+  for (const answer of answers) {
+    expect(answer.status).not.toBe(413)
+    // It came as far as the code of the capability, which says what is wrong with the plan.
+    expect(await answer.text()).toMatch(/plan/i)
+  }
 })
 
 const call = (method: string, params?: object, headers = {}) =>
