@@ -206,8 +206,8 @@ export interface SkillLine {
   /** How far `skill` can be off with 95% certainty. Null with fewer than two days, counted by what they are worth (`worthOf`). */
   margin: number | null
   /**
-   * How far from 0 it has to be, because 21 slices are looked at. Null for `EVERYTHING`, which is one look, and where nobody
-   * can say yet: `saysEnough`.
+   * How far from 0 it has to be, because 21 slices are looked at, times the `rivals` of `skillBoard`. Null for `EVERYTHING`
+   * while that is one look, and where nobody can say yet: `saysEnough`.
    */
   bar: number | null
   /** `skill`, moved toward that of all slices as far as luck explains how they differ. Null without a row. */
@@ -270,7 +270,8 @@ interface Measured {
 
 function measure(
   { id, group, label }: Pick<SkillLine, "id" | "group" | "label">,
-  days: readonly { day: string; sums: SkillDaySums }[]
+  days: readonly { day: string; sums: SkillDaySums }[],
+  rivals: number
 ): Measured {
   const found = days.flatMap(({ day, sums }) => {
     const one = sums[id]
@@ -300,14 +301,13 @@ function measure(
   const worth = worthOf(found.map(({ events }) => events))
   const margin = worth < 2 ? null : errorsFor95(worth) * error
   // The higher of both, as in `triesBar`. With few days that is `neededT`.
-  const ofTries =
-    Math.max(errorsForTries(SLICES.length), neededT(SLICES.length, worth)) *
-    error
+  const looks = id === EVERYTHING ? rivals : SLICES.length * rivals
+  const ofTries = Math.max(errorsForTries(looks), neededT(looks, worth)) * error
   const isEnough = saysEnough(
     worth,
     found.map(({ kalshi }) => kalshi)
   )
-  const bar = isEnough && id !== EVERYTHING ? ofTries : null
+  const bar = isEnough && looks > 1 ? ofTries : null
   const needed = isEnough ? (bar ?? margin) : null
   return {
     error: worth < 2 ? Infinity : error,
@@ -352,16 +352,23 @@ function pull(slices: readonly Measured[], whole: number): SkillLine[] {
   })
 }
 
-/** Everything first, and then the slices in their order, also those without a result. Each day once. */
+/**
+ * Everything first, and then the slices in their order, also those without a result. Each day once.
+ *
+ * @param rivals How many sources of odds are put beside the price on these days, this one included. Each gets a board of its
+ * own, and the best of them is what gets looked at, so each look counts as that many tries.
+ */
 export function skillBoard(
-  days: readonly { day: string; sums: SkillDaySums }[]
+  days: readonly { day: string; sums: SkillDaySums }[],
+  rivals = 1
 ): SkillLine[] {
   const whole = measure(
     { id: EVERYTHING, group: "all", label: "Everything" },
-    days
+    days,
+    rivals
   )
   const slices = SLICES.map(({ id, group, label }) =>
-    measure({ id, group, label }, days)
+    measure({ id, group, label }, days, rivals)
   )
   return [whole.line, ...pull(slices, whole.line.skill ?? 0)]
 }
