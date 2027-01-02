@@ -62,7 +62,8 @@ export function UpDownLive({ setup }: { setup?: React.ReactNode }) {
         description: PROBLEM_WORDS[problem ?? "broken"].detail,
       }
   return (
-    <>
+    // One box, so that the gap of the page's grid does not come on top of the strip's own.
+    <div>
       {desk && <EventStrip event={desk.nextEvent} now={now} />}
       <Columns
         main={
@@ -130,7 +131,7 @@ export function UpDownLive({ setup }: { setup?: React.ReactNode }) {
           </>
         }
       />
-    </>
+    </div>
   )
 }
 

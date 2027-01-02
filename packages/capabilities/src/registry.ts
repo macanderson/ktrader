@@ -54,6 +54,7 @@ import {
   experimentVariation,
   experimentVersions,
 } from "./research-input"
+import { variableModelCapabilities } from "./variable-models"
 import { why } from "./why"
 
 const ticker = z.string().min(1).max(60).describe("A market ticker.")
@@ -1367,6 +1368,7 @@ export const CAPABILITIES = {
   ...researchCapabilities,
   /* The factory that looks for strategies: its ledger, its tickets and its switch */
   ...factoryCapabilities,
+  ...variableModelCapabilities,
   ...searchCapabilities,
 
   /* The bots */

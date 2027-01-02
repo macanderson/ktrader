@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test"
-import type { Page } from "@playwright/test"
+import type { Locator, Page } from "@playwright/test"
 
 import {
   addressOf,
@@ -398,6 +398,14 @@ test.describe("locked with a key", () => {
       await page.emulateMedia({ colorScheme: scheme })
       await page.goto("/bot")
       await expect(mailField(page)).toBeVisible()
+      // The name begins where the words below it begin. Anywhere else it can lie on the mint arm.
+      const leftOf = async (part: Locator) => (await part.boundingBox())?.x
+      expect(
+        await leftOf(page.getByRole("img", { name: "ktrader" }))
+      ).toBeCloseTo(
+        (await leftOf(page.getByText("The price is wrong."))) ?? 0,
+        0
+      )
       expect(await accessibilityProblems(page)).toEqual([])
       await showKey(page)
       expect(await accessibilityProblems(page)).toEqual([])

@@ -13,6 +13,7 @@ import { SIDES } from "@/app/bot/side"
 import { byClass, contractPath } from "@/app/trading/contracts"
 import type { ContractTrading, Trading } from "@/app/trading/model"
 import { Problems } from "@/components/held-back"
+import { SwipeRow } from "@/components/swipe-row"
 import { useFresh } from "@/lib/fresh"
 import { useDesk } from "@/lib/live"
 import { buysBySeries } from "@/lib/live/parts"
@@ -59,7 +60,7 @@ export function MarketList({
   )
   return (
     <>
-      <div className="-mx-4 mb-6 overflow-x-auto px-4 md:mx-0 md:px-0">
+      <SwipeRow className="mb-6">
         <Segmented
           className="w-max"
           label="Asset class"
@@ -70,7 +71,7 @@ export function MarketList({
             ...CLASSES.map(({ id, name }) => ({ value: id, label: name })),
           ]}
         />
-      </div>
+      </SwipeRow>
       <div className="grid gap-9">
         {classes.map(({ of, members }) => (
           <section key={of.id} aria-labelledby={`class-${of.id}`}>

@@ -36,6 +36,7 @@ import { strategyHistoryReaders } from "./strategy-history"
 import { strategyRecordChanges } from "./strategy-records"
 import { underlyingReaders } from "./underlyings"
 import { userChanges, userReaders } from "./users"
+import { variableModelChanges, variableModelReaders } from "./variable-models"
 import { watchChanges } from "./watch-judge"
 import { webReaders } from "./web"
 
@@ -68,6 +69,7 @@ export const READERS: Readers = {
   ...artifactReaders,
   shepherd_read: readShepherd,
   record_read: readRecord,
+  ...variableModelReaders,
 }
 
 export const CHANGES: Changes = {
@@ -88,6 +90,7 @@ export const CHANGES: Changes = {
   ...botListChanges,
   ...gapScanChanges,
   ...factoryChanges,
+  ...variableModelChanges,
   ...sharingChanges,
   ...userChanges,
   ...watchChanges,
