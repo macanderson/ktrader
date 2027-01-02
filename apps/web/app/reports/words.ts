@@ -137,8 +137,13 @@ export function lineWords(line: CashLine): [what: string, detail: string] {
     case "trade":
       return [confirmWords(line), tickerName(line.ticker)]
     case "settlement":
-      return ["Market paid", tickerName(line.ticker)]
-    default:
+      return [
+        line.cash === 0 ? "Market ended, nothing paid" : "Market paid",
+        tickerName(line.ticker),
+      ]
+    case "deposit":
+    case "withdrawal":
+    case "credit":
       return [
         `${KIND_WORDS[line.kind]}${STATE_WORDS[line.state]}`,
         METHODS[line.method] ?? line.method,

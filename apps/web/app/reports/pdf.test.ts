@@ -32,7 +32,10 @@ describe("the statement as a PDF", () => {
   })
 
   it("is longer with the cash than without it", async () => {
-    const [plain, full] = await Promise.all([made(false, false), made(true, true)])
+    const [plain, full] = await Promise.all([
+      made(false, false),
+      made(true, true),
+    ])
     const pages = async (bytes: Uint8Array): Promise<number> =>
       (await PDFDocument.load(bytes)).getPageCount()
     expect(await pages(full)).toBeGreaterThan(await pages(plain))

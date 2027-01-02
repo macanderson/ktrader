@@ -86,8 +86,9 @@ export function MetricTile({
         {explain && <Explain about={label}>{explain}</Explain>}
       </dt>
       <dd className="grid gap-2">
-        <span className="flex items-end justify-between gap-3">
-          <span className="text-2xl leading-none display">
+        {/* Where the number leaves no room beside it, the line goes below it. */}
+        <span className="flex flex-wrap items-end justify-between gap-x-3 gap-y-2">
+          <span className="text-2xl leading-none display whitespace-nowrap">
             {value ?? (
               <span className="text-faint">
                 <span aria-hidden="true">–</span>
