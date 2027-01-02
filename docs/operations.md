@@ -164,6 +164,25 @@ is away or silent does not count as late.
    at Kalshi's status page.
    A bot in another thread that hears everything in time rules that out.
 
+**"The bot with real money loses orders because saving takes too long", or another bot does**
+
+An order lives three to four seconds, and the bot sends it only once the books and the signal log are
+saved. On the server they go to its own disk first (`BOT_JOURNAL_DIR`). They wait for the storage (S3) all
+the same once it has not confirmed the bot's lease for 55 seconds, which takes an outage of 25 seconds or
+more, when the disk cannot be written to, and for a bot without a journal. So this is about the storage or
+about the disk.
+
+1. Open the Bot page, "How fast it is" on the History tab. "All saving" has how long orders waited, and the
+   sentence above it how many were lost.
+2. Look at the live log. `books_not_copied` means the storage: it was away or too slow, and `books_copied`
+   says since when it is back. `journal_disk_failed` means the disk. `look_failed` has the error of books
+   that could not be saved, `signal_log_failed` that of the log, and `lease_lost` names another process.
+   `thread_paused` at the same moment means neither: the thread had too much to do (see the alarm above).
+3. The storage: look at the status page of AWS for S3 in the bot's region, and whether the server reaches
+   it at all. The bots buy again by themselves once it answers.
+4. The disk: on the server, `df -h` and `iostat -x 5` show one that is full or busy, and `docker stats` what
+   keeps it busy.
+
 **"The books with real money differ from Kalshi's", or those on paper, or the cash of a bot does**
 
 All bots trade on, and nothing corrects the books by itself. No mail says that it is over.

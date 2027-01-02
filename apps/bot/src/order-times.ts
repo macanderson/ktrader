@@ -68,6 +68,8 @@ export interface OrderClock {
   ): void
   /** What is known of an order by now. Null for one that never left, or that left before a restart. */
   momentsOf(clientId: string): OrderMoments | null
+  /** The time right now, also in the middle of a look. */
+  now(): number
 }
 
 type IndexMoments = Pick<OrderMoments, "indexTs" | "indexHeardTs" | "lookTs">
@@ -110,7 +112,7 @@ export class OrderTimes implements OrderClock {
   private saves: Save[] = []
 
   constructor(
-    private readonly now: () => number,
+    readonly now: () => number,
     private readonly tell: (clientId: string, times: OrderMoments) => void
   ) {}
 

@@ -152,7 +152,11 @@ function Workings({
         ))}
       </ul>
       <TurnsPanel counts={status.counts} />
-      <SpeedPanel speed={status.speed} clockGapMs={status.clockGapMs} />
+      <SpeedPanel
+        speed={status.speed}
+        counts={status.counts}
+        clockGapMs={status.clockGapMs}
+      />
     </>
   )
 }

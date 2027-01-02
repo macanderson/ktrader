@@ -114,7 +114,7 @@ export const TURN_OUTCOMES: readonly TurnOutcome[] = [
 
 /** What became of an order that could open a position. */
 export type OrderEvent =
-  /** Decided and written down. It leaves right after. */
+  /** Decided and written down, or decided in time and never written down (`lost_to_saves`). */
   | "ordered"
   /** Given up before it left. */
   | "not_sent"
@@ -125,6 +125,11 @@ export type OrderEvent =
   | "too_late"
   /** The exchange turned it down. */
   | "rejected"
+  /**
+   * Counted beside `too_late` or `not_sent`: more than half of the order's time went by while the
+   * books and the signal log were saved, or one of them could not be saved. An older version reads past it.
+   */
+  | "lost_to_saves"
 
 const ORDER_EVENTS: readonly OrderEvent[] = [
   "ordered",
@@ -134,6 +139,7 @@ const ORDER_EVENTS: readonly OrderEvent[] = [
   "unfilled",
   "too_late",
   "rejected",
+  "lost_to_saves",
 ]
 
 export type CountKey = TurnOutcome | OrderEvent | "markets"

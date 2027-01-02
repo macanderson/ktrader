@@ -25,6 +25,11 @@ export type SpeedKey =
   | "tick"
   /** The bot's own part of that way: from hearing the reading. */
   | "heard"
+  /**
+   * How long the order waited until the books and then the signal log were saved, tries that failed included. `saved` is
+   * the books alone. Also of an order that came too late. An older version reads past it.
+   */
+  | "waited"
 
 export const SPEED_KEYS: readonly SpeedKey[] = [
   "index",
@@ -35,6 +40,7 @@ export const SPEED_KEYS: readonly SpeedKey[] = [
   "answered",
   "tick",
   "heard",
+  "waited",
 ]
 
 /** Times in milliseconds. One that nobody can tell is null or left out. */
@@ -157,13 +163,13 @@ export function speedReport(counts: SpeedCounts, now: number): SpeedReport {
 /**
  * The step that takes longest in the middle, of those that were measured. The age of
  * the newest minute is no step: it says what the forecast rests on, not how long
- * something took. The way from the index is none either: it holds the others. Null when there are not two steps to compare.
+ * something took. The way from the index and the wait for both saves are none either: they hold others. Null when there are not two steps to compare.
  */
 export function slowestStep({
   day,
 }: Pick<SpeedReport, "day">): Exclude<
   SpeedKey,
-  "minute" | "tick" | "heard"
+  "minute" | "tick" | "heard" | "waited"
 > | null {
   const steps = (
     ["index", "decided", "saved", "sent", "answered"] as const

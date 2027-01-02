@@ -136,6 +136,8 @@ describe("the counts of turns", () => {
         not_sent: 1,
         partly: 1,
         too_late: 1,
+        // Says why one of these came to nothing, and is no order of its own.
+        lost_to_saves: 1,
         markets: 1,
       })
     ).toEqual({

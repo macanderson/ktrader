@@ -22,9 +22,12 @@ import { openAccount } from "@ktrader/core/risk/account"
 import { sinceTurn } from "@ktrader/core/sim/rule-engine"
 import type { DocumentStore } from "@ktrader/db"
 import { changeBotControl, memoryStore } from "@ktrader/db"
+import { systemClock } from "@ktrader/live/clock"
 
+import { kalshiClock } from "../clock"
 import { legOfOrder } from "../legs"
 import { LOOK_EVERY_MS } from "../look-loop"
+import { OrderTimes } from "../order-times"
 import { createPaperGateway } from "../paper-gateway"
 import { Trader } from "../trader"
 import type { TraderOptions } from "../trader"
@@ -61,6 +64,8 @@ export interface Restart {
   kind: "handover" | "crash"
   /** From the end of the old process to the first look of the new one. */
   downMs: number
+  /** The new one starts in the place of the old one, as on the server: see `restart-place.ts`. */
+  isSamePlace?: boolean
 }
 
 export interface BotRun {
@@ -77,15 +82,17 @@ export interface BotRun {
   followsEdge?: boolean
   /** From one look to the next. As in `look-loop.ts` unless said otherwise. */
   everyMs?: number
-  /** How far the bot's own clock is ahead of the true time. */
+  /** How far the clock of the bot's computer is ahead of the true time. */
   clockAheadMs?: number
+  /** A message of Kalshi has told the bot how far that is, and took this long to get here. Left out, the bot goes by the computer's clock. */
+  clockMeasuredMs?: number
   /** Every look is asked for twice in the same moment. */
   looksTwice?: boolean
   restart?: Restart
   /** Other times than the bot has on its own, for example a shorter lease. */
   timing?: TraderOptions["timing"]
   /** Puts something between the bot and its documents, for example a delay. */
-  storeOf?: (store: DocumentStore) => DocumentStore
+  storeOf?: (store: DocumentStore, now: () => number) => DocumentStore
   /** For a store that takes its time: moves the timers of the test by so many milliseconds. */
   passTime?: (ms: number) => Promise<void>
   /**
@@ -148,14 +155,20 @@ export async function runBot(run: BotRun): Promise<BotResult> {
   const { clockAheadMs = 0, passTime, withdrawal } = run
   const [first, last] = [arrivals[0], arrivals.at(-1)]
   if (!first || !last) throw new Error("There is nothing to run the bot on.")
+  let clock = first.at
+  /** What the clock on the bot's computer says. */
+  const computerNow = (): number => clock + clockAheadMs
+  const corrected = kalshiClock({ ...systemClock, now: computerNow })
+  if (run.clockMeasuredMs !== undefined)
+    corrected.measure.set(-clockAheadMs - run.clockMeasuredMs)
+  /** What the bot takes for the time, as `start.ts` tells it. */
+  const botNow =
+    run.clockMeasuredMs === undefined ? computerNow : () => corrected.now()
   const documents = memoryStore()
-  const store = run.storeOf?.(documents) ?? documents
-  /** What the clock on the bot's computer says at the true time `ts`. */
-  const clockAt = (ts: number): number => ts + clockAheadMs
+  const store = run.storeOf?.(documents, botNow) ?? documents
 
   const orders = new Map<string, BotOrder>()
   const trace: TraceLine[] = []
-  let clock = first.at
   let processes = 0
   let heard = 0
   /** What a new process is told when it connects: the list, and the newest price of every contract. */
@@ -175,7 +188,7 @@ export async function runBot(run: BotRun): Promise<BotResult> {
       const place = gateway.place.bind(gateway)
       gateway.place = (request) => {
         const market = markets.find(({ ticker }) => ticker === request.ticker)
-        const decided = decidedAt(request.clientId) ?? clockAt(clock)
+        const decided = decidedAt(request.clientId) ?? botNow()
         const late = sinceTurn(MINUTE, market?.closeTs ?? 0, decided)
         const traded = bot?.trader.state?.run
         const leg = traded ? legOfOrder(traded, request) : null
@@ -204,6 +217,7 @@ export async function runBot(run: BotRun): Promise<BotResult> {
         order.fee += fee
         order.filledAt = (before + price * qty) / order.filledQty
       })
+      orderTimes.follow(gateway)
       return {
         gateway,
         quietSinceTs: () => gateway.quietSinceTs,
@@ -223,7 +237,8 @@ export async function runBot(run: BotRun): Promise<BotResult> {
       }
     }
 
-  const start = () => {
+  const orderTimes = new OrderTimes(botNow, () => undefined)
+  const start = (ranBefore?: TraderOptions["ranBefore"]) => {
     const holder = `process-${++processes}`
     const engine = engineWithOdds(markets, nightsOf, clock, run.oddsBetween)
     const trader = new Trader({
@@ -235,6 +250,8 @@ export async function runBot(run: BotRun): Promise<BotResult> {
       shiftEndsTs: null,
       engine,
       open: open(holder),
+      orderClock: orderTimes,
+      ...(ranBefore && { ranBefore }),
       ...(run.timing ? { timing: run.timing } : {}),
       trace: (line) => {
         trace.push({ ...line, ts: clock })
@@ -242,7 +259,7 @@ export async function runBot(run: BotRun): Promise<BotResult> {
     })
     const hear = (event: LiveEvent): void => {
       engine.push(event)
-      trader.hear(event, clockAt(clock))
+      trader.hear(event, botNow())
     }
     for (const event of shown.values()) hear(event)
     return { trader, hear }
@@ -255,7 +272,7 @@ export async function runBot(run: BotRun): Promise<BotResult> {
     return order ? order.createdTs : null
   }
 
-  await changeBotControl(documents, OWNER, clockAt(clock), () => ({
+  await changeBotControl(documents, OWNER, botNow(), () => ({
     enabled: true,
     mode: withdrawal ? "live" : "paper",
     plan,
@@ -269,7 +286,7 @@ export async function runBot(run: BotRun): Promise<BotResult> {
         ...(run.followsEdge !== undefined && { follows: run.followsEdge }),
       },
     },
-    armedTs: clockAt(clock),
+    armedTs: botNow(),
     armedUntil: null,
     flattenOnStop: false,
   }))
@@ -296,8 +313,8 @@ export async function runBot(run: BotRun): Promise<BotResult> {
   /** One look, and all the time that it takes. */
   const look = async (trader: Trader): Promise<void> => {
     const progress = { isDone: false }
-    const looks = [trader.look(clockAt(clock))]
-    if (run.looksTwice) looks.push(trader.look(clockAt(clock)))
+    const looks = [trader.look(botNow())]
+    if (run.looksTwice) looks.push(trader.look(botNow()))
     const all = Promise.all(looks).then(() => {
       progress.isDone = true
     })
@@ -329,7 +346,8 @@ export async function runBot(run: BotRun): Promise<BotResult> {
       returnsAt = clock + waits.downMs
       waits = undefined
     }
-    if (bot === null && clock >= returnsAt) bot = start()
+    if (bot === null && clock >= returnsAt)
+      bot = start(restart?.isSamePlace ? () => true : undefined)
     const started = clock
     if (bot) {
       await look(bot.trader)

@@ -25,11 +25,18 @@ afterEach(async () => {
 })
 
 it.each([
-  ["90 seconds, renewed every 30", 90_000, 30_000],
-  ["60 seconds, renewed every 10", 60_000, 10_000],
+  ["buys with a lease of 90 seconds, renewed every 30", 90_000, 30_000, true],
+  ["buys with a lease of 60 seconds, renewed every 10", 60_000, 10_000, true],
+  // It never holds for as long as an order can be on its way to Kalshi. Why `TIMING` in trader.ts is no shorter.
+  [
+    "buys nothing with a lease of 30 seconds, renewed every 10",
+    30_000,
+    10_000,
+    false,
+  ],
 ])(
-  "buys with a lease of %s",
-  async (_name, leaseMs, heartbeatMs) => {
+  "%s",
+  async (_name, leaseMs, heartbeatMs, buys) => {
     const desk = await setUp("real")
     desk.show(A, 45, 85)
     const journal = journalStore({
@@ -66,8 +73,8 @@ it.each([
     const refused = (await desk.signals()).flatMap((line) =>
       line.kind === "order" && line.status === "rejected" ? [line.error] : []
     )
-    expect(refused).toEqual([])
-    expect(desk.held(A)).toBeGreaterThan(0)
+    expect(refused.length > 0).toBe(!buys)
+    expect(desk.held(A) > 0).toBe(buys)
   },
   30_000
 )

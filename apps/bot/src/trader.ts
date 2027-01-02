@@ -240,6 +240,7 @@ import {
   TURN_MS,
   bidOverTs,
   hasBidBought,
+  isTurnOpen,
   judgeTurn,
   sinceTurn,
   leavesAtLine,
@@ -444,6 +445,19 @@ export const TIMING: TraderTiming = {
   controlMs: 5_000,
   quietControlMs: 60_000,
   storeWaitMs: 250,
+  // Why the lease is not 30 seconds with a sign of life every 10 (decided on 2 January 2027):
+  // - It would stop all buying. An order leaves only under a lease that holds for 35 more seconds
+  //   (`ROOM_MS` of the journal), because Kalshi takes an order up to 30 seconds after its signature.
+  //   With less, the next process could read the books and trade before the last order of a dead one
+  //   has arrived. `journal-lease.test.ts` shows it.
+  // - 60 and 10 would work, and the wait after a crash would be 50 to 60 seconds in place of 60 to 90.
+  //   On the server a crash costs nothing anyway: a process that starts there in the place of a dead
+  //   one does not wait for the lease at all (`restart-place.ts`).
+  // - 90 and 10 would let the storage be away for 45 seconds in place of 25 before an order of a bot
+  //   with a journal waits for it. That is rare, and longer troubles would cost orders all the same.
+  // - It would cost 345,600 more writes a month for each bot, of the books and the status: about $1.73
+  //   in S3, and as many old versions, which are kept for 35 days.
+  // That never two processes trade at the same time is tested with these two: `handover.test.ts`.
   heartbeatMs: 30_000,
   leaseMs: 90_000,
   leaseRetryMs: 2_000,
@@ -658,10 +672,29 @@ interface Judged {
   before: RuleState
 }
 
+/** What an order that buys is counted under: its strategy, and the window of its market. */
+interface Purchase {
+  leg: string | null
+  rule: Rule
+  spec: MarketSpec
+  at: Pick<MarketSpec, "openTs" | "closeTs">
+}
+
+/** A turn, or a purchase, of a look whose books could not be saved. */
+interface Unbooked extends Omit<Purchase, "spec"> {
+  runId: string
+  turn: number | null
+  /** The purchase never left. Null for the turn itself. */
+  order: { ticker: string; until: number } | null
+  outcome: TurnOutcome | null
+}
+
 /** One look: the copy of the state it works on, and what it wants done once that copy is saved. */
 interface Look {
   now: number
   draft: Books
+  /** The turns that this look counts, by strategy, market and turn. */
+  turns: Map<string, Omit<Unbooked, "runId">>
   /** News in the inbox that this look takes in. */
   taken: number
   held: { order: Order; since: number }[]
@@ -977,7 +1010,18 @@ export class Trader {
   private inbox: News[] = []
   private held: Look["held"] = []
   /** Orders that are saved and not sent yet, because the signal log could not be written. */
-  private unsent: { request: OrderRequest; since: number }[] = []
+  private unsent: {
+    request: OrderRequest
+    since: number
+    /** `savingMs` as it stood when the order was decided. */
+    savingMs: number
+  }[] = []
+  /** How long the looks have waited so far until the books and the signal log were saved, tries that failed included. Stands still without an `orderClock`. */
+  private savingMs = 0
+  /** By order that has left: how long it waited for the saves. Nothing else that held it up is in it. */
+  private readonly waited = new Map<string, number>()
+  /** What the looks whose books could not be saved had counted, and is in no books. See `countUnbooked`. */
+  private readonly unbooked = new Map<string, Unbooked>()
   /** How long ago an order left is worked out with this, never with its `createdTs`. */
   private readonly sent = new SentDates()
 
@@ -1059,8 +1103,8 @@ export class Trader {
   private decided: BotTurn[] = []
   /** Turns that came while the bot was not trading, by market. Counted once they are over. */
   private readonly idle = new Map<string, number>()
-  /** Orders that were given up before they left. */
-  private readonly neverSent = new Set<string>()
+  /** Orders that were given up before they left, and whether that was because the signal log could not be written. */
+  private readonly neverSent = new Map<string, boolean>()
   /** By market: what the first list that differed from the books there held, and when it was asked for. See `seenTwice`. */
   private readonly differed = new Map<
     string,
@@ -1345,6 +1389,7 @@ export class Trader {
         ...this.saved,
         groups: [...this.ownGroups],
       },
+      turns: new Map(),
       taken: this.inbox.length,
       held: [...this.held],
       limits: this.control.limits,
@@ -1383,6 +1428,7 @@ export class Trader {
       this.windDown(look)
     }
     this.bringCash(look)
+    this.countUnbooked(look)
     this.countIdle(look)
     this.drawPoint(look)
     this.watchSignals(look)
@@ -1392,12 +1438,15 @@ export class Trader {
     const isReleased =
       this.phase === "leaving" &&
       (openOrders(look.draft.ledger).length === 0 || now >= this.leaveBy)
-    if (!(await this.commit(look, isReleased))) return
-    this.unsent.push(...look.sends.map((request) => ({ request, since: now })))
+    const { savingMs } = this
+    if (!(await this.saving(() => this.commit(look, isReleased)))) return
+    this.unsent.push(
+      ...look.sends.map((request) => ({ request, since: now, savingMs }))
+    )
     for (const action of look.after) action()
     // What gets out of the market does not wait for the log. Everything else does.
     if (!isReleased) this.sendClosing(look)
-    const isLogged = await this.flushSignals(now)
+    const isLogged = await this.saving(() => this.flushSignals(now))
     this.isLogDown = !isLogged
     if (isReleased) {
       this.phase = "gone"
@@ -1649,6 +1698,7 @@ export class Trader {
     this.inbox = []
     this.held = []
     this.unsent = []
+    this.unbooked.clear()
     this.forgetHistory()
     this.leaseAt = now + this.timing.leaseRetryMs
   }
@@ -2439,8 +2489,13 @@ export class Trader {
     if (!isOver(after) || (before && isOver(before))) return
     this.countEnd(look, after)
     const moments = this.options.orderClock?.momentsOf(after.clientId) ?? null
-    if (moments !== null)
-      draft.speed = countSpeed(draft.speed, now, timesTaken(moments))
+    const waited = this.waited.get(after.clientId) ?? null
+    if (moments !== null || waited !== null)
+      draft.speed = countSpeed(draft.speed, now, {
+        ...(moments && timesTaken(moments)),
+        waited,
+      })
+    look.after.push(() => this.waited.delete(after.clientId))
     if (after.status === "rejected" && isShortOfCash(after.error))
       this.ranShort(look, after)
     // A whole number of contracts is refused for something else, and sent again it would be refused again.
@@ -2558,19 +2613,48 @@ export class Trader {
     draft.counts = countLeg(counts, now, spec, leg, ...keys)
   }
 
-  /** Counts how an order of the last run ended. One that only sells is no buy, so it is left out. */
-  private countEnd(look: Look, order: Order): void {
-    const { draft } = look
-    const { clientId, ticker, filledQty, expiresTs } = order
+  /** Counts what a turn came to, and keeps that for the case that the look cannot be saved. */
+  private countTurn(
+    look: Look,
+    memory: string,
+    { id, rule }: TradedLeg,
+    at: Purchase["at"],
+    told: ToldTurn | null,
+    outcome: TurnOutcome | null
+  ): void {
+    if (told === null || outcome === null) return
+    const { turn } = told.reading
+    this.count(look, at, id, outcome)
+    look.turns.set(`${memory} ${turn}`, {
+      ...{ at, leg: id, rule, turn, order: null, outcome },
+    })
+  }
+
+  /** What an order of the last run is counted under. Null for one that only sells: it is no buy, so nobody counts it. */
+  private purchaseOf(
+    draft: Books,
+    order: Pick<Order, "clientId" | "ticker" | "reduceOnly" | "reason">
+  ): Purchase | null {
+    const { clientId, ticker } = order
     const spec = draft.markets[ticker]
     const tracked = draft.ledger[clientId]
-    if (!spec || isSaleOrder(tracked ?? { order })) return
+    if (!spec || isSaleOrder(tracked ?? { order })) return null
     const runId = this.runOf(draft, clientId)
     const { run } = draft
-    if (runId === null || !run || runId !== run.id) return
+    if (runId === null || !run || runId !== run.id) return null
     const leg = legOfOrder(run, order)
     const { rule } = this.legsOf(run).find(({ id }) => id === leg) ?? run
-    const at = tradingWindow(rule, spec)
+    return { leg, rule, spec, at: tradingWindow(rule, spec) }
+  }
+
+  /** Counts how an order of the last run ended. */
+  private countEnd(look: Look, order: Order): void {
+    const { draft } = look
+    const { clientId, filledQty, expiresTs } = order
+    const { run } = draft
+    const purchase = this.purchaseOf(draft, order)
+    if (purchase === null || !run) return
+    const { leg, rule, spec, at } = purchase
     if (filledQty > 0) {
       const isSameMarket = (other: string): boolean => {
         const one = draft.markets[other]
@@ -2583,7 +2667,7 @@ export class Trader {
           other.filledQty > 0 &&
           !isSaleOrder({ order: other, isSale }) &&
           isOver(other) &&
-          this.runOf(draft, other.clientId) === runId &&
+          this.runOf(draft, other.clientId) === run.id &&
           legOfOrder(run, other) === leg
       )
       const filled = filledQty < order.qty ? "partly" : "filled"
@@ -2596,15 +2680,99 @@ export class Trader {
       )
       return
     }
-    if (this.neverSent.has(clientId)) {
+    const isUnsaved = this.neverSent.get(clientId)
+    if (isUnsaved !== undefined) {
       look.after.push(() => this.neverSent.delete(clientId))
       this.count(look, at, leg, "not_sent")
+      if (isUnsaved) this.countLostToSaves(look, at, leg, order)
     } else if (order.status !== "rejected")
       this.count(look, at, leg, "unfilled")
     else {
       const isLate = expiresTs !== null && order.updatedTs >= expiresTs
       this.count(look, at, leg, isLate ? "too_late" : "rejected")
+      // A look that took long to decide, or a thread that stood still before the save, is not the fault of the saves.
+      const waited = this.waited.get(clientId) ?? 0
+      if (isLate && waited > (expiresTs - order.createdTs) / 2)
+        this.countLostToSaves(look, at, leg, order)
     }
+  }
+
+  /** Runs a save that the orders of a look wait for, and adds up how long it takes. */
+  private async saving<T>(save: () => Promise<T>): Promise<T> {
+    const { orderClock } = this.options
+    if (!orderClock) return save()
+    const since = orderClock.now()
+    try {
+      return await save()
+    } finally {
+      // The clock can be set back in between.
+      this.savingMs += Math.max(0, orderClock.now() - since)
+    }
+  }
+
+  /** The books of this look are not saved, so nothing of it may leave and none of its counts is kept. */
+  private keepUnbooked({ draft, sends, turns, now }: Look): void {
+    const runId = draft.run?.id
+    if (runId === undefined) return
+    for (const [key, turn] of turns) this.unbooked.set(key, { ...turn, runId })
+    for (const request of sends) {
+      const { clientId, ticker, expiresTs } = request
+      const purchase = this.purchaseOf(draft, request)
+      if (purchase === null) continue
+      const { at, leg, rule } = purchase
+      const turn = this.tries.get(clientId)?.turn ?? null
+      const until = expiresTs ?? now + this.timing.answerMs
+      // The next look takes the same number again, also for another turn.
+      this.unbooked.set(`${clientId} ${turn}`, {
+        ...{ at, leg, rule, runId, turn, outcome: null },
+        order: { ticker, until },
+      })
+    }
+  }
+
+  /**
+   * Counts what was lost because the books could not be saved until its time was over. A turn
+   * that passes while a look still waits for its save is none of these: nobody knows whether
+   * it would have bought, so it is `not_seen`.
+   */
+  private countUnbooked(look: Look): void {
+    const { draft, now } = look
+    for (const [key, lost] of this.unbooked) {
+      const { runId, rule, turn, order, outcome, at, leg } = lost
+      const isInTime =
+        turn === null
+          ? order !== null && now < order.until
+          : isTurnOpen(rule, now - turn)
+      const isAgain = look.turns.has(key)
+      // The rule may not have answered again yet.
+      if (order === null && isInTime && !isAgain) continue
+      // Until this look is saved, nothing of it has happened.
+      look.after.push(() => this.unbooked.delete(key))
+      // In time the rule decides again, and that answer counts.
+      if (isInTime || isAgain || runId !== draft.run?.id) continue
+      if (outcome !== null) this.count(look, at, leg, outcome)
+      if (order === null) continue
+      this.count(look, at, leg, "ordered", "not_sent")
+      this.countLostToSaves(look, at, leg, order)
+    }
+  }
+
+  /** The bot looks healthy meanwhile. So it says what the saves cost: in the count, and once an hour in the log. */
+  private countLostToSaves(
+    look: Look,
+    at: Pick<MarketSpec, "openTs" | "closeTs">,
+    leg: string | null,
+    { ticker }: Pick<Order, "ticker">
+  ): void {
+    this.count(look, at, leg, "lost_to_saves")
+    look.after.push(() => {
+      if (this.isDue("lost to saves", look.now, HOUR_MS))
+        this.say(
+          "warn",
+          "order_lost_to_saves",
+          `An order on ${ticker} bought nothing, because it was not saved in time. The Bot page counts such orders under "How fast it is".`
+        )
+    })
   }
 
   /** Counts the turns that went by while the bot was not trading: off, starting, or only closing what it holds. */
@@ -4131,7 +4299,7 @@ export class Trader {
                 )
               : null
           const outcome = this.tell(look, view, leg, missed)
-          if (outcome !== null) this.count(look, window, leg.id, outcome)
+          this.countTurn(look, memory, leg, window, missed, outcome)
           this.keepTurn(look, leg, missed, outcome)
           this.keepInput(look, { leg, view, before, told: missed, outcome })
           missedTurn = missed
@@ -4357,8 +4525,7 @@ export class Trader {
       }
       // A turn that was given back after a refusal for lack of money is counted already.
       const isAgain = this.againAt.get(memory) === turn
-      if (outcome !== null && !isAgain)
-        this.count(look, window, leg.id, outcome)
+      if (!isAgain) this.countTurn(look, memory, leg, window, told, outcome)
       this.keepTurn(look, leg, told, outcome)
       this.keepInput(look, { leg, view, before, told, outcome })
       predict(told ?? missedTurn, outcome ?? missedOutcome)
@@ -4845,7 +5012,8 @@ export class Trader {
         now,
         request.reduceOnly
           ? "It was never sent: the exchange could not be reached in time."
-          : "It was never sent: the signal log could not be written in time."
+          : "It was never sent: the signal log could not be written in time.",
+        this.isLogDown
       )
       return false
     })
@@ -4855,9 +5023,10 @@ export class Trader {
     request: OrderRequest,
     since: number,
     now: number,
-    error: string
+    error: string,
+    isUnsaved = false
   ): void {
-    this.neverSent.add(request.clientId)
+    this.neverSent.set(request.clientId, isUnsaved)
     this.inbox.push({
       kind: "order",
       order: {
@@ -4911,8 +5080,10 @@ export class Trader {
     const tell = this.teller()
     const going = this.unsent.filter(({ request }) => isWanted(request))
     this.unsent = this.unsent.filter(({ request }) => !isWanted(request))
-    for (const { request, since } of going) {
+    for (const { request, since, savingMs } of going) {
       this.options.meter?.left(request.clientId)
+      if (this.options.orderClock)
+        this.waited.set(request.clientId, this.savingMs - savingMs)
       this.tellSent(request)
       gateway.place(request).then(tell, (error: unknown) => {
         if (this.isDue("send failed", since, 60_000))
@@ -5559,6 +5730,7 @@ export class Trader {
       } catch (error) {
         // It may have arrived all the same.
         this.unanswered.add(nameOfSave(next))
+        this.keepUnbooked(look)
         throw error
       }
       if (etag === null) {

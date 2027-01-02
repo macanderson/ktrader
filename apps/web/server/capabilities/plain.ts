@@ -72,7 +72,7 @@ import { nightFacts, withoutNightWords } from "../../app/bot/night-words"
 import { isPlanUnknown, lostOrders } from "../../app/bot/reading"
 import { type SetupChoice, setupWords } from "../../app/bot/setup-words"
 import { setupsWithout } from "../../app/bot/setups"
-import { speedWords } from "../../app/bot/speed-words"
+import { clockWords, saveWords, speedWords } from "../../app/bot/speed-words"
 import { lookWords, orderWords, reasonTitle } from "../../app/bot/turn-words"
 import {
   elsewhereWords,
@@ -626,6 +626,12 @@ export function plainReading(
             connectionsOpened: status.pings.opened,
           }
         : null,
+      /** What the computer's trouble costs, in the words of the page. Null while there is none. */
+      trouble: {
+        clock: clockWords(status.clockGapMs),
+        saves: saveWords(status.speed, status.counts),
+        ordersLostToSavesInADay: status.counts?.day.lost_to_saves ?? 0,
+      },
       messagesFromKalshi: status.lateMessages
         ? {
             longestPauseOfTheLastHourMs: status.lateMessages.longestPauseMs,

@@ -15,7 +15,8 @@
  *  3. The checks that read more than one document: `incompleteDays`, `staleScores`,
  *     `hasStaleSet`, `silentSigns` for the watch and `silentJudge` for the candidates.
  *     That the factory stands still its own job finds out (`factoryProblems`).
- *     What the check of the books found is `news` and no problem of a job (`books-news.ts`).
+ *     What the check of the books found is `news` and no problem of a job (`books-news.ts`), and so
+ *     is an order that a bot lost because saving took too long (`saves-news.ts`).
  *  4. `jobsHealth` puts them together, one sentence for each thing that is wrong.
  */
 import { type ScanHealth, scanHealth } from "@ktrader/core/gap-scan/report"
@@ -61,6 +62,7 @@ import { NONE_GIVEN_UP, readResultsState } from "./results"
 import type { GivenUp } from "./results"
 import { JOBS, knownSince, NO_REQUESTS, readRuns } from "./runs"
 import type { JobName, JobRun, KalshiCounts } from "./runs"
+import { readSavesNews } from "./saves-news"
 import { gapDaysLeft } from "./watch"
 
 const MINUTE = 60_000
@@ -574,6 +576,7 @@ export async function jobsHealth({
     givenUp: sumOfDay(results.givenUp ?? [], now, NONE_GIVEN_UP),
     news: [
       ...booksNews(await readBooksFound(store, viewer), now),
+      ...(await readSavesNews(store, viewer, now)),
       ...(await readWatchNews(store, now)),
       ...calendarNews(UNDERLYING_CHARTS, now),
     ],

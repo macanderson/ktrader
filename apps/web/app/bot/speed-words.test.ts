@@ -48,7 +48,7 @@ describe("the words for how fast the bot is", () => {
 describe("the words for a clock that is wrong", () => {
   it("say which way the computer's clock is off, and that nothing has to be done", () => {
     expect(clockWords(2_000)).toBe(
-      "The clock of the bot's computer is 2.0 s behind Kalshi's. The bot goes by Kalshi's time, so there is nothing to do."
+      "The clock of the bot's computer is 2.0 s behind Kalshi's. The bot goes by Kalshi's time, so this costs no orders and there is nothing to do."
     )
     expect(clockWords(-600_000)).toContain("is 600 s ahead of Kalshi's.")
   })
