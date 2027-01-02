@@ -1,7 +1,8 @@
 // past: every trade and the one-minute candles that Kalshi's public API still gives, into the
 // raw form `rest/v1/`. `past run` goes on for weeks, `past check <date>` compares a day with
 // Kalshi's own volume, `past markets <date>` stores the list of a day's markets from its input,
-// `past status` says how far the walk is. ../../README.md has the rest.
+// `past status` says how far the walk is, and `past ended` whether it has reached PAST_TO.
+// ../../README.md has the rest.
 package main
 
 import (
@@ -13,6 +14,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -31,6 +33,8 @@ type settings struct {
 	bucket, folder, region, dir, name, url string
 	from, to                               time.Time
 	tokens, candleDays                     int
+	onlyCandles                            bool
+	leaveOut                               []string
 }
 
 func readSettings(env func(string) string) (settings, error) {
@@ -67,6 +71,21 @@ func readSettings(env func(string) string) (settings, error) {
 		// of their own, and the lists of markets on this machine need some too.
 		tokens: number("PAST_TOKENS", 100, 1, 2000), candleDays: number("PAST_CANDLE_DAYS", 730, 0, 36500),
 	}
+	switch text("PAST_ONLY_CANDLES", "no") {
+	case "no":
+	case "yes":
+		s.onlyCandles = true
+		if s.from.IsZero() || s.to.IsZero() || s.candleDays == 0 {
+			problems = append(problems, errors.New("PAST_ONLY_CANDLES needs PAST_FROM, PAST_TO and PAST_CANDLE_DAYS above 0"))
+		}
+	default:
+		problems = append(problems, errors.New("PAST_ONLY_CANDLES must be yes or no"))
+	}
+	for _, prefix := range strings.Split(text("PAST_CANDLE_LEAVE_OUT", ""), ",") {
+		if prefix = strings.TrimSpace(prefix); prefix != "" {
+			s.leaveOut = append(s.leaveOut, prefix)
+		}
+	}
 	if (s.bucket == "") == (s.folder == "") {
 		problems = append(problems, errors.New("set PAST_BUCKET, or PAST_FOLDER for a trial on the disk, and not both"))
 	}
@@ -85,14 +104,33 @@ func readSettings(env func(string) string) (settings, error) {
 	return s, errors.Join(problems...)
 }
 
+// touchEachMinute renews a file's time, at most once a minute. A walk stores nothing until its hour
+// or day is whole, and the file shows in the meantime that Kalshi answers it
+// (terraform/live/past/heartbeat.sh reads it).
+func touchEachMinute(path string) func() {
+	var last time.Time
+	return func() {
+		if now := time.Now(); now.Sub(last) >= time.Minute {
+			last = now
+			if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+				log.Print(err)
+			} else if err := os.WriteFile(path, nil, 0o600); err != nil {
+				log.Print(err)
+			} else if err := os.Chtimes(path, now, now); err != nil {
+				log.Print(err)
+			}
+		}
+	}
+}
+
 func main() {
 	log.SetFlags(log.LUTC | log.Ldate | log.Ltime)
 	command := ""
 	if len(os.Args) > 1 {
 		command = os.Args[1]
 	}
-	if command != "run" && command != "status" && !((command == "check" || command == "markets") && len(os.Args) == 3) {
-		fmt.Fprintln(os.Stderr, "usage: past run | past check <UTC day> | past markets <UTC day> < tickers, one a line | past status")
+	if command != "run" && command != "status" && command != "ended" && !((command == "check" || command == "markets") && len(os.Args) == 3) {
+		fmt.Fprintln(os.Stderr, "usage: past run | past check <UTC day> | past markets <UTC day> < tickers, one a line | past status | past ended")
 		os.Exit(2)
 	}
 	s, err := readSettings(os.Getenv)
@@ -116,18 +154,27 @@ func main() {
 			Base: s.url, HTTP: &http.Client{Timeout: 2 * time.Minute}, Tokens: float64(s.tokens),
 			Now: time.Now, Sleep: past.SleepFor, Log: log.Printf,
 		},
-		Store: store, Dir: s.dir, Name: s.name, From: s.from, To: s.to, CandleDays: s.candleDays,
+		Store: store, Dir: s.dir, Name: s.name, From: s.from, To: s.to, CandleDays: s.candleDays, OnlyCandles: s.onlyCandles, LeaveOut: s.leaveOut,
 		BatchReach: 40 * 24 * time.Hour, Behind: time.Hour, PageSize: 1000,
 		Now: time.Now, Sleep: past.SleepFor, Log: log.Printf,
 	}
 	switch command {
 	case "run":
+		walk.Kalshi.Answered = touchEachMinute(filepath.Join(s.dir, "answered"))
 		err := walk.Run(ctx)
 		if err != nil && ctx.Err() == nil {
 			// systemd starts it again, and it goes on with the hour that failed.
 			log.Fatalf("stopped: %v", err)
 		}
 		log.Print("ended")
+	case "ended":
+		st, err := walk.LoadState(ctx)
+		if err != nil && !errors.Is(err, past.ErrNoFile) {
+			log.Fatal(err)
+		}
+		if err != nil || !walk.Ended(st) {
+			os.Exit(1)
+		}
 	case "status":
 		st, err := walk.LoadState(ctx)
 		if errors.Is(err, past.ErrNoFile) {

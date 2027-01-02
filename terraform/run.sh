@@ -6,6 +6,7 @@
 #   terraform/run.sh stella plan      Stella's server: live/stella
 #   terraform/run.sh backend plan     the web app as a server: live/backend
 #   terraform/run.sh lake plan        the lake's server: live/lake. To switch it on: live/lake/up.mjs
+#   terraform/run.sh past plan        the machine that fetches Kalshi's past: live/past
 set -euo pipefail
 # Terraform reads the first name, the AWS CLI the second.
 export AWS_REGION=us-east-2 AWS_DEFAULT_REGION=us-east-2
@@ -44,7 +45,7 @@ if [[ -z $TF_VAR_alarm_topic ]]; then
     "\"The alarm\" in docs/bot-on-aws.md says how to set it." >&2
 fi
 
-# What a root needs to know that stands in no file of it. `lake` and `cost` have one.
+# What a root needs to know that stands in no file of it. `lake`, `cost` and `past` have one.
 if [[ -f before.sh && ${1:-} =~ ^(plan|apply|destroy|refresh|import|console)$ ]]; then
   # shellcheck source=terraform/live/lake/before.sh
   . ./before.sh
