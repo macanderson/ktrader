@@ -26,7 +26,7 @@ const PLAYWRIGHT = fileURLToPath(import.meta.resolve("@playwright/test/cli"))
 /** Seconds of a test that nobody has measured. */
 const DEFAULT = 4
 /** Its two servers need a build of their own, so one part has all of its tests, and only that one builds it. */
-const FRONTEND = { file: "frontend.e2e.ts", secondsToBuild: 25 }
+const FRONTEND = { file: "frontend.e2e.ts", secondsToBuild: 30 }
 const SECONDS = JSON.parse(readFileSync(join(HERE, "seconds.json"), "utf8"))
 
 /**

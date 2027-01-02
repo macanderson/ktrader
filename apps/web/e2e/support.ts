@@ -181,24 +181,12 @@ export const wordsOf = (page: Page): Promise<string> =>
   })
 
 /**
- * What the accessibility checker finds wrong, one line each. Empty when all is well.
- *
- * Transitions are off while it looks. A new call fades a button from one colour to
- * another, and in the middle of that the checker would measure a colour that is
- * there for a few frames only. Without the fade it measures the colours that stay.
- *
- * A dialog fades in with an animation, which that does not stop, so this waits for its
- * end. An animation that repeats for ever has no end and is not waited for.
- *
- * After a click on a link, Next sends the title of the new page after its content. The
- * checker would find a page without a title in between, so this waits for one.
+ * Waits until nothing moves any more, for a test that measures where things are: a drawer slides
+ * in, and one that is halfway is visible and reaches past the edge. An animation that repeats for
+ * ever has no end and is not waited for.
  */
-export async function accessibilityProblems(page: Page): Promise<string[]> {
-  await expect(page).toHaveTitle(/\S/)
-  const still = await page.evaluateHandle(async () => {
-    const sheet = new CSSStyleSheet()
-    sheet.replaceSync("*, ::before, ::after { transition: none !important }")
-    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
+export const atRest = (page: Page): Promise<void> =>
+  page.evaluate(async () => {
     // One that is taken away while it runs rejects. Then there is nothing to wait for.
     await Promise.allSettled(
       document
@@ -210,8 +198,30 @@ export async function accessibilityProblems(page: Page): Promise<string[]> {
         )
         .map(({ finished }) => finished)
     )
+  })
+
+/**
+ * What the accessibility checker finds wrong, one line each. Empty when all is well.
+ *
+ * Transitions are off while it looks. A new call fades a button from one colour to
+ * another, and in the middle of that the checker would measure a colour that is
+ * there for a few frames only. Without the fade it measures the colours that stay.
+ *
+ * A dialog fades in with an animation, which that does not stop, so this waits for its
+ * end (`atRest`).
+ *
+ * After a click on a link, Next sends the title of the new page after its content. The
+ * checker would find a page without a title in between, so this waits for one.
+ */
+export async function accessibilityProblems(page: Page): Promise<string[]> {
+  await expect(page).toHaveTitle(/\S/)
+  const still = await page.evaluateHandle(() => {
+    const sheet = new CSSStyleSheet()
+    sheet.replaceSync("*, ::before, ::after { transition: none !important }")
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet]
     return sheet
   })
+  await atRest(page)
   let { violations } = await new AxeBuilder({ page }).analyze()
   // A page that is read again in between, as after a change that was refused, can lose its
   // title for a moment too. One that does not get it back fails here.

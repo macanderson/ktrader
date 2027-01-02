@@ -7,6 +7,7 @@ import { type FakeSessions, fakeSessions, placeOf } from "./agent-sessions"
 import {
   accessibilityProblems,
   buttons,
+  atRest,
   openPractice,
   SCHEMES,
   test,
@@ -337,6 +338,7 @@ test("fits a narrow phone, with room for a finger", async ({ page }) => {
   await fakeSessions(page, { rows: rows(), chats: chats() })
   await open(page)
   await expect(rowOf(page, "Show fees")).toBeVisible()
+  await atRest(page)
   const tooWide = await list(page).evaluate((top) =>
     [top, ...top.querySelectorAll("*")]
       .filter((one) => one.getBoundingClientRect().right > window.innerWidth)
