@@ -602,8 +602,13 @@ export const BEST_SETUPS: readonly StrategySetup[] = [
 export const findStrategy = (id: string): CatalogStrategy | null =>
   STRATEGIES.find((one) => one.id === id) ?? null
 
+/** "Learned odds 2", for a sentence. */
+export const shortVersionName = ({
+  strategyId,
+  n,
+}: Pick<CatalogVersion, "strategyId" | "n">): string =>
+  `${findStrategy(strategyId)?.name ?? strategyId} ${n}`
+
 /** What a version is called where its strategy does not stand next to it, for example "Learned odds 2: every minute". */
-export function versionName({ strategyId, n, name }: CatalogVersion): string {
-  const whole = findStrategy(strategyId)
-  return `${whole?.name ?? strategyId} ${n}: ${name.charAt(0).toLowerCase()}${name.slice(1)}`
-}
+export const versionName = (version: CatalogVersion): string =>
+  `${shortVersionName(version)}: ${version.name.charAt(0).toLowerCase()}${version.name.slice(1)}`

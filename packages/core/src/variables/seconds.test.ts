@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import type { MarketEvent } from "./events"
-import { DAY_MS, dayOf, newTally, pastOf } from "./past"
+import { COUNTING, DAY_MS, dayOf, newTally, pastOf } from "./past"
 import { createRegistry } from "./registry"
 import { createSeconds } from "./seconds"
 import type { SecondRow } from "./seconds"
@@ -182,6 +182,172 @@ function bookAfter(
   }
 }
 
+describe("a second counts for usual", () => {
+  // As short as the spans allow, so that hundreds of markets fall quiet soon.
+  const short = createRegistry({ ...TEST_SETTINGS, barReachSeconds: 120 })
+  const busy = madeUpMarket({ seed: 5, seconds: 300 })
+  const LATER = 1_200
+
+  /** The hours of the series after `untilS` seconds: what "usual" is made of. */
+  function hoursOf(events: readonly MarketEvent[], untilS = LATER) {
+    const seconds = createSeconds({ registry: short, tallies: () => [] })
+    for (const event of inOrder(events)) seconds.hear(event)
+    seconds.advance(NOON + untilS * 1_000 + 1)
+    return seconds.tallies("KXTEST15M").map(({ hours }) => hours)
+  }
+  const counted = (events: readonly MarketEvent[], name: string) =>
+    hoursOf(events)[0]?.[12]?.[`${name}_v1`]?.seconds ?? 0
+
+  /** Books of windows that open a day later: whole, empty and silent. */
+  const waiting = (fromS: number): MarketEvent[] =>
+    Array.from({ length: 100 }, (_, i): MarketEvent[] => {
+      const ticker = `KXTEST15M-30JAN03${1_000 + i}-15`
+      const ts = NOON + fromS * 1_000 + i
+      return [
+        { type: "complete", tickers: [ticker], seenTs: ts },
+        { type: "book", ticker, ts, bids: [], asks: [], seenTs: ts },
+      ]
+    }).flat()
+
+  /** The line is down for two seconds. Then every book comes whole again, changed or not. */
+  const connection = (atS: number): MarketEvent[] => {
+    const [down, up] = [NOON + atS * 1_000, NOON + (atS + 2) * 1_000]
+    return [
+      { type: "gap", stream: "book", tickers: null, seenTs: down },
+      { type: "gap", stream: "trades", tickers: null, seenTs: down },
+      { type: "complete", tickers: null, seenTs: up },
+      bookAfter(
+        busy.filter(({ seenTs }) => seenTs <= up),
+        up
+      ),
+    ]
+  }
+
+  it("not while an empty book waits for its opening: a hundred of them change nothing", () => {
+    const alone = hoursOf(busy)
+    expect(alone[0]?.[12]?.ask_volume_v1?.seconds).toBeGreaterThan(290)
+    expect(hoursOf([...busy, ...waiting(1)])).toEqual(alone)
+  })
+
+  it("the same after a new connection in the middle of a busy hour, less what it did not hear", () => {
+    const again = [...busy, ...connection(150.5)]
+    expect(hoursOf([...again, ...waiting(1), ...waiting(153)])).toEqual(
+      hoursOf(again)
+    )
+    // Seconds 151 and 152 have no book, and 153 has the new one. Nothing else is lost.
+    expect(counted(again, "ask_volume")).toBe(counted(busy, "ask_volume") - 2)
+  })
+
+  it("not in the silence after the last change or trade, nor when a dead book comes again", () => {
+    const end = busy.findLast(
+      ({ type }) => type === "change" || type === "print"
+    )
+    const atEnd = hoursOf(busy, ((end?.seenTs ?? 0) - NOON) / 1_000)
+    expect(hoursOf(busy)).toEqual(atEnd)
+    expect(hoursOf([...busy, ...connection(400.5)])).toEqual(atEnd)
+  })
+
+  /** One order on each side from the start, and then only these changes, each of five contracts. */
+  const thin = (
+    changes: readonly { s: number; side: "bid" | "ask"; delta: number }[],
+    from = NOON
+  ): MarketEvent[] => [
+    { type: "complete", tickers: [TICKER], seenTs: from },
+    {
+      ...{ type: "book", ticker: TICKER, ts: from, seenTs: from },
+      ...{ bids: [[4_500, 500]], asks: [[4_700, 500]] },
+    },
+    ...changes.map(({ s, side, delta }): MarketEvent => {
+      const ts = from + s * 1_000
+      const price = side === "bid" ? 4_500 : 4_700
+      return {
+        ...{ type: "change", ticker: TICKER, ts, seenTs: ts },
+        ...{ side, price, delta },
+      }
+    }),
+  ]
+
+  it("in a quiet stretch between two changes", () => {
+    const events = thin([
+      { s: 2, side: "bid", delta: 500 },
+      { s: 92, side: "bid", delta: 500 },
+    ])
+    for (const name of ["ask_volume", "buy_orders_per_s_1s"])
+      expect(counted(events, name)).toBe(90)
+  })
+
+  it("while one side of the book is empty and the other still changes", () => {
+    const events = thin([
+      { s: 1, side: "ask", delta: -500 },
+      { s: 31, side: "bid", delta: 500 },
+      { s: 61, side: "bid", delta: 500 },
+    ])
+    for (const name of ["ask_volume", "bid_volume"])
+      expect(counted(events, name)).toBe(60)
+  })
+
+  it("on the day it ends in, and a day that is finished never changes", () => {
+    const midnight = (dayOf(NOON) + 1) * DAY_MS
+    const events = madeUpMarket({
+      seed: 6,
+      from: midnight - 60_000,
+      seconds: 120,
+    })
+    const until = (end: number) => {
+      const seconds = createSeconds({ registry: short, tallies: () => [] })
+      for (const event of events) if (event.seenTs <= end) seconds.hear(event)
+      seconds.advance(end + 1)
+      return seconds.tallies("KXTEST15M")
+    }
+    const whole = until(midnight + 200_000)
+    expect(whole.map(({ day }) => day)).toEqual([dayOf(NOON), dayOf(NOON) + 1])
+    expect(whole.map(({ hours }) => Object.keys(hours))).toEqual([
+      ["23"],
+      ["0"],
+    ])
+    expect(until(midnight)).toEqual(whole.slice(0, 1))
+  })
+
+  it("from midnight on when a market was quiet across it, and up to a change at midnight itself", () => {
+    const midnight = (dayOf(NOON) + 1) * DAY_MS
+    /** Changes at these seconds after midnight. What each day then counts, hour by hour. */
+    const around = (...changes: readonly number[]) => {
+      const from = midnight - 60_000
+      const seconds = createSeconds({ registry: short, tallies: () => [] })
+      const events = thin(
+        changes.map((s) => ({ s: s + 60, side: "bid", delta: 500 })),
+        from
+      )
+      for (const event of events) seconds.hear(event)
+      seconds.advance(midnight + 400_000)
+      return seconds
+        .tallies("KXTEST15M")
+        .flatMap(({ day, hours }) =>
+          Object.entries(hours).map(([hour, means]) => [
+            day - dayOf(NOON),
+            Number(hour),
+            means.ask_volume_v1?.seconds,
+          ])
+        )
+    }
+    // Seconds 1 to 29. The second that ends at midnight is the last of the day before.
+    expect(around(-40, 30)).toEqual([[1, 0, 29]])
+    expect(around(-40, 0)).toEqual([[0, 23, 40]])
+  })
+
+  it("not up to a change that the book refuses, because a gap made it unknown", () => {
+    const events = thin([
+      { s: 2, side: "bid", delta: 500 },
+      { s: 60, side: "bid", delta: 500 },
+    ])
+    const lost: MarketEvent = {
+      ...{ type: "gap", stream: "book", tickers: null, seenTs: NOON + 40_000 },
+    }
+    expect(counted(events, "ask_volume")).toBe(58)
+    expect(counted([...events, lost], "ask_volume")).toBe(0)
+  })
+})
+
 describe("the asset's own past", () => {
   const today = dayOf(NOON)
   const of = {
@@ -213,6 +379,13 @@ describe("the asset's own past", () => {
     expect(() =>
       pastOf([tally(today - 1, 1), tally(today - 1, 2)], { ...of, day: today })
     ).toThrow("two tallies")
+  })
+
+  it("refuses days that counted every second, also those of silence and of empty books", () => {
+    const before = registry.id.replace(`; counts ${COUNTING}`, "")
+    expect(before).not.toBe(registry.id)
+    const old = { ...tally(today - 1, 1), registry: before }
+    expect(() => pastOf([old], { ...of, day: today })).toThrow("Make it again")
   })
 
   it("is read only once it is ready: ten minutes after midnight here", () => {

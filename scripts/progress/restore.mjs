@@ -2,10 +2,11 @@
 import { writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { Clones } from "./clones.mjs"
+import { Clones, HIDDEN, SLOW } from "./clones.mjs"
 import { NO_WORK } from "./facts.mjs"
 import { git, lines, parts } from "./git.mjs"
 import { safe, workOf } from "./lanes.mjs"
+import { EMPTY_TREE } from "./pack.mjs"
 
 /** Brings one bundle into a clone as refs/saved/<n>. */
 async function unpack(store, save, row, clone, number, folder) {
@@ -23,6 +24,22 @@ async function unpack(store, save, row, clone, number, folder) {
   const ref = `refs/saved/${number}`
   await git(clone, ["fetch", "-q", file, `+refs/heads/save:${ref}`])
   return ref
+}
+
+/**
+ * Shows the hidden folder when unsaved files lie in it. Otherwise undo() would leave them out of
+ * sight, and the next save would not have them.
+ */
+async function show(place, row, ref) {
+  const hidden = HIDDEN[row.repo]
+  if (!hidden || !row.onTop) return
+  const first = await git(place, ["rev-parse", "-q", "--verify", `${ref}^`])
+    .then((sha) => sha.trim())
+    .catch(() => EMPTY_TREE)
+  const inside = await git(place, [
+    ...["diff-tree", "-r", "--name-only", first, ref, "--", `${hidden}/`],
+  ])
+  if (inside) await git(place, ["sparse-checkout", "disable"], SLOW)
 }
 
 /** Makes the unsaved files of a folder unsaved again, and goes on with a merge. */
@@ -99,7 +116,8 @@ export async function restore(
   const done = []
   const clones = new Clones(folder)
   const used = new Set()
-  const nameFor = (repo, wanted, number) => {
+  // A folder that was on no branch has only its own name, and that is no branch's name.
+  const nameFor = (repo, wanted, number, folder) => {
     // git cannot have the branches "a" and "a/b" at the same time.
     const taken = [...used].some(
       (one) =>
@@ -109,7 +127,7 @@ export async function restore(
     )
     const name =
       !wanted || NO_WORK.test(wanted) || taken
-        ? `${(wanted ?? "work").replaceAll("/", "-")}-saved-${number}`
+        ? `${(wanted ?? folder).replaceAll("/", "-")}-saved-${number}`
         : wanted
     used.add(`${repo}:${name}`)
     return name
@@ -121,7 +139,8 @@ export async function restore(
       await git(clone, ["stash", "store", "-m", row.title, ref])
       return `- ${clone}: stash "${row.title}". Was ${from}.${notesOn(row)}`
     }
-    const branch = nameFor(row.repo, row.branch ?? row.name, n)
+    const wanted = row.kind === "branch" ? row.name : row.branch
+    const branch = nameFor(row.repo, wanted, n, safe(row.name))
     if (row.kind === "branch") {
       await git(clone, ["branch", "-f", "--no-track", branch, ref])
       return `- ${clone}: branch ${branch}, not checked out, ${row.ahead} commits that GitHub does not have, the last one "${row.title}". Was ${from}.${notesOn(row)}`
@@ -129,6 +148,7 @@ export async function restore(
     const name = `${row.repo}-${n}-${safe(row.name)}`
     const place = await clones.checkOut(row.repo, ref, name)
     await git(place, ["switch", "-q", "-C", branch, "--no-track"])
+    await show(place, row, ref)
     await undo(place, branch, row, ref)
     return `- ${place}: branch ${branch}, ${row.unpushed} commits and ${row.changed} files that GitHub does not have. Was ${from}.${notesOn(row)}`
   }
@@ -180,5 +200,10 @@ export async function restore(
     )
   }
   await clones.rest()
+  for (const repo of clones.repos())
+    if (HIDDEN[repo])
+      done.push(
+        `- \`${HIDDEN[repo]}/\` of ${repo} is hidden in these folders, because each copy of it takes gigabytes. To see a part of it: \`git sparse-checkout add /${HIDDEN[repo]}/<part>/\``
+      )
   return done
 }

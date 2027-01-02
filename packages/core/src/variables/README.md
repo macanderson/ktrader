@@ -21,6 +21,9 @@ nothing trades on one until a new strategy version reads it and somebody chooses
    through `view` with times in seconds ago. `unit: "usual"` unless the number is a share.
 2. A change that can change a number is a new `version` beside the old entry, never an edit.
    The number is then a new column, and the tallies have to be made again: they carry the registry's `id`.
+   A change of the way seconds are counted for "usual" changes every entry at once. It gets no version but
+   other words in `COUNTING` (`past.ts`), which are a part of that `id`: tallies made before are refused. Rows of
+   `second` keep the `id` in `extra`. Never put two of them into one table: fill every day again.
 3. Run the proof. The first test takes every entry of the registry by itself, the second compares the two paths:
 
 ```bash
@@ -69,6 +72,8 @@ Made on 31 December 2026 by the agent that built this. No ADR number: cloud sess
 - Second t uses what had arrived by t and happened before t less the stated age. Arrival alone would
   make the lab as fast as the recorder's line, which a bot's is not.
 - A value is the raw number divided by the average size of the same variable at the same UTC hour
-  of the past days. The raw number is kept beside it.
+  of the past days. The raw number is kept beside it. Since 2 January 2027 a second of a market counts for that average only between
+  two changes or trades, so neither empty books that wait for their opening nor the silence after the end do.
+  `COUNTING` in `past.ts` has the reason and the limits.
 - Volume bars are counted back from the last trade and not on from the open, so a bot that began to
   listen in the middle of a market has the same bars as the table.

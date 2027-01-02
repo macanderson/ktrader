@@ -110,6 +110,25 @@ describe("the table second", () => {
     expect(tallies).toHaveLength(2)
   })
 
+  it("counts the same for usual, two days at once or one after the other", async () => {
+    const from = MIDNIGHT - 120_000
+    const rows = rowsOf(
+      linesOf(madeUpMarket({ seed: 4, from, seconds: 240 }), from)
+    )
+    const [before, after] = [MIDNIGHT - DAY_MS, MIDNIGHT + DAY_MS]
+    const both = await fill(rows, before, after)
+    const one = await fill(rows, before, MIDNIGHT)
+    const other = await fill(rows, MIDNIGHT, after)
+    const inOrder = (tallies: typeof both.tallies) =>
+      tallies.toSorted(
+        (a, b) => a.day - b.day || a.asset.localeCompare(b.asset)
+      )
+    expect(both.tallies).toHaveLength(4)
+    expect(inOrder([...one.tallies, ...other.tallies])).toEqual(
+      inOrder(both.tallies)
+    )
+  })
+
   it("comes from whole days and sorted rows only", async () => {
     await expect(fill([], MIDNIGHT + 1)).rejects.toThrow("Fill whole UTC days")
     await expect(
