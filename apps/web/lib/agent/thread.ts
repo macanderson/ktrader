@@ -80,6 +80,7 @@ function withCard(thread: Thread, approval: ApprovalCard): Thread {
 export function receive(thread: Thread, sent: ChatSent): Thread {
   switch (sent.type) {
     case "here":
+    case "none":
       return thread
     case "chat":
       return {

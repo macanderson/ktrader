@@ -4,6 +4,7 @@ import { isChatId, parsePlace } from "../../../../lib/agent/conversation"
 import { chatsOf } from "../../../../server/agent/chats"
 import { deployedRunner, goOn } from "../../../../server/agent/deployed"
 import { followChat } from "../../../../server/agent/follow"
+import { eventLine } from "../../../../server/agent/turn"
 import { route } from "../../../../server/http"
 import { whileRead } from "../../../../server/running"
 
@@ -14,7 +15,7 @@ const LIFETIME_MS = 280_000
 /**
  * Follows a conversation as server-sent events: `ChatSent`. `?conversation=` names it, or it is
  * the one that the owner last wrote in. `?after=` is the id of the last event that the page has.
- * Without such a conversation the answer is 204: nobody has written yet, which is no error.
+ * Without such a conversation it says `none`: nobody has written yet, which is no error.
  */
 export const GET = route(
   { feature: "signed_in" },
@@ -25,9 +26,8 @@ export const GET = route(
     const id = query.get("conversation") ?? (await chats.latestChat())
     const chat = isChatId(id) ? await chats.loadChat(id) : null
     if (!chat)
-      return new Response(null, {
-        status: 204,
-        headers: { "Cache-Control": "no-store" },
+      return new Response(eventLine({ type: "none" }), {
+        headers: STREAM_HEADERS,
       })
     const stream = followChat({
       chats,

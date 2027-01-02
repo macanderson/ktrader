@@ -44,7 +44,10 @@ export async function ask(path: string, init: RequestInit): Promise<Response> {
   )
 }
 
-export const post = (body: unknown, signal?: AbortSignal): RequestInit => ({
+export const post = (
+  body: unknown,
+  signal?: AbortSignal
+): RequestInit & { body: string } => ({
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body),

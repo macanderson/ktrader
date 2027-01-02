@@ -17,6 +17,7 @@ import { botStatus, OWNER, type TestTools, testTools } from "../testing/tools"
 
 import { type Answer, type AnswerKey, chatsOf } from "./chats"
 import { followChat } from "./follow"
+import { eventLine } from "./turn"
 import {
   LEASE_MS,
   MOST_RUNS,
@@ -134,7 +135,7 @@ function api(runner: Runner) {
       url.searchParams.get("conversation") ?? (await chats().latestChat())
     lists.push(url.searchParams.get("after"))
     const chat = id === null ? null : await chats().loadChat(id)
-    if (!chat) return new Response(null, { status: 204 })
+    if (!chat) return new Response(eventLine({ type: "none" }))
     const cut = new AbortController()
     open.add(cut)
     init.signal?.addEventListener("abort", () => cut.abort())
@@ -302,6 +303,27 @@ it("sends a message again by itself while the network is gone, as the same one",
   await vi.waitFor(() => expect(words(link)).toBe("Hello|Hi."))
   expect(asked).toHaveLength(1)
   expect(link.get().thread.pending).toBeUndefined()
+})
+
+it("gets through while one machine of the backend still runs the version before", async () => {
+  const { runner } = server([
+    { say: { text: "Hi." } },
+    { say: { text: "Never." }, after: gate().opened },
+  ])
+  const web = api(runner)
+  let count = 0
+  const { link } = page((path, init) =>
+    count++ % 2 === 0
+      ? Promise.reject(new AgentProblem("Not found.", 404))
+      : web.ask(path, init)
+  )
+  await link.send("Hello")
+  await vi.waitFor(() => expect(words(link)).toBe("Hello|Hi."))
+  await link.send("Think")
+  await vi.waitFor(() => expect(link.get().thread.running).toBeDefined())
+  await link.stop()
+  await vi.waitFor(() => expect(isAnswering(link.get().thread)).toBe(false))
+  expect(link.get().stopProblem).toBeNull()
 })
 
 it("keeps a message that was written before the newest conversation had come", async () => {

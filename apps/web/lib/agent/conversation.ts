@@ -72,6 +72,8 @@ export type ChatSent =
   | { type: "chat"; id: string; before: Said[] }
   /** A message of the owner, from this page or another. */
   | { type: "asked"; id: string; text: string }
+  /** The server has no such conversation. Nothing follows. */
+  | { type: "none" }
   /** The page has all that is saved, or the server is still there. */
   | { type: "here" }
 

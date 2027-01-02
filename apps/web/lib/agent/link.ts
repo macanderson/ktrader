@@ -23,6 +23,7 @@ const DOUBTFUL_MS = 20_000
 const LONGEST_PAUSE_MS = 10_000
 /** How long a message is sent again by itself while the network is gone. */
 const RESEND_MS = 60_000
+const STOP_TRIES = 4
 const UPDATING =
   "ktrader's server is being updated. Try again in a few minutes."
 const NOT_SURE =
@@ -46,6 +47,27 @@ export interface LinkParts {
   /** The first pause before it connects again. Shorter in a test. */
   pauseMs?: number
 }
+
+const sleep = (ms: number): Promise<void> =>
+  new Promise((resolve) => setTimeout(resolve, ms))
+
+/** A browser sends at most 64 KB for a page that is closed. */
+const MOST_KEPT_ALIVE = 60_000
+/** It arrives also when the page is closed right after the button was pressed. */
+const outliving = (request: RequestInit & { body: string }): RequestInit => ({
+  ...request,
+  keepalive: new TextEncoder().encode(request.body).length < MOST_KEPT_ALIVE,
+})
+
+/**
+ * The same request can succeed in a moment: there was no answer, the server had trouble, or it does
+ * not know the address. The last one is a machine of the backend with an older version than the
+ * other one, which the next request may reach.
+ */
+const mayPass = (error: unknown): boolean =>
+  error instanceof AgentProblem &&
+  error.reason === null &&
+  (error.status === null || error.status === 404 || error.status >= 500)
 
 export type Link = ReturnType<typeof openLink>
 
@@ -112,16 +134,16 @@ export function openLink({
       cache: "no-store",
       signal,
     })
-    if (answer.status === 204) return "no chat"
     if (!answer.body) return "ended"
     for await (const { id: at, data } of readEvents(answer.body)) {
       if (signal.aborted) break
       heardMs = Date.now()
-      const thread = arrive(
-        seen.thread,
-        JSON.parse(data) as ChatSent,
-        parsePlace(at)
-      )
+      const sent = JSON.parse(data) as ChatSent
+      if (sent.type === "none") {
+        if (seen.isCutOff) show({ isCutOff: false })
+        return "no chat"
+      }
+      const thread = arrive(seen.thread, sent, parsePlace(at))
       if (thread !== seen.thread || seen.isCutOff)
         show({ thread, isCutOff: false })
     }
@@ -185,13 +207,15 @@ export function openLink({
       try {
         await ask(
           "/api/agent/message",
-          post({
-            id,
-            conversation,
-            message: text,
-            history: place ? [] : historyOf(seen.thread),
-            ...picked,
-          } satisfies MessageAsked)
+          outliving(
+            post({
+              id,
+              conversation,
+              message: text,
+              history: place ? [] : historyOf(seen.thread),
+              ...picked,
+            } satisfies MessageAsked)
+          )
         )
         if (seen.thread.id !== conversation) return
         // What this page shows of the conversation stays, and the server adds to it.
@@ -201,9 +225,7 @@ export function openLink({
       } catch (error) {
         if (!isStill()) return
         const status = error instanceof AgentProblem ? error.status : null
-        const mayPass =
-          error instanceof AgentProblem && (status === null || status >= 500)
-        if (!mayPass || error.reason || Date.now() - startedMs > RESEND_MS) {
+        if (!mayPass(error) || Date.now() - startedMs > RESEND_MS) {
           change({
             pending: {
               id,
@@ -214,9 +236,7 @@ export function openLink({
           go()
           return
         }
-        await new Promise((resolve) =>
-          setTimeout(resolve, Math.min(pauseMs * 2 ** tries, LONGEST_PAUSE_MS))
-        )
+        await sleep(Math.min(pauseMs * 2 ** tries, LONGEST_PAUSE_MS))
       }
   }
   const deliverNext = (): Promise<void> => (sending = sending.then(deliver))
@@ -251,17 +271,20 @@ export function openLink({
       const { id: conversation, running, pending } = seen.thread
       const turn = running ?? pending?.id
       if (turn === undefined || pending?.problem !== undefined) return
-      try {
-        await ask(
-          "/api/agent/stop",
-          post({ conversation, turn } satisfies StopAsked)
-        )
-        show({ stopProblem: null })
-      } catch (error) {
-        show({
-          stopProblem: `The agent was not stopped. ${wordsOf(error)}`,
-        })
-      }
+      for (let tries = 1; ; tries++)
+        try {
+          await ask(
+            "/api/agent/stop",
+            post({ conversation, turn } satisfies StopAsked)
+          )
+          return show({ stopProblem: null })
+        } catch (error) {
+          if (!mayPass(error) || tries === STOP_TRIES)
+            return show({
+              stopProblem: `The agent was not stopped. ${wordsOf(error)}`,
+            })
+          await sleep(pauseMs * 2 ** tries)
+        }
     },
     startNew(): void {
       show({ thread: { id: newId(), items: [] }, stopProblem: null })
