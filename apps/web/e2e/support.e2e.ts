@@ -45,14 +45,20 @@ test("a request that ends with its page is no fault, and one that the page drops
   page,
   problems,
 }) => {
-  // Answers everything but `/open`, which stays open until the browser ends it. `/slow` waits for `/late`.
+  // Answers everything but `/open`, which stays open until the browser ends it. `/slow` waits until
+  // the browser has told of `/late`: a page that comes sooner takes that request away unseen.
   let answerSlow = (): void => undefined
   const server = createServer(({ url }, answer) => {
     answer.writeHead(200, { "content-type": "text/html" })
     if (url === "/open" || url === "/late") answer.write("more follows")
     else if (url === "/slow") answerSlow = () => void answer.end(PAGE)
     else answer.end(PAGE)
-    if (url === "/late") answerSlow()
+  })
+  let late = 0
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname !== "/late") return
+    late++
+    answerSlow()
   })
   await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
   const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -61,15 +67,21 @@ test("a request that ends with its page is no fault, and one that the page drops
     await page.evaluate(async () => void (await fetch("/open")))
     await page.reload()
     // The old document changes its address and begins a request while the next one is on its way.
-    await page.evaluate(() => {
-      addEventListener("beforeunload", () =>
-        setTimeout(() => {
-          history.replaceState(null, "", "/moved")
-          void fetch("/late")
-        }, 100)
-      )
-    })
+    const moveTo = (address: string) =>
+      page.evaluate((to) => {
+        addEventListener("beforeunload", () =>
+          setTimeout(() => {
+            history.replaceState(null, "", to)
+            void fetch("/late")
+          }, 100)
+        )
+      }, address)
+    await moveTo("/moved")
     await page.goto(`${origin}/slow`)
+    // So it does before a reload, and then its address is that of the next one.
+    await moveTo("/slow")
+    await page.reload()
+    expect(late).toBe(2)
     await page.evaluate(async () => {
       const control = new AbortController()
       await fetch("/open", { signal: control.signal })

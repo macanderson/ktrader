@@ -60,7 +60,9 @@ describe("where the odds are better", () => {
       ...{ unsettled: 0, sealedAfter: null },
       days: { from: "2026-10-01", to: "2026-10-03", count: 3 },
     })
-    expect(rowOf(page, "1 to 2 minutes")).toMatch(/\+0\.0\d+ *± *–.*Unclear/)
+    const row = rowOf(page, "1 to 2 minutes")
+    expect(row).toMatch(/\+0\.0\d+ .*Unclear/)
+    expect(row).not.toContain("±")
   })
 
   it("says what to wait for when nothing was scored, or when it could not be read", () => {

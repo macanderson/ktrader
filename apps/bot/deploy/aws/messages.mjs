@@ -71,7 +71,8 @@
  * @property {Record<string, number>} threads `lateTs` as in `SideMemory`, of the threads in `Facts.threads`.
  * @property {ServerFacts | null} server
  * @property {number} restartedTs When the bot was last started again by itself.
- * @property {string | null} ready The version that the owner was told of.
+ * @property {string | null} ready The version that the owner was told of last. One that waits for its day is not in here.
+ * @property {number | null} readyToldTs When that was. Null in a memory from before it was kept.
  * @property {string | null} failedMove
  *
  * @typedef {object} Learning What the bots trade by.
@@ -155,6 +156,7 @@ const NOTHING = {
   server: null,
   restartedTs: 0,
   ready: null,
+  readyToldTs: null,
   failedMove: null,
 }
 /** @type {SideMemory} */
@@ -769,6 +771,56 @@ function newsOfWebApp({ body }, heard) {
 }
 
 /**
+ * One message a day at most, because main makes some 25 versions a day and none of them
+ * asks for anything. The first one is told at once. Those that come within a day after it
+ * wait, and then one message names the newest with all that it changes for the bots.
+ *
+ * @param {BotRelease} release
+ * @param {Pick<Memory, "ready" | "readyToldTs">} memory
+ * @param {number} now
+ * @returns {{ memory: Pick<Memory, "ready" | "readyToldTs">, messages: Message[] }}
+ */
+function newsOfVersion({ current, ready }, { ready: told, readyToldTs }, now) {
+  // A server from before this was kept told of each version, so its last message may be a minute old.
+  const toldTs = readyToldTs ?? (told === null ? 0 : now)
+  // Without a package this is the commit alone, as an older version remembered it.
+  const version = [ready?.commit, ready?.package].filter(Boolean).join(" ")
+  // `is_newer` in ktrader-bot.sh already leaves out a commit that changes none of the bot's `PARTS`.
+  const isOther =
+    ready !== null && (ready.count > 0 || ready.package !== current.package)
+  if (!isOther || told === version || now - toldTs < DAY)
+    return { memory: { ready: told, readyToldTs: toldTs }, messages: [] }
+  const { commit, count, changes } = ready
+  const list = changes.map((change) => `- ${change}`)
+  if (count > changes.length)
+    list.push(`- And ${(count - changes.length).toString()} more.`)
+  return {
+    memory: { ready: version, readyToldTs: now },
+    messages: [
+      {
+        id: `ready-${version}`.replaceAll(/[^\w.-]/g, "-"),
+        subject: "ktrader: a new version of the bot is ready",
+        text: [
+          [
+            `Version ${commit.slice(0, 7)} is on the server.`,
+            ready.package &&
+              `It has version ${ready.package} of the private package.`,
+            count > 0 &&
+              `It has ${count === 1 ? "1 change" : `${count.toString()} changes`} since the version that trades:`,
+          ]
+            .filter(Boolean)
+            .join(" "),
+          list.join("\n"),
+          'Both bots trade on with the old one until you press "Move both bots" on the Bot page. This message comes once a day at most, and the page always shows the newest version.',
+        ]
+          .filter(Boolean)
+          .join("\n\n"),
+      },
+    ],
+  }
+}
+
+/**
  * The messages for what is new since `memory`, and what to remember for the next look.
  * Without a memory it tells what stands still now, and nothing about what is over.
  *
@@ -868,28 +920,10 @@ export function newsFor(
   }
 
   if (release) {
-    const { ready, move } = release
-    // Without a package this is the commit alone, as an older version remembered it.
-    const version = [ready?.commit, ready?.package].filter(Boolean).join(" ")
-    if (ready && memory.ready !== version) {
-      next.ready = version
-      const count =
-        ready.count === 1 ? "1 change" : `${ready.count.toString()} changes`
-      messages.push({
-        id: `ready-${version}`.replaceAll(/[^\w.-]/g, "-"),
-        subject: "ktrader: a new version of the bot is ready",
-        text: [
-          `Version ${ready.commit.slice(0, 7)} is on the server.`,
-          ready.package &&
-            `It has version ${ready.package} of the private package.`,
-          ready.count > 0 &&
-            `It has ${count} since the version that trades:\n\n${ready.changes.map((change) => `- ${change}`).join("\n")}`,
-          '\nBoth bots trade on with the old one until you press "Move both bots" on the Bot page.',
-        ]
-          .filter(Boolean)
-          .join(" "),
-      })
-    }
+    const { move } = release
+    const news = newsOfVersion(release, memory, now)
+    Object.assign(next, news.memory)
+    messages.push(...news.messages)
     if (
       move?.state === "failed" &&
       memory.failedMove !== move.id &&
