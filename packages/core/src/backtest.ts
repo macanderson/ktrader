@@ -58,8 +58,12 @@ export interface MarketBars {
   /**
    * Where the numbers behind `odds`, `expectedMove` and `lastWindowSd` come from, as
    * `entry.numbers` of a rule says it. Left out, they are the coin's fixed ones.
+   * "variables": `odds` alone are those of the model `modelVersion` (`models/bars.ts`).
    */
-  numbers?: "nightly"
+  numbers?: "nightly" | "variables"
+  modelVersion?: string
+  /** Odds of a model over variables for the stake of a rule that names it, by bar. 0 is none. */
+  stakeOdds?: { modelVersion: string; odds: Uint16Array }
   /**
    * The same three from the numbers that are learned again each night, as each day's
    * numbers gave them. Left out where no nights were at hand. Whoever tests a rule

@@ -104,3 +104,5 @@ WantedBy=timers.target
 X
 systemctl daemon-reload
 systemctl enable --now ktrader-tape ktrader-tape-heartbeat.timer
+
+${coins}

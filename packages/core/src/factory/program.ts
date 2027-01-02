@@ -35,11 +35,14 @@ export interface OpenedMarket extends Pick<
   | "stepMs"
   | "expectedMove"
   | "lastWindowSd"
+  | "numbers"
 > {
   series: string
   /** Null for a kind of market that can close early: the saved moment would then tell how it went. */
   closeTs: number | null
   history: number[]
+  /** Set where the market has nightly odds beside the ones that the bars say. */
+  hasNightly?: true
   /** Whether the program is asked for orders here. Of the others it only hears. */
   isTraded: boolean
 }
@@ -61,8 +64,11 @@ export interface EndedBar {
 export interface ToldValues {
   /** When a bot has them. */
   ts: number
+  /** The market, or the id of an index. */
   ticker: string
   values: Record<string, number | null>
+  /** `Registry.id` of the runner that made these numbers. A model takes none without it. */
+  registry?: string
 }
 
 /** All that has become known since the last one. */
@@ -169,6 +175,8 @@ const openedOf = (market: MarketBars, isTraded: boolean): OpenedMarket => ({
   stepMs: market.stepMs,
   expectedMove: market.expectedMove,
   lastWindowSd: market.lastWindowSd,
+  ...(market.numbers && { numbers: market.numbers }),
+  ...(market.nightly && { hasNightly: true as const }),
   history: [...market.history],
   isTraded,
 })

@@ -1,6 +1,6 @@
 /**
  * Saves lines of JSON in batches, each to a file of its own (`packages/db/src/bot-line-files.ts`): the notes for
- * studies (`study-log.ts`) and the predictions (`prediction-log.ts`). Never in the way of a trade: nobody waits for
+ * studies (`study-log.ts`), the predictions (`prediction-log.ts`) and the ages of events (`age-log.ts`). Never in the way of a trade: nobody waits for
  * it, nothing here rejects, and a store that does not answer costs lines and nothing else.
  *
  * A process that is killed loses what it had not saved: up to `LONGEST_WAIT_MS` of lines.

@@ -87,6 +87,54 @@ describe("a turn that got no look in time", () => {
   })
 })
 
+describe("a turn of a rule whose stake goes by a model", () => {
+  const rule = ruleWith({
+    ...TURNS,
+    size: { kind: "kelly", fraction: 0.5, bankroll: 4, cap: null },
+    stakeModelVersion: "a".repeat(64),
+  })
+
+  /** What is told of one turn, of which the looks in time saw these odds of the stake's model. */
+  function turnOf(traded: Rule, stakeOdds: (number | null)[], over = 9_000) {
+    const tracer = new TurnTracer()
+    const turn = market().closeTs - 120_000
+    const look = (late: number, odds: number | null) =>
+      tracer.look(
+        traded,
+        NEW_RULE_STATE,
+        NEW_RULE_STATE,
+        viewWith({
+          ts: turn + late,
+          stakeOdds:
+            odds === null ? null : { modelVersion: "a".repeat(64), odds },
+        })
+      )
+    stakeOdds.forEach((odds, i) => look(500 * (i + 1), odds))
+    return look(over, null)
+  }
+
+  const missed = {
+    words:
+      "2 min left. Turn missed. The model that sets the stake had no odds.",
+    reading: { why: "missed" },
+    outcome: "no_odds",
+  }
+
+  it("is missed for lack of odds when the model had none all along", () => {
+    expect(turnOf(rule, [null, null])).toMatchObject(missed)
+    const pace = { perMinute: 20, entries: "change", exits: "turn" } as const
+    // It has the whole turn, and is told near its end.
+    expect(turnOf({ ...rule, pace }, [null], 59_900)).toMatchObject(missed)
+  })
+
+  it("is not, once a look had them", () => {
+    expect(turnOf(rule, [null, 0.2])?.outcome).not.toBe("no_odds")
+    // Without the field nothing of this counts.
+    const plain = { ...rule, stakeModelVersion: undefined }
+    expect(turnOf(plain, [null])?.words).not.toContain("sets the stake")
+  })
+})
+
 describe("the bot's live log of its turns", () => {
   it("tells of every turn once, and of what became of its order", async () => {
     const { desk, pass, of } = told()

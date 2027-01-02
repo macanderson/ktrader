@@ -1034,6 +1034,9 @@ const isTurn = shape<BotTurn>({
       missed: true,
     })
   ),
+  stake: orMissing(
+    oneOf<NonNullable<BotTurn["stake"]>>({ "no odds": true, "no edge": true })
+  ),
   qty: orNull(isInteger),
   limit: orNull(isPrice),
   highest: orNull(isPrice),

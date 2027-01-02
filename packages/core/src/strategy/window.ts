@@ -41,8 +41,9 @@ const tradesOf = (
   isQuiet: IsQuiet
 ): BacktestTrade[] => {
   const numbers = numbersOf(rule)
-  // No saved day has the odds of a package, so such a rule trades nothing here.
-  if (numbers === "package") return []
+  // No saved day has the odds of a package or of a model, so such a rule trades nothing here.
+  if (numbers === "package" || numbers === "variables") return []
+  if (rule.stakeModelVersion !== undefined) return []
   return marketsFor(rule, contracts).flatMap(
     (market) =>
       replayMarket(market, {

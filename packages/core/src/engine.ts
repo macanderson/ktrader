@@ -108,6 +108,12 @@ export interface MarketView {
   orders: readonly Order[]
   /** Left out where nobody listens to the live feed, as in every test on saved data. */
   live?: LiveMarket
+  /**
+   * Odds of YES, 0 to 1, by the model over variables of this hash, for the stake of a rule
+   * that names it (`Rule.stakeModelVersion`). Those of any other model count for nothing.
+   * Null or left out while nobody has them.
+   */
+  stakeOdds?: { modelVersion: string; odds: number } | null
 }
 
 export type Intent =

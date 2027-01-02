@@ -56,6 +56,8 @@ interface OrderRow extends Pick<OrderRequest, "book" | "price" | "postOnly"> {
   ts: number
   /** The ask that it buys for, or what the ask has left. Null for a sale. */
   ask: number | null
+  /** Of an order for what the bid of its turn left: the ask of its own, by which the model of the stake sized it. Null for any other. */
+  again: number | null
   /** Of an order that buys at once what the bid of its turn left: the orders that take from the look before it, by then. Null for any other. */
   ahead: readonly number[] | null
   /** Whether the account of the test let it go. */
@@ -85,6 +87,8 @@ function addRow<Row extends { ts: number }>(
 export interface DayAsk {
   at: number
   look: BookLook | null
+  /** See `again` of an `OrderRow`. */
+  again?: number
 }
 
 /** An order of a day, for as long as it is out. */
@@ -175,7 +179,7 @@ const newDay = (): Day => ({
   },
   orders: {
     ...{ spot: [], ts: [], book: [], price: [], postOnly: [] },
-    ...{ ask: [], ahead: [], isSent: [], overTs: [], met: [] },
+    ...{ ask: [], again: [], ahead: [], isSent: [], overTs: [], met: [] },
   },
   results: [],
   events: [],
@@ -323,7 +327,8 @@ export function dayBook(
     const { day } = spot
     const at = addRow(day.orders, {
       ...order,
-      ...{ spot, ask: ask?.at ?? null, isSent, overTs: Infinity, met: null },
+      ...{ spot, isSent, overTs: Infinity, met: null },
+      ...{ ask: ask?.at ?? null, again: ask?.again ?? null },
       ahead: takers ? numbersOf(takers) : null,
     })
     write(day, 2 * at)
