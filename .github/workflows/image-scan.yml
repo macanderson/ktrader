@@ -1,0 +1,45 @@
+name: Image scan
+
+# Looks for known holes in the images of the bot and the recorder: .github/checks/image-holes.sh.
+# Every night, because a hole becomes known without any change here, and when a pull request changes
+# what an image is made of.
+# It is not a part of ci.yml and not required: a hole that became known tonight would hold up every
+# merge, the one that closes it too. When main fails as well, a pull request did not bring it.
+on:
+  schedule:
+    - cron: "40 5 * * *"
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - apps/bot/deploy/Dockerfile*
+      - apps/recorder/deploy/Dockerfile*
+      - apps/recorder/deploy/build.sh
+      - package.json
+      - pnpm-lock.yaml
+      - .github/checks/image-holes.sh
+      - .github/checks/image-scanner/**
+      - .github/workflows/image-scan.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: image-scan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scan:
+    name: No serious known hole in the bot's and the recorder's image
+    # The servers in AWS have the same processor.
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build them
+        run: |
+          docker build --quiet -f apps/bot/deploy/Dockerfile -t ktrader-bot .
+          bash apps/recorder/deploy/build.sh ktrader-recorder
+      - name: Scan them
+        run: bash .github/checks/image-holes.sh ktrader-bot ktrader-recorder
