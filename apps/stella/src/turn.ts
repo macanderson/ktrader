@@ -17,6 +17,8 @@ export interface TurnAsked {
   resume: string | null
   /** Null lets a turn that was cut off go on where it stopped. */
   prompt: string | null
+  /** About how many letters the model has to read before the prompt: the conversation that goes on. 0 for a new one. */
+  heardLetters: number
   /** The most that one answer of this session counted so far: what one counts of which nothing is known. */
   dearestUsd: number
   /** How long it may run. One that hangs would keep its place and its checkout for ever. */

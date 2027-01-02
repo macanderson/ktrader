@@ -10,7 +10,8 @@
  *   usage_incomplete                      the answer broke off after it was asked for
  *
  * Of one that broke off, sometimes nothing is known, not even its tokens. It counts as much as the dearest
- * answer of its session so far, and in a session without one as what was asked would cost to read.
+ * answer of its session so far, and never less than what there was to read: the conversation, which a turn that goes
+ * on reads again, and what it was asked.
  */
 import { assumedCost, type TokensUsed } from "@ktrader/agent/claude"
 
@@ -46,17 +47,22 @@ const LETTERS_IN_TOKEN = 3
 export function openCosts({
   model,
   prompt,
+  heardLetters,
   dearestUsd: before,
 }: {
   model: string
   prompt: string | null
+  /** How long the conversation is that goes on. 0 for a new one. */
+  heardLetters: number
   /** The most that one answer of the session counted before this turn. */
   dearestUsd: number
 }): (event: UsageEvent) => Cost | null {
   let dearestUsd = Math.max(
     before,
     assumedCost(model, {
-      read: Math.ceil((prompt?.length ?? 0) / LETTERS_IN_TOKEN),
+      read: Math.ceil(
+        (heardLetters + (prompt?.length ?? 0)) / LETTERS_IN_TOKEN
+      ),
       cached: 0,
       intoCache: 0,
       written: 0,
