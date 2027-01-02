@@ -195,6 +195,14 @@ export function benchWorld() {
     return list?.bots.find((bot) => bot.name === name)?.id ?? ""
   }
 
+  /** One bot on paper and one with real money, both started. */
+  const makeBoth = async () => ({
+    wren: await makeBot("Wren", ON_PAPER, SOLANA, { money: "paper" }),
+    heron: await makeBot("Heron", WITH_MONEY, ETHER, {
+      ...{ money: "real", series: ETHER, sharePercent: 40 },
+    }),
+  })
+
   return {
     world,
     says,
@@ -216,13 +224,16 @@ export function benchWorld() {
       if (!read.ok) throw new Error(read.problem)
       return read.value
     },
-    /** One bot on paper and one with real money, both started. */
-    makeBoth: async () => ({
-      wren: await makeBot("Wren", ON_PAPER, SOLANA, { money: "paper" }),
-      heron: await makeBot("Heron", WITH_MONEY, ETHER, {
-        ...{ money: "real", series: ETHER, sharePercent: 40 },
-      }),
-    }),
+    makeBoth,
+    /** The same, and the one with real money tells a stake. Before that the log of moves waits for it. */
+    makeBothTell: async (): ReturnType<typeof makeBoth> => {
+      const both = await makeBoth()
+      await says(
+        { id: both.heron, side: "real" },
+        runOf(WITH_MONEY, ETHER, 0.35)
+      )
+      return both
+    },
     /** Where a document of a bot lies. */
     fileOf: (bot: BotId, name: "control.json" | "status.json"): string =>
       `${botFolder(ownerOfBot(OWNER, bot))}${name}`,

@@ -103,15 +103,19 @@ function knownStanding(
   const standing = benchLegState(evidence, unread)
   const { state } = standing
   if (isLeftOpen(state, unread)) return null
-  if (state === "live")
-    // A stake that no bot tells reads as live. That is enough to say that it trades real money,
-    // and not enough to say that a stake that rested came back.
-    return last === "resting" &&
-      !onMoneyOf(bots).some(
-        ({ stake }) => stake.now !== null && !isResting(stake)
-      )
-      ? null
-      : standing
+  if (state === "live") {
+    // A stake that no bot tells reads as live, and may rest.
+    const its = onMoneyOf(bots)
+    if (its.some(({ stake }) => stake.now !== null && !isResting(stake)))
+      return standing
+    // One whose run trades the leg and names no stake never will: some programs tell none. One
+    // that has not said yet that its run trades the leg may tell a stake at the next look.
+    const isNeverTold = its.some(
+      ({ stake, isRunning }) => stake.now === null && isRunning
+    )
+    // And it is not enough to say that a stake that rested came back.
+    return isNeverTold && last !== "resting" ? standing : null
+  }
   if (bots.some(({ side, isOn }) => side === "real" && isOn === null))
     return null
   const isTrialTold =

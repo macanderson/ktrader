@@ -38,7 +38,7 @@ afterEach(() => {
 })
 
 const HOUR = 3_600_000
-const { world, ask, bench, asPerson, makeBoth, ...make } = benchWorld()
+const { world, ask, bench, asPerson, makeBothTell, ...make } = benchWorld()
 const { writeDown, judge } = make
 
 /** The job looks an hour later. Gives the moment as the answer names it. */
@@ -52,7 +52,7 @@ const told = ({ moves }: StrategyBench) =>
 
 describe("the moves", () => {
   it("are told newest first with their reasons, to an agent as on the page", async () => {
-    const { heron } = await makeBoth()
+    const { heron } = await makeBothTell()
     const began = await look()
     await ask("bot_stop", { bot: heron })
     await writeDown(ON_PAPER, SOLANA)
@@ -81,7 +81,7 @@ describe("the moves", () => {
   })
 
   it("fit the state and the series that were asked for, in and out of it", async () => {
-    const { heron } = await makeBoth()
+    const { heron } = await makeBothTell()
     await look()
     await ask("bot_stop", { bot: heron })
     await look()
@@ -120,7 +120,7 @@ describe("the moves", () => {
 
 describe("since when a leg stands where it does", () => {
   it("is the look that first saw it there", async () => {
-    const { heron } = await makeBoth()
+    const { heron } = await makeBothTell()
     const began = await look()
     await look()
     const first = { since: { at: began, isFirstSeen: true }, whyNoSince: null }
@@ -161,7 +161,7 @@ describe("when the log cannot be told", () => {
   }
 
   it("says that it begins within the hour, and that it was never begun", async () => {
-    await makeBoth()
+    await makeBothTell()
     expect(await bench()).toMatchObject({ moves: [], movesNote: null })
     // Over the connection of the app: it is busy for a moment after a refusal, and a statement beside it is lost.
     const rename = (from: string, to: string) =>
@@ -177,7 +177,7 @@ describe("when the log cannot be told", () => {
   })
 
   it("says that the database did not answer, and the states stand all the same", async () => {
-    await makeBoth()
+    await makeBothTell()
     await look()
     vi.spyOn(console, "error").mockReturnValue(undefined)
     const { db } = world.test
@@ -190,7 +190,7 @@ describe("when the log cannot be told", () => {
   })
 
   it("tells an agent nothing while the list of the judge cannot be read, and the owner all", async () => {
-    await makeBoth()
+    await makeBothTell()
     await writeDown(JUDGED, ETHER)
     await look()
     seal.result = null

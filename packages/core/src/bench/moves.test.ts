@@ -289,7 +289,42 @@ describe("what is not known", () => {
     }
   )
 
-  it("is a stake that no bot tells: it says that the leg trades, and not that it came back", () => {
+  /**
+   * The bench calls such a leg live, and the log did too. A bot that was just started, or whose
+   * report could not be read, then had a row "live" and an hour later "live, then resting", while
+   * its stake had rested all along. No row is ever taken back, so the log waits for the report.
+   */
+  it.each([
+    ["has not reported yet", { how: "none", last: null }],
+    ["reports what could not be read", { how: "unread", last: null }],
+    ["fell silent before it told of a run", { how: "silent", last: "noon" }],
+    ["reports, and of no run that trades it", { how: "reports", last: "noon" }],
+  ] as const)("is the stake of a bot with real money that %s", (_, report) => {
+    const waiting = bot({
+      ...{ isRunning: false, report },
+      stake: { now: null, began: 0.25, why: null },
+    })
+    const { look } = logOf()
+    expect(benchLegState({ ...NOTHING, bots: [waiting] }, []).state).toBe(
+      "live"
+    )
+    expect(look([leg({ bots: [waiting] })])).toEqual([])
+    look([leg({ bots: [onPaper()] })])
+    expect(look([leg({ bots: [waiting, onPaper()] })])).toEqual([])
+    // Another one that rests does not say how this one stands.
+    const rests = bot({ ...staked(0.05), id: "b2" })
+    expect(look([leg({ bots: [waiting, rests] })])).toEqual([])
+    expect(look([leg({ bots: [staked(0.05)] })])).toMatchObject([
+      { from: "paper", to: "resting" },
+    ])
+    // One that tells a stake is enough, whatever the others do.
+    const trades = bot({ id: "b3" })
+    expect(look([leg({ bots: [waiting, rests, trades] })])).toMatchObject([
+      { from: "resting", to: "live" },
+    ])
+  })
+
+  it("is a stake that a running bot never tells: it says that the leg trades, and not that it came back", () => {
     const { look } = logOf()
     expect(look([leg({ bots: [staked(null)] })])).toMatchObject([
       {

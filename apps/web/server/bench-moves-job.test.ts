@@ -42,8 +42,8 @@ vi.mock("@ktrader/live/jobs/seal-lifted", () => ({
 afterEach(() => vi.restoreAllMocks())
 
 const HOUR = 3_600_000
-const { world, says, ask, asPerson, makeBoth, ...make } = benchWorld()
-const { writeDown, judge, trade } = make
+const { world, says, ask, asPerson, makeBothTell, ...make } = benchWorld()
+const { writeDown, judge, trade, makeBot } = make
 
 /** An hour later. */
 const look = (): ReturnType<typeof lookAtBench> => {
@@ -80,7 +80,7 @@ async function expectTheSame(): Promise<StrategyBench> {
 }
 
 it("writes where each leg stands the first time, and then what moved", async () => {
-  const { heron } = await makeBoth()
+  const { heron } = await makeBothTell()
   const began = await look()
   expect(began.did).toEqual({ state: "looked", unread: [] })
   expect(told(await log())).toEqual([
@@ -115,6 +115,18 @@ it("writes where each leg stands the first time, and then what moved", async () 
   await expectTheSame()
 })
 
+it("waits for the stake of a bot with real money that was just started", async () => {
+  const heron = await makeBot("Heron", WITH_MONEY, ETHER, {
+    ...{ money: "real", series: ETHER, sharePercent: 40 },
+  })
+  await look()
+  expect((await asPerson()).legs.map(({ state }) => state)).toContain("live")
+  expect(await log()).toEqual([])
+  await says({ id: heron, side: "real" }, runOf(WITH_MONEY, ETHER, 0.04))
+  await look()
+  expect(told(await log())).toEqual([[WITH_MONEY.id, ETHER, null, "resting"]])
+})
+
 it("names the experiment that a strategy of the Lab came from", async () => {
   const { db } = world.test
   const { id: originExperimentId } = experimentWish()
@@ -140,7 +152,7 @@ it("names the experiment that a strategy of the Lab came from", async () => {
 })
 
 it("writes a change once when two runs see it together", async () => {
-  const { heron } = await makeBoth()
+  const { heron } = await makeBothTell()
   await look()
   await ask("bot_stop", { bot: heron })
   world.tools.clock.now += HOUR
@@ -154,7 +166,7 @@ it("writes a change once when two runs see it together", async () => {
 })
 
 it("writes nothing that a silent storage only seems to say", async () => {
-  await makeBoth()
+  await makeBothTell()
   await writeDown(JUDGED, ETHER)
   await look()
   const before = await log()
@@ -186,7 +198,7 @@ it("writes nothing that a silent storage only seems to say", async () => {
 })
 
 it("does nothing where nothing would outlive it, or where it would write is not there", async () => {
-  await makeBoth()
+  await makeBothTell()
   const { tools } = world
   const store = { ...tools.store, kind: "memory" as const }
   expect((await lookAtBench({ ...tools, store })).did.state).toBe(
@@ -202,7 +214,7 @@ it("does nothing where nothing would outlive it, or where it would write is not 
 })
 
 it("says nothing of how many moves there were, which could tell of a sealed candidate", async () => {
-  await makeBoth()
+  await makeBothTell()
   const some = await look()
   const none = await look()
   expect(await log()).toHaveLength(2)
@@ -234,7 +246,7 @@ async function everythingElse(): Promise<Record<string, unknown>> {
 }
 
 it("changes no bot, stake, setting, order or anything else but the log", async () => {
-  const { heron, wren } = await makeBoth()
+  const { heron, wren } = await makeBothTell()
   const real = { id: heron, side: "real" } as const
   await says(real, runOf(WITH_MONEY, ETHER, 0.35))
   await says({ id: wren, side: "paper" }, runOf(ON_PAPER, SOLANA, 1))
