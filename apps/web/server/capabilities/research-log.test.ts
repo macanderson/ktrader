@@ -42,6 +42,7 @@ const WITHOUT_LINE: Readonly<Record<string, string>> = {
   own_price_save: "is a note of what the owner paid",
   settings_save: A_SETTING,
   agent_settings_save: A_SETTING,
+  search_set: A_SETTING,
   job_run: "names a job and nothing else",
   rule_commit: A_RULE,
   rule_delete: A_RULE,

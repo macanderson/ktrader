@@ -54,6 +54,7 @@ const LIMITS: Record<string, () => Promise<{ maxDuration: number }>> = {
   "app/api/cron/shepherd/route.ts": () => import("./shepherd/route"),
   "app/api/cron/underlying-values/route.ts": () =>
     import("./underlying-values/route"),
+  "app/api/cron/search/route.ts": () => import("./search/route"),
 }
 
 describe("vercel.json and jobs.json", () => {

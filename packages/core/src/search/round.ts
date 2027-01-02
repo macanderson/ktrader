@@ -334,11 +334,10 @@ export function roundSteps(input: RoundInput, started: RoundState): RoundSteps {
     const groups = groupsOf(
       ranked.toSorted((a, b) => waits(a) - waits(b) || b.smooth - a.smooth)
     )
+    // A single peak at the head of a group does not speak against the broad area beside it.
     const broad = groups.flatMap((group) => {
-      const [first] = group
-      return first && first.broad >= BROAD
-        ? [{ first, size: group.length }]
-        : []
+      const first = group.find((one) => one.broad >= BROAD)
+      return first ? [{ first, size: group.length }] : []
     })
     const standing = broad.filter(({ first }) => waits(first) === 0)
     state.needBooks = broad.length - standing.length

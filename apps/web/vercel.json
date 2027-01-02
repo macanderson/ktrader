@@ -44,6 +44,7 @@
     "app/api/cron/watch/route.ts": { "maxDuration": 800 },
     "app/api/cron/candidates/route.ts": { "maxDuration": 800 },
     "app/api/cron/shepherd/route.ts": { "maxDuration": 800 },
-    "app/api/cron/underlying-values/route.ts": { "maxDuration": 800 }
+    "app/api/cron/underlying-values/route.ts": { "maxDuration": 800 },
+    "app/api/cron/search/route.ts": { "maxDuration": 800 }
   }
 }

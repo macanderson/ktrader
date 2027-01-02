@@ -26,6 +26,7 @@ const CHANGES = [
   "own_price_save",
   "settings_save",
   "agent_settings_save",
+  "search_set",
   "job_run",
   "rule_commit",
   "rule_delete",
