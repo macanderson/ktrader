@@ -77,7 +77,7 @@ books. `MORE_FAMILIES` in the same file says which hourly ladders are left out a
 why. `apps/tape` stores every market that Kalshi has, as raw frames.
 
 Every line has two times: `ts`, the time the sender stamped, and `seenTs`, the
-time the line arrived here. Lines from Kalshi also have `sentTs`, the time
+time the line arrived here ("The times of a line" below). Lines from Kalshi also have `sentTs`, the time
 Kalshi sent the message, and `seq`, its number on the channel.
 
 Prices from Gemini, Crypto.com and Bullish are never recorded. Their
@@ -136,23 +136,8 @@ Every `seenTs` comes from the clock of the machine that recorded. A `clock` line
 far that clock was off. It stands in every stream's file: at the top, after each start of
 the recorder, once a minute, and within a second after somebody set the clock.
 
-```json
-{
-  "t": "clock",
-  "ts": null,
-  "seenTs": 1799168400012,
-  "wallUs": 1799168400011874,
-  "monoUs": 84000123456,
-  "offsetUs": -1.311,
-  "errorUs": 91.788,
-  "rootDelayUs": 129.766,
-  "rootDispersionUs": 26.905,
-  "source": "169.254.169.123",
-  "stratum": 2,
-  "synchronised": true,
-  "refTs": 1799168397257,
-  "stepUs": 0
-}
+```text
+{"t":"clock","ts":null,"seenTs":1798856272029,"wallUs":1798856272029396,"monoUs":86458658431,"offsetUs":-0.353,"errorUs":108.183,"rootDelayUs":147.005,"rootDispersionUs":34.681,"source":"169.254.169.123","stratum":2,"synchronised":true,"refTs":1798856263929,"stepUs":null}
 ```
 
 | Field                             | What it is. `Us` is microseconds, and null is unknown, never zero                                                                         |
@@ -174,7 +159,8 @@ the recorder, once a minute, and within a second after somebody set the clock.
 - **A step** is found with both clocks (`src/clock/wall.ts`): they run at the same speed, so
   what lies between them changes only when somebody sets the wall clock. Right after one
   `offsetUs` is null until chronyd has looked at its source again, because its old answer no
-  longer holds. Times on both sides of a step do not compare. `seenTs` itself never goes
+  longer holds. One below 1 ms is noticed some seconds later, and one below 0.05 ms not at all.
+  Times on both sides of a step do not compare. `seenTs` itself never goes
   back: after a step back it stands still until the clock has caught up.
 - **No `clock` line in a file** means that nobody asked: files from before 2 January 2027 and
   those that were joined from shifts on Vercel. Their error is unknown, and no number may be
@@ -384,6 +370,9 @@ curl -fsSL https://rpm.nodesource.com/setup_22.x | sudo bash -   # or the deb sc
 sudo dnf install -y nodejs git                                    # or apt-get
 sudo corepack enable
 
+# chronyd keeps the clock right and says how far it is off. Amazon Linux has it already
+sudo apt-get install -y chrony
+
 # The code
 sudo git clone https://github.com/<owner>/ktrader.git /opt/ktrader
 cd /opt/ktrader
@@ -463,6 +452,7 @@ Build from the root of the repository:
 docker build -f apps/recorder/deploy/Dockerfile -t ktrader-recorder .
 
 docker run -d --name ktrader-recorder --restart unless-stopped --stop-timeout 60 \
+  --network host \
   --env-file /etc/ktrader/recorder.env \
   -e RECORDER_PRIMARY=folder:/recordings \
   -e RECORDER_SECOND_COPY=blob \
@@ -473,7 +463,9 @@ docker run -d --name ktrader-recorder --restart unless-stopped --stop-timeout 60
 
 The container runs as the user `node` (uid 1000), so that user must be able to
 write to the mounted folders. The local folder must be a volume: it holds the
-write-ahead files, and they must outlive the container.
+write-ahead files, and they must outlive the container. With the host's network the
+recorder can ask the host's chronyd about the clock. Without it every `clock` line says
+unknown, and health makes a problem of it.
 
 ### Only one at a time
 
