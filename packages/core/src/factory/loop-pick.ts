@@ -2,11 +2,14 @@
  * Which ticket of the factory goes out next (`loop.ts`), and what may still be spent: repairs first, then the judge, a
  * test that somebody has begun, the best new idea, and new ideas last. And when the factory stands still (`idleOf`).
  */
+import { passedOf } from "./engines"
 import { TICKET_JOBS } from "./ledger"
 import type { IdeaBody, RowOf, RunCost, TicketJob } from "./ledger"
 import { ideasIn, ticketsIn } from "./loop"
 import type { Budget, LoopView, LoopWish, Spender, Ticket } from "./loop"
 import { LOOP } from "./settings"
+import { canDo, needsModel } from "./workers"
+import type { WorkerCan } from "./workers"
 
 /* The money */
 
@@ -56,14 +59,6 @@ export function budgetOf(view: LoopView, budget: Budget): BudgetState {
       priceOf(view, budget, who),
     ])
   ) as Record<Spender, Price>
-  /** What the tickets that are out may still spend: it is not in the ledger yet. */
-  const open = (part: keyof RunCost): number =>
-    ticketsIn(view.rows)
-      .filter(({ state }) => state === "leased")
-      .reduce((sum, { body: { job, spent } }) => {
-        const soFar = spent?.[part] ?? 0
-        return sum + Math.max(0, prices[job][part] - soFar)
-      }, 0)
   const spent = Object.fromEntries(
     LIMITS.map((name) => [
       name,
@@ -78,7 +73,8 @@ export function budgetOf(view: LoopView, budget: Budget): BudgetState {
       const most = budget[name]
       const part = partOf(name)
       return (
-        most !== null && spent[name] + open(part) + prices[job][part] > most
+        most !== null &&
+        spent[name] + openOf(view, prices, part) + prices[job][part] > most
       )
     })
   return {
@@ -89,10 +85,21 @@ export function budgetOf(view: LoopView, budget: Budget): BudgetState {
   }
 }
 
+/** What the tickets that are out may still spend: it is not in the ledger yet. */
+const openOf = (
+  { rows }: LoopView,
+  prices: Record<TicketJob, Price>,
+  part: keyof RunCost
+): number =>
+  ticketsIn(rows)
+    .filter(({ state }) => state === "leased")
+    .reduce((sum, { body: { job, spent } }) => {
+      const soFar = spent?.[part] ?? 0
+      return sum + Math.max(0, prices[job][part] - soFar)
+    }, 0)
+
 /* Which ticket is next */
 
-/** These need a model. The others are run by code. */
-const NEEDS_MODEL: readonly TicketJob[] = ["repair", "ideas"]
 /** What goes on when the money is nearly spent: a broken part and a false result cost more. */
 const ALWAYS: readonly TicketJob[] = ["repair", "judge"]
 
@@ -104,20 +111,9 @@ export function chanceOf(
   idea: Pick<IdeaBody, "engine" | "payer">,
   ideas: readonly RowOf<"idea">[]
 ): number {
-  const share = (fits: (body: IdeaBody) => boolean): number => {
-    const tried = ideas.filter(
-      ({ state, body }) => state !== "new" && state !== "testing" && fits(body)
-    )
-    const passed = tried.filter(
-      ({ state }) => state !== "dead" && state !== "asleep"
-    )
-    return (
-      (passed.length + LOOP.prior.passed) / (tried.length + LOOP.prior.tried)
-    )
-  }
   return Math.sqrt(
-    share(({ engine }) => engine === idea.engine) *
-      share(({ payer }) => payer === idea.payer)
+    passedOf(ideas, ({ engine }) => engine === idea.engine) *
+      passedOf(ideas, ({ payer }) => payer === idea.payer)
   )
 }
 
@@ -150,18 +146,28 @@ export const worthOf = (
   ideas: readonly RowOf<"idea">[]
 ): number => (chanceOf(body, ideas) * powerOf(body)) / body.testDays
 
-/** The best ticket that waits, for a worker that can do `jobs`. Null when none may go out now. */
+/** Who asks for a ticket. Left out, it can do everything and has written nothing. */
+export interface Asking {
+  name?: string
+  can?: WorkerCan
+}
+
+/**
+ * The best ticket that waits, for a worker that wants to do one of `jobs`. Null when none may go out now. Nobody is the
+ * critic of an idea that it wrote itself.
+ */
 export function pickTicket(
   view: LoopView,
   { isOn, workers, budget }: LoopWish,
-  jobs: readonly TicketJob[] = TICKET_JOBS
+  jobs: readonly TicketJob[] = TICKET_JOBS,
+  { name, can }: Asking = {}
 ): Ticket | null {
   if (!isOn) return null
   const tickets = ticketsIn(view.rows)
   const ideas = ideasIn(view.rows)
   const { next } = budgetOf(view, budget)
   const withModel = tickets.filter(
-    ({ state, body }) => state === "leased" && NEEDS_MODEL.includes(body.job)
+    ({ state, body }) => state === "leased" && needsModel(body)
   ).length
   const worth = (ticket: Ticket): number => {
     const idea = ideas.find(({ id }) => id === ticket.body.about)
@@ -169,11 +175,13 @@ export function pickTicket(
   }
   const [best] = tickets
     .filter(
-      ({ state, body: { job } }) =>
+      ({ state, body }) =>
         state === "waiting" &&
-        jobs.includes(job) &&
-        (next[job].near.length === 0 || ALWAYS.includes(job)) &&
-        (withModel < workers || !NEEDS_MODEL.includes(job))
+        jobs.includes(body.job) &&
+        (can === undefined || canDo(can, body)) &&
+        (next[body.job].near.length === 0 || ALWAYS.includes(body.job)) &&
+        (withModel < workers || !needsModel(body)) &&
+        !(body.job === "critique" && isBy(ideas, body.about, name))
     )
     .map((ticket) => ({ ticket, worth: worth(ticket) }))
     .sort(
@@ -185,6 +193,37 @@ export function pickTicket(
         a.ticket.place - b.ticket.place
     )
   return best?.ticket ?? null
+}
+
+const isBy = (
+  ideas: readonly RowOf<"idea">[],
+  about: string | null,
+  name: string | undefined
+): boolean =>
+  name !== undefined && ideas.some(({ id, by }) => id === about && by === name)
+
+/**
+ * What a run of this job may spend: what is left of the limits beside what is out. Null is no limit: none is set, or it is
+ * a job that goes on also when the money is nearly spent.
+ */
+export function limitOf(
+  view: LoopView,
+  budget: Budget,
+  job: TicketJob
+): RunCost {
+  const { spent, next } = budgetOf(view, budget)
+  const left = (part: keyof RunCost): number | null => {
+    const rooms = LIMITS.flatMap((name) => {
+      const most = budget[name]
+      if (most === null || partOf(name) !== part) return []
+      const out = openOf(view, next, part)
+      return [Math.max(0, most - spent[name] - out)]
+    })
+    return ALWAYS.includes(job) || rooms.length === 0
+      ? null
+      : Math.min(...rooms)
+  }
+  return { cost: left("cost"), usage: left("usage") }
 }
 
 /* When it stands still */

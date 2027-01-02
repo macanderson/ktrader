@@ -81,6 +81,18 @@ export const LOOP = {
   taskLetters: 19_000,
   partLetters: 9_000,
   errorLetters: 4_000,
+  /** The most letters of what a worker is told about its ticket beside the task: a page. Of one field of a card in it. */
+  contextLetters: 4_000,
+  fieldLetters: 500,
+  /** A worker that asked, or reported, this lately is there. Then the loop counts on it for a critique. */
+  thereMs: 2 * 3_600_000,
+  /**
+   * The share of the tickets for ideas that an engine keeps that does worse than chance, how many of its ideas have to end
+   * before anybody says so, and over how many of the last tickets the shares are counted.
+   */
+  engineLeast: 0.03,
+  engineIdeas: 10,
+  engineTickets: 50,
   /** What a run counts when nobody says what it cost and nothing is known yet: 2 dollars, a million tokens. */
   assumed: { cost: 2_000_000, usage: 1_000_000 },
   /** The record that an engine or a kind of payer without one starts from: one of its ideas in twenty passes. */

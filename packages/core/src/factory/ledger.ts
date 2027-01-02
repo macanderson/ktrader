@@ -93,8 +93,15 @@ export interface LessonBody {
   from: readonly string[]
 }
 
-export const TICKET_JOBS = ["repair", "judge", "test", "ideas"] as const
-/** What a worker is asked to do. They are picked in this order. */
+export const TICKET_JOBS = [
+  "repair",
+  "judge",
+  "test",
+  "critique",
+  "learn",
+  "ideas",
+] as const
+/** What a worker is asked to do. They are picked in this order. Whose role each is, and its form: `ticket-work.ts`. */
 export type TicketJob = (typeof TICKET_JOBS)[number]
 
 /** As `cost` and `usage` of a row, together. Null once one report did not say it. */
@@ -103,10 +110,19 @@ export interface RunCost {
   usage: number | null
 }
 
+export interface Lease {
+  holder: string
+  until: number
+  /** What this run may spend: what was left of the owner's limits when it was taken. Null and missing are no limit. */
+  limit?: RunCost | undefined
+}
+
 export interface TicketBody {
   job: TicketJob
   /** The id of the row that it is about: an idea, a ticket that failed, a reading. Or a candidate or a month. */
   about: string | null
+  /** For `ideas`: whose starting point it is, as `engine` of an idea. Missing in those from before there were any. */
+  engine?: string | undefined
   /** What has to be done, for a worker that knows nothing else. */
   task: string
   /** Somebody has started on it, so part of the work may be there. */
@@ -119,7 +135,7 @@ export interface TicketBody {
   failures: number
   /** What went wrong last. */
   error: string | null
-  lease: { holder: string; until: number } | null
+  lease: Lease | null
   sleep: Sleep | null
   /** Ids of the rows that came out of it. */
   made: readonly string[]
@@ -192,7 +208,8 @@ export const isKind = <Kind extends LedgerKind>(
  */
 const OWN_WORDS: Readonly<Record<string, LedgerKind>> = {
   ...{ repair: "ticket", judge: "ticket", plants: "ticket" },
-  ...{ test: "ticket", ideas: "ticket" },
+  ...{ test: "ticket", ideas: "ticket", critique: "ticket", learn: "ticket" },
+  ...{ found: "lesson", learned: "lesson", mended: "lesson" },
   ...{ freeze: "freeze", forward: "verdict", witness: "verdict" },
   ...{ started: "reading", reading: "reading", refused: "reading" },
 }
@@ -210,6 +227,18 @@ export function idProblem(id: string, kind: LedgerKind): string | null {
     ? `id: It may have ${LONGEST_ID.given.toString()} letters.`
     : null
 }
+
+/** The key of an idea in one form: capitals and the spaces around each part make no other idea. */
+export const tidyKey = (key: string): string =>
+  key
+    .split("|")
+    .map((part) => part.trim().replace(/\s+/g, " ").toLowerCase())
+    .join(" | ")
+
+/** What came out of the last test of an idea, a lesson from an idea that has ended, and how a ticket was repaired: rows of the kind lesson. */
+export const foundId = (idea: string): string => `found:${idea}`
+export const learnedId = (idea: string): string => `learned:${idea}`
+export const mendedId = (ticket: string): string => `mended:${ticket}`
 
 /** A line that the judge wrote itself. */
 export type WrittenLine = Exclude<JudgeLine, CheckLine>
@@ -287,6 +316,9 @@ export interface Link {
   how: (typeof LINK_WORDS)[number]
 }
 
-/** What lies outside the ledger: `run:<run>:<order>`, `capture:<day>:<series>:<ts>`, `tape:<source>:<market>:<ts_ns>:<seq>`. */
+/**
+ * What lies outside the ledger: `run:<run>:<order>`, `capture:<day>:<series>:<ts>`, `tape:<source>:<market>:<ts_ns>:<seq>`,
+ * and `experiment:<id>`: a question about an edge stands in the experiment registry.
+ */
 export const ADDRESS =
-  /^(?:run:[^\s:]+:[^\s:]+|capture:\d{4}-\d{2}-\d{2}:[^\s:]+:\d+|tape:[^\s:]+:[^\s:]+:\d+:\d+)$/
+  /^(?:experiment:[^\s:]+|run:[^\s:]+:[^\s:]+|capture:\d{4}-\d{2}-\d{2}:[^\s:]+:\d+|tape:[^\s:]+:[^\s:]+:\d+:\d+)$/
