@@ -121,7 +121,7 @@ git init --quiet --initial-branch main "$main"
 git -C "$main" config user.name ci
 git -C "$main" config user.email ci@example.com
 mkdir -p "$main/apps/bot/deploy" "$main/docs"
-cp -r apps/bot/deploy/aws "$main/apps/bot/deploy/aws"
+cp -R apps/bot/deploy/aws "$main/apps/bot/deploy/aws"
 commit() { # Changes one file and names the commit.
   echo "$2" >>"$main/$1"
   git -C "$main" add .
