@@ -105,6 +105,20 @@ export const isVersionFollowed = (
   (numbersOf(version.rule) === undefined ||
     modelOf(coinOfTicker(series)?.id ?? "") !== null)
 
+/**
+ * Why no test of the last weeks ever comes for a version, in words for its owner: nothing follows
+ * it on any series. Null when it is followed somewhere, also while that test is still to come.
+ */
+export const neverFollowedProblem = (
+  version: FollowedVersion
+): string | null =>
+  seriesOfMarket(version.rule.market).some((series) =>
+    isVersionFollowed(version, series)
+  )
+    ? null
+    : (savedDaysProblem(version.rule) ??
+      "Nobody saves the days of this kind of contract.")
+
 /** What one version did with one contract at a time. */
 export interface VersionRecord {
   /** `bodyHash` of its rule. */

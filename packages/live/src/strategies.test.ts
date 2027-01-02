@@ -30,6 +30,7 @@ import {
   advanceStrategies,
   documentOf,
   isVersionFollowed,
+  neverFollowedProblem,
   readStrategies,
   seriesOfMarket,
 } from "./strategies"
@@ -124,6 +125,28 @@ describe("isVersionFollowed", () => {
       false,
     ])
     expect(NIGHTLY_COINS.map(({ id }) => id)).not.toContain("ZEC")
+  })
+})
+
+describe("neverFollowedProblem", () => {
+  const why = (id: string) => {
+    const version = findVersion(id)
+    if (!version) throw new Error(`No version ${id} in the catalog.`)
+    return neverFollowedProblem(version)
+  }
+
+  it("says why nothing ever follows a version", () => {
+    expect(why("pace-test@2")).toContain("It decides at every change")
+    expect(why("big-orders@1")).toContain("do not say how large orders were")
+    const range = ruleWith({ market: "range" })
+    expect(neverFollowedProblem(versionOf(range))).toBe(
+      "Nobody saves the days of this kind of contract."
+    )
+  })
+
+  it("is null for a version that is followed somewhere, also where some series never have it", () => {
+    for (const id of ["learned-odds@4", "learned-odds@12", "above-98@1"])
+      expect(why(id)).toBeNull()
   })
 })
 

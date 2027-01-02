@@ -1,3 +1,5 @@
+import { COINS } from "@ktrader/kalshi/coins"
+import { SERIES } from "@ktrader/kalshi/tickers"
 import { describe, expect, it } from "vitest"
 
 import { marketName, nameInSentence } from "./markets"
@@ -27,6 +29,19 @@ describe("the name of the contracts of a series", () => {
     expect(marketName("KXBTC15M", ladder)).toBe("Bitcoin")
     expect(marketName("KXBTC", ladder)).toBe("Bitcoin, hourly ranges")
     expect(marketName("TEST", ladder)).toBe("TEST")
+  })
+
+  it("says it for the hourly levels of every coin", () => {
+    expect(marketName("KXETHD")).toBe("Ethereum, hourly levels")
+    expect(marketName("KXSOLD")).toBe("Solana, hourly levels")
+    expect(nameInSentence(marketName("KXETHD"))).toBe(
+      "Ethereum (hourly levels)"
+    )
+  })
+
+  it("is no ticker for any series that a bot can follow or whose charts are read", () => {
+    for (const series of [...SERIES, ...COINS.map(({ chart }) => chart)])
+      expect(marketName(series), series).not.toContain(series)
   })
 
   it("says what is traded and how for what is no coin", () => {

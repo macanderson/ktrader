@@ -29,6 +29,7 @@ describe("what the contracts of a series are", () => {
     ["KXETH15M", "Crypto", "Ethereum", "15-minute up or down"],
     ["KXBTCD-27JAN0515-T50199.99", "Crypto", "Bitcoin", "Hourly levels"],
     ["KXBTC-27JAN0515-B50150", "Crypto", "Bitcoin", "Hourly ranges"],
+    ["KXETHD-27JAN0515-T2999.99", "Crypto", "Ethereum", "Hourly levels"],
     ["KXEURUSD15M", "Currencies", "Euro", "15-minute up or down"],
     ["KXEURUSDAH", "Currencies", "Euro", "Hourly levels"],
     ["KXINX15M", "Stock indexes", "S&P 500", "15-minute up or down"],

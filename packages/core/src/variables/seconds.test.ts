@@ -8,6 +8,7 @@ import type { SecondRow } from "./seconds"
 import {
   inOrder,
   madeUpMarket,
+  neverCloses,
   NOON,
   pastDay,
   TEST_SETTINGS,
@@ -17,7 +18,11 @@ import {
 const registry = createRegistry(TEST_SETTINGS)
 
 function run(events: readonly MarketEvent[], untilS: number) {
-  const seconds = createSeconds({ registry, tallies: () => [] })
+  const seconds = createSeconds({
+    registry,
+    tallies: () => [],
+    closeOf: neverCloses,
+  })
   const rows: SecondRow[] = []
   for (const event of events) rows.push(...seconds.hear(event))
   rows.push(...seconds.advance(NOON + untilS * 1_000 + 1))
@@ -45,7 +50,11 @@ describe("the seconds", () => {
   })
 
   it("are the same however the time between two events is cut", () => {
-    const seconds = createSeconds({ registry, tallies: () => [] })
+    const seconds = createSeconds({
+      registry,
+      tallies: () => [],
+      closeOf: neverCloses,
+    })
     const rows: SecondRow[] = []
     let before = NOON
     for (const event of events) {
@@ -182,6 +191,56 @@ function bookAfter(
   }
 }
 
+describe("a market that closes", () => {
+  const CLOSE = NOON + 60_000
+  const events = madeUpMarket({ seed: 7, seconds: 120 })
+  const end = NOON + 7_300_000
+  /** Two hours, so that an hour and its "usual" change while nobody trades. */
+  function runTo(closeTs: number | null) {
+    const seconds = createSeconds({
+      registry,
+      tallies: () => [],
+      closeOf: () => closeTs,
+    })
+    const late: MarketEvent[] = [
+      // A new line and the hourly request for every book.
+      { type: "gap", stream: "trades", tickers: [TICKER], seenTs: end - 4_000 },
+      { type: "complete", tickers: [TICKER], seenTs: end - 3_000 },
+      {
+        ...{ type: "book", ticker: TICKER, ts: null, bids: [], asks: [] },
+        seenTs: end - 2_000,
+      },
+    ]
+    const rows = [...events, ...late].flatMap((event) => seconds.hear(event))
+    rows.push(...seconds.advance(end))
+    return { seconds, rows: rows.filter(({ of }) => of === TICKER) }
+  }
+
+  it("has its last row in the second in which it closes, and is forgotten", () => {
+    const { seconds, rows } = runTo(CLOSE)
+    expect(rows.at(-1)?.ts).toBe(CLOSE)
+    expect(seconds.latest(TICKER)).toBeNull()
+    expect(seconds.latest("TESTI")).not.toBeNull()
+    // Until then it is the same market.
+    const open = runTo(null).rows
+    expect(rows).toEqual(open.filter(({ ts }) => ts <= CLOSE))
+    expect(open.length).toBeGreaterThan(rows.length)
+  })
+
+  it("counts nothing of what comes after its close, neither for usual nor as late", () => {
+    const { seconds } = runTo(CLOSE)
+    const before = createSeconds({
+      registry,
+      tallies: () => [],
+      closeOf: () => CLOSE,
+    })
+    for (const event of events) if (event.seenTs <= CLOSE) before.hear(event)
+    before.advance(CLOSE + 1)
+    expect(seconds.tallies("KXTEST15M")).toEqual(before.tallies("KXTEST15M"))
+    expect(seconds.arrivals().trades).toEqual(before.arrivals().trades)
+  })
+})
+
 describe("a second counts for usual", () => {
   // As short as the spans allow, so that hundreds of markets fall quiet soon.
   const short = createRegistry({ ...TEST_SETTINGS, barReachSeconds: 120 })
@@ -190,7 +249,11 @@ describe("a second counts for usual", () => {
 
   /** The hours of the series after `untilS` seconds: what "usual" is made of. */
   function hoursOf(events: readonly MarketEvent[], untilS = LATER) {
-    const seconds = createSeconds({ registry: short, tallies: () => [] })
+    const seconds = createSeconds({
+      registry: short,
+      tallies: () => [],
+      closeOf: neverCloses,
+    })
     for (const event of inOrder(events)) seconds.hear(event)
     seconds.advance(NOON + untilS * 1_000 + 1)
     return seconds.tallies("KXTEST15M").map(({ hours }) => hours)
@@ -294,7 +357,11 @@ describe("a second counts for usual", () => {
       seconds: 120,
     })
     const until = (end: number) => {
-      const seconds = createSeconds({ registry: short, tallies: () => [] })
+      const seconds = createSeconds({
+        registry: short,
+        tallies: () => [],
+        closeOf: neverCloses,
+      })
       for (const event of events) if (event.seenTs <= end) seconds.hear(event)
       seconds.advance(end + 1)
       return seconds.tallies("KXTEST15M")
@@ -313,7 +380,11 @@ describe("a second counts for usual", () => {
     /** Changes at these seconds after midnight. What each day then counts, hour by hour. */
     const around = (...changes: readonly number[]) => {
       const from = midnight - 60_000
-      const seconds = createSeconds({ registry: short, tallies: () => [] })
+      const seconds = createSeconds({
+        registry: short,
+        tallies: () => [],
+        closeOf: neverCloses,
+      })
       const events = thin(
         changes.map((s) => ({ s: s + 60, side: "bid", delta: 500 })),
         from
@@ -402,6 +473,7 @@ describe("the asset's own past", () => {
     const seconds = createSeconds({
       registry,
       tallies: (asset) => tallies.filter((one) => one.asset === asset),
+      closeOf: neverCloses,
     })
     const rows = events.flatMap((event) => seconds.hear(event))
     const at = seconds.columns.market.indexOf("bid_volume_v1")

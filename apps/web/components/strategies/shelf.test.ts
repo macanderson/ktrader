@@ -131,6 +131,30 @@ describe("the strategies by asset class", () => {
     ])
   })
 
+  it("promises no score to one that never gets a test, tested there or only traded", () => {
+    const neverTested = "The saved days do not say how large orders were."
+    const waits = { series: "KXBTC15M", market: "Bitcoin", line: null }
+    const unscored = (more: Partial<StrategyRow>) =>
+      shelvesOf(
+        [
+          {
+            ...row(
+              "some",
+              [waits],
+              [{ side: "paper", series: "KXETH15M", isRunning: true }]
+            ),
+            ...more,
+          },
+        ],
+        EVERY_CONTRACT
+      )[0]?.rows[0]?.lines.map((line) => line.unscored)
+    expect(unscored({ neverTested })).toEqual([neverTested, neverTested])
+    expect(unscored({ neverTested: null })).toEqual([
+      "No scores yet",
+      "No scores yet",
+    ])
+  })
+
   it("sorts by what a contract made and by the trend too, with the unsure ones last", () => {
     const one = (
       title: string,
