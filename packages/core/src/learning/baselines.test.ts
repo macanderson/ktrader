@@ -189,6 +189,63 @@ describe("what the regression may learn from", () => {
     )
   })
 
+  describe("for a contract that is open for a week", () => {
+    const week = madeUp({ days: TRAINING_DAYS + 9, steepness: 0.6 })
+    /** Nine in the evening of the first day but one that can be scored. It closes seven days later. */
+    const ts = midnight(day + 1) + 21 * 60 * MINUTE
+    const closeTs = midnight(day + 8) - 4 * 60 * MINUTE
+    const long: BaselineRow = {
+      ...{ event: "WEEK", coin: "BTC", closeTs, ts, won: 1 },
+      ...{ own: 0.6, kalshi: 0.6, shared: 0.6 },
+      ...{ liveliness: 1, settledTs: closeTs + 5_000 },
+    }
+    const turnedFrom = (from: number): BaselineRow[] =>
+      week.map((row) =>
+        row.closeTs > from ? { ...row, won: row.won ? 0 : 1 } : row
+      )
+    /** What the regression says of the long one: the sums of its day, less those of the day without it. */
+    const lossOfLong = (rows: readonly BaselineRow[]): number => {
+      const sumOf = (result: BaselineScores): number => {
+        const { ours, events } = wholeOf(result, "logit")
+        return (ours?.logLoss ?? NaN) * events
+      }
+      return (
+        sumOf(scoreBaselines([...rows, long])) - sumOf(scoreBaselines(rows))
+      )
+    }
+    const lossWith = (day: number, rows: readonly BaselineRow[]): number =>
+      -Math.log(corrected(correctionFor(day, rows) ?? [NaN, NaN], 0.6))
+
+    it("knows at each row what was known when the row was made, and nothing from the week after", () => {
+      const before = lossOfLong(week)
+      expect(before).toBeCloseTo(lossWith(day + 1, week), 8)
+      // All that closed after the gap before the row, so also every day until the contract closes.
+      const later = turnedFrom(midnight(day + 1 - GAP_DAYS))
+      expect(lossOfLong(later)).toBeCloseTo(before, 8)
+      // By the day of its close it would have been another one.
+      expect(
+        Math.abs(lossWith(day + 7, later) - lossWith(day + 7, week))
+      ).toBeGreaterThan(0.005)
+      // One day earlier is before the gap, and that does count.
+      expect(
+        Math.abs(lossOfLong(turnedFrom(midnight(day - GAP_DAYS))) - before)
+      ).toBeGreaterThan(1e-4)
+    })
+
+    it("is scored for nobody where its row was made before there were enough days", () => {
+      const early = { ...long, ts: midnight(day) - 1 }
+      const result = scoreBaselines([...week, early])
+      expect(result).toEqual(scoreBaselines(week))
+      for (const baseline of BASELINES)
+        expect(
+          wholeOf(
+            scoreBaselines([...week, { ...long, ts: midnight(day) }]),
+            baseline
+          ).rows
+        ).toBe(wholeOf(result, baseline).rows + 1)
+    })
+  })
+
   it("says nothing before it has enough whole days", () => {
     expect(correctionFor(day - 1, rows)).toBeNull()
     expect(correctionFor(day, rows)).not.toBeNull()

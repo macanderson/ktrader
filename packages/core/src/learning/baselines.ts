@@ -76,7 +76,7 @@ export function rowsOfBars(markets: readonly MarketBars[]): BaselineRow[] {
 const PRIOR = 0.1
 /** Whole days of results behind it before it is used. Fewer, and the days before are not scored for anybody. */
 export const TRAINING_DAYS = 60
-/** Days between the last day that was learned from and the day that is scored. */
+/** Days between the last day that was learned from and the day that the scored row was made on. */
 export const GAP_DAYS = 1
 
 /** What is added to Kalshi's log-odds: the first weight, and the second times those log-odds. Both 0 is Kalshi's price. */
@@ -93,12 +93,17 @@ export function corrected(correction: Correction, kalshi: number): number {
     : sigmoid(logit(kalshi) + constant + price * logit(kalshi))
 }
 
+/** The day of a close. At midnight sharp it is still the day that ends. */
 const dayOf = (closeTs: number): number => Math.ceil(closeTs / DAY) - 1
+/** The day that a row was made on. At midnight sharp it is the day that begins. */
+const madeOn = (ts: number): number => Math.floor(ts / DAY)
 
 /**
  * The correction that could be known when UTC day `day` (days since 1970) began: from contracts that closed before the gap
  * and whose result was known by then. Each event counts once, however many rows it has. Null with too few days.
  *
+ * @param day The day that the scored row was made on (`ts`), never the day that its contract closes: a contract can be open
+ * for a week, and the results of that week were not known yet.
  * @param from Where to start looking. It makes the search shorter and changes nothing else.
  */
 export function correctionFor(
@@ -162,29 +167,43 @@ export interface BaselineScore {
 }
 
 export interface BaselineScores {
-  /** The UTC days that were scored, the same for all: those with enough days before them to learn from. */
+  /** The UTC days of the closes that were scored, the same for all: those with a row that had enough days before it to learn from. */
   days: string[]
   scores: BaselineScore[]
 }
 
-/** All four against Kalshi's price, on the same contracts at the same moments. */
+/**
+ * All four against Kalshi's price, on the same contracts at the same moments. A row counts for the day that its contract
+ * closes, and its regression knows what was known on the day that the row was made. A row made before there were enough days
+ * to learn from is scored for none of the four.
+ */
 export function scoreBaselines(rows: readonly BaselineRow[]): BaselineScores {
-  const byDay = new Map<number, BaselineRow[]>()
-  for (const row of rows) {
+  const made = rows.filter(({ ts, closeTs }) => ts < closeTs)
+  const corrections = new Map<number, Correction>()
+  let latest = NO_CORRECTION
+  for (const day of [...new Set(made.map(({ ts }) => madeOn(ts)))].sort(
+    (a, b) => a - b
+  )) {
+    const correction = correctionFor(day, rows, latest)
+    if (!correction) continue
+    latest = correction
+    corrections.set(day, correction)
+  }
+  const byDay = new Map<
+    number,
+    { row: BaselineRow; correction: Correction }[]
+  >()
+  for (const row of made) {
+    const correction = corrections.get(madeOn(row.ts))
+    if (!correction) continue
     const day = dayOf(row.closeTs)
     const found = byDay.get(day) ?? []
     byDay.set(day, found)
-    found.push(row)
+    found.push({ row, correction })
   }
-  let latest = NO_CORRECTION
   const scored = [...byDay]
     .sort(([a], [b]) => a - b)
-    .flatMap(([day, found]) => {
-      const correction = correctionFor(day, rows, latest)
-      if (!correction) return []
-      latest = correction
-      return [{ day: skillDayOf((day + 1) * DAY), found, correction }]
-    })
+    .map(([day, found]) => ({ day: skillDayOf((day + 1) * DAY), found }))
   const oddsOf: Record<
     Baseline,
     (row: BaselineRow, correction: Correction) => number
@@ -199,10 +218,10 @@ export function scoreBaselines(rows: readonly BaselineRow[]): BaselineScores {
     scores: BASELINES.map((baseline) => ({
       baseline,
       lines: skillBoard(
-        scored.map(({ day, found, correction }) => ({
+        scored.map(({ day, found }) => ({
           day,
           sums: skillDay(
-            found.map((row) => ({
+            found.map(({ row, correction }) => ({
               ...row,
               ours: oddsOf[baseline](row, correction),
             }))
