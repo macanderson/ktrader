@@ -1748,7 +1748,7 @@ export const CAPABILITIES = {
   session_archive: capability({
     title: "Archive a session",
     description:
-      "Takes a conversation or a coding session out of the list, or brings it back with archived false. It stops nothing. One that fails or asks the owner something later comes back by itself.",
+      "Takes a conversation or a coding session out of the list, or brings it back with archived false. It stops nothing. One that fails later, or has a question, comes back by itself.",
     needs: "signed_in",
     effect: "record",
     input: z.strictObject({

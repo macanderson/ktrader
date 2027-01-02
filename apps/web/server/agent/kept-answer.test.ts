@@ -53,7 +53,7 @@ it("keeps the message and the answer, and waits after a question", async () => {
   expect(row).toMatchObject({
     ...{ title: "Look at it", status: "waiting", note: "Which one?" },
   })
-  const read = await transcriptsOf(tools.store, OWNER).read("talk")
+  const read = await transcriptsOf(tools.store, OWNER).read("talk", 10)
   expect(read).toMatchObject({
     turns: [{ id: "t1", message: "Look at it", events: shown }],
   })
