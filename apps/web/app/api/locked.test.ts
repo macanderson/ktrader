@@ -60,6 +60,7 @@ import { POST as postDeleteRun } from "./bot/runs/delete/route"
 import { GET as getBot } from "./bot/route"
 import { GET as getBots, POST as postBots } from "./bots/route"
 import { GET as getRunOfBot } from "./bots/run/route"
+import { GET as getCompared } from "./bots/compare/route"
 import { GET as getSummary } from "./bots/summary/route"
 import { POST as postCapability } from "./capabilities/[name]/route"
 import { GET as getOpenApi } from "./capabilities/openapi/route"
@@ -259,6 +260,7 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
   ],
   ["GET /api/bots/run", () => getRunOfBot(get("/api/bots/run"))],
   ["GET /api/bots/summary", () => getSummary(get("/api/bots/summary"))],
+  ["GET /api/bots/compare", () => getCompared(get("/api/bots/compare"))],
   [
     "GET /api/strategies/results",
     () => getResults(get("/api/strategies/results?bot=paper")),

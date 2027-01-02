@@ -1402,6 +1402,20 @@ export const CAPABILITIES = {
     effect: "read",
     input: nothing,
   }),
+  bots_compare: capability({
+    title: "Compare the bots with each other",
+    description:
+      "Bots side by side, each by its newest run: growth of its account a day, trades, what one contract made after fees with its margin, the deepest fall, how alike its days are with those of the main paper bot, and the four numbers that are easily taken for each other: minutes checked, minutes cheap enough, orders and contracts. The margin is for the number of bots compared, because of many bots one always looks good by luck. Until a result is clear of it, the verdict is that it is too early to tell: say that, and never rank bots by profit. Never add two bots together: each has an account of its own, and many make the same trade. Here are every bot with real money and the main paper bot. Another paper bot is here only when of names it, because one of them can be in a blind test: paperBotsLeftOut says how many are not, and the margins count them all the same.",
+    needs: "practice_bot",
+    effect: "read",
+    input: z.strictObject({
+      of: bot
+        .optional()
+        .describe(
+          "One more bot, by its id in bots_list. Left out: every bot with real money and the main paper bot."
+        ),
+    }),
+  }),
   bot_ledger: capability({
     title: "Read the profit and loss of a run",
     description:

@@ -453,6 +453,7 @@ const ROUTES: Record<string, ((ids: Ids) => Asks[]) | null> = {
     { query: `?bot=${ids.bot}&run=${ids.realRun}` },
   ],
   "bots/summary": () => [{}],
+  "bots/compare": () => [{}],
   // Each capability has a test of its own below.
   "capabilities/[name]": null,
   "capabilities/openapi": () => [{}],
@@ -909,6 +910,7 @@ const INPUTS: Partial<Record<CapabilityName, (ids: Ids) => object[]>> = {
   bot_stop: ofBots(),
   bots_list: nothing,
   bots_summary: nothing,
+  bots_compare: (ids) => [{}, { of: ids.bot }],
   changes_list: nothing,
   conversation_branch: (ids) => [{ id: ids.chat, turn: ids.turn }],
   conversation_read: (ids) => [{ id: ids.chat }],
@@ -1018,6 +1020,7 @@ describe("every capability", () => {
         bot_ledger: { bot: ids.bot, run: ids.realRun },
         bot_report: { bot: ids.bot },
         bots_summary: {},
+        bots_compare: {},
         trading_overview: {},
         journal_read: {},
         signals_now: {},

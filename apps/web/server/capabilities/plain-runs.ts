@@ -39,6 +39,7 @@ import {
   inPercent,
   plainEnding,
 } from "./plain"
+import { plainActivity } from "./plain-compare"
 
 /** An average in price units as cents, to a hundredth of one. */
 const averageInCents = (value: number | null): number | null =>
@@ -285,6 +286,7 @@ export const plainLedger = (
     strategies: run.parts.map(plainPart),
     trades: run.trades.slice(0, most).map(plainLedgerTrade),
     tradesLeftOut: Math.max(0, run.trades.length - most),
+    ...(run.did && { whatTheBotDid: plainActivity(run.did) }),
     ...(!run.knowsEdges && {
       edges: "The signal log did not answer, so no trade says its edge.",
     }),
