@@ -29,7 +29,7 @@ export async function LabGaps({
       </>
     )
   if (!read.value.ok) return <Problems problems={[read.value.problem]} />
-  return <GapsView scan={read.value.value} now={Date.now()} />
+  return <GapsView {...read.value.value} />
 }
 
 export const LabGapsSkeleton = () => <LabLoading what="the gaps" />

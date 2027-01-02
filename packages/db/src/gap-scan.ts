@@ -30,7 +30,7 @@ const withParts =
   (saved: unknown): T | null => {
     if (!isRecord(saved)) return null
     const isWhole = Object.entries(parts).every(([key, check]) =>
-      (check as Check<unknown>)((saved as Record<string, unknown>)[key])
+      (check as Check<unknown>)(saved[key])
     )
     return isWhole ? (saved as T) : null
   }

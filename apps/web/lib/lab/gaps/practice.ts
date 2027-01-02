@@ -12,7 +12,7 @@ import {
   type Try,
 } from "@ktrader/core/gap-scan/record"
 import { gapScanReport, type ScanStatus } from "@ktrader/core/gap-scan/report"
-import { CENT, CONTRACT, DOLLAR } from "@ktrader/core/units"
+import { CENT, CONTRACT, DOLLAR, qtyFromContracts } from "@ktrader/core/units"
 
 import type { GapScanAnswer } from "@/server/capabilities/gap-scan"
 
@@ -29,7 +29,7 @@ const gap = (
   }
 ): Gap => {
   const { openMs, contracts, cents, ...rest } = part
-  const qty = contracts * CONTRACT
+  const qty = qtyFromContracts(contracts)
   const cost = cents.reduce((sum, one) => sum + one * CENT * qty, 0)
   const fees = contracts * 10_000
   const profit = contracts * DOLLAR - cost - fees

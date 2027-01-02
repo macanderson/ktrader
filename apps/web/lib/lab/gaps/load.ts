@@ -10,9 +10,14 @@ const MOST = 20
 export async function readLabGaps({
   store,
   now,
-}: Pick<LabContext, "store" | "now">): Promise<Told<GapScanAnswer>> {
+}: Pick<LabContext, "store" | "now">): Promise<
+  Told<{ scan: GapScanAnswer; now: number }>
+> {
   try {
-    return { ok: true, value: await gapScanOf({ store, now }, MOST) }
+    return {
+      ok: true,
+      value: { scan: await gapScanOf({ store, now }, MOST), now },
+    }
   } catch (error) {
     logError("reading the gap scanner", error)
     return {
