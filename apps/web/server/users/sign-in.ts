@@ -86,8 +86,7 @@ const NO_EMAIL = {
 }
 const LINK_OVER = {
   reason: "link_over",
-  error:
-    "This link does not work any more. A link works once, and for 15 minutes. Ask for a new one.",
+  error: "A link works once, and for 15 minutes. Ask for a new one.",
 }
 const CODE_WRONG = {
   reason: "code_wrong",
