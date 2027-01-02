@@ -21,7 +21,7 @@
     "@ktrader/live": "workspace:*",
     "@ktrader/typescript-config": "workspace:*",
     "@ktrader/vault": "workspace:*",
-    "@playwright/test": "1.63.0",
+    "@playwright/test": "1.66.1",
     "@types/node": "catalog:",
     "@valkey/valkey-glide": "catalog:",
     "eslint": "catalog:",
