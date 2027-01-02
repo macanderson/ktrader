@@ -426,3 +426,17 @@ func TestALineIsNotWholeBeforeItsBooksCameNorAfterAGap(t *testing.T) {
 	l.mu.Unlock()
 	until(t, l.isWhole)
 }
+
+func TestARefusedRequestForFullBooksIsNoMendedGap(t *testing.T) {
+	l := newLine("books-00", credentials{}, &pacer{})
+	l.follow("A")
+	l.books.confirmed([]string{"A"})
+	l.asked[1] = map[string]struct{}{"A": {}}
+	l.torn, l.mended = true, time.Now()
+	refused := envelope{ID: 1, Type: "error"}
+	refused.Msg.Code = 18
+	l.askAgain(refused)
+	if len(l.stale) != 1 || !l.mended.IsZero() {
+		t.Errorf("%d batches to ask for again, mended at %s", len(l.stale), l.mended)
+	}
+}
