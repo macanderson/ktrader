@@ -364,7 +364,7 @@ describe("GET /api/cron/bench-moves", () => {
     const { status, report } = await call<BenchMovesDid>("bench-moves")
     expect(status).toBe(200)
     expect(report.missing).toEqual(["database"])
-    expect(report.did).toEqual({ state: "no_database", unread: [] })
+    expect(report.did).toEqual({ state: "no_database" })
   })
 })
 
