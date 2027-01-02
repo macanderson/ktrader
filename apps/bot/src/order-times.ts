@@ -68,6 +68,8 @@ export interface OrderClock {
   ): void
   /** What is known of an order by now. Null for one that never left, or that left before a restart. */
   momentsOf(clientId: string): OrderMoments | null
+  /** When the order was handed to the place to trade, also of one that was turned down there: `momentsOf` leaves that one out. Null before that, and after a restart. */
+  leftTs(clientId: string): number | null
 }
 
 type IndexMoments = Pick<OrderMoments, "indexTs" | "indexHeardTs" | "lookTs">
@@ -120,6 +122,8 @@ export class OrderTimes implements OrderClock {
   private readonly rests = new Map<string, IndexMoments>()
   /** By order, once it has left. */
   private readonly moments = new Map<string, OrderMoments>()
+  /** By order: see `leftTs`. */
+  private readonly left = new Map<string, number>()
   /** By order that has left: asks its gateway when the exchange took it in. The stream can tell of the order before that is known. */
   private readonly taken = new Map<string, () => number | null>()
   /** By order, until its answer is here: looks up the save of its decision, and notes when the exchange spoke. */
@@ -181,6 +185,10 @@ export class OrderTimes implements OrderClock {
     if (!moments) return null
     const exchangeTs = this.taken.get(clientId)?.() ?? null
     return exchangeTs === null ? moments : { ...moments, exchangeTs }
+  }
+
+  leftTs(clientId: string): number | null {
+    return this.left.get(clientId) ?? null
   }
 
   /** The same store. It notes when the books are saved. */
@@ -262,6 +270,8 @@ export class OrderTimes implements OrderClock {
     const sentTs = this.now()
     const { saves } = this
     const { clientId, ticker } = request
+    this.left.set(clientId, sentTs)
+    keepNewest(this.left)
     const note = (answeredTs: number | null): OrderMoments => {
       // The first save that has the order is the one of its decision.
       const id = JSON.stringify(clientId)

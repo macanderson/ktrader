@@ -171,8 +171,11 @@ it("says nothing of an order that never left, and no answer of one that was writ
     onFill: () => () => undefined,
   }
   times.follow(gateway)
+  expect(times.leftTs("r-A-1")).toBeNull()
   await gateway.place(request)
   expect(times.momentsOf("r-A-1")).toBeNull()
+  // The gateway turned it down, as one whose time is over. When it got it is known all the same.
+  expect(times.leftTs("r-A-1")).toBe(100)
   expect(told).toEqual([])
   await gateway.place({ ...request, clientId: "r-A-2" })
   expect(lineTimes(times.momentsOf("r-A-2"))).toEqual({ sentTs: 100 })

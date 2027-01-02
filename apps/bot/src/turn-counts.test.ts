@@ -3,6 +3,7 @@ import { findVersion } from "@ktrader/core/strategy/catalog"
 import { describe, expect, it } from "vitest"
 
 import { bench, LIMITS, market, OPEN, ruleWith } from "./testing/bench"
+import type { TraderOptions } from "./trader"
 
 const TICKER = "TEST-1"
 const TURNS = ruleWith({
@@ -18,9 +19,9 @@ const BY_EDGE = ruleWith({
 })
 
 /** A paper bot 30 seconds into a window. */
-function counted() {
+function counted(options: Partial<TraderOptions> = {}) {
   const desk = bench(OPEN + 30_000)
-  const trader = desk.trader("a")
+  const trader = desk.trader("a", options)
   desk.list(market())
   const pass = async (seconds: number, priced = true): Promise<void> => {
     for (let passed = 0; passed < seconds; passed += 1) {
@@ -412,8 +413,13 @@ describe("an order that does not go out", () => {
     expect(desk.sends).toHaveLength(3)
   })
 
-  it("is counted as not sent when the signal log cannot be written", async () => {
-    const { desk, pass, run } = counted()
+  it("is counted as not sent and as lost to the saves when the signal log cannot be written, and the log says so once an hour", async () => {
+    const said: string[] = []
+    const { desk, pass, run } = counted({
+      log: (_level, text, { event }) => {
+        if (event === "order_lost_to_saves") said.push(text)
+      },
+    })
     const swap = desk.store.compareAndSwap.bind(desk.store)
     desk.store.compareAndSwap = (name, body, expected) =>
       name.includes("/signals/")
@@ -422,13 +428,28 @@ describe("an order that does not go out", () => {
     await desk.arm(TURNS)
     await pass(60)
     expect(desk.sends).toEqual([])
-    expect(await run()).toMatchObject({ ordered: 1, not_sent: 1 })
+    expect(await run()).toMatchObject({
+      ...{ ordered: 1, not_sent: 1, lost_to_saves: 1 },
+    })
     expect(await run()).not.toHaveProperty("unfilled")
+    await pass(60)
+    expect(await run()).toMatchObject({ not_sent: 2, lost_to_saves: 2 })
+    expect(said).toHaveLength(1)
   })
 })
 
-it("counts an order that reaches the exchange after its time as too late", async () => {
-  const { desk, pass, run } = counted()
+it.each([
+  // An order lives three to four seconds from the decision, here at the full minute.
+  ["left at once, which is not the fault of the saves", 200, 0],
+  ["left when most of its time was over", 2_500, 1],
+])("counts an order as too late that %s", async (_when, leftMs, lost) => {
+  const { desk, pass, run } = counted({
+    orderClock: {
+      decided: () => undefined,
+      momentsOf: () => null,
+      leftTs: () => OPEN + 60_000 + leftMs,
+    },
+  })
   await desk.arm(TURNS)
   await pass(20)
   const swap = desk.store.compareAndSwap.bind(desk.store)
@@ -441,6 +462,7 @@ it("counts an order that reaches the exchange after its time as too late", async
   await pass(30)
   expect(await run()).toMatchObject({ ordered: 1, too_late: 1 })
   expect(await run()).not.toHaveProperty("filled")
+  expect((await run())?.lost_to_saves ?? 0).toBe(lost)
 })
 
 describe("a slow store", () => {

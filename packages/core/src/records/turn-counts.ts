@@ -125,6 +125,11 @@ export type OrderEvent =
   | "too_late"
   /** The exchange turned it down. */
   | "rejected"
+  /**
+   * Counted beside `too_late` or `not_sent`: most of the order's time went by while the books
+   * and the signal log were saved, or the log could not be written. An older version reads past it.
+   */
+  | "lost_to_saves"
 
 const ORDER_EVENTS: readonly OrderEvent[] = [
   "ordered",
@@ -134,6 +139,7 @@ const ORDER_EVENTS: readonly OrderEvent[] = [
   "unfilled",
   "too_late",
   "rejected",
+  "lost_to_saves",
 ]
 
 export type CountKey = TurnOutcome | OrderEvent | "markets"

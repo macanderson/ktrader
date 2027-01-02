@@ -444,6 +444,17 @@ export const TIMING: TraderTiming = {
   controlMs: 5_000,
   quietControlMs: 60_000,
   storeWaitMs: 250,
+  // Why the lease is not 30 seconds with a sign of life every 10 (decided on 2 January 2027):
+  // - It would stop all buying. An order leaves only under a lease that holds for 35 more seconds
+  //   (`ROOM_MS` of the journal), because Kalshi takes an order up to 30 seconds after its signature.
+  //   With less, the next process could read the books and trade before the last order of a dead one
+  //   has arrived. `journal-lease.test.ts` shows it.
+  // - 60 and 10 would work, and the wait after a crash would be 50 to 60 seconds in place of 60 to 90.
+  //   On the server it brings nothing: a process that starts there in the place of a dead one does
+  //   not wait for the lease at all (`restart-place.ts`).
+  // - It would cost 345,600 more writes a month for each bot, of the books and the status: about $1.73
+  //   in S3, and as many old versions, which are kept for 35 days.
+  // That never two processes trade at the same time is tested with these two: `handover.test.ts`.
   heartbeatMs: 30_000,
   leaseMs: 90_000,
   leaseRetryMs: 2_000,
@@ -1059,8 +1070,8 @@ export class Trader {
   private decided: BotTurn[] = []
   /** Turns that came while the bot was not trading, by market. Counted once they are over. */
   private readonly idle = new Map<string, number>()
-  /** Orders that were given up before they left. */
-  private readonly neverSent = new Set<string>()
+  /** Orders that were given up before they left, and whether that was because the signal log could not be written. */
+  private readonly neverSent = new Map<string, boolean>()
   /** By market: what the first list that differed from the books there held, and when it was asked for. See `seenTwice`. */
   private readonly differed = new Map<
     string,
@@ -2596,15 +2607,42 @@ export class Trader {
       )
       return
     }
-    if (this.neverSent.has(clientId)) {
+    const isUnsaved = this.neverSent.get(clientId)
+    if (isUnsaved !== undefined) {
       look.after.push(() => this.neverSent.delete(clientId))
       this.count(look, at, leg, "not_sent")
+      if (isUnsaved) this.countLostToSaves(look, at, leg, order)
     } else if (order.status !== "rejected")
       this.count(look, at, leg, "unfilled")
     else {
       const isLate = expiresTs !== null && order.updatedTs >= expiresTs
       this.count(look, at, leg, isLate ? "too_late" : "rejected")
+      // Between the decision and the moment that it leaves there is nothing but the saves.
+      const leftTs = this.options.orderClock?.leftTs(clientId) ?? null
+      const isLeftLate =
+        isLate &&
+        leftTs !== null &&
+        leftTs - order.createdTs > (expiresTs - order.createdTs) / 2
+      if (isLeftLate) this.countLostToSaves(look, at, leg, order)
     }
+  }
+
+  /** The bot looks healthy meanwhile. So it says what the saves cost: in the count, and once an hour in the log. */
+  private countLostToSaves(
+    look: Look,
+    at: Pick<MarketSpec, "openTs" | "closeTs">,
+    leg: string | null,
+    { ticker }: Order
+  ): void {
+    this.count(look, at, leg, "lost_to_saves")
+    look.after.push(() => {
+      if (this.isDue("lost to saves", look.now, HOUR_MS))
+        this.say(
+          "warn",
+          "order_lost_to_saves",
+          `An order on ${ticker} bought nothing, because saving it took too long. The Bot page counts such orders under "How fast it is".`
+        )
+    })
   }
 
   /** Counts the turns that went by while the bot was not trading: off, starting, or only closing what it holds. */
@@ -4845,7 +4883,8 @@ export class Trader {
         now,
         request.reduceOnly
           ? "It was never sent: the exchange could not be reached in time."
-          : "It was never sent: the signal log could not be written in time."
+          : "It was never sent: the signal log could not be written in time.",
+        this.isLogDown
       )
       return false
     })
@@ -4855,9 +4894,10 @@ export class Trader {
     request: OrderRequest,
     since: number,
     now: number,
-    error: string
+    error: string,
+    isUnsaved = false
   ): void {
-    this.neverSent.add(request.clientId)
+    this.neverSent.set(request.clientId, isUnsaved)
     this.inbox.push({
       kind: "order",
       order: {

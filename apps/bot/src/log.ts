@@ -53,6 +53,7 @@ export type LogEvent =
   | "rule_turn"
   | "look_failed"
   | "look_slow"
+  | "order_lost_to_saves"
   | "thread_paused"
   | "messages_late"
   | "signal_log_checked"

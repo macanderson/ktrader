@@ -4,6 +4,8 @@
  * are pinned: when one goes up, the bot has become worse at that trouble.
  */
 import { STRATEGY_VERSIONS } from "@ktrader/core/strategy/catalog"
+import { journalStore } from "@ktrader/db"
+import type { JournalFiles } from "@ktrader/db"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import type { BotRun } from "./testing/replay-bot"
@@ -64,6 +66,22 @@ function costOf({ backtest, bot }: Both) {
         tested.has(turnOf(order)) && !lines.has(linesOf([order])[0] ?? "")
     ).length,
     unfilled: bot.orders.filter(({ filledQty }) => filledQty === 0).length,
+  }
+}
+
+/** A disk that is always fast. */
+function memoryDisk(): JournalFiles {
+  const files = new Map<string, string>()
+  return {
+    read: (name) => Promise.resolve(files.get(name) ?? null),
+    write: (name, text) => Promise.resolve(void files.set(name, text)),
+    list: (folder) =>
+      Promise.resolve(
+        [...files.keys()].flatMap((name) =>
+          name.startsWith(`${folder}/`) ? [name.slice(folder.length + 1)] : []
+        )
+      ),
+    remove: (name) => Promise.resolve(void files.delete(name)),
   }
 }
 
@@ -152,10 +170,21 @@ describe("a slow store", () => {
     vi.useRealTimers()
   })
 
-  const withStore = (times: Parameters<typeof slowStore>[1]) => {
+  const withStore = (
+    times: Parameters<typeof slowStore>[1],
+    hasJournal = false
+  ) => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     return run(one, {
-      storeOf: (store) => slowStore(store, times),
+      storeOf: (store, now) => {
+        const remote = slowStore(store, times)
+        return hasJournal
+          ? journalStore({
+              ...{ remote, now, monotonic: now },
+              ...{ folder: "", files: memoryDisk() },
+            })
+          : remote
+      },
       passTime: async (ms) => {
         await vi.advanceTimersByTimeAsync(ms)
       },
@@ -184,11 +213,24 @@ describe("a slow store", () => {
   )
 
   it(
-    "whose writes take 2 s costs all nine orders: each one expires before it is there",
+    "whose writes take 2 s costs all nine orders without a journal: each one expires before it is there, and the bot counts that as the fault of its saves",
     async () => {
       const both = await withStore({ writeMs: 2_000 })
       expect(costOf(both)).toEqual({ ...NOTHING, unfilled: 9 })
-      expect(both.bot.counts.too_late).toBe(9)
+      expect(both.bot.counts).toMatchObject({ too_late: 9, lost_to_saves: 9 })
+    },
+    LONG
+  )
+
+  // As on the server: an order waits for the computer's own disk.
+  it(
+    "whose writes take 2 s costs nothing with a journal, and no order waits",
+    async () => {
+      const both = await withStore({ writeMs: 2_000 }, true)
+      expect(costOf(both)).toEqual(NOTHING)
+      const waits = both.bot.orders.map(({ sentTs, ts }) => sentTs - ts)
+      expect(Math.max(...waits)).toBeLessThan(500)
+      expect(both.bot.counts).not.toHaveProperty("lost_to_saves")
     },
     LONG
   )
@@ -212,9 +254,24 @@ describe("a restart in the middle of a window", () => {
     LONG
   )
 
-  // The lease of a process that is gone holds for up to 90 seconds, and nobody trades until it ends.
+  // As on the server, where the service starts the next one two seconds later.
   it(
-    "costs one order when the old process crashes, at any moment of the minute",
+    "costs nothing when the old process crashes and the next one starts in its place",
+    async () => {
+      for (const second of moments) {
+        const at = opensAt + 6 * MINUTE + second * SECOND
+        const both = await run(one, {
+          restart: { at, kind: "crash", downMs: 2_000, isSamePlace: true },
+        })
+        expect(costOf(both)).toEqual(NOTHING)
+      }
+    },
+    LONG
+  )
+
+  // The lease of a process that is gone holds for up to 90 seconds, and nobody trades until it ends. `TIMING` in trader.ts says why it is no shorter.
+  it(
+    "costs one order when the old process crashes and the next one starts in another place, at any moment of the minute",
     async () => {
       for (const second of moments) {
         const at = opensAt + 6 * MINUTE + second * SECOND
@@ -228,8 +285,19 @@ describe("a restart in the middle of a window", () => {
   )
 })
 
-// The replay hands the trader the wrong time. A process corrects it first: "the clock of the bot's computer" in start.test.ts.
 describe("a clock that is wrong", () => {
+  // "The clock of the bot's computer" in start.test.ts shows the same of the whole process.
+  it.each([-2_000, -1_000, 1_000, 2_000])(
+    "by %i ms costs nothing at all once a message of Kalshi has told the time",
+    async (clockAheadMs) => {
+      const pace = { clockAheadMs, clockMeasuredMs: 40 }
+      expect(costOf(await run(morning, pace))).toEqual(NOTHING)
+    },
+    LONG
+  )
+})
+
+describe("a clock that is wrong while nobody tells the time, as without a key", () => {
   it.each([
     ["ahead", 1_000, 2],
     ["behind", -1_000, 6],
@@ -251,13 +319,16 @@ describe("a clock that is wrong", () => {
 
   // The odds count as unknown once the index is 2 seconds old, and a price from the future is refused.
   it.each([
-    ["ahead", 2_000],
-    ["behind", -2_000],
+    // The 13 turns of the window. In 4 of them the backtest buys nothing, and the bot cannot know that.
+    ["ahead", 2_000, { no_odds: 13 }],
+    // `checkOrder` refuses it, as it does over a limit.
+    ["behind", -2_000, { limit: 9 }],
   ])(
-    "by 2 s %s costs every order",
-    async (_way, clockAheadMs) => {
+    "by 2 s %s costs every order, and the count of the looks says so",
+    async (_way, clockAheadMs, why) => {
       const both = await run(one, { clockAheadMs })
       expect(costOf(both)).toEqual({ ...NOTHING, lost: 9 })
+      expect(both.bot.counts).toMatchObject(why)
     },
     LONG
   )
