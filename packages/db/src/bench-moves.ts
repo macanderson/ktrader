@@ -156,6 +156,9 @@ const isWritten = (
     }
   )
 
+/** Any number, as long as no other lock of the app has it (`MIGRATION_LOCK`, `LEDGER_LOCK`). */
+const BENCH_LOG_LOCK = 5_842_919
+
 /**
  * Adds rows, and fails only for what has nothing to do with them, so that whoever hears of a
  * failure learns nothing of what moved (`@ktrader/live/bench-moves-sealed`).
@@ -164,6 +167,10 @@ const isWritten = (
  * taken back: where the log takes none, that fails, with moves and without. Then the rows. One
  * that Postgres refuses is left out and named nowhere, and the others are written one by one. An
  * outage after the first row ends the transaction once, and one without rows just the same.
+ *
+ * The lock comes first. When the connection falls silent, Postgres keeps the transaction open for
+ * minutes, and the next run would wait for its rows, so only where there were some. Now it waits
+ * for the lock, with rows and without.
  */
 export const logBenchMoves = (
   db: Db,
@@ -172,6 +179,7 @@ export const logBenchMoves = (
 ): Promise<"logged" | NoBenchLog> =>
   orNoLog(
     db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(${BENCH_LOG_LOCK})`)
       await tx
         .transaction(async (part) => {
           await insertInto(part, viewer, [MADE_UP])

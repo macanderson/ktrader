@@ -19,7 +19,7 @@ import {
   newestBenchMoves,
   NO_BENCH_LOG,
 } from "./bench-moves"
-import { ensureSchema, sqlState } from "./client"
+import { type Db, ensureSchema, sqlState } from "./client"
 import { MIGRATIONS } from "./migrations"
 import { withAccount, withOperator } from "./tenancy"
 import {
@@ -174,7 +174,7 @@ describe("the log", () => {
     it("has the rows, and nothing of the one that is tried first", async () => {
       expect(await logBenchMoves(test.db, owner, [])).toBe("logged")
       expect(await legs()).toEqual([])
-      // Two at once, and each of them tries the same row first.
+      // The same rows twice. One after the other: this database has one connection.
       const two = [1, 2].map(() => logBenchMoves(test.db, owner, moves))
       expect(await Promise.all(two)).toEqual(["logged", "logged"])
       expect(await legs()).toEqual(["A", "B", "C"])
@@ -195,24 +195,46 @@ describe("the log", () => {
       expect(await legs()).toEqual([])
     })
 
-    it("has none of the rows when the connection is lost between two of them", async () => {
-      await refuse("B")
-      let parts = 0
-      const losing = new Proxy(test.db, {
+    type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0]
+    /** The database, which calls `before` ahead of each part of a transaction: the try, all rows, or one. */
+    const watched = (before: (tx: Tx) => Promise<unknown>): Db =>
+      new Proxy(test.db, {
         get: (db, name) =>
           name !== "transaction"
             ? (Reflect.get(db, name) as unknown)
-            : (work: (tx: unknown) => Promise<unknown>) =>
+            : (work: (tx: Tx) => Promise<unknown>) =>
                 db.transaction((tx) => {
                   const part = tx.transaction.bind(tx)
-                  // The try, all rows, A, and then it is gone.
                   tx.transaction = (...asked) =>
-                    ++parts > 3
-                      ? Promise.reject(new Error("The connection is gone."))
-                      : part(...asked)
+                    before(tx).then(() => part(...asked))
                   return work(tx)
                 }),
       })
+
+    it("holds its lock before it tries or writes anything, with rows and without", async () => {
+      for (const some of [[], moves]) {
+        const held: unknown[] = []
+        const db = watched(async (tx) => {
+          const rows = await tx
+            .select({ lock: sql<number>`objid::int` })
+            .from(sql`pg_locks`)
+            .where(sql`locktype = 'advisory' and granted`)
+          held.push(rows)
+        })
+        expect(await logBenchMoves(db, owner, some)).toBe("logged")
+        expect(held).toEqual([[{ lock: 5_842_919 }], [{ lock: 5_842_919 }]])
+      }
+    })
+
+    it("has none of the rows when the connection is lost between two of them", async () => {
+      await refuse("B")
+      let parts = 0
+      // The try, all rows, A, and then it is gone.
+      const losing = watched(() =>
+        ++parts > 3
+          ? Promise.reject(new Error("The connection is gone."))
+          : Promise.resolve()
+      )
       await expect(logBenchMoves(losing, owner, moves)).rejects.toThrow(
         "The connection is gone."
       )

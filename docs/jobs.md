@@ -977,8 +977,8 @@ and forth has a row each time, stands in `packages/core/src/bench/moves.ts`.
 - **No move by hand.** There is no capability `bench_move`: a state is worked out from what is stored, so it moves when the bot, the
   candidate or the version behind it does.
 - **Nobody hears from a run whether something moved.** It could tell an agent how a candidate on sealed markets stands. So the
-  report names no number of rows. Each run writes in one transaction, with moves and without (`logBenchMoves`): first a row that is made up and
-  taken back, which alone decides whether the log takes rows, then those of the moves. An outage ends it once, however many there are. A row that
+  report names no number of rows. Each run writes in one transaction, with moves and without (`logBenchMoves`), behind one lock: first a row that is made up and
+  taken back, which alone decides whether the log takes rows, then those of the moves. An outage ends it once, however many there are, and one that leaves the transaction open holds up the next run by the lock alone. A row that
   the database refuses for what is in it is named nowhere, holds up no other and is tried again by the next run. Nobody is told of one that is
   refused each time: its leg says "Not known since when" on the page.
 
