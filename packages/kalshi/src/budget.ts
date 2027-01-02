@@ -7,6 +7,11 @@
 export interface TokenBudget {
   /** Waits for `cost` tokens and takes them. Callers are served in the order they asked. */
   take(cost: number, signal?: AbortSignal): Promise<void>
+  /**
+   * Takes `cost` tokens only when nobody waits and at least `keep` stay for the others.
+   * False when not, and then nothing was taken. For reads that nothing depends on.
+   */
+  tryTake(cost: number, keep: number): boolean
   /** Kalshi knows better: it told us how many tokens are really left. */
   correct(remaining: number): void
 }
@@ -80,6 +85,8 @@ export function createBudget({
   )
   let countedTs = now()
   let line: Promise<unknown> = Promise.resolve()
+  /** Callers of `take` that are not served yet. */
+  let inLine = 0
 
   const refill = (): void => {
     const [own] = buckets
@@ -118,10 +125,22 @@ export function createBudget({
 
   return {
     take(cost, signal) {
-      const turn = line.then(() => serve(cost, signal))
+      inLine++
+      const turn = line
+        .then(() => serve(cost, signal))
+        .finally(() => {
+          inLine--
+        })
       // Someone giving up must not hold up those behind.
       line = turn.catch(() => undefined)
       return signal ? untilAborted(turn, signal) : turn
+    },
+    tryTake(cost, keep) {
+      if (inLine > 0) return false
+      refill()
+      if (buckets.some(({ tokens }) => tokens - cost < keep)) return false
+      for (const bucket of buckets) bucket.tokens -= cost
+      return true
     },
     correct(remaining) {
       refill()
