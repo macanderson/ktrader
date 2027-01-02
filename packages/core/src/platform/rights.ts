@@ -9,7 +9,12 @@ export const SOURCES = [
   "kalshi",
   /** The official index, as Kalshi relays it. */
   "cf-benchmarks",
-  /** The prices of currencies, metals, oil, yields and stock indexes, as Kalshi relays them. A right for Kalshi's own data does not cover them. */
+  /**
+   * Pyth's prices of currencies, metals, energy and yields, as Kalshi relays them: the rows
+   * with this `source` in `UNDERLYING_CHARTS`. A right for Kalshi's own data does not cover
+   * them. Stock indexes are not among them: the S&P 500 belongs to S&P Dow Jones Indices and
+   * the Nasdaq 100 to Nasdaq. Neither has an id here, so no contract type may use them yet.
+   */
   "pyth",
   "kraken",
   "bitstamp",
