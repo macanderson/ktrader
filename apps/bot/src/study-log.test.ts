@@ -94,6 +94,11 @@ describe("StudyLog", () => {
       order(DAY),
       order(DAY + 1),
     ])
+    // Each goes by the name of the try that got through: the second minute, and not the first.
+    expect(await filesOf(store)).toEqual([
+      "bot/owner/study/2026-01-05/00-02-00.000.jsonl",
+      "bot/owner/study/2026-01-05/00-03-00.000.jsonl",
+    ])
   })
 
   it("says how many lines it dropped while the store was away", async () => {

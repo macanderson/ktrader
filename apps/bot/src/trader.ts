@@ -4101,9 +4101,14 @@ export class Trader {
             : null
       const mayOpen = this.closingOnly === null && hindrance === null
       const [sent, canceled] = [look.sends.length, look.cancels.length]
+      /** The turn that this look tells of, and what it is counted as. */
+      let missedTurn: ToldTurn | null = null
       let missedOutcome: TurnOutcome | null = null
-      const predict = (outcome: TurnOutcome | null): void => {
-        this.predict(look, { leg, view, outcome, sent, canceled })
+      const predict = (
+        told: ToldTurn | null,
+        outcome: TurnOutcome | null
+      ): void => {
+        this.predict(look, { leg, view, told, outcome, sent, canceled })
       }
       if (!mayOpen) {
         if (rule.every === undefined)
@@ -4122,22 +4127,23 @@ export class Trader {
                   before,
                   view,
                   undefined,
-                  { why: hindrance, view: known }
+                  { why: hindrance, view: known, whole: view }
                 )
               : null
           const outcome = this.tell(look, view, leg, missed)
           if (outcome !== null) this.count(look, window, leg.id, outcome)
           this.keepTurn(look, leg, missed, outcome)
           this.keepInput(look, { leg, view, before, told: missed, outcome })
+          missedTurn = missed
           missedOutcome = outcome
           // What it holds can still go at its line. Whatever else the rule asks for below is not sent.
           if (!leavesAtLine(rule, before, view)) {
-            predict(outcome)
+            predict(missed, outcome)
             continue
           }
         }
         if (view.position.qty === 0) {
-          predict(missedOutcome)
+          predict(missedTurn, missedOutcome)
           continue
         }
       }
@@ -4207,7 +4213,7 @@ export class Trader {
             sizer,
             // In the last second the rule goes by an old price, or by the other strikes. When it buys nothing then, the price is still the reason.
             isWaiting || isOld || isPartial
-              ? { why: waitsFor ?? "not_seen", view: known }
+              ? { why: waitsFor ?? "not_seen", view: known, whole: view }
               : null
           )
         : null
@@ -4355,7 +4361,7 @@ export class Trader {
         this.count(look, window, leg.id, outcome)
       this.keepTurn(look, leg, told, outcome)
       this.keepInput(look, { leg, view, before, told, outcome })
-      predict(outcome ?? missedOutcome)
+      predict(told ?? missedTurn, outcome ?? missedOutcome)
       if (rule.every === undefined && mayOpen)
         this.keepSample(look, {
           ...{ leg, view, before, sizer, undecided: waitsFor },
@@ -4372,6 +4378,7 @@ export class Trader {
     about: {
       leg: TradedLeg
       view: MarketView
+      told: ToldTurn | null
       outcome: TurnOutcome | null
       /** How many orders and cancels the look had before this market. */
       sent: number
@@ -4380,23 +4387,30 @@ export class Trader {
   ): void {
     const { run } = look.draft
     if (!this.options.predictions || !run) return
-    const { leg, view, outcome, sent, canceled } = about
+    const { leg, view, told, outcome, sent, canceled } = about
     const decisionOf = look.sends.slice(sent).map(({ clientId }) => clientId)
+    const of = { runId: run.id, leg: leg.id, rule: leg.rule }
+    if (told !== null && outcome !== null) {
+      const { earlier, reading } = told
+      look.predicted.push({
+        ...{ ...of, view: earlier ?? view, use: "turn", turn: reading.turn },
+        ...{ outcome, decisionOf: earlier ? [] : decisionOf },
+      })
+      if (!earlier) return
+      // The turn was over before this look. What the look itself did goes by what it saw.
+    }
     const use =
-      outcome !== null
-        ? "turn"
-        : decisionOf.length > 0
-          ? "order"
-          : look.cancels.length > canceled
-            ? "cancel"
-            : leg.rule.every === undefined &&
-                isFirstOfMinute(this.predictedAt, look.now, leg, view)
-              ? "sample"
-              : null
+      decisionOf.length > 0
+        ? "order"
+        : look.cancels.length > canceled
+          ? "cancel"
+          : leg.rule.every === undefined &&
+              isFirstOfMinute(this.predictedAt, look.now, leg, view)
+            ? "sample"
+            : null
     if (use === null) return
     look.predicted.push({
-      ...{ runId: run.id, leg: leg.id, rule: leg.rule, view },
-      ...{ use, outcome, decisionOf },
+      ...{ ...of, view, use, turn: null, outcome: null, decisionOf },
     })
   }
 

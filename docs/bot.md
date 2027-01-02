@@ -1703,12 +1703,17 @@ was, and Kalshi's price at the same moment. Each field: `packages/core/src/recor
 later how good the odds were, and show that they can be made again.
 
 - _Where_: `bot/<owner>/predictions/<yyyy-mm-dd>/<hh-mm-ss.mmm>.jsonl` in the shared store, in UTC. A file is written
-  once (`apps/bot/src/prediction-log.ts`), and nothing changes or removes it. The name is when it was saved: 15 seconds
-  before the market closes or earlier, so nobody knew the result. A row that was made after that is saved 3 seconds later.
+  once (`apps/bot/src/prediction-log.ts`), and nothing changes or removes it. The name is when the save began that got
+  through, and it gives up after about 10 seconds. That is 15 seconds before the market closes or earlier, so nobody
+  knew the result. A row that was made after that is saved 3 seconds later. While the store is away the batch is tried
+  again every minute, each time under a new name, so a file that came after the close says so.
   The `bot-records` job copies the rows to the lake, as `kind: "prediction"` of the type `study` in `bot_log`.
 - _Which decisions_: every turn that is counted, with an order or not, and every order and cancel of a rule without
   turns. Of its other looks one a minute is kept (`use: "sample"`). No row stands for a moment at which no bot
   decided: for odds at fixed moments there is the web app's journal, which has one for each contract and minute.
+- _A turn that is told late_: a turn without a purchase is told once it is over, which for a rule that buys at every
+  change is up to 15 minutes after the look that settled it. The row has that look, and `madeAt` is its moment. What
+  the bot sells in the look that tells it has a row of its own. `turn` is when the turn began, as in the ledger.
 - _Made again_: `inputs` holds the numbers themselves, and `inputsHash` is over their names, versions and values.
   `rebuildProblem` makes the odds again with the code of today and compares to a billionth. Odds of a package, or of an
   older version of the engine, cannot be made again, and it says so. Whoever changes how the engine works out odds

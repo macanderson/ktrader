@@ -7,6 +7,7 @@
  */
 import type { SignalEntry } from "@ktrader/core"
 import {
+  predictionRow,
   type PredictionSeen,
   rebuildProblem,
 } from "@ktrader/core/records/prediction-row"
@@ -41,7 +42,7 @@ const edgeRule = ruleWith({
 /** What a bot decided by at this moment. */
 const seenAt = (ts: number): PredictionSeen => ({
   ...{ runId: "run", leg: null, rule: edgeRule, use: "turn", outcome: "fair" },
-  decisionOf: [],
+  ...{ decisionOf: [], turn: ts },
   view: {
     ...{ ts, spec, bid: 4_800, ask: 5_000, bidQty: 1, askQty: 1 },
     ...{ quoteAgeMs: 100, model: 0.7, blended: 0.6, lastWindowSd: null },
@@ -90,6 +91,22 @@ describe("PredictionLog", () => {
     expect((await everything(store)).rows.at(-1)?.savedTs).toBe(
       spec.closeTs - BEFORE_CLOSE_MS + SHORTEST_WAIT_MS
     )
+  })
+
+  it("says of a file that came after the close that it did, when the store was away before", async () => {
+    const { clock, store, log, goOn } = logging(spec.closeTs - MINUTE)
+    const swap = store.compareAndSwap.bind(store)
+    store.compareAndSwap = (...about) =>
+      clock.now < spec.closeTs + 10 * MINUTE
+        ? Promise.reject(new Error("No answer."))
+        : swap(...about)
+    log.add(seenAt(clock.now))
+    while (clock.now < spec.closeTs + 12 * MINUTE) await goOn(5_000)
+    const { rows } = await everything(store)
+    expect(rows).toHaveLength(1)
+    // The first try was before the close, and nothing came of it.
+    expect(rows[0]?.row.madeAt).toBe(spec.closeTs - MINUTE)
+    expect(rows[0]?.savedTs).toBeGreaterThanOrEqual(spec.closeTs + 10 * MINUTE)
   })
 
   it("makes no more than a few rows after one look", async () => {
@@ -165,6 +182,97 @@ describe("what the trader hands over", () => {
     // Not one of them was still to be sent.
     expect(bought?.placed).toEqual(bought?.one.decisionOf)
     expect(none?.one.decisionOf).toEqual([])
+  })
+
+  /** The second of its turn that a look is in. */
+  const secondOf = (ts: number): number => ((ts - OPEN) % MINUTE) / 1_000
+  /** Every prediction of a rule that buys at every change, while the price goes by the seconds since the market opened. */
+  async function atEveryChange(
+    priceAt: (second: number) => [bid: number, ask: number],
+    /** What the rule does besides. */
+    more: Partial<ReturnType<typeof ruleWith>> = {}
+  ) {
+    const desk = bench(OPEN + 30_000)
+    const turns: RunTurn[] = []
+    const seen: { one: PredictionSeen; toldTs: number }[] = []
+    desk.trader("a", {
+      turns: (one) => turns.push(one),
+      predictions: (one) => seen.push({ one, toldTs: desk.now }),
+    })
+    desk.list(spec)
+    desk.setOdds(spec.ticker, 0.7)
+    await desk.arm({
+      ...edgeRule,
+      entry: { kind: "edge", minEdge: 3, odds: "model" },
+      pace: { entries: "change", exits: "change", perMinute: 20 },
+      ...more,
+    })
+    while (desk.now < OPEN + 3 * MINUTE) {
+      // The price of the moment that the next look is at.
+      desk.quote(spec.ticker, ...priceAt((desk.now + 500 - OPEN) / 1_000))
+      await desk.run(500)
+    }
+    return { desk, turns, seen }
+  }
+
+  it("has what a turn was decided by, and not what there was when it was told", async () => {
+    // Too dear in every turn, and cheap once the turn is over.
+    const { turns, seen } = await atEveryChange((second) =>
+      second % 60 > 55 ? [48, 50] : [68, 72]
+    )
+    const told = seen.filter(({ one }) => one.outcome === "fair")
+    expect(told.length).toBeGreaterThanOrEqual(2)
+    for (const { one, toldTs } of told) {
+      expect(one).toMatchObject({ use: "turn", decisionOf: [] })
+      expect(one.view).toMatchObject({ bid: 6_800, ask: 7_200 })
+      expect(secondOf(one.view.ts)).toBeLessThanOrEqual(55)
+      expect(secondOf(toldTs)).toBeGreaterThan(55)
+    }
+    // By its own beginning each is found in the ledger of the turns.
+    expect(seen.map(({ one }) => one.turn)).toEqual(
+      turns.map(({ turn }) => turn)
+    )
+  })
+
+  it("keeps a sale apart from the turn that was over when the bot sold", async () => {
+    const { desk, seen } = await atEveryChange(
+      (second) =>
+        second < 90 ? [58, 60] : second < 175.5 ? [68, 72] : [20, 22],
+      {
+        exit: { ...edgeRule.exit, stopLine: 50 },
+        filters: { ...edgeRule.filters, price: { min: 55, max: 99 } },
+      }
+    )
+    const sale = desk.sends.at(-1)?.clientId
+    const last = seen.slice(-2).map(({ one }) => one)
+    expect(last).toMatchObject([
+      { use: "turn", outcome: "fair", decisionOf: [], view: { bid: 6_800 } },
+      { use: "order", outcome: null, turn: null, decisionOf: [sale] },
+    ])
+    expect(last[1]?.view.bid).toBe(2_000)
+    const names = last.map((one) => predictionRow(one).id)
+    expect(new Set(names).size).toBe(2)
+  })
+
+  it("has the look that a turn was missed at, and not the one after it", async () => {
+    const desk = bench(OPEN + 30_000)
+    const seen: PredictionSeen[] = []
+    desk.trader("a", {
+      predictions: (one) => seen.push(one),
+      seriesProblem: () => "Nobody knows the price of the coin.",
+    })
+    desk.list(spec)
+    await desk.arm(edgeRule)
+    while (desk.now < OPEN + 90_000) {
+      const isOver = desk.now >= OPEN + 65_000
+      desk.setOdds(spec.ticker, isOver ? 0.2 : 0.7)
+      desk.quote(spec.ticker, isOver ? 18 : 48, isOver ? 20 : 50)
+      await desk.run(500)
+    }
+    const missed = seen.filter(({ turn }) => turn === OPEN + MINUTE)
+    expect(missed).toMatchObject([
+      { outcome: "no_odds", view: { bid: 4_800, ask: 5_000, model: 0.7 } },
+    ])
   })
 
   it("is every order of a rule without turns, and one look a minute besides", async () => {
