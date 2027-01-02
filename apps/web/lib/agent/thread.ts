@@ -140,7 +140,7 @@ export const say = (thread: Thread, kind: "problem", text: string) =>
   add(thread, { kind, text })
 
 /** What was said so far, for the next message. The oldest words go first when it gets long. */
-export const historyOf = ({ items }: Thread): Said[] =>
+export const historyOf = ({ items }: Thread, most = MOST_SAID): Said[] =>
   items
     .flatMap((item): Said[] => {
       switch (item.kind) {
@@ -163,7 +163,7 @@ export const historyOf = ({ items }: Thread): Said[] =>
           return []
       }
     })
-    .slice(-MOST_SAID)
+    .slice(-most)
 
 /** A conversation as the server kept it. What a model or a tool said is shown again, and nothing runs again. */
 export function threadOf({
@@ -187,25 +187,45 @@ export function threadOf({
   return isWorking ? thread : finished(thread)
 }
 
-/**
- * Where a branch from the answer at `at` ends. Null where none can begin: no answer is there, or it
- * is not the last word of its message yet.
- */
-export function branchPointOf(
-  { items }: Thread,
-  at: number
-): BranchPoint | null {
-  const item = items[at]
-  if (item?.kind !== "agent" && item?.kind !== "question") return null
-  const after = items.slice(at + 1)
-  const next = after.findIndex(({ kind }) => kind === "user")
-  const rest = next === -1 ? after : after.slice(0, next)
-  if (rest.some(({ kind }) => kind === "agent" || kind === "question"))
-    return null
-  const asked = items.slice(0, at).findLast(({ kind }) => kind === "user")
-  return asked?.kind === "user" && asked.turn !== undefined
-    ? { turn: asked.turn }
-    : { said: historyOf({ id: "", items: items.slice(0, at + 1) }).length }
+/** An answer that is over: what can be copied, and where a branch from it ends. */
+export interface WholeAnswer {
+  text: string
+  after: BranchPoint
+}
+
+/** The whole answers, each by the place of its last words in `items`. */
+export function answersOf({ items }: Thread): Map<number, WholeAnswer> {
+  const answers = new Map<number, WholeAnswer>()
+  let turn: string | undefined
+  let words: string[] = []
+  let at = -1
+  let said = 0
+  /** How much had been said when the last words of the answer were. */
+  let saidThen = 0
+  const close = (): void => {
+    if (at !== -1)
+      answers.set(at, {
+        text: words.join("\n\n"),
+        after: turn === undefined ? { said: saidThen } : { turn },
+      })
+    words = []
+    at = -1
+  }
+  items.forEach((item, index) => {
+    if (item.kind === "user") {
+      close()
+      turn = item.turn
+    }
+    // The same count as `historyOf`, which is how the server got what was said before.
+    if (historyOf({ id: "", items: [item] }).length === 0) return
+    said += 1
+    if (item.kind !== "agent" && item.kind !== "question") return
+    words.push(item.text.trim())
+    at = index
+    saidThen = said
+  })
+  close()
+  return answers
 }
 
 /** What was stored, or null when it is not a conversation of this version. */

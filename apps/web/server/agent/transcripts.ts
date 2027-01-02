@@ -216,10 +216,10 @@ export function transcriptsOf(store: DocumentStore, { userId: owner }: Viewer) {
         return { ok: false, why: "not_over" }
       // The answers first: a conversation that is there is whole.
       await Promise.all(
-        answers.map(({ turn, answer }) =>
+        answers.flatMap(({ turn, answer }) =>
           answer === null
-            ? null
-            : answerAt(to, turn).save(store, { ...answer, owner })
+            ? []
+            : [answerAt(to, turn).save(store, { ...answer, owner })]
         )
       )
       await chatAt(to).replace(store, { owner, id: to, ...copy }, null)

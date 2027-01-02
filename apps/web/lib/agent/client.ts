@@ -16,7 +16,7 @@ const UNREACHABLE =
 export class AgentProblem extends Error {}
 
 /** The answer, or an error with the sentence that the server gave. */
-async function ask(path: string, init: RequestInit): Promise<Response> {
+export async function ask(path: string, init: RequestInit): Promise<Response> {
   let answer: Response
   try {
     answer = await fetch(path, init)
@@ -33,7 +33,7 @@ async function ask(path: string, init: RequestInit): Promise<Response> {
   )
 }
 
-const post = (body: unknown, signal?: AbortSignal): RequestInit => ({
+export const post = (body: unknown, signal?: AbortSignal): RequestInit => ({
   method: "POST",
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(body),

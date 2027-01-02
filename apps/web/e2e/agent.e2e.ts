@@ -11,6 +11,7 @@ import type {
   TestShown,
 } from "../lib/agent/provider"
 import { PROVIDER_NAMES } from "../lib/agent/provider"
+import { fakeSessions } from "./agent-sessions"
 import { accessibilityProblems, openPractice, SCHEMES, test } from "./support"
 
 /** The panel of the agent. The server's answers are made up here, so no model is asked. */
@@ -192,6 +193,8 @@ const say = async (page: Page, text: string): Promise<void> => {
   await page.getByLabel("Message to the agent", { exact: true }).fill(text)
   await page.getByRole("button", { name: "Send" }).click()
 }
+// The list of sessions has tests of its own in `agent-sessions.e2e.ts`.
+test.beforeEach(({ page }) => fakeSessions(page))
 const openAgent = (page: Page) =>
   page.getByRole("button", { name: "Agent" }).click()
 

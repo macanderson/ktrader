@@ -2,7 +2,15 @@ import type { ApprovalCard } from "@ktrader/capabilities/approval"
 import { expect, it } from "vitest"
 
 import { isTurnAsked, type TurnSent } from "./conversation"
-import { ask, historyOf, parseThread, receive, type Thread } from "./thread"
+import {
+  answersOf,
+  ask,
+  historyOf,
+  parseThread,
+  receive,
+  type Thread,
+  threadOf,
+} from "./thread"
 
 const EMPTY: Thread = { id: "talk", items: [] }
 const card: ApprovalCard = {
@@ -129,4 +137,62 @@ it("starts anew when what was stored is not a conversation", () => {
   expect(parseThread(JSON.stringify(EMPTY))).toEqual(EMPTY)
   for (const text of [null, "", "{", "[]", '{"id":1}'])
     expect(parseThread(text)).toBeNull()
+})
+
+it("shows what the server kept as it was, and runs nothing", () => {
+  const thread = threadOf({
+    ...{ id: "talk", earlier: 2, isWorking: false },
+    from: { id: "old", title: "Before", isThere: true },
+    before: [
+      { role: "user", text: "Hi" },
+      { role: "event", text: "A chart was drawn." },
+      { role: "agent", text: "Hello" },
+    ],
+    turns: [
+      {
+        ...{ id: "t1", askedTs: 1, message: "Draw it" },
+        events: [
+          { type: "answer", again: false },
+          { type: "text", text: "Here." },
+          { type: "tool", id: "x", title: "Draw a chart", state: "started" },
+          { type: "question", text: "Another?" },
+          { ...end, text: "Another?" },
+        ],
+      },
+      {
+        ...{ id: "t2", askedTs: 2, message: "No" },
+        events: [{ ...end, text: "", ok: false, isStopped: true }],
+      },
+    ],
+  })
+  expect(thread).toMatchObject({ from: { id: "old" }, earlier: 2 })
+  expect(thread.items.slice(3)).toMatchObject([
+    { kind: "user", text: "Draw it", turn: "t1" },
+    { kind: "agent", text: "Here." },
+    { kind: "tool", state: "failed" },
+    { kind: "question", text: "Another?" },
+    { kind: "cost" },
+    { kind: "user", text: "No", turn: "t2" },
+  ])
+  // A tab keeps all of it.
+  expect(parseThread(JSON.stringify(thread))).toEqual(thread)
+  expect(historyOf(thread).at(-2)).toEqual({ role: "agent", text: "Another?" })
+})
+
+it("knows each whole answer, and where a branch from it ends", () => {
+  const items: Thread["items"] = [
+    { kind: "user", text: "One" },
+    { kind: "agent", text: "First." },
+    { kind: "tool", id: "x", title: "Look", state: "done" },
+    { kind: "agent", text: "Second." },
+    { kind: "cost", costUsd: 1, models: [] },
+    { kind: "user", text: "Two" },
+    { kind: "problem", text: "It failed." },
+    { kind: "user", text: "Three", turn: "t3" },
+    { kind: "question", text: "Which?" },
+  ]
+  expect([...answersOf({ id: "talk", items })]).toEqual([
+    [3, { text: "First.\n\nSecond.", after: { said: 3 } }],
+    [8, { text: "Which?", after: { turn: "t3" } }],
+  ])
 })
