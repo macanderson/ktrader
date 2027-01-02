@@ -1310,5 +1310,5 @@ curl -H "Authorization: Bearer $CRON_SECRET" https://<the app>/api/cron/minute
 `apps/web` is the project's root directory on Vercel, so the file is
 `apps/web/vercel.json`. It has no crons, the redirect from the old address, the time limit of
 every function (the same number each route exports as `maxDuration`), and
-`supportsCancellation` for `/api/stream` and `/api/agent/turn`, so each hears when its
-reader is gone.
+`supportsCancellation` for `/api/stream` and `/api/agent/chat`, so each hears when its
+reader is gone. Both only read: an answer of the agent goes on without a reader.

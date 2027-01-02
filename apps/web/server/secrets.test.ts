@@ -36,6 +36,8 @@ const OPEN = [
   "KTRADER_JOBS",
   "KTRADER_MCP_HOST",
   "KTRADER_SAMPLE_RECORDS",
+  // Next.js says with it where the code runs: "nodejs" or "edge".
+  "NEXT_RUNTIME",
   "NODE_ENV",
   "OWNER_LOCK",
   "RECORDER_SHIFT_MINUTES",

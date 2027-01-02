@@ -27,7 +27,9 @@ import {
   GET as getAgentSettings,
   POST as postAgentSettings,
 } from "./agent/settings/route"
-import { POST as postTurn } from "./agent/turn/route"
+import { GET as getChat } from "./agent/chat/route"
+import { POST as postMessage } from "./agent/message/route"
+import { POST as postStop } from "./agent/stop/route"
 import { GET as getBacktest } from "./backtest/route"
 import { POST as postRule } from "./backtest/rules/route"
 import { POST as postResult } from "./backtest/runs/[run]/result/route"
@@ -217,9 +219,14 @@ const ROUTES: [string, () => Response | Promise<Response>][] = [
     "POST /api/agent/settings",
     () => postAgentSettings(post("/api/agent/settings", {}, SAME_SITE)),
   ],
+  ["GET /api/agent/chat", () => getChat(get("/api/agent/chat"))],
   [
-    "POST /api/agent/turn",
-    () => postTurn(post("/api/agent/turn", {}, SAME_SITE)),
+    "POST /api/agent/message",
+    () => postMessage(post("/api/agent/message", {}, SAME_SITE)),
+  ],
+  [
+    "POST /api/agent/stop",
+    () => postStop(post("/api/agent/stop", {}, SAME_SITE)),
   ],
   ["GET /api/capabilities", () => getCapabilities()],
   ["GET /api/capabilities/openapi", () => getOpenApi()],

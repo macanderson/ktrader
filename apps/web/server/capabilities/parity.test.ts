@@ -55,7 +55,9 @@ type Entry = readonly CapabilityName[] | string
 const ROUTES: Record<string, Entry> = {
   "agent/settings GET": ["agent_settings_read"],
   "agent/settings POST": ["agent_settings_save"],
-  "agent/turn POST": "It is the agent.",
+  "agent/chat GET": "It is the agent, as it answers.",
+  "agent/message POST": "It is the agent.",
+  "agent/stop POST": "It ends an answer of the agent itself.",
   "capabilities GET": "It is the list itself.",
   "capabilities/openapi GET": "It is the list itself, as an OpenAPI document.",
   "pages/[name] GET":
