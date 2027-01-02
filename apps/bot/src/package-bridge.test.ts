@@ -1,4 +1,5 @@
 /** The process of a package itself. Everything here waits for what happens, never for time to pass. */
+import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { fileURLToPath } from "node:url"
 import { BroadcastChannel, Worker } from "node:worker_threads"
@@ -252,6 +253,22 @@ describe("the process of a package", () => {
     process.end()
     await process.ended
     one.channel.close()
+  })
+
+  it("ends with a bot that is killed", async () => {
+    const parent = fileURLToPath(
+      new URL("testing/package-parent.ts", import.meta.url)
+    )
+    const bot = spawn(process.execPath, ["--import", "tsx", parent], {
+      env: { PATH, CONTRACT_PACKAGES: "waits" },
+      stdio: ["ignore", "pipe", "inherit"],
+    })
+    await once(bot.stdout, "data")
+    bot.kill("SIGKILL")
+    await once(bot, "exit")
+    // The process of the package has the same output, so this closes when that one is gone too.
+    bot.stdout.resume()
+    await once(bot.stdout, "close")
   })
 
   it("holds little for a process that reads nothing", async () => {

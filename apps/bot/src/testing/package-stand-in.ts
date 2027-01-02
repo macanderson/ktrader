@@ -87,6 +87,11 @@ if (role !== "makes" && role !== "deaf")
       })
     },
     exits: () => process.exit(3),
+    // Something of its own keeps it going, as the keeper's next look does.
+    waits: () => {
+      setInterval(() => undefined, 1_000)
+      answer("I wait.")
+    },
     garbles: () => wire.post({ kind: "answer" } as never),
     large: () => {
       try {
