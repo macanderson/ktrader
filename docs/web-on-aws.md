@@ -161,6 +161,27 @@ With `BACKEND_URL` a build of the same app is a frontend: it serves the pages an
 | `OWNER_ACCESS_KEY`       | The same as at the backend. Another one signs nobody in                                     |
 | `KTRADER_FORWARD_SECRET` | The same as at the backend. Without it one who guesses keys locks out everybody             |
 
-It needs no other setting: no database, no store, no key of Kalshi, no `CRON_SECRET`. Vercel builds it from
+It needs no other setting: no database, no store, no key of Kalshi, no `CRON_SECRET`. One more it may have:
+`CONTENT_POLICY=block`, see "What a page may load" below. Vercel builds it from
 `main` with `apps/web/vercel.json`, which starts no job and migrates nothing. Vercel ends a request that is
 silent for 120 seconds, so programs ask the backend at its own address.
+
+## What a page may load
+
+Every answer carries the content policy of `apps/web/server/headers.ts`: what a page and its workers may load
+and talk to. `CONTENT_POLICY` says what a browser does with the rest, and counts when the app is **built**:
+
+| Value                | The browser                                                             |
+| -------------------- | ----------------------------------------------------------------------- |
+| not set, or `report` | Lets it happen and reports it                                           |
+| `block`              | Stops it and reports it. Anything else than these values ends the build |
+
+- People get their pages from Vercel, so the setting belongs there, for production, and the next deployment has
+  it. The image of the backend is built without it, so its own pages, such as `/sign-in` there, only report.
+- A report goes to `/api/session/csp`, which the frontend passes on, and becomes a line in the log of the server
+  that got it: `journalctl -u ktrader-web | grep "content policy:"`, on both servers. Only somebody who is signed in can report.
+- To go back, remove the setting and deploy again.
+- The browser tests run with `block`, and every one fails when the browser stopped something (`watched` in
+  `apps/web/e2e/support.ts`), signed in or not, at the backend and at the frontend. They see only what they open. Most
+  pages run on made-up prices there; `apps/web/e2e/content-policy.e2e.ts` opens the exchanges' sockets.
+- Code made out of text (`eval`) is not listed. A new worker that uses zod imports `apps/web/lib/no-eval.ts` first.

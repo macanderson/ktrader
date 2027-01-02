@@ -1,4 +1,4 @@
-import { expect, test as plain } from "@playwright/test"
+import { expect } from "@playwright/test"
 
 import {
   accessibilityProblems,
@@ -14,6 +14,7 @@ import {
   statusBar,
   test,
   UP_DOWN,
+  watched,
   wordsOf,
 } from "./support"
 
@@ -455,11 +456,11 @@ test("says so where the browser cannot run live prices", async ({ page }) => {
   expect(await accessibilityProblems(page)).toEqual([])
 })
 
-// The plain test: a browser without scripts refuses every script file, and that is no fault of the page.
-plain.describe("without JavaScript", () => {
-  plain.use({ javaScriptEnabled: false })
+// Not the shared `test`: a browser without scripts refuses every script file, and that is no fault of the page.
+watched.describe("without JavaScript", () => {
+  watched.use({ javaScriptEnabled: false })
 
-  plain("says what is missing and what to do", async ({ page }) => {
+  watched("says what is missing and what to do", async ({ page }) => {
     await page.goto("/flow")
     const note = page.locator("noscript p")
     await expect(note).toBeVisible()
