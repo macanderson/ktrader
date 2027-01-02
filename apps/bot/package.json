@@ -11,7 +11,8 @@
     "member": "tsx src/member.ts",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --passWithNoTests"
+    "test": "vitest run --passWithNoTests",
+    "image": "bash ../../.github/checks/bot-image.sh"
   },
   "dependencies": {
     "@ktrader/contracts": "workspace:*",
@@ -29,6 +30,7 @@
   },
   "devDependencies": {
     "@ktrader/eslint-config": "workspace:*",
+    "@ktrader/share-out": "workspace:*",
     "@ktrader/typescript-config": "workspace:*",
     "@types/node": "catalog:",
     "eslint": "catalog:",

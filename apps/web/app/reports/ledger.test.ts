@@ -144,9 +144,51 @@ describe("the ledger of the account, read for a statement", () => {
       transfers.map(({ id, kind, state, method }) => [id, kind, state, method])
     ).toEqual([
       ["d1", "deposit", "done", "ach"],
-      ["d2", "deposit", "failed", "ach"],
+      ["d2", "deposit", "returned", "ach"],
       ["w1", "withdrawal", "waiting", "ach"],
       ["c1", "credit", "done", "Welcome bonus"],
     ])
+    // The cash moved a day after the payment was asked for. One still on its way has only that moment.
+    expect(transfers.slice(0, 3).map(({ ts }) => ts)).toEqual([
+      1_798_086_400_000, 1_798_000_100_000, 1_798_000_200_000,
+    ])
+  })
+
+  it("reads the lists again when a market paid while they were read", async () => {
+    const CASH = "/portfolio/subaccounts/balances"
+    const lists: Record<string, Row[]> = {
+      "/portfolio/fills": [fill("one", { client_order_id: "run-1-7" })],
+      "/portfolio/deposits": [
+        {
+          ...{ id: "first", status: "applied", type: "debit" },
+          ...{ amount_cents: 1_000, fee_cents: 0 },
+          ...{ created_ts: 1_798_000_000, finalized_ts: 1_798_000_000 },
+        },
+      ],
+      [CASH]: [{ subaccount_number: 0, exchange_index: 0, balance: "5.9300" }],
+    }
+    const { sources, asked } = sourcesOf(lists)
+    const { account } = sources
+    let settled = false
+    const { settlements, cash } = await readLedger({
+      ...sources,
+      account: {
+        ...account,
+        list: async (...path) => {
+          const rows = await account.list(...path)
+          if (path[0] === "/portfolio/settlements" && !settled) {
+            settled = true
+            lists["/portfolio/settlements"] = [SETTLED]
+            lists[CASH] = [
+              { subaccount_number: 0, exchange_index: 0, balance: "15.9300" },
+            ]
+          }
+          return rows
+        },
+      },
+    })
+    expect(settlements).toHaveLength(1)
+    expect(cash).toBe(15.93 * DOLLAR)
+    expect(asked.filter((path) => path === CASH)).toHaveLength(3)
   })
 })

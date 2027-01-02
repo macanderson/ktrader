@@ -1181,6 +1181,11 @@ test.describe("Bot", () => {
       window.getByLabel("Strategy with real money", { exact: true })
     ).toHaveValue("keep")
     await expect(window).not.toContainText("ends a paper run")
+    // What a pick would replace stands beside it, for each bot.
+    for (const name of ["bot on paper", "bot with real money"])
+      await expect(
+        window.getByRole("region", { name: `What the ${name} trades now` })
+      ).toBeVisible()
     await paper.selectOption({ index: 1 })
     await expect(window).toContainText("ends a paper run")
     expect(await accessibilityProblems(page)).toEqual([])
@@ -1209,6 +1214,44 @@ test.describe("Bot", () => {
     await expect(
       panel(main, "Commands").getByRole("listitem").first()
     ).toContainText("Move both bots to version 0123456")
+  })
+
+  test("asks again when the strategies changed while the window of the new version was open", async ({
+    page,
+    context,
+    problems,
+  }) => {
+    await ask(context, "update", true)
+    const main = await open(page)
+    const notice = panel(main, "New version")
+    await notice.getByRole("button", { name: "See what is new" }).click()
+    const window = page.getByRole("dialog", { name: "Move to the new version" })
+    const paper = window.getByLabel("Strategy on paper", { exact: true })
+    await paper.selectOption({ index: 1 })
+    const now = window.getByRole("region", {
+      name: "What the bot on paper trades now",
+    })
+    const other = "Learned odds 2: every minute"
+    await expect(now).not.toContainText(other)
+    await assignElsewhere(page, "paper", "version:learned-odds@2")
+
+    const move = window.getByRole("button", { name: "Move both bots" })
+    await move.click()
+    await expect(window.getByRole("alert")).toContainText(
+      "The strategies of the bot on paper have changed since this was prepared, so nothing was moved."
+    )
+    await expect(now).toContainText(other)
+    await expect(paper).not.toHaveValue("keep")
+    await expect(notice).toContainText("A new version is ready")
+    expect(await accessibilityProblems(page)).toEqual([])
+    await page.screenshot({
+      path: `${SCREENS}/${test.info().project.name}/bot-move-changed.png`,
+    })
+    // The next press is for the plan that the window shows by now.
+    await move.click()
+    await expect(window).toHaveCount(0)
+    await expect(notice).toContainText("Moving to the new version")
+    await refusedOnce(problems)
   })
 
   test("tells the owner to update a bot that ignores the settings", async ({

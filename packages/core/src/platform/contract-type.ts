@@ -13,6 +13,7 @@ import type { ContractView } from "../desk"
 import type { EngineInputs } from "../live/engine"
 import type { MarketKind, MarketSpec } from "../market"
 import type { LiveEvent } from "../stream"
+import type { MemoryMaker } from "./memory"
 import type { SourceId } from "./rights"
 import type { Signal } from "./signal"
 import type { StrategyPackage } from "./strategy"
@@ -51,6 +52,14 @@ export interface ContractType {
     inputs: ModelInputs,
     strategies: readonly StrategyPackage[]
   ): SignalModel
+  /**
+   * The underlyings that its model hears and that are no coin, by their ids
+   * (`UNDERLYING_CHARTS` in `packages/kalshi`). After a restart a model that remembers
+   * gets the readings of these since its memory was made.
+   */
+  underlyings?: readonly string[]
+  /** Makes what its model remembers. Left out: the model needs nothing, or makes it by itself (`SignalModel.toSave`). */
+  memory?: MemoryMaker
 }
 
 /** What a market ticker says by itself. */

@@ -1,5 +1,5 @@
 /**
- * Every reading of an underlying that the thread with the packages has heard, so that a
+ * Every reading of an underlying that the process with the packages has heard, so that a
  * model which is made anew hears them too, in order. Nothing is filled in: a second or a
  * minute that nobody heard is missing here, and a model sees it by the times.
  */
@@ -56,6 +56,17 @@ export class PackageReadings {
     own.newestTs = Math.max(own.newestTs, tick.ts)
     if (isNewMinute) thin(own)
     return true
+  }
+
+  /**
+   * Whether the reading of a whole minute is missing between the newest one of its underlying
+   * and this one. A model can take a minute from that reading alone, so one lost second is
+   * enough. Not before the first: what came before that is no gap.
+   */
+  isAfterGap(event: IndexEvent): boolean {
+    const newestTs = this.known.get(underlyingOf(event))?.newestTs
+    const lastMinuteTs = (placeOf(event.tick.ts, MINUTE) - 1) * MINUTE
+    return newestTs !== undefined && lastMinuteTs > newestTs
   }
 
   /** All of them, oldest first. */

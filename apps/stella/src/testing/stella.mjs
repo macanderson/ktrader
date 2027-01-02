@@ -31,7 +31,8 @@ process.on("SIGTERM", () => {
   say({ schema_version: 1, status: "error", text: null, reason: "terminated" })
   process.exit(143)
 })
-say({ type: "step_usage", cost_usd: 0.25 })
+if (process.env.CODING_TEST_FIRST !== "none")
+  say({ type: "step_usage", cost_usd: 0.25 })
 for (const line of prompt.split("\n")) {
   const [word, ...rest] = line.split(" ")
   const text = rest.join(" ")

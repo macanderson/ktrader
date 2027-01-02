@@ -1,6 +1,6 @@
 /**
  * The migrations on a real Postgres, which PGlite is not: it has one session. CI runs this
- * (.github/workflows/ci.yml, job "migrations") against a server of its own.
+ * (.github/checks/migrations.sh, turbo's task "migrations") against a server of its own.
  *
  *   pnpm --filter @ktrader/db exec tsx scripts/upgrade-check.ts \
  *     <commit before this change> postgres://postgres:...@127.0.0.1:5432/postgres

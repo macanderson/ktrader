@@ -74,9 +74,13 @@ import {
   type TradeTally,
 } from "@ktrader/core/records/bot-trades"
 import { profitCurve } from "@ktrader/core/records/profit-curve"
+import { assignStep, isForAnother } from "@ktrader/core/plan-key"
 import {
+  type BotMove,
   type LateSetting,
   moveProblem,
+  newStrategies,
+  type PicksOn,
   settingsInUse,
   withMove,
 } from "@ktrader/core/release"
@@ -125,7 +129,7 @@ import {
 } from "@ktrader/db"
 import { readBooksOf } from "@ktrader/db/books-check"
 import { isCommit, isStrategyPicks } from "@ktrader/db/bot-release"
-import { isId, isInteger, isPrice, orMissing } from "@ktrader/db/check"
+import { isId, isInteger, isPrice, orMissing, shape } from "@ktrader/db/check"
 import { seriesOf } from "@ktrader/kalshi/coins"
 import {
   type ChoiceParams,
@@ -170,19 +174,24 @@ import {
   isSetLegs,
   legsFor,
   onlyLegs,
-  planKey,
   planOfLegs,
   type SetLeg,
-  tradesAlready,
 } from "../../bot/plan-set"
 import { OLD_FOR_GROWTH, OLD_FOR_SETS } from "../../bot/plan-words"
 import {
   choosesSale,
+  isPlanUnknown,
   keepsPaperRun,
   lostOrders,
   readingOf,
 } from "../../bot/reading"
-import { type BotOwner, type BotSide, MODES_OF, sideOf } from "../../bot/side"
+import {
+  type BotOwner,
+  type BotSide,
+  MODES_OF,
+  sideOf,
+  SIDES,
+} from "../../bot/side"
 import {
   lostWords,
   noBotForReal,
@@ -324,6 +333,10 @@ async function readFromFiles(tools: BotTools): Promise<Answer<BotReading>> {
       unread("reading the versions of the bot")
     ),
   ])
+  const offersPick =
+    release?.ready != null &&
+    newStrategies(release, release.ready.commit).length > 0
+  const plans = offersPick ? await plansNow(tools) : null
   let status: BotReading["status"] = null
   let statusUnreachable = false
   try {
@@ -347,8 +360,29 @@ async function readFromFiles(tools: BotTools): Promise<Answer<BotReading>> {
       status,
       statusUnreachable,
       release,
+      ...(plans && { plans }),
     })
   )
+}
+
+/** `BotReading.plans`: a bot whose plan nobody can tell is left out. */
+async function plansNow({
+  store,
+  viewer,
+}: BotTools): Promise<NonNullable<BotReading["plans"]>> {
+  const each = await Promise.all(
+    SIDES.map(async ({ value: side }) => {
+      const { control, problem, lost } = await readBotControl(
+        store,
+        ownerOfBot(viewer, { id: side, side }),
+        (error) => logError("reading what a bot trades", error)
+      )
+      return isPlanUnknown({ controlProblem: problem, lost })
+        ? {}
+        : { [side]: control.plan }
+    })
+  )
+  return Object.assign({}, ...each) as NonNullable<BotReading["plans"]>
 }
 
 /** What both accounts are worth, and which rule to follow by hand. Every open page asks for it, so it never wakes the database. */
@@ -943,6 +977,11 @@ const isPlanKey = (value: unknown): value is string | undefined =>
   value === undefined ||
   (typeof value === "string" && /^[\w-]{1,100}$/.test(value))
 
+/** The same for each bot of a move. */
+const isPicksOn = orMissing(
+  shape<PicksOn>({ paper: isPlanKey, real: isPlanKey })
+)
+
 const isRevision = orMissing(isInteger)
 
 /** What the page sent as a command for this bot, or the answer that says why it is none. */
@@ -1029,15 +1068,30 @@ function parseCommand(
       return isId(clientId) ? { kind: "clear", clientId } : BAD_REQUEST
     }
     case "move": {
-      const { commit, strategies } = sent
-      if (!isCommit(commit) || !isStrategyPicks(strategies)) return BAD_REQUEST
+      const { commit, strategies, onPlan } = sent
+      if (
+        !isCommit(commit) ||
+        !isStrategyPicks(strategies) ||
+        !isPicksOn(onPlan)
+      )
+        return BAD_REQUEST
       const { paper, real } = strategies
-      return { kind: "move", commit, strategies: { paper, real } }
+      return {
+        kind: "move",
+        commit,
+        strategies: { paper, real },
+        ...(onPlan !== undefined && { onPlan: onlyPicksOn(onPlan) }),
+      }
     }
     default:
       return BAD_REQUEST
   }
 }
+
+const onlyPicksOn = ({ paper, real }: PicksOn): PicksOn => ({
+  ...(paper !== undefined && { paper }),
+  ...(real !== undefined && { real }),
+})
 
 /** Commands that only take risk away. They are carried out even when they cannot be written down. */
 const TAKES_RISK_AWAY: Record<BotCommand["kind"], boolean> = {
@@ -1071,12 +1125,6 @@ export class Refused extends Error {
   }
 }
 
-/** Whether a change was made for another plan than the one that it would replace. */
-export const isForAnother = (
-  onPlan: string | undefined,
-  { plan }: Pick<BotControl, "plan">
-): boolean => onPlan !== undefined && planKey(plan) !== onPlan
-
 export const PLAN_CHANGED =
   "The strategies of this bot have changed since this was prepared, so nothing was changed. Look at what the bot trades now, then decide again."
 const planChanged = (): Refused => new Refused("plan_changed", PLAN_CHANGED)
@@ -1101,8 +1149,9 @@ async function assignOn(
 ): Promise<void> {
   const check = (control: BotControl): void => {
     isSame(control)
-    if (!isForAnother(onPlan, control)) return
-    throw tradesAlready(control.plan, plan) ? new AlreadyDone() : planChanged()
+    const step = assignStep(onPlan, control, plan)
+    if (step === "done") throw new AlreadyDone()
+    if (step === "refuse") throw planChanged()
   }
   try {
     await (plan.kind === "rule"
@@ -1206,6 +1255,32 @@ export async function lateSettings({
     )
   )
   return [...new Set(found.flat())]
+}
+
+/**
+ * Why a move may not put its new strategies on duty: a bot has another plan than the one
+ * that its strategy was picked for. Null when all is as it was. The new version looks
+ * again at the end of the move (`assignPicks` in `apps/bot/src/release.ts`). Throws when
+ * the store does not answer.
+ */
+export async function picksChanged(
+  { store, viewer }: Pick<BotTools, "store" | "viewer">,
+  { strategies, onPlan }: Pick<BotMove, "strategies" | "onPlan">
+): Promise<string | null> {
+  const changed = await Promise.all(
+    SIDES.map(async ({ value: side }) => {
+      if (strategies[side] === null || onPlan?.[side] === undefined) return []
+      const bot = ownerOfBot(viewer, { id: side, side })
+      const isOther = isForAnother(onPlan[side], await controlNow(store, bot))
+      return isOther
+        ? [side === "real" ? "the bot with real money" : "the bot on paper"]
+        : []
+    })
+  )
+  const bots = changed.flat()
+  return bots.length === 0
+    ? null
+    : `The strategies of ${bots.join(" and of ")} have changed since this was prepared, so nothing was moved. Look at what it trades now, then decide again.`
 }
 
 /** How long a stop waits to learn whether it may sell. Storage that does not answer may not hold it up. */
@@ -1533,14 +1608,16 @@ async function carryOut(
     case "move": {
       const ask = { ...command, id: tools.newId() }
       const inUse = await lateSettings(tools)
+      const changed = await picksChanged(tools, command)
       await changeBotRelease(store, viewer, (saved) => {
         // An answer got lost on the way, and the first try was saved.
         if (saved?.move?.id === ask.id) return null
         const problem = moveProblem(saved, ask, now, inUse)
         if (saved === null || problem !== null)
           throw new Refused("not_ready", problem ?? "")
-        const { id, commit, strategies } = ask
-        return withMove(saved, { id, commit, strategies }, now)
+        if (changed !== null) throw new Refused("plan_changed", changed)
+        const { kind: _, ...move } = ask
+        return withMove(saved, move, now)
       })
       break
     }

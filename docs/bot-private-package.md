@@ -16,8 +16,14 @@ An underlying that is no coin comes the same way:
 - **Every second is an event of its own, once and in order**, also when a minute of them arrives at once. The last
   second of a minute is that minute's value. A second or minute that is missing is left out and not filled in.
 - An old price is not sent again as if it were new. Silence is right: the model then has no odds.
-- `UnderlyingRates.values(id)` in `packages/live/src/underlying-rate.ts` is a source for this. Something has to
-  make the event of each second that is newer than the last one that it sent. Nothing does so yet.
+- `UnderlyingSeconds` (`apps/bot/src/underlying-seconds.ts`) does this for every row of `UNDERLYING_CHARTS` with a
+  chart of seconds. It begins when a strategy of a package first looks at a contract whose `MarketSpec.coin` is such a
+  row, with what the chart has of the time before. Each thread that trades asks Kalshi once a minute for each of
+  them, and once more when the answer lacks the second in which the minute ended. An underlying without such a row has
+  no live price yet.
+- The seconds go to the package by way of the thread's desk (`Desk.hear`). Until one has come, and from 63 seconds
+  after the newest one on (`RATE_SILENCE`), the desk opens nothing on contracts about that underlying, whatever the
+  package says. So a turn on the minute never buys by the price of the minute before.
 
 **A package that suits a thread that trades.**
 
@@ -29,16 +35,46 @@ An underlying that is no coin comes the same way:
 - What it cannot hear is its memory: saved state, and minutes from before the process began. It takes that in
   with the optional `SignalModel.remember`, in the package's own form, and hands it back with `toSave` when there is
   something to save. Until it has a memory it has no odds and says why.
-- The thread with the packages reaches no store. It says on a channel of its own that it wants the memory, and
-  somebody in another thread answers with it and with the readings since it was made (`package-memory.ts`, messages
-  `wants`, `memory` and `state`). **Nobody answers yet**: that is the work of whoever makes the nightly state.
+- The process with the packages reaches no store. It says on a channel of its own that it wants the memory, and
+  a process that neither trades nor gives odds answers with it and with the readings since it was made
+  (`package-memory.ts`, messages `wants`, `memory` and `state`). "The memory of a model" below says how.
 - Heavy work is done in parts, one underlying at a `read`. Meanwhile the other contracts of the package have
-  no odds for that long. A minute without any answer ends the thread.
+  no odds for that long. A minute without any answer ends the process.
 - At a turn on the whole minute the bot waits up to 4 seconds for a reading from the end of that minute, and a turn
   without odds stays open for 5. So a price that comes a second late is in time.
 - `modelVersion` changes whenever the odds would. A strategy names the version it was made for, and another one
   is refused.
-- It is plain JavaScript in one file, with all that it uses inside. The bundled thread reads no TypeScript.
+- It is plain JavaScript in one file, with all that it uses inside. The bundled process reads no TypeScript.
+
+## The memory of a model
+
+A model that needs weeks of the past, or work of seconds, gets it from its own package: `ContractType.memory`
+(`packages/core/src/platform/memory.ts`) has one function, `make`. It gets what it gave last, a way to the past and
+the time, and gives the new memory and when to call it next, such as after the close of a day.
+
+- **Who calls it.** `package-keeper.ts` in a process of its own (`package-memory-main.ts`). The first thread of the
+  bot starts it when a model first `wants` its memory. A bot in which no strategy goes by such a package has
+  no such process, and reads and saves nothing of this.
+- **Where it is kept.** `memories/<contract type>/<modelVersion>.json.gz` in the store of the bot. Each version has its
+  own and is never given another's, so two versions can be tried side by side. To begin anew, publish a new version.
+  A damaged document is never written over: the log says so, and somebody has to look.
+- **The past.** `past.minutes` gives the last value of each minute of an underlying. It takes the days that the job
+  `underlying-values` saved, and asks Kalshi for what is not saved yet. `past.contracts` gives the finished contracts of
+  a series with their results and the prices of each minute, from Kalshi, its archive too. So a memory that is days
+  behind, because no strategy used it, catches up by itself. It reads at the pace of `quickRest`.
+- **The same odds after a restart.** The memory goes to the model with every second that its underlyings
+  (`ContractType.underlyings`) had since `sinceTs`. A running model gets a newer one without them. After a gap of
+  more than a minute in the live price it asks for its memory again, because the seconds in the gap come with it.
+- **When making it fails,** the last one stays, the log says why, and it is tried again every minute. What is missing
+  for good is told in `problem`. The model knows how old its memory is and says when it is too old.
+- **When saving it fails,** the models get the new one all the same. The log says that it is not saved, and only the
+  saving is tried again every minute.
+- **What it can do to the bot.** No bot goes with a package that needs too much memory, hangs or crashes: its process
+  ends alone, and is started again (`package-bridge.ts`). A `make` that takes longer than 30 minutes (`MAKE_MS`) is
+  ended with it, said in the log, and tried again. Until then no model gets newer numbers. So keep `make` small, and
+  test it on the longest past that it can be given. The list of what a process gets holds no key for Kalshi, but it is
+  no wall against code that sets out to read the bot's own memory or files.
+- A package without `memory` can save what its model learns with `SignalModel.toSave`, and gets that back.
 
 ## The image
 
@@ -59,7 +95,7 @@ Anybody who can read this repository sees the name of the package and no more.
   exact version. The server refuses an image without them.
 - It runs for a commit here only after that commit's public image exists, which is the proof that it passed.
 - `scripts/check-image.sh` stops leaving out the bot: it starts `bundle/package-odds-main.mjs` of the image as a
-  thread with `CONTRACT_PACKAGES` set and no network, and asks for a contract of each contract type. An answer
+  process with `CONTRACT_PACKAGES` set and no network, and asks for a contract of each contract type. An answer
   that it is not installed or could not be loaded fails the release. It prints no odds.
 
 ### What changes in `apps/bot/deploy/aws`
@@ -90,7 +126,7 @@ commands as before, and once with it.
 - A move keeps each bot's strategy, run and books. A strategy of a package that has another `modelVersion` in the
   new image buys nothing after the move and says so. So its new version is published first and chosen in
   the window of the move.
-- A bot without such a strategy never starts the thread, in either image.
+- A bot without such a strategy never starts the processes for it, in either image.
 - A new value of a parameter is read at the next start of a container, and no running one sees it.
 
 ## How it is undone

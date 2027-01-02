@@ -12,18 +12,19 @@
  * other page (`period.ts`). The cash lines belong to the day on which the money moved, so
  * the cash of a period and its profit differ by what was open at either end.
  *
- * Map: the options, what a statement holds, `statementOf`.
+ * Map: the options, what a statement holds, `statementOf`. The trades are made in
+ * `statement-trades.ts`, the cash in `statement-cash.ts`, the numbers and groups in
+ * `statement-performance.ts`.
  */
-import type { Ending } from "../market"
-import { newYorkDay } from "../time"
+import { newYorkDay, newYorkDayStart } from "../time"
 import type { Micros } from "../units"
-import { tradeOf, tradeStats } from "./bot-trades"
-import type { BotTrade, TradeStats, TradeTally } from "./bot-trades"
+import { tradeStats } from "./bot-trades"
+import type { TradeStats } from "./bot-trades"
 import { largestFall, periodDays } from "./period"
 import type { Fall, PeriodDay } from "./period"
 import { pulseOf } from "./pulse"
 import type { Pulse, PulsePeriod } from "./pulse"
-import { cashLinesOf } from "./statement-cash"
+import { cashLinesOf, unexplainedLine } from "./statement-cash"
 import type {
   AccountLedger,
   CashLine,
@@ -31,6 +32,17 @@ import type {
   PlacedBy,
   TradeLine,
 } from "./statement-cash"
+import { performanceOf } from "./statement-performance"
+import type { Performance, TradeFacts } from "./statement-performance"
+import { openAt, tradesOf } from "./statement-trades"
+import type {
+  Ended,
+  OpenPosition,
+  PositionMark,
+  StatementTrade,
+} from "./statement-trades"
+
+export type { OpenPosition, StatementTrade } from "./statement-trades"
 
 export interface StatementOptions {
   /** Days as "2026-12-30", both inside. Null begins with the first line of the account. */
@@ -40,15 +52,18 @@ export interface StatementOptions {
   manual: boolean
   /** With the cash: deposits, withdrawals, credits and the balance after every line. */
   balances: boolean
+  /** Only the trades of these bots, by their ids. Left out or null: all. */
+  bots?: readonly string[] | null
+  /** The coin and the kind of contract of a market, in words, for the groups. */
+  factsOf?: (ticker: string) => TradeFacts
+  /** The offers at the end of the period, for what was still open then. */
+  marks?: Readonly<Record<string, PositionMark>>
+  /** Now. What is open is valued at the end of the period or now, whichever is first. */
+  now?: number
 }
 
 /** The owner's decision of 2 January 2027. */
 export const STATEMENT_DEFAULT = { manual: false, balances: false } as const
-
-/** One market. `both` when a bot and the owner traded it. */
-export interface StatementTrade extends BotTrade {
-  by: PlacedBy | "both" | null
-}
 
 /** The trades of one kind of contract: the part of the ticker before the first hyphen. */
 export interface SeriesGroup {
@@ -74,11 +89,21 @@ export interface StatementCash {
   depositFees: Micros
   withdrawals: Micros
   credits: Micros
+  interest: Micros
+  /** Cash that came from the other parts of the account, less what went there. */
+  moves: Micros
+  /** The play money that a paper account began with in the period. */
+  started: Micros
   /** What fills and settlements did to the cash together, fees taken off. Below zero when more was paid than came back. */
   trading: Micros
   fees: Micros
-  /** What today's cash holds that no line of the account explains. It is in `opening`. */
+  /**
+   * What changed in the period and stands in no list: `opening` and the sums above do not
+   * make `closing` without it. Null when today's cash is not known.
+   */
   unexplained: Micros | null
+  /** The same from before the period. It is in `opening`. */
+  unexplainedBefore: Micros | null
 }
 
 export interface Statement {
@@ -99,60 +124,20 @@ export interface Statement {
   pulse: Pulse
   /** The kind with the most profit first. */
   series: SeriesGroup[]
-  /** Null without `balances`. */
+  /** The numbers of the trades that need no balance, and their groups. */
+  performance: Performance
+  /** What was still held when the period ended. */
+  open: OpenPosition[]
+  /** Null without `balances`, and for some of the bots that share one account. */
   cash: StatementCash | null
   /** Every line of the period, the oldest first, those placed by hand too: a balance counts all. Null without `balances`. */
   ledger: CashLine[] | null
+  /** The lists that the exchange did not give. What stands in them is missing here. */
+  unread: readonly { list: string; problem: string }[]
 }
-
-type Tally = TradeTally & { by: StatementTrade["by"] }
 
 const isCounted = (manual: boolean, by: PlacedBy | null): boolean =>
   manual || by !== "manual"
-
-/** The fills of each market added up, with the part that only closed what was held. */
-function talliesOf(
-  fills: readonly LedgerFill[],
-  resultOf: (ticker: string) => Ending | null
-): Tally[] {
-  const tallies = new Map<string, Required<Tally> & { held: number }>()
-  for (const fill of [...fills].sort((a, b) => a.ts - b.ts)) {
-    const { ticker, ts, qty, price, fee, by } = fill
-    const known = tallies.get(ticker)
-    const tally = known ?? {
-      ...{ ticker, ts, result: resultOf(ticker), fees: 0, by, held: 0 },
-      ...{ yesQty: 0, yesValue: 0, noQty: 0, noValue: 0 },
-      closed: { yesQty: 0, yesValue: 0, noQty: 0, noValue: 0 },
-    }
-    tallies.set(ticker, tally)
-    const isYes = fill.book === "bid"
-    const closes = Math.min(qty, Math.max(0, isYes ? -tally.held : tally.held))
-    for (const [sums, part] of [
-      [tally, qty],
-      [tally.closed, closes],
-    ] as const) {
-      sums[isYes ? "yesQty" : "noQty"] += part
-      sums[isYes ? "yesValue" : "noValue"] += part * price
-    }
-    tally.held += isYes ? qty : -qty
-    tally.ts = ts
-    tally.fees += fee
-    if (tally.by !== by)
-      tally.by = tally.by === null || by === null ? null : "both"
-  }
-  return [...tallies.values()].map(({ held: _, closed, ...tally }) =>
-    closed.yesQty + closed.noQty > 0 ? { ...tally, closed } : tally
-  )
-}
-
-/** A market that was sold again in full made what it made, whatever its result will be. */
-function statementTrade(tally: Tally): StatementTrade {
-  const { by, ...sums } = tally
-  const trade = tradeOf(sums)
-  const isFlat = sums.result === null && sums.yesQty === sums.noQty
-  const pnl = isFlat ? tradeOf({ ...sums, result: "yes" }).pnl : trade.pnl
-  return { ...trade, pnl, by }
-}
 
 const seriesOf = (ticker: string): string => ticker.replace(/-.*$/, "")
 
@@ -182,47 +167,72 @@ const sum = (values: readonly number[]): number =>
 
 function cashOf(
   lines: readonly CashLine[],
-  inPeriod: (line: CashLine) => boolean,
-  isAfter: (line: CashLine) => boolean,
-  ledger: Pick<AccountLedger, "cash">,
-  unexplained: Micros | null
+  period: PulsePeriod,
+  cash: Micros | null
 ): StatementCash {
-  const period = lines.filter(inPeriod)
-  const moved = (kind: CashLine["kind"]): Micros =>
-    Math.abs(sum(period.filter((l) => l.kind === kind).map((l) => l.cash)))
-  const market = period.filter(
-    ({ kind }) => kind === "trade" || kind === "settlement"
+  const dayOf = ({ ts }: CashLine): string => newYorkDay(ts)
+  const inside = lines.filter(
+    (line) => dayOf(line) >= period.from && dayOf(line) <= period.to
   )
+  const changeOf = (some: readonly CashLine[], ...kinds: CashLine["kind"][]) =>
+    sum(some.filter((l) => kinds.includes(l.kind)).map((l) => l.cash))
   const depositFees = sum(
-    period
+    inside
       .filter((l) => l.kind === "deposit" && l.state === "done")
       .map(({ fee }) => fee)
   )
-  const closing =
-    ledger.cash === null
-      ? null
-      : ledger.cash - sum(lines.filter(isAfter).map(({ cash }) => cash))
+  const after = lines.filter((line) => dayOf(line) > period.to)
+  const before = lines.filter((line) => dayOf(line) < period.from)
+  const closing = cash === null ? null : cash - sum(after.map((l) => l.cash))
   return {
-    opening:
-      closing === null ? null : closing - sum(period.map(({ cash }) => cash)),
+    opening: closing === null ? null : closing - sum(inside.map((l) => l.cash)),
     closing,
-    deposits: moved("deposit") + depositFees,
+    deposits: changeOf(inside, "deposit") + depositFees,
     depositFees,
-    withdrawals: moved("withdrawal"),
-    credits: moved("credit"),
-    trading: sum(market.map(({ cash }) => cash)),
-    fees: sum(market.map(({ fee }) => fee)),
-    unexplained,
+    withdrawals: Math.abs(changeOf(inside, "withdrawal")),
+    credits: changeOf(inside, "credit"),
+    interest: changeOf(inside, "interest"),
+    moves: changeOf(inside, "move"),
+    started: changeOf(inside, "start"),
+    trading: changeOf(inside, "trade", "settlement"),
+    fees: sum(
+      inside
+        .filter((l) => l.kind === "trade" || l.kind === "settlement")
+        .map(({ fee }) => fee)
+    ),
+    unexplained: cash === null ? null : changeOf(inside, "unexplained"),
+    unexplainedBefore: cash === null ? null : changeOf(before, "unexplained"),
   }
 }
+
+/** The last moment of a New York day. */
+export const endOfDay = (day: string): number =>
+  newYorkDayStart(Date.parse(`${day}T17:00:00Z`) + 86_400_000) - 1
 
 /** The statement of the period. `to` is a day that has begun: nothing is known of a later one. */
 export function statementOf(
   ledger: AccountLedger,
-  { from, to, manual, balances }: StatementOptions
+  {
+    from,
+    to,
+    manual,
+    balances,
+    bots = null,
+    marks = {},
+    now = Infinity,
+    factsOf,
+  }: StatementOptions
 ): Statement {
-  const { lines, unexplained } = cashLinesOf(ledger)
-  const first = lines.at(0)
+  const { lines: known, unexplained } = cashLinesOf(ledger)
+  const first = known.at(0)
+  // An account begins with nothing. What no list explains came before the first line of it.
+  const lines =
+    first && unexplained !== null && unexplained !== 0
+      ? [
+          { ...unexplainedLine(first.ts, unexplained), balance: unexplained },
+          ...known,
+        ]
+      : known
   const begin = first ? newYorkDay(first.ts) : to
   const period: PulsePeriod = { from: from ?? (begin < to ? begin : to), to }
   const inPeriod = ({ ts }: { ts: number }): boolean => {
@@ -230,32 +240,34 @@ export function statementOf(
     return day >= period.from && day <= period.to
   }
 
-  const results = new Map<string, Ending | null>()
-  for (const [ticker, { result }] of Object.entries(ledger.ends))
-    results.set(ticker, result)
-  for (const { ticker, result } of ledger.settlements)
-    if (result !== null) results.set(ticker, result)
-  const resultOf = (ticker: string): Ending | null =>
-    results.get(ticker) ?? null
+  const ends = new Map<string, Ended>()
+  for (const [ticker, end] of Object.entries(ledger.ends)) ends.set(ticker, end)
+  for (const { ticker, result, ts } of ledger.settlements)
+    if (result !== null) ends.set(ticker, { result, ts })
+  const endOf = (ticker: string): Ended | null => ends.get(ticker) ?? null
 
-  const tellsManual = ledger.fills.every(({ by }) => by !== null)
-  const counted = ledger.fills.filter(({ by }) => isCounted(manual, by))
-  const tradesOf = (fills: readonly LedgerFill[]): StatementTrade[] =>
-    talliesOf(fills, resultOf)
-      .map(statementTrade)
-      .sort((a, b) => a.ts - b.ts)
-  const ever = tradesOf(counted)
+  const isChosen = ({ bot }: Pick<LedgerFill, "bot">): boolean =>
+    bots === null || (typeof bot === "string" && bots.includes(bot))
+  const fills = ledger.fills.filter(isChosen)
+  const tellsManual = fills.every(({ by }) => by !== null)
+  const counted = fills.filter(({ by }) => isCounted(manual, by))
+  const ever = tradesOf(counted, endOf)
   const trades = ever.filter(inPeriod)
   const onlyManual = manual
     ? []
-    : tradesOf(ledger.fills).filter(
+    : tradesOf(fills, endOf).filter(
         (trade) => trade.by === "manual" && inPeriod(trade)
       )
 
+  const chosen = new Set(fills.map(({ id }) => id))
   const confirms = lines.filter(
-    (line): line is TradeLine => line.kind === "trade" && inPeriod(line)
+    (line): line is TradeLine =>
+      line.kind === "trade" && inPeriod(line) && chosen.has(line.id)
   )
   const shown = confirms.filter(({ by }) => isCounted(manual, by))
+  // The cash is that of the whole account. Some of its bots have none of their own.
+  const isWhole = fills.length === ledger.fills.length
+  const showsCash = balances && isWhole
 
   return {
     ...{ period, manual, balances, tellsManual },
@@ -263,7 +275,7 @@ export function statementOf(
       confirms: confirms.length - shown.length,
       trades: onlyManual.length,
     },
-    confirms: balances
+    confirms: showsCash
       ? shown
       : shown.map((line) => ({ ...line, balance: null })),
     trades,
@@ -278,15 +290,19 @@ export function statementOf(
       { from, to }
     ),
     series: seriesGroups(trades),
-    cash: balances
-      ? cashOf(
-          lines,
-          inPeriod,
-          ({ ts }) => newYorkDay(ts) > period.to,
-          ledger,
-          unexplained
-        )
-      : null,
-    ledger: balances ? lines.filter(inPeriod) : null,
+    performance: performanceOf(trades, {
+      ...{ period, factsOf },
+      // The growth of an account counts everything that happened in it.
+      lines: isWhole && (manual || onlyManual.length === 0) ? lines : null,
+    }),
+    open: openAt(
+      counted,
+      endOf,
+      Math.min(endOfDay(period.to), now),
+      (ticker) => marks[ticker] ?? null
+    ),
+    cash: showsCash ? cashOf(lines, period, ledger.cash) : null,
+    ledger: showsCash ? lines.filter(inPeriod) : null,
+    unread: ledger.unread ?? [],
   }
 }

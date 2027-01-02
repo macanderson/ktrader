@@ -2,6 +2,7 @@
  * What the Bot page says about the versions of the bot on its server: which one
  * trades, which one is ready, and how a move to another one goes.
  */
+import { planKey } from "@ktrader/core/plan-key"
 import {
   type BotRelease,
   type BotVersion,
@@ -9,9 +10,13 @@ import {
   MOVE_ASK_MS,
   newStrategies,
   RELEASE_SILENT_MS,
+  type StrategyPicks,
 } from "@ktrader/core/release"
 import { findVersion, versionName } from "@ktrader/core/strategy/catalog"
 import { dayOfYear, timeOfDay } from "@ktrader/ui/lib/format"
+
+import type { BotCommand, BotReading } from "./api"
+import { SIDES } from "./side"
 
 const MINUTE = 60_000
 /** How long the page says that a move went well. */
@@ -135,6 +140,31 @@ export function strategiesToPick(release: BotRelease): NewStrategy[] {
       note: version?.note ?? "",
     }
   })
+}
+
+/**
+ * The press that moves both bots to this version. It names the plan that each bot with a new
+ * strategy had in the window, so that the strategy replaces no plan that nobody saw there.
+ * `plans` is `BotReading.plans`. One that is missing in it gets a name that no plan has: the
+ * server then refuses the move and says what the bot trades.
+ */
+export function moveTo(
+  commit: string,
+  strategies: StrategyPicks,
+  plans: BotReading["plans"] = {}
+): Extract<BotCommand, { kind: "move" }> {
+  const named = SIDES.flatMap(({ value: side }) => {
+    const plan = plans[side]
+    return strategies[side] === null
+      ? []
+      : [[side, plan === undefined ? "not-told" : planKey(plan)] as const]
+  })
+  return {
+    kind: "move",
+    commit,
+    strategies,
+    ...(named.length > 0 && { onPlan: Object.fromEntries(named) }),
+  }
 }
 
 /** What a move does, a paragraph each. */
