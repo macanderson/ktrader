@@ -59,6 +59,11 @@ const WHY: Record<RuledOut, string> = {
   size: "the order would be too small or too late, or the whole stake is already bought",
 }
 
+const BY_STAKE_MODEL = {
+  "no odds": "the model that sets the stake has no odds",
+  "no edge": "the model that sets the stake sees no edge at this price",
+}
+
 const TOO_LARGE = "the edge is too large for this rule"
 
 /** Why a turn ended without an order, as the end of a sentence. Null when it wanted one. */
@@ -67,11 +72,13 @@ export function noTradeWords({
   needed,
   neededBelow,
   sides,
-}: Pick<TurnReading, "why" | "needed" | "neededBelow" | "sides">):
+  stake,
+}: Pick<TurnReading, "why" | "needed" | "neededBelow" | "sides" | "stake">):
   string | null {
   if (why === null) return null
   if (why === "paused") return "the rule pauses after its last order"
   if (why === "missed") return "the bot could not look at that moment"
+  if (stake) return BY_STAKE_MODEL[stake]
   if (why !== "no signal" || needed === null) return WHY[why]
   if (isTooLarge({ neededBelow, sides })) return TOO_LARGE
   return sides.some(({ edge }) => edge !== null)
@@ -126,7 +133,7 @@ export function turnWords(
   const decision =
     judged.why === null
       ? `Wants to buy ${orderName(spec, judged.request)}${thenWords(judged)}`
-      : `No trade: ${goesByEdge ? noSignal : WHY[judged.why]}`
+      : `No trade: ${goesByEdge ? noSignal : "stake" in judged && judged.stake ? BY_STAKE_MODEL[judged.stake] : WHY[judged.why]}`
   return `${minutesLeft(spec, turn)}. ${decision}. ${seenWords(rule, view)}`
 }
 
@@ -143,6 +150,25 @@ const UNDECIDED: Record<Undecided, string> = {
 }
 
 export const undecidedWords = (why: Undecided): string => UNDECIDED[why]
+
+/** For `no_odds` where the odds that are missing are those of the model that sets the stake. */
+export const NO_STAKE_ODDS = "The model that sets the stake had no odds."
+
+/**
+ * Whether the rule wants to buy at `view` and only the odds of the model that sets its stake
+ * are missing. Never for a fixed stake, so the sizer has to be the one that the rule is
+ * stepped with.
+ */
+export function lacksStakeOdds(
+  rule: Rule,
+  view: MarketView,
+  turn: number,
+  sizeOf?: EntrySizer
+): boolean {
+  if (rule.stakeModelVersion === undefined) return false
+  const judged = judgeTurn(rule, view, turn, sizeOf)
+  return "stake" in judged && judged.stake === "no odds"
+}
 
 /** One contract: whether a price is one to buy at does not depend on how much the order would buy. */
 const ONE: EntrySizer = () => CONTRACT
@@ -185,13 +211,15 @@ export const withoutPrices = (view: MarketView): MarketView => ({
  *
  * @param view Its prices have to be right. Whoever cannot vouch for them takes them out with `withoutPrices`.
  * @param waitsFor What the bot itself waited for before it let the rule decide.
+ * @param sizeOf The sizer that the rule is stepped with. Left out, the rule's own size.
  */
 export function whyUndecided(
   rule: Rule,
   { entries }: RuleState,
   view: MarketView,
   turn: number,
-  waitsFor: Undecided | null = null
+  waitsFor: Undecided | null = null,
+  sizeOf?: EntrySizer
 ): Undecided | RuledOut {
   const { entry, filters, maxEntries } = rule
   if (entries >= maxEntries) return "most_buys"
@@ -206,7 +234,8 @@ export function whyUndecided(
   if (view.orders.length > 0) return "open_order"
   if (waitsFor !== null) return waitsFor
   if (!isKnown) return "no_price"
-  return entry.kind === "edge" && view[entry.odds] === null
+  return (entry.kind === "edge" && view[entry.odds] === null) ||
+    lacksStakeOdds(rule, view, turn, sizeOf)
     ? "no_odds"
     : "not_seen"
 }

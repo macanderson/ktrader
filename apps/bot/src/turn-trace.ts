@@ -17,7 +17,9 @@ import { emptyTurn, turnReading } from "@ktrader/core/sim/turn-reading"
 import type { RuledOut, TurnReading } from "@ktrader/core/sim/turn-reading"
 import {
   isRuledOut,
+  lacksStakeOdds,
   missedWords,
+  NO_STAKE_ODDS,
   pausedWords,
   ruledOutWords,
   turnWords,
@@ -31,6 +33,8 @@ interface Seen {
   isTold: boolean
   /** Why it was not decided, going by the last look in time. */
   why: Undecided | RuledOut
+  /** With `why` "no_odds": they are those of the model that sets the stake. */
+  isByStake?: boolean
   /** That look as it was, also when the rule was shown it without its prices. */
   at?: MarketView
   /** What a rule that buys at every change saw at the last look that it could decide on. Its turn stays open then, and this is told when it is over. */
@@ -68,7 +72,8 @@ function undecidedTurn(
   { spec, ts }: MarketView,
   turn: number,
   why: Seen["why"],
-  isUnseen = false
+  isUnseen = false,
+  isByStake = false
 ): ToldTurn {
   if (isRuledOut(why)) {
     const reading = emptyTurn(spec, turn, ts, why)
@@ -78,7 +83,11 @@ function undecidedTurn(
       outcome: outcomeOf(reading),
     }
   }
-  const words = isUnseen && why === "not_seen" ? NOT_SEEN : undecidedWords(why)
+  const words = isByStake
+    ? NO_STAKE_ODDS
+    : isUnseen && why === "not_seen"
+      ? NOT_SEEN
+      : undecidedWords(why)
   return {
     words: missedWords(spec, turn, words),
     reading: emptyTurn(spec, turn, ts, "missed"),
@@ -88,14 +97,17 @@ function undecidedTurn(
 
 /** Whether a rule had all that it goes by at a look, and only found nothing to buy. */
 const canDecide = (
-  { entry, maxEntries }: Rule,
+  rule: Rule,
   { entries }: RuleState,
-  view: MarketView
+  view: MarketView,
+  turn: number,
+  sizeOf: EntrySizer | undefined
 ): boolean =>
-  entries < maxEntries &&
+  entries < rule.maxEntries &&
+  !lacksStakeOdds(rule, view, turn, sizeOf) &&
   view.orders.length === 0 &&
   (view.bid !== null || view.ask !== null) &&
-  (entry.kind !== "edge" || view[entry.odds] !== null)
+  (rule.entry.kind !== "edge" || view[rule.entry.odds] !== null)
 
 export class TurnTracer {
   /** By `marketKey`. */
@@ -124,7 +136,7 @@ export class TurnTracer {
     const note = (
       isTold: boolean,
       why: Seen["why"] = "not_seen",
-      more: Pick<Seen, "at" | "looked"> = {}
+      more: Pick<Seen, "at" | "isByStake" | "looked"> = {}
     ): void => {
       this.seen.delete(market)
       this.seen.set(market, { turn, isTold, why, ...more })
@@ -143,7 +155,9 @@ export class TurnTracer {
         return undecidedTurn(
           view,
           turn,
-          whyUndecided(rule, after, waiting.view, turn, waiting.why)
+          whyUndecided(rule, after, waiting.view, turn, waiting.why, sizeOf),
+          false,
+          lacksStakeOdds(rule, waiting.view, turn, sizeOf)
         )
       const reading = turnReading(rule, view, turn, judged)
       return {
@@ -174,7 +188,7 @@ export class TurnTracer {
       if (
         buysAtChanges(rule) &&
         waiting === null &&
-        canDecide(rule, after, view)
+        canDecide(rule, after, view, turn, sizeOf)
       ) {
         note(false, "not_seen", { looked: view })
         return null
@@ -182,8 +196,12 @@ export class TurnTracer {
       // What it saw before still says more than why it sees nothing now.
       if (last?.turn === turn && last.looked) return null
       const known = waiting?.view ?? view
-      note(false, whyUndecided(rule, after, known, turn, waiting?.why), {
+      const why = whyUndecided(rule, after, known, turn, waiting?.why, sizeOf)
+      const isByStake =
+        why === "no_odds" && lacksStakeOdds(rule, known, turn, sizeOf)
+      note(false, why, {
         at: waiting?.whole ?? view,
+        ...(isByStake && { isByStake }),
       })
       return null
     }
@@ -204,8 +222,9 @@ export class TurnTracer {
     const unseen = { ...withoutPrices(view), orders: [] }
     const why = wasSeen
       ? last.why
-      : whyUndecided(rule, after, unseen, turn, "not_seen")
-    const told = undecidedTurn(view, turn, why, !wasSeen)
+      : whyUndecided(rule, after, unseen, turn, "not_seen", sizeOf)
+    const isByStake = wasSeen && last.isByStake
+    const told = undecidedTurn(view, turn, why, !wasSeen, isByStake)
     const at = wasSeen ? last.at : undefined
     // Of an hour the look before can have been about another strike. The turn is counted for the one of now.
     return at?.spec.ticker === spec.ticker ? { ...told, earlier: at } : told

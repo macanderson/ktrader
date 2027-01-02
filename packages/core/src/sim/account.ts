@@ -101,7 +101,7 @@ import { applyFill, flatPosition, settlePosition } from "../risk/account"
 import { leavesOnlyAtLine } from "../rule"
 import type { Rule } from "../rule"
 import { onYesScale } from "../rules/side"
-import { takeLimit } from "../rules/signal"
+import { isStakeProbe, stakeLimit, takeLimit } from "../rules/signal"
 import { newYorkDay, newYorkDayStart } from "../time"
 import { CONTRACT, MOST_QTY, qtyFromContracts } from "../units"
 import type { Micros, Qty } from "../units"
@@ -301,6 +301,8 @@ const ordersOn = (
 interface Notes {
   /** Whether the money said no the last time the rule wanted to get in. For a rule that buys in turns: in this turn. */
   isRefused: boolean
+  /** `signalOf` the turn whose order went out last. */
+  sentTurn?: string
   /** The newest size for each side. A turn that bids first sends both of its orders by one of them. */
   answers: Partial<Record<Side, Answer>>
   /** Its orders that are out, by name. */
@@ -723,26 +725,52 @@ export function startSetAccount(
         const now = worthNow()
         const arrived = arrivedAt(player, ts)
         const shares = stakeShares(part, arrived)
-        const trade = askedTrade(...asked)
+        const trade = askedTrade(sizing.kind, ...asked)
+        // `day-again.ts` reads it off the rule again.
+        const { isByModel: _, ...kept } = trade
         const stake = (lying: Parameters<typeof stakeBeside>[3]): Qty =>
           stakeBeside(money, now, trade, lying, shares)
         const hour =
           market.kind === "ladder"
             ? onHour(market, place, stepsOf().positions())
             : null
+        // Made-up odds of the stake: what a stake would be by them, and no ask of the rule.
+        if (isStakeProbe(view)) return stake({ held: null, own: null })
         const wanted = stake({
           held: hour
             ? hour.held[side]
             : stakeOn(side, books.position, ordersOn(books, place)),
           own: hour ? hour.own[side] : stakeOn(side, view.position, []),
         })
+        // What the bid of a turn left is sized again by its model (`afterBid`). `fit` goes by the
+        // ask of the turn, and `day-again.ts` also by this one, for a size in another account.
+        if (
+          rule.stakeModelVersion !== undefined &&
+          inTurns &&
+          notes.sentTurn === signalOf(side, ts)
+        ) {
+          const turn = notes.answers[side]
+          if (turn) {
+            const rest = { ...kept, ...shares, ts, side, look: null }
+            const { at: again } = byDay.ask(day, books.day, rest)
+            turn.ask = { ...turn.ask, again }
+          }
+          return wanted
+        }
         // Odds that do not beat the price have no stake in an account of any size.
         const isAsked = sizing.kind !== "kelly" || trade.kelly > 0
         const takes = takesFromBook(rule)
         const look = takes && isAsked ? lookOn(books, side, ts) : null
         const qty =
           look === null ? wanted : Math.min(wanted, leftOf(look, takenBy))
-        const limit = takes ? takeLimit(rule, side, price, view) : null
+        const worst = takes ? takeLimit(rule, side, price, view) : null
+        // As `entryOrder` caps it, for the order that the money kept back.
+        const most =
+          sizing.kind === "kelly" && rule.stakeModelVersion !== undefined
+            ? stakeLimit(rule, side, price, view)
+            : null
+        const limit =
+          worst === null || most === null ? worst : Math.min(worst, most)
         const take: TakeOrder | null =
           limit === null
             ? null
@@ -753,7 +781,7 @@ export function startSetAccount(
               }
         if (isAsked) {
           const ask = byDay.ask(day, books.day, {
-            ...trade,
+            ...kept,
             ...shares,
             ts,
             side,
@@ -808,9 +836,12 @@ export function startSetAccount(
           { most, minTrade }
         )
         const { wanted, cut } = allowed
-        // A rule that does not buy in turns opens a position or sells what it holds.
+        // A rule that does not buy in turns opens a position or sells what it holds. A sale at the
+        // stop line may go out while a bid of its turn is still there, and is no part of its ask.
         const answer =
-          buysInTurns || wanted > 0 ? notes.answers[side] : undefined
+          buysInTurns || (wanted > 0 && !order.reduceOnly)
+            ? notes.answers[side]
+            : undefined
         const ask = answer?.ask ?? null
         // What the bid of a turn left goes out later than the turn asked. By then others may have
         // taken from its look: the bot asks for all of it, and the exchange has only the rest.
@@ -829,7 +860,10 @@ export function startSetAccount(
         const opens = Math.max(0, allowed.opens - (allowed.goes - goes))
         const send = (buys: Sent["buys"]): Qty => {
           // Its turn had the money after all, even where the bid was refused.
-          if (buysInTurns) notes.unbought.delete(signalOf(side, ts))
+          if (buysInTurns) {
+            notes.unbought.delete(signalOf(side, ts))
+            notes.sentTurn = signalOf(side, ts)
+          }
           const takers = later?.takers
           const one = { ts, book, price, postOnly, ask, takers }
           const sent = byDay.out(day, books.day, one)

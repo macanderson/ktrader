@@ -261,6 +261,19 @@ describe("a followed rule that goes by the nightly numbers", () => {
     return { side: call?.side, odds: call?.sides[0]?.odds }
   }
 
+  it("says nothing of a rule with odds that only the bot works out", () => {
+    const scored = {
+      ...rule,
+      entry: {
+        ...entry,
+        numbers: "variables",
+        modelVersion: "a".repeat(64),
+      },
+    } as const
+    const none = { side: undefined, odds: undefined }
+    expect(callOf(scored, {})).toEqual(none)
+  })
+
   it("has no odds while there is no night, as in the bot", () => {
     expect(callOf(rule, {}).odds).toEqual(expect.any(Number))
     expect(callOf(nightlyRule, {})).toEqual({ side: null, odds: null })

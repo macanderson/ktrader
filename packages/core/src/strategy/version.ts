@@ -31,6 +31,13 @@ import { contentHash } from "./canonical"
  * 10: a rule can say how often it decides: in its turns, or at every change (`pace`).
  * 11: the odds can come from a package of contract types, by one version of its model
  *    (`entry.numbers` "package" and `entry.modelVersion`).
+ * 12: the odds can come from a model over variables, named by its hash
+ *    (`entry.numbers` "variables" and `entry.modelVersion`), and the Kelly stake of a
+ *    rule of any kind can go by such a model alone (`stakeModelVersion`).
+ *
+ * This code says 11 although `engineNeeded` knows 12: nothing here scores a model over
+ * variables yet, so every bot, one of this code too, refuses those rules. The change that
+ * fills `MarketView.stakeOdds` and the odds of such a model raises it to 12.
  */
 export const ENGINE_VERSION = 11
 
@@ -57,7 +64,12 @@ function isSizeOfEngine3(size: Sizing): boolean {
 
 /** What decides which engine a rule needs. The body of a strategy version has no size. */
 type Asks = Pick<Rule, "entry" | "order"> &
-  Partial<Pick<Rule, "market" | "maxEntries" | "size" | "exit" | "pace">>
+  Partial<
+    Pick<
+      Rule,
+      "market" | "maxEntries" | "size" | "exit" | "pace" | "stakeModelVersion"
+    >
+  >
 
 /**
  * The lowest engine that trades these settings as they are written. An older one
@@ -74,7 +86,10 @@ export function engineNeeded({
   size,
   exit,
   pace,
+  stakeModelVersion,
 }: Asks): number {
+  if (stakeModelVersion !== undefined) return 12
+  if (entry.kind === "edge" && entry.numbers === "variables") return 12
   if (entry.kind === "edge" && entry.numbers === "package") return 11
   if (pace !== undefined) return 10
   if (exit?.stopLine !== undefined) return 9

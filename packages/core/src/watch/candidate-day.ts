@@ -111,8 +111,8 @@ export function needsOf({
   const news = filters.skipNews
   switch (entry.kind) {
     case "edge":
-      // No day has the odds of a package. `savedDaysProblem` refuses such a rule, so no judge replays it.
-      if (entry.numbers === "package")
+      // No day has the odds of a package or of a model. `savedDaysProblem` refuses such a rule, so no judge replays it.
+      if (entry.numbers === "package" || entry.numbers === "variables")
         return { numbers: undefined, trust: false, news }
       // Only both odds together are moved by the trust (`combine`).
       return { numbers: entry.numbers, trust: entry.odds === "blended", news }

@@ -84,8 +84,8 @@ export function startSession(options: SessionOptions): Session {
     const spec = desk?.current?.spec
     if (spec?.kind !== rule.market || spec.status !== "open") return null
     const numbers = numbersOf(rule)
-    // Only the bot asks a package for its odds.
-    if (numbers === "package") return null
+    // Only the bot asks a package for its odds, or scores a model over variables.
+    if (numbers === "package" || numbers === "variables") return null
     const view = engine.view(spec.ticker, now, numbers, tailsOf(rule))
     return view && readingNow(rule, onNight(numbers, view))
   }

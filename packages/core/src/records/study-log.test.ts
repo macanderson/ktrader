@@ -54,3 +54,13 @@ it("keeps what the rule compares, and null for what was not known", () => {
     turnInput(ruleWith({ entry: { kind: "leader", pick: "leader" } }), view, 0)
   ).not.toHaveProperty("past")
 })
+
+it("keeps the odds of the model that sets the stake, where there is one", () => {
+  const view = viewWith({ bid: 4_800, ask: 5_000 })
+  const rule = ruleWith({ entry: { kind: "leader", pick: "leader" } })
+  const stakeOdds = { modelVersion: "abc", odds: 0.6 }
+  expect(turnInput(rule, { ...view, stakeOdds }, 0).stakeOdds).toEqual(
+    stakeOdds
+  )
+  expect(turnInput(rule, view, 0)).not.toHaveProperty("stakeOdds")
+})
