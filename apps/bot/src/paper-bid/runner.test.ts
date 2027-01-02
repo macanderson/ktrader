@@ -56,6 +56,7 @@ async function setUp(startTs = CLOSE - 10 * 60 * MINUTE - 5_000) {
     levels: [spec],
   }
   const lines: BidLine[] = []
+  const said: string[] = []
   const book = (): Book => ({
     ticker,
     ts: now,
@@ -86,12 +87,16 @@ async function setUp(startTs = CLOSE - 10 * 60 * MINUTE - 5_000) {
         runner.onMarketEvent({ type: "complete", tickers: trades, seenTs: now })
       },
       book,
-      status: () => ({ isLive: world.isLive, clockGapMs: 0 }),
+      status: () => ({
+        isLive: world.isLive,
+        clockGapMs: 0,
+        problem: world.isLive ? null : "The line is down.",
+      }),
     },
     levelsOf: () => Promise.resolve(world.levels.map((one) => ({ ...one }))),
     bids: (write) => new PaperBids(write),
     store: { read: () => [], write: (_, line) => lines.push(line) },
-    say: () => undefined,
+    say: (message) => said.push(message),
   })
   const run = async (ms: number): Promise<void> => {
     const until = now + ms
@@ -113,7 +118,7 @@ async function setUp(startTs = CLOSE - 10 * 60 * MINUTE - 5_000) {
   await run(10_000)
   const reasons = () =>
     lines.flatMap((x) => (x.type === "ended" ? [x.reason] : []))
-  return { world, lines, run, reasons, runner }
+  return { world, lines, said, run, reasons, runner }
 }
 
 describe("PaperBidRunner", () => {
@@ -153,10 +158,14 @@ describe("PaperBidRunner", () => {
   })
 
   it("takes the bid out within a tick when the line is not live", async () => {
-    const { world, run, reasons } = await setUp()
+    const { world, run, reasons, said } = await setUp()
     world.isLive = false
     await run(4_000)
     expect(reasons()).toEqual(["stale_data"])
+    expect(said).toEqual([
+      "Kalshi's data is live.",
+      "No bids. The line is down.",
+    ])
   })
 
   it("takes the bid out when the coin's price does not come", async () => {

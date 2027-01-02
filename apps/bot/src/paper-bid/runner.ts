@@ -38,7 +38,7 @@ export interface RunnerOptions {
   socket: {
     follow(of: { books: string[]; trades: string[] }): void
     book(ticker: string): Book | null
-    status(): Pick<SocketStatus, "isLive" | "clockGapMs">
+    status(): Pick<SocketStatus, "isLive" | "clockGapMs" | "problem">
   }
   levelsOf: (eventTicker: string) => Promise<MarketSpec[]>
   bids: (write: (line: BidLine) => void) => PaperBids
@@ -76,6 +76,8 @@ export class PaperBidRunner {
   private bids: PaperBids
   private closeTs = 0
   private minuteTs = 0
+  /** What was last said about the line to Kalshi. */
+  private told: string | null = null
   private stopTicking: (() => void) | undefined
 
   constructor(private readonly options: RunnerOptions) {
@@ -146,7 +148,11 @@ export class PaperBidRunner {
     const { socket } = this.options
     const now = this.now()
     if (!isBidTime(now, this.closeTs)) this.bids.pull("closing", now)
-    if (!socket.status().isLive) this.bids.pull("stale_data", now)
+    const { isLive, problem } = socket.status()
+    if (!isLive) this.bids.pull("stale_data", now)
+    const news = isLive ? "Kalshi's data is live." : `No bids. ${problem ?? ""}`
+    if (news !== this.told) this.options.say(news)
+    this.told = news
     for (const coin of this.coins)
       if (now > coin.judgedTs + MINUTE + PATIENCE)
         this.bids.pull("stale_data", now, (one) => coin.levels.has(one))
