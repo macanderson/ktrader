@@ -36,8 +36,11 @@ function useSending() {
 
 /** Step one: the address. */
 export function AskForm({
+  isChosen,
   onNoMail,
 }: {
+  /** Whether somebody just changed to this form. Then they can type at once. */
+  isChosen: boolean
   /** This ktrader cannot send mail. Gets the sentence that says so. */
   onNoMail: (why: string) => void
 }) {
@@ -70,6 +73,7 @@ export function AskForm({
           <Input
             {...control}
             ref={field}
+            autoFocus={isChosen}
             type="email"
             name="email"
             autoComplete="email"

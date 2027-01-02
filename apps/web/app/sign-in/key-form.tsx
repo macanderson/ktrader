@@ -11,8 +11,11 @@ const NOTHING_TYPED = "Type the access key first."
 
 /** One field and one button. On success the page that was asked for is loaded anew, with the session. */
 export function KeyForm({
+  isChosen,
   next,
 }: {
+  /** Whether somebody just changed to this form. Then they can type at once. */
+  isChosen: boolean
   /** Where to go afterwards: a page of this site, checked on the server. */
   next: string
 }) {
@@ -60,6 +63,7 @@ export function KeyForm({
           <Input
             {...control}
             ref={field}
+            autoFocus={isChosen}
             type="password"
             name="key"
             autoComplete="current-password"

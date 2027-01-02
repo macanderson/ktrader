@@ -26,6 +26,8 @@ export function SignInWays({
 }) {
   const asked = React.useSyncExternalStore(onAsked, askedFor, nothing)
   const [way, setWay] = React.useState<"mail" | "key">("mail")
+  // Not on arrival: a phone would open its keyboard over the page before anybody has read it.
+  const [hasChanged, setHasChanged] = React.useState(false)
   const [note, setNote] = React.useState<string | null>(null)
 
   if (way === "mail" && asked !== null)
@@ -47,9 +49,11 @@ export function SignInWays({
       </p>
       {way === "mail" ? (
         <AskForm
+          isChosen={hasChanged}
           onNoMail={(why) => {
             setNote(why)
             setWay("key")
+            setHasChanged(true)
           }}
         />
       ) : (
@@ -59,7 +63,7 @@ export function SignInWays({
               {note} Use the access key.
             </p>
           )}
-          <KeyForm next={next} />
+          <KeyForm isChosen={hasChanged} next={next} />
         </>
       )}
       <Button
@@ -68,6 +72,7 @@ export function SignInWays({
         onClick={() => {
           setNote(null)
           setWay(way === "mail" ? "key" : "mail")
+          setHasChanged(true)
         }}
       >
         {way === "key" && <MailIcon aria-hidden="true" />}
