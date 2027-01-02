@@ -1,6 +1,8 @@
+import { buttonVariants } from "@ktrader/ui/components/button"
 import { EmptyState } from "@ktrader/ui/kit/empty-state"
 import { ResearchIcon } from "@ktrader/ui/kit/icons"
 import { Panel } from "@ktrader/ui/kit/panel"
+import { cn } from "@ktrader/ui/lib/utils"
 import type {
   ExperimentStatus,
   ExperimentVerdict,
@@ -19,6 +21,7 @@ import {
   experimentPath,
   type ExperimentsAsked,
   experimentsPath,
+  newExperimentPath,
 } from "@/lib/lab/experiments/address"
 import { ExperimentsFilter } from "@/components/lab/experiments/filter"
 import {
@@ -95,13 +98,21 @@ export function ExperimentsView({
         `${all === 1 ? "1 experiment" : `${all} experiments`} on ${subjects.length === 1 ? "1 subject" : `${subjects.length} subjects`}`
       }
       action={
-        isOlder && (
-          <MoreLink
-            href={experimentsPath({ ...asked, before: null }, isPractice)}
+        <div className="flex items-center gap-4">
+          {isOlder && (
+            <MoreLink
+              href={experimentsPath({ ...asked, before: null }, isPractice)}
+            >
+              Newest
+            </MoreLink>
+          )}
+          <Link
+            href={newExperimentPath()}
+            className={cn(buttonVariants({ size: "sm" }), "touch-target")}
           >
-            Newest
-          </MoreLink>
-        )
+            New experiment
+          </Link>
+        </div>
       }
     >
       {asked.partOf !== null && (

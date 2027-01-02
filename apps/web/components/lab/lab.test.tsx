@@ -17,7 +17,7 @@ import {
 } from "@/lib/lab/strategies/load"
 import { NO_REGISTRY } from "@/server/capabilities/experiments-read"
 
-import { LabExperiment, LabExperiments } from "./experiments"
+import { LabExperiment, LabExperiments, LabNewExperiment } from "./experiments"
 import { LabPlace } from "./place"
 import { LabResults } from "./results"
 import { LabStrategies, LabStrategyDetail } from "./strategies"
@@ -239,6 +239,7 @@ describe("the experiments", () => {
       status: "done",
     })
     expect(hrefs(shown)).toEqual([
+      "/lab/experiments/new",
       ...page.experiments.map(({ id }) => `/lab/experiments/${id}`),
       "/lab/experiments?state=done&amp;before=next",
     ])
@@ -254,16 +255,19 @@ describe("the experiments", () => {
       "/lab/experiments",
       "/lab/experiments?subject=sample-books",
       `/lab/experiments/${study}`,
+      `/lab/experiments/new?follows=${line}`,
     ])
     told({ ok: true, value: practiceExperiment(study) })
     expect(hrefs(await html(LabExperiment(one(study))))).toEqual([
       "/lab/experiments",
       "/lab/experiments?subject=sample-books",
+      `/lab/experiments/new?follows=${study}`,
       `/lab/experiments?study=${study}`,
     ])
     const asked = { ...ALL_EXPERIMENTS, partOf: study }
     told({ ok: true, value: practiceExperiments(asked) })
     expect(hrefs(await html(LabExperiments(asking({ study }))))).toEqual([
+      "/lab/experiments/new",
       `/lab/experiments/${study}`,
       `/lab/experiments/${line}`,
     ])
@@ -316,6 +320,7 @@ describe("the experiments", () => {
     expect(hrefs(shown)).toEqual([
       "/lab/experiments",
       "/lab/experiments?subject=sample-rule",
+      "/lab/experiments/new?follows=sample-early-exit",
       "https://example.com/pull/1",
     ])
     told({ ok: true, value: null })
@@ -324,6 +329,70 @@ describe("the experiments", () => {
       LabExperiment(one("nobody", { practice: "" }))
     ).rejects.toThrow("not found")
   })
+})
+
+describe("the form of a new experiment", () => {
+  const list = { ok: true, value: practiceExperiments(ALL_EXPERIMENTS) }
+  const form = (params: Record<string, string> = {}) =>
+    html(LabNewExperiment(asking(params)))
+
+  it("is empty, and filled in from the experiment that it goes on from", async () => {
+    const before = practiceExperiment("sample-early-exit")
+    const hypothesis = before?.hypothesis ?? "There is none."
+    pageReading.mockImplementation((name) =>
+      Promise.resolve({
+        ok: true,
+        value: name === "experiments" ? list : { ok: true, value: before },
+      })
+    )
+    const empty = await form()
+    expect(empty).toContain("New experiment")
+    expect(empty).not.toContain(hypothesis)
+    expect(pageReading).toHaveBeenCalledTimes(1)
+    expect(await form({ follows: "sample-early-exit" })).toContain(hypothesis)
+    expect(pageReading).toHaveBeenLastCalledWith(
+      "experiment",
+      "sample-early-exit"
+    )
+  })
+
+  it("is there when the registry does not answer, and for the account holder only", async () => {
+    told({ ok: false, problem: "It sleeps." })
+    const page = await form()
+    expect(page).toContain("It sleeps.")
+    expect(page).toContain("New subject")
+    told(null)
+    expect(await form()).toContain("for the account holder only")
+  })
+})
+
+it("offers what can still be done with an experiment", async () => {
+  const offered = async (more: object) => {
+    told({
+      ok: true,
+      value: { ...practiceExperiment("sample-early-exit"), ...more },
+    })
+    const page = await html(LabExperiment(one("sample-early-exit")))
+    return [
+      "Let an agent work on it",
+      "Run its study",
+      "Change the plan",
+      "Add a reading",
+      "Write down how it stands",
+      "Link a strategy version",
+    ].filter((name) => page.includes(name))
+  }
+  expect(
+    await offered({ status: "planned", readings: undefined, imported: null })
+  ).toHaveLength(6)
+  expect(await offered({ status: "done", imported: null })).toEqual([
+    ...["Add a reading", "Write down how it stands"],
+    "Link a strategy version",
+  ])
+  const imported = { file: "notes/sample.md", line: 1, date: "2026-12-30" }
+  expect(await offered({ status: "done", imported })).toEqual([
+    "Link a strategy version",
+  ])
 })
 
 describe("the strategies", () => {

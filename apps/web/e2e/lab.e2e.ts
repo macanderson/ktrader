@@ -362,3 +362,91 @@ test("the tabs work with the keyboard at 375 pixels, and no page is wider", asyn
     await expectNoSidewaysScroll(page)
   }
 })
+
+test("a new experiment is registered after a look at the others on its subject", async ({
+  page,
+}) => {
+  const sent: { name: string; body: Record<string, unknown> }[] = []
+  // No server of the tests has a registry, so what it says stands here.
+  await page.route("**/api/capabilities/*", async (route) => {
+    const name = route.request().url().split("/").at(-1) ?? ""
+    const body = route.request().postDataJSON() as Record<string, unknown>
+    sent.push({ name, body })
+    if (name === "experiments_list")
+      return route.fulfill({
+        json: {
+          kind: "done",
+          value: {
+            older: null,
+            experiments: [{ id: "sample-old", title: "An older sample" }],
+          },
+        },
+      })
+    return (body.seen as string[]).length === 0
+      ? route.fulfill({
+          status: 409,
+          json: { reason: "unseen_experiments", error: "For an agent." },
+        })
+      : route.fulfill({ json: { kind: "done", value: { done: "Yes." } } })
+  })
+  const main = await open(page, "/lab/experiments/new")
+  await main.getByLabel("Title", { exact: true }).fill("Sell at 65¢, late")
+  await main.getByLabel("New subject", { exact: true }).fill("sample rule")
+  const register = main.getByRole("button", { name: "Register", exact: true })
+  await register.click()
+  await expect(main.getByRole("alert")).toHaveText('Fill in "Question".')
+  await main.getByLabel("Question", { exact: true }).fill("Does it earn more?")
+  await main.getByLabel("Hypothesis", { exact: true }).fill("It earns 1¢.")
+  await main.getByLabel("Data", { exact: true }).fill("Made-up books")
+  await main.getByLabel("The bar", { exact: true }).fill("abc")
+  await register.click()
+  await expect(main.getByRole("alert")).toHaveText(
+    '"The bar" has to be a number.'
+  )
+  await main.getByLabel("The bar", { exact: true }).fill("")
+  await register.click()
+  await expect(
+    main.getByRole("link", { name: "An older sample" })
+  ).toBeVisible()
+  await expectNoSidewaysScroll(page)
+  await looksRight(page, "lab-new-experiment")
+  await main
+    .getByRole("button", { name: "It is another test, register it" })
+    .click()
+  await expect(page).toHaveURL(/\/lab\/experiments\/sell-at-65-late$/)
+  expect(sent.map(({ name }) => name)).toEqual([
+    "experiment_register",
+    "experiments_list",
+    "experiment_register",
+  ])
+  expect(sent.at(-1)?.body).toMatchObject({
+    ...{ id: "sell-at-65-late", subject: "sample-rule", seen: ["sample-old"] },
+    data: { source: "Made-up books", from: null, to: null },
+  })
+})
+
+test("the page of an experiment has what can be done with it, and made-up data sends nothing", async ({
+  page,
+}) => {
+  let asked = 0
+  await page.route("**/api/capabilities/*", (route) => {
+    asked += 1
+    return route.abort()
+  })
+  const main = await open(page, "/lab/experiments/sample-wide-books?practice")
+  const controls = main.getByRole("region", { name: "Go on" })
+  for (const name of [
+    "Let an agent work on it",
+    "Run its study",
+    "Write down how it stands",
+    "Link a strategy version",
+  ])
+    await controls.getByRole("button", { name, exact: true }).click()
+  await expectNoSidewaysScroll(page)
+  await looksRight(page, "lab-experiment-controls")
+  await controls.getByRole("button", { name: "Start a coding session" }).click()
+  await expect(controls.getByRole("alert")).toHaveText(
+    "This page shows made-up data, so nothing was changed."
+  )
+  expect(asked).toBe(0)
+})

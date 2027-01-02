@@ -421,6 +421,12 @@ the sealed weeks:
 | `/lab/experiments/<id>` | `experiment_read`  | `experimentWith`  |
 | `/lab/changes`          | `changes_list`     | `readChangeLog`   |
 
+The forms of the Lab ask for the same capabilities as an agent, by `/api/capabilities/<name>`, and the log of changes has them
+with the agent `lab-page`: `/lab/experiments/new` registers, and the page of an experiment starts a coding session or its study,
+changes the plan, adds steps and readings, writes down how it ends and links a version. `lib/lab/experiments/edit/fields.ts`
+has the fields, `commands.ts` beside it makes the input, and its test sends it to the real capabilities. So the seal binds the
+forms too: how an experiment on the sealed weeks ends cannot be written down there before the January test.
+
 `lib/lab/experiments/load.ts` calls them for the pages. `?practice` shows made-up data
 (`lib/lab/experiments/practice.ts`). The addresses below `/research` lead here for good (`next.config.ts`).
 
