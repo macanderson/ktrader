@@ -12,6 +12,7 @@ import type { MarketFacts, MinuteBar, Stream } from "./events"
 import type {
   BookHistory,
   IndexHistory,
+  SideLevels,
   Top,
   TopFlow,
   TradeHistory,
@@ -20,7 +21,8 @@ import { sizeBand } from "./past"
 import type { Past } from "./past"
 import type { ParentOrder } from "../flow"
 import type { Side } from "../market"
-import type { Qty } from "../units"
+import type { BookSide } from "../orders"
+import type { Price, Qty } from "../units"
 
 /** The stated age of every input that a variable reads, in seconds. The clock is an input too, and it is 0 seconds old. */
 export type Inputs = Readonly<Partial<Record<Stream | "clock", number>>>
@@ -64,6 +66,11 @@ export interface View {
   top(ago: number): Top | null
   /** After `from` seconds ago, up to and including `to` seconds ago. */
   topFlow(from: number, to: number): TopFlow | null
+  /**
+   * Contracts that wait on each side at most `within` behind the best price of that side. An empty side has 0. Null when
+   * the book is not known.
+   */
+  depth(ago: number, within: Price): Record<BookSide, Qty> | null
   orders(from: number, to: number): OrderSums | null
   /** The last orders up to `to` seconds ago that hold `qty` contracts, none older than `reach` seconds before that. */
   lastTrades(qty: Qty, to: number, reach: number): LastTrades | null
@@ -174,11 +181,26 @@ function tradesOf(qty: Qty, back: Iterable<ParentOrder>): LastTrades | null {
   return null
 }
 
+/** What waits at most `within` behind the best price of its side. */
+function depthOf(
+  side: BookSide,
+  best: Price | undefined,
+  levels: SideLevels,
+  within: Price
+): Qty {
+  if (best === undefined) return 0
+  let sum = 0
+  for (const [price, qty] of levels)
+    if ((side === "bid" ? best - price : price - best) <= within) sum += qty
+  return sum
+}
+
 /** Makes the views of one second. Variables that ask for the same share the work. */
 export function viewsOf(seen: Seen): (name: string, inputs: Inputs) => View {
   const { t, hour, past, book, trades, tradesSince, indexOf, indexReachMs } =
     seen
   const at = (ago: number): number => t - Math.round(ago * 1_000)
+  const bookLevels = new Map<number, ReturnType<BookHistory["levels"]>>()
   const orderSums = new Map<string, OrderSums | null>()
   const lastTrades = new Map<string, LastTrades | null>()
   const orderLists = new Map<string, readonly SeenOrder[] | null>()
@@ -210,6 +232,20 @@ export function viewsOf(seen: Seen): (name: string, inputs: Inputs) => View {
       topFlow(from, to) {
         check("book", to)
         return book.flow(at(from), at(to))
+      },
+      depth(ago, within) {
+        check("book", ago)
+        let levels = bookLevels.get(ago)
+        if (levels === undefined)
+          bookLevels.set(ago, (levels = book.levels(at(ago))))
+        const top = book.top(at(ago))
+        return (
+          levels &&
+          top && {
+            bid: depthOf("bid", top.bid?.price, levels.bid, within),
+            ask: depthOf("ask", top.ask?.price, levels.ask, within),
+          }
+        )
       },
       orders(from, to) {
         check("trades", to)
