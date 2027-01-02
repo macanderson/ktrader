@@ -130,6 +130,17 @@ describe("the output of the process", () => {
     expect(reasonOf(new Error(SECRETS))).not.toMatch(HIDDEN)
   })
 
+  it("names no row of the database", () => {
+    const said = "Failed query: insert into made_up values ($1)"
+    const text = `${said}\nparams: a-made-up-row`
+    expect(reasonOf(new Error(text))).toBe(said)
+    const { stdout, stderr } = crashWith(
+      `throw new Error("around", { cause: new Error(${JSON.stringify(text)}) })`
+    )
+    expect(stdout + stderr).toContain(said)
+    expect(stdout + stderr).not.toContain("a-made-up-row")
+  })
+
   it.each(["throw error", "await Promise.reject(error)"])(
     "ends with one clean line when nothing else can write it: %s",
     (fails) => {
