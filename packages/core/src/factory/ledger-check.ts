@@ -57,6 +57,10 @@ const plantCheck = z.strictObject({
   canary: z.enum(["quiet", "alarm", "blind"]).optional(),
 })
 
+const runCost = z.strictObject({
+  cost: count.nullable(),
+  usage: count.nullable(),
+})
 const base64 = z.string().regex(/^[A-Za-z0-9+/]+={0,2}$/, "Has to be sealed.")
 
 /** Each has to take exactly what its type above says: `satisfies` holds the two together. */
@@ -182,19 +186,40 @@ const BODIES = {
   ticket: z.strictObject({
     job: z.enum(TICKET_JOBS),
     about: id.nullable(),
+    engine: text.optional(),
     task: text,
     hasBegun: z.boolean(),
     runs: count,
-    spent: z
-      .strictObject({ cost: count.nullable(), usage: count.nullable() })
-      .nullable(),
+    spent: runCost.nullable(),
     failures: count,
     error: text.nullable(),
-    lease: z.strictObject({ holder: text, until: ts }).nullable(),
+    lease: z
+      .strictObject({ holder: text, until: ts, limit: runCost.optional() })
+      .nullable(),
     sleep,
     made: ids,
   }),
 } satisfies { [Kind in LedgerKind]: z.ZodType<Bodies[Kind]> }
+
+/** Every kind of line with the names of its fields. */
+const LINE_FIELDS = new Map<unknown, readonly string[]>(
+  [BODIES.freeze, ...BODIES.reading.options, ...BODIES.verdict.options].map(
+    ({ shape }) => [shape.kind.value, Object.keys(shape)]
+  )
+)
+
+/**
+ * A line of the judge as this ledger keeps it. Its own ledger in git also says who ran it and where its program lies: that
+ * stays there, and the moment of the line finds it again. What is wrong with the rest, `draftProblem` says.
+ */
+export function lineAsKept(
+  line: Readonly<Record<string, unknown>>
+): Record<string, unknown> {
+  const fields = LINE_FIELDS.get(line.kind) ?? Object.keys(line)
+  return Object.fromEntries(
+    Object.entries(line).filter(([name]) => fields.includes(name))
+  )
+}
 
 const HEAD = z.object({
   id,

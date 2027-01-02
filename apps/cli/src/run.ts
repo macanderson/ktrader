@@ -23,6 +23,8 @@ export interface Surroundings {
   /** Whether a person reads the answer. A program gets JSON unless it asks for words. */
   isTerminal: boolean
   send: Send
+  /** All that stands on the standard input, for `--json -`. */
+  read?: () => Promise<string>
   out: (text: string) => void
   err: (text: string) => void
 }
@@ -38,6 +40,8 @@ const HELP = `ktrader <command> [--flag value]
   ktrader help              every command
   ktrader help <command>    what one takes
   ktrader <command> --json '{"bot":"paper"}'
+  ktrader <command> --json -         the same from the standard input: a word of a command
+                                     holds 128 KB at most
   ktrader <command> --output json    or words. Unless given: words in a terminal,
                                      JSON for a program
 
@@ -112,7 +116,7 @@ const agentIn = (env: Surroundings["env"]): string =>
 
 export async function run(
   words: readonly string[],
-  { env, home, isTerminal, send, out, err }: Surroundings
+  { env, home, isTerminal, send, read, out, err }: Surroundings
 ): Promise<number> {
   async function ask(path: string, body?: unknown): Promise<unknown> {
     const url = env.KTRADER_URL?.trim() || OWNERS
@@ -201,6 +205,10 @@ export async function run(
       out(describe(command))
       return EXIT.done
     }
+    const at = rest.findIndex(
+      (word, index) => word === "-" && rest[index - 1] === "--json"
+    )
+    if (at !== -1) rest[at] = (await read?.()) ?? ""
     const { output = isTerminal ? "words" : "json", ...input } = inputFrom(
       rest,
       {
