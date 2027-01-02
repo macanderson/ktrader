@@ -19,6 +19,7 @@ with its report.
 | `/api/cron/scores`            | at 27 and 57 past      | 800 s | Tests every strategy, and our setups, on the saved days   |
 | `/api/cron/track`             | at 31 past every hour  | 120 s | Writes down how each strategy does against its test       |
 | `/api/cron/bot-records`       | at 33 past every hour  | 300 s | Copies what the bots write down for the lake              |
+| `/api/cron/odds-skill`        | at 36 past every hour  | 300 s | Scores the odds of the day that ended against Kalshi's    |
 | `/api/cron/statements`        | at 41 past every hour  | 300 s | Keeps each tenant's account at Kalshi for its statements  |
 | `/api/cron/watch`             | at 4 and 34 past       | 800 s | Gives the signs of the watch the bots' rounds and days    |
 | `/api/cron/candidates`        | at 19 and 49 past      | 800 s | Judges the candidate rules on the days saved since        |
@@ -71,6 +72,7 @@ systemd's timers on our own server start them: `docs/web-on-aws.md`. Vercel star
   | shepherd          | the last wake ended without a report, until one ends with it                                     |
   | books             | the books with real money, those on paper or the cash could not be compared                      |
   | track             | the database or the store did not answer                                                         |
+  | odds-skill        | the database or the store did not answer                                                         |
   | bot-records       | the database or the store did not answer, or the list of the bots is damaged                     |
   | statements        | an account at Kalshi with a key could not be read and kept, also when others were                |
   | scores            | something went wrong before a single strategy or setup was tested                                |
@@ -557,6 +559,27 @@ It also takes the strategies that are new in the code into the store of the Lab 
 same id, `left` says which, and somebody has to give the version in the code another number. When only this
 part breaks, `left` says so too, the run counts as a good one, and the next run tries again. Bots read the
 code and never this store.
+
+## The odds-skill job
+
+`runOddsSkill` in `jobs/odds-skill.ts` scores ktrader's odds against Kalshi's price, one whole UTC
+day after the other, and writes one document for each. `@ktrader/core/learning/skill` has the math
+and the 21 slices: six by price, five by time left, seven coins and three by how much the coin moves.
+
+- **What counts.** Each row of the journal that has odds of our own (`engine-1`, the `ENGINE_VERSION` of
+  today), a real price of Kalshi's at the same moment, and a result. The rows of one event weigh one
+  together, because one number settles them all. A new version of the odds starts at nothing.
+- **When.** Three hours after the day ended, once every event has its result. After three days a day goes
+  on without those that never got one, and says how many.
+- **Log loss decides.** `skill` is Kalshi's log loss less ours: above zero ours were better. The Brier score
+  is split into calibration and sharpness, which say why.
+- **The bar.** Each day is one observation (`margins.ts`). With 21 slices one would look good by luck, so a
+  slice has to clear the bar for 21 tries (`tries.ts`), 3.04 standard errors, and more with few days.
+  `pulled` moves each slice toward the whole as far as luck explains how slices differ.
+- **Sealed markets** are in no document, whoever reads it. Once the result of the January test is
+  recorded (`jobs/seal-lifted.ts`), the days that were made without them are made again.
+
+`readSkill` in `../odds-skill.ts` adds up the newest 28 days for the Odds tab of the Lab and `lab_read`.
 
 ## The watch job
 
@@ -1083,7 +1106,7 @@ interface JobsHealth {
 
 - A job is late when no run of it has ended well for 10 minutes (minute), 15 minutes
   (news), 30 minutes (record), an hour (history, factory), two and a half hours (pack) or three
-  hours (archive, books, bot-records, candidates, nights, repair, scores, search, shepherd, track, underlying-values, watch). Kalshi's weekly maintenance takes two hours. No odds can be
+  hours (archive, books, bot-records, candidates, nights, repair, scores, search, shepherd, track, odds-skill, underlying-values, watch). Kalshi's weekly maintenance takes two hours. No odds can be
   written down in it, so the minute job is late then.
 - It is also late when its runs end well and its work falls behind all the same:
   learning by more than six hours, the journal's copy by more than one, finished days
@@ -1179,6 +1202,7 @@ Private Blob store. Every document is JSON unless said otherwise.
 | `strategies/<userId>/scores/sets.json`      | scores                   | What each set of strategies made in one account (`SetScoresRecord`)                                                                              |
 | `strategies/<userId>/scores/offers.json`    | scores                   | What the best price offered at the newest signals of the bots, by series, each with its runs. Read it with `readOffers`                          |
 | `strategies/<userId>/deleted.json`          | the owner                | What the owner deleted from the lists. The Strategies page and two capabilities write it, no job reads it (`apps/web/app/strategies/deleted.ts`) |
+| `skill/<version>/<day>.json`                | odds-skill               | `SkillDay`: the sums of one whole UTC day by slice, for our odds and for Kalshi's price. Read it with `readSkill`                                |
 | `strategies/<userId>/track/<month>.json`    | track                    | `TrackMonth`: `{ lines }`, a `TrackLine` for each bot, strategy, series and day with a trade. Read it with `readTrack`                           |
 | `lake/v1/date=…/hour=…/stream=bots/*`       | bot-records              | One hour of all bots' records, zstd, in the recorders' line format. `apps/lake/sql/bot_frames.sql` reads it                                      |
 | `lake/bots.json`                            | bot-records              | How far the copy has come: `Copied` in `jobs/bot-records.ts`                                                                                     |

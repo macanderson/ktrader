@@ -183,7 +183,7 @@ export const recordReaders: Pick<
   },
 
   async lab_read(_, context) {
-    const { scores, weights, held, problems } = await readLab(
+    const { scores, weights, skill, held, problems } = await readLab(
       await sourcesOf(context)
     )
     return yes({
@@ -196,6 +196,7 @@ export const recordReaders: Pick<
           newest: newest && { day: at(newest.ts), parts: newest.trust },
         }
       }),
+      whereOurOddsAreBetter: skill,
       sealedUntil: held && at(held.until),
       ...sealedNote(),
       problems,
